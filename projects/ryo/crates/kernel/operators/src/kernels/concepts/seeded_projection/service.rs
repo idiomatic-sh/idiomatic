@@ -25,7 +25,7 @@ enum ProjectedValue<C> {
 }
 
 /// Exclusive graph and output loan for one seeded selection.
-pub(super) struct SeededProjectionService<'a, I, D, G, C, S: Tables> {
+pub(super) struct SeededProjectionService<'a, I, D, G: GraphIndexBindingServicePort, C, S: Tables> {
     /// Worker recorder shared by every projected destination.
     kit: &'a I,
     /// Already opened driver.
@@ -33,7 +33,7 @@ pub(super) struct SeededProjectionService<'a, I, D, G, C, S: Tables> {
     /// Bind every origin through the selected graph worker.
     graph: &'a G,
     /// Indexed edges for all rows.
-    columns: &'a GraphColumns<C>,
+    columns: &'a GraphColumns<C, G::State>,
     /// Shared index and traversal cache.
     scratch: &'a mut GraphScratch,
     /// Reclaims the writer on failure.
@@ -42,13 +42,15 @@ pub(super) struct SeededProjectionService<'a, I, D, G, C, S: Tables> {
     writer: S::Writer,
 }
 
-impl<'a, I: Instruments, D, G, C, S: Tables> SeededProjectionService<'a, I, D, G, C, S> {
+impl<'a, I: Instruments, D, G: GraphIndexBindingServicePort, C, S: Tables>
+    SeededProjectionService<'a, I, D, G, C, S>
+{
     /// Keep all readers and graph storage borrowed until the writer is returned.
     pub(super) const fn new(
         kit: &'a I,
         driver: &'a D,
         graph: &'a G,
-        columns: &'a GraphColumns<C>,
+        columns: &'a GraphColumns<C, G::State>,
         scratch: &'a mut GraphScratch,
         store: &'a mut S,
         writer: S::Writer,

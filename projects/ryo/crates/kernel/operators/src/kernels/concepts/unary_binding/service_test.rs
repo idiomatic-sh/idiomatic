@@ -287,9 +287,12 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
         let snapshot = kit.snapshot().expect("graph scan closed");
         let points = &snapshot.threads[&std::thread::current().id()].points;
         assert_eq!(points[point].calls, 1, "{kind:?}");
-        assert!(!points.contains_key(
-            "ryo_operators::kernels::concepts::graph_index_binding::service::component_edges"
-        ));
+        let validation = points
+            .get("ryo_operators::kernels::concepts::graph_index_binding::service::component_edges");
+        assert_eq!(
+            validation.map(|span| span.calls),
+            (kind == OperatorName::Cycles).then_some(1)
+        );
     }
 }
 

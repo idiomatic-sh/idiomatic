@@ -61,6 +61,7 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     );
 
     let columns = GraphColumns {
+        state: (),
         destination: reader.column(1.into()),
         keys: GraphKeys(keys),
         endpoints: [CellKind::Node, CellKind::Node],

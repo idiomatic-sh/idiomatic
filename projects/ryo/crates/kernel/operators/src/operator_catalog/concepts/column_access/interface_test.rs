@@ -86,6 +86,7 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
         values: [1.into(), 2.into(), 3.into()].into_iter(),
     });
     let graph = GraphColumns {
+        state: (),
         destination: value,
         keys: GraphKeys(keys),
         endpoints: [CellKind::Number; 2],

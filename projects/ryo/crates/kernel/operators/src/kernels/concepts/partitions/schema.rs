@@ -29,7 +29,9 @@ pub(crate) struct Partitions {
 
 /// Source columns opened together when a graph index is constructed.
 #[derive(Debug)]
-pub struct GraphColumns<C> {
+pub struct GraphColumns<C, State = ()> {
+    /// State owned by this index build and consumed by its worker's walks.
+    pub state: State,
     /// Physical destination cursor shared by all walks.
     pub destination: C,
     /// Physical keys in declared partition order.

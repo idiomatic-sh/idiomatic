@@ -5,7 +5,7 @@ use crate::fixtures::{PartitionGraph, Services};
 use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
-use instrumentation::{Instruments, MeasurementCount, Off};
+use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use op::compare::types::{
     Comparator, ExpressionColumn, PlanExpression, RowComparison, SourceAlias,
 };
@@ -14,6 +14,7 @@ use op::operands::types::{
 };
 use op::operator_catalog::interface::OperatorCatalogServicePort as _;
 use op::operator_catalog::types::SelectArguments;
+use rustc_hash::FxHashSet;
 use ryo_operators as op;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
@@ -48,6 +49,7 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
 use ryo_table::table::types::{
     AnswerLocation, CellKind, PackedColumn, ShapeColumn, WordMap, WordRenumbering,
 };
@@ -61,6 +63,7 @@ use std::marker::PhantomData;
 use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Construct the complete file worker driver.
 pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
@@ -476,6 +479,86 @@ impl WorkerCase for SeededProjectionReplay {
     }
 }
 
+/// Each of the six distinct driver origins starts one discovery pass.
+struct SeededResetReplay;
+impl WorkerCase for SeededResetReplay {
+    const OPERATION: OperationId = OperationId::new("kernel.seeded-reset");
+    const KIND: OperatorName = OperatorName::Closure;
+    const SEED_CLOSURE: bool = true;
+    const CALLS: NonZeroU64 =
+        NonZeroU64::new(6).expect("the captured closure has six distinct roots");
+    type Observer = ResetObserver;
+    fn observer(kit: RecordingKit) -> ResetObserver {
+        // Destination attempts from the captured edges, including the repeated
+        // destination that ends each cycle. Derive retained capacity locally.
+        let attempts: [&[u64]; 6] = [
+            &[1, 2, 0, 1],
+            &[2, 0, 1, 2],
+            &[0, 1, 2, 0],
+            &[4, 5, 5],
+            &[5, 5],
+            &[5, 5],
+        ];
+        // Every origin in this small fixture exercises a dense reset. The first
+        // one is empty. Each subsequent one clears the prior set's retained slots.
+        // CellWord is the sole field of the private graph vertex.
+        let mut seen = FxHashSet::<CellWord>::default();
+        let expected = attempts.map(|destinations| {
+            let slots = seen.capacity();
+            seen.clear();
+            for &destination in destinations {
+                let _first = seen.insert(CellWord::from(destination));
+            }
+            MeasurementCount {
+                name: "previous_slots".into(),
+                value: fixtures::checked(u64::try_from(slots), "six captured destinations fit")
+                    .into(),
+            }
+        });
+        ResetObserver {
+            timer: kit.at_batch_point(
+                "ryo_operators::kernels::concepts::graph_index_binding::service::reset_search",
+            ),
+            sequence: Arc::new((AtomicUsize::new(0), expected)),
+        }
+    }
+}
+
+/// Validate each production count independently while keeping the fixture portable.
+#[derive(Clone)]
+struct ResetObserver {
+    /// Measure only reset calls in this seeded projection.
+    timer: ComponentKit,
+    /// Each sample prepares a new worker and sequence. Only its clones share the ordinal.
+    sequence: Arc<(AtomicUsize, [MeasurementCount; 6])>,
+}
+impl Instruments for ResetObserver {
+    type Start = <ComponentKit as Instruments>::Start;
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.timer.enter(point)
+    }
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
+        if start.is_some() {
+            let index = self.sequence.0.fetch_add(1, Ordering::Relaxed);
+            let matches = self
+                .sequence
+                .1
+                .get(index)
+                .is_some_and(|expected| counts == [*expected]);
+            self.timer.leave(
+                start,
+                &[MeasurementCount {
+                    name: "slot_count_mismatches".into(),
+                    value: u64::from(!matches).into(),
+                }],
+            );
+        }
+    }
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.timer.outcome(point, outcome);
+    }
+}
+
 /// Register worker invocations and their optional nested service spans.
 macro_rules! worker_case {
     (@observe $kit:ident)=>{$kit.component()};
@@ -720,6 +803,16 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
             )
         },
     )?;
+    suite.run_with::<HistoricalWorkerReplay<SeededResetReplay>, _>(
+        &Capture::manifest(&directory.join("closure")),
+        |kit| {
+            fixtures::bind_scan(
+                builder::empty_tree(),
+                fixtures::bind_words(kit),
+                fixtures::services,
+            )
+        },
+    )?;
     worker_case!(suite, directory;
         (
             ClosureReplay,
@@ -728,6 +821,8 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
             "item.closure",
             "ryo_operators::operator_catalog::collections::operators::closure::item::run"
         ),
+        (FollowIndexReplay,Follow,"follow","kernel.follow-index","operators.kernel.closure.adjacency"),
+        (ComponentEdgesReplay,Cycles,"cycles","kernel.component-edges","ryo_operators::kernels::concepts::graph_index_binding::service::component_edges"),
         (GraphIndexReplay,Closure,"closure","kernel.graph-index","operators.kernel.closure.adjacency"),
         (GraphReadReplay,Closure,"closure","kernel.graph-read","ryo_operators::kernels::concepts::graph_read_binding::service::read"),
         (CyclesReplay, Cycles, "cycles","item.cycles","ryo_operators::operator_catalog::collections::operators::cycles::item::run"),

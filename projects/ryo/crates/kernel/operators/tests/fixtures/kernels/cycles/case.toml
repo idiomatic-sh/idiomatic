@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "4b45c26c90f79287943f93375f7ea33ecc8566330917737fb07f91b5ff607421"
 
 [components]
+"kernel.component-edges" = "src/kernels/concepts/graph_index_binding/service.rs"
 "item.cycles" = "src/operator_catalog/collections/operators/cycles/item.rs"
 
 [operations]
+"kernel.component-edges" = 1
 "item.cycles" = 1
 
 [[points]]
@@ -27,5 +29,12 @@ point = "ryo_operators::operator_catalog::collections::operators::cycles::item::
 calls = 1
 counts = {}
 
+[[points]]
+operation = "kernel.component-edges"
+point = "ryo_operators::kernels::concepts::graph_index_binding::service::component_edges"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"kernel.component-edges" = ["ordered-table-and-dictionary"]
 "item.cycles" = ["ordered-table-and-dictionary"]

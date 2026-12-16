@@ -2,6 +2,7 @@
 use super::schema::{Destinations, Endpoints, GraphScratch};
 use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphPublishServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
@@ -285,7 +286,10 @@ fn empty_edge_table_traverses_and_indexes_once_per_column() {
             &shape,
             Destinations::Reachable,
         )
-        .and_then(|columns| writer.write_graph(&mut scratch, &columns, Destinations::Reachable))
+        .and_then(|columns| {
+            graph_reads::publish(&graph_reads::worker(), &mut scratch, &columns, &mut writer)
+                .write_graph(Destinations::Reachable)
+        })
         .expect("empty traverse succeeds");
     let opened_columns = |calls: &[PortCall]| {
         let mut columns = calls

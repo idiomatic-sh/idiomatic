@@ -16,12 +16,17 @@ roles = ["expected"]
 sha256 = "590c18bf5e277c5f5927849a864a87679b192ea45129b6417699f274c458af22"
 
 [components]
+"kernel.seeded-reset" = "src/kernels/concepts/graph_index_binding/service.rs"
 "kernel.graph-index" = "src/kernels/concepts/graph_index_binding/service.rs"
 "kernel.graph-read" = "src/kernels/concepts/graph_read_binding/service.rs"
 "kernel.seeded-projection" = "src/kernels/concepts/seeded_projection/service.rs"
 "item.closure" = "src/operator_catalog/collections/operators/closure/item.rs"
 
+[batch_clocks]
+"kernel.seeded-reset" = "ryo_operators::kernels::concepts::graph_index_binding::service::reset_search"
+
 [operations]
+"kernel.seeded-reset" = 6
 "kernel.graph-index" = 1
 "kernel.graph-read" = 1
 "kernel.seeded-projection" = 1
@@ -52,7 +57,16 @@ point = "operators.kernel.closure.adjacency"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "kernel.seeded-reset"
+point = "ryo_operators::kernels::concepts::graph_index_binding::service::reset_search"
+calls = 6
+# Compare all six previous_slots values to the retained capacity and visit
+# counts of a separate set populated from the historical destination streams.
+counts = { slot_count_mismatches = 0 }
+
 [expected_outputs]
+"kernel.seeded-reset" = ["ordered-table-and-dictionary"]
 "kernel.graph-index" = ["ordered-table-and-dictionary"]
 "kernel.graph-read" = ["ordered-table-and-dictionary"]
 "kernel.seeded-projection" = ["ordered-table-and-dictionary"]

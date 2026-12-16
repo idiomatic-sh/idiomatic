@@ -3,6 +3,7 @@
 use super::interface::ComponentEdgesServicePort;
 use super::interface::GraphIndexBindingServicePort;
 use super::interface::GraphIndexServicePort;
+use super::interface::GraphPublishServicePort;
 use super::interface::SeededWalkServicePort;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
 use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
@@ -158,7 +159,7 @@ fn last_row(rows: RowCount) -> Result<Option<RowNumber>, GraphFault> {
 }
 
 /// A walk borrows the current index and the projection sink together.
-pub(super) struct SeededWalkService<'a, G: ObservationServicePort, C, F> {
+pub(super) struct GraphWalkService<'a, G: ObservationServicePort, C, F> {
     /// The worker’s observer for search resets.
     kit: &'a G::Kit,
     /// Opened partition and destination columns.
@@ -169,7 +170,7 @@ pub(super) struct SeededWalkService<'a, G: ObservationServicePort, C, F> {
     emit: F,
 }
 
-impl<'a, G: ObservationServicePort, C, F> SeededWalkService<'a, G, C, F> {
+impl<'a, G: ObservationServicePort, C, F> GraphWalkService<'a, G, C, F> {
     /// Bind the index and destination sink for this projection.
     pub(super) const fn new<I>(
         kit: &'a I,
@@ -190,7 +191,7 @@ impl<'a, G: ObservationServicePort, C, F> SeededWalkService<'a, G, C, F> {
     }
 }
 impl<'a, G: ObservationServicePort, C, F>
-    From<(&'a G, &'a GraphColumns<C>, &'a mut GraphScratch, F)> for SeededWalkService<'a, G, C, F>
+    From<(&'a G, &'a GraphColumns<C>, &'a mut GraphScratch, F)> for GraphWalkService<'a, G, C, F>
 {
     fn from(
         (binding, source, scratch, emit): (&'a G, &'a GraphColumns<C>, &'a mut GraphScratch, F),
@@ -199,7 +200,7 @@ impl<'a, G: ObservationServicePort, C, F>
     }
 }
 impl<G: GraphReadBindingServicePort, C: ColumnReadServicePort, F: FnMut(CellWord)>
-    SeededWalkServicePort for SeededWalkService<'_, GraphIndexBindingService<G>, C, F>
+    SeededWalkServicePort for GraphWalkService<'_, GraphIndexBindingService<G>, C, F>
 {
     fn reachable_from(self, partition: &[CellWord], origin: CellWord) -> Result<(), GraphFault> {
         let Self {
@@ -362,12 +363,17 @@ impl<G: GraphReadBindingServicePort> ObservationServicePort for GraphIndexBindin
 }
 
 impl<G: GraphReadBindingServicePort> GraphIndexBindingServicePort for GraphIndexBindingService<G> {
+    type State = ();
     type Index<'a, 'r: 'a, T: TableColumnsServicePort + 'r>
         = GraphIndexService<'a, 'r, Self, T>
     where
         Self: 'a;
     type Walk<'a, C: ColumnReadServicePort + 'a, F: FnMut(CellWord)>
-        = SeededWalkService<'a, Self, C, F>
+        = GraphWalkService<'a, Self, C, F>
+    where
+        Self: 'a;
+    type Publish<'a, C: ColumnReadServicePort + 'a, W: RowWriteServicePort + 'a>
+        = GraphWalkService<'a, Self, C, &'a mut W>
     where
         Self: 'a;
     type Edges<'a, T: TableColumnsServicePort + 'a>
@@ -416,26 +422,37 @@ impl<'a, 'r, G: ObservationServicePort, T> From<(&'a G, &'r T, &'a mut GraphScra
     }
 }
 /// Ordered cycle edges borrow the physical input without adjacency storage.
-pub(super) struct ComponentEdgesService<'a, G, T> {
+pub(super) struct ComponentEdgesService<'a, G: ObservationServicePort, T> {
+    /// Observe validation and opening separately from iteration.
+    kit: &'a G::Kit,
     /// Worker responsible for physical reads.
     binding: &'a G,
     /// Input table for cycle detection.
     source: &'a T,
 }
-impl<'a, G, T> ComponentEdgesService<'a, G, T> {
+impl<'a, G: ObservationServicePort, T> ComponentEdgesService<'a, G, T> {
     /// Borrow the physical reader without opening an adjacency index.
-    pub(super) const fn new(binding: &'a G, source: &'a T) -> Self {
-        Self { binding, source }
+    pub(super) const fn new<I>(kit: &'a I, binding: &'a G, source: &'a T) -> Self
+    where
+        I: Instruments,
+        G: ObservationServicePort<Kit = I>,
+    {
+        Self {
+            kit,
+            binding,
+            source,
+        }
     }
 }
-impl<'a, G, T> From<(&'a G, &'a T)> for ComponentEdgesService<'a, G, T> {
+impl<'a, G: ObservationServicePort, T> From<(&'a G, &'a T)> for ComponentEdgesService<'a, G, T> {
     fn from((binding, source): (&'a G, &'a T)) -> Self {
-        Self::new(binding, source)
+        Self::new(binding.operation_observer(), binding, source)
     }
 }
 impl<'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort> GraphIndexServicePort
     for GraphIndexService<'_, 'r, GraphIndexBindingService<G>, T>
 {
+    type State = ();
     type Cursor = T::Cursor<'r>;
     /// Open and index the declared partition and endpoint columns in encounter order.
     fn index_graph(
@@ -481,6 +498,7 @@ impl<'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort> GraphIndexS
                 return Err(GraphFault::ShapeMismatch);
             }
             let columns = GraphColumns {
+                state: (),
                 destination: to,
                 keys,
                 endpoints: kinds,
@@ -535,40 +553,76 @@ impl<G: GraphReadBindingServicePort, T: TableColumnsServicePort> ComponentEdgesS
         endpoints: Endpoints<'_>,
         shape: &Shape,
     ) -> Result<impl Iterator<Item = DirectedEdge>, GraphFault> {
-        // The cycles item times the entire scan, including consumption of these lazy cursors.
-        let GraphInput {
-            origin: from,
-            destination: to,
-            endpoints: kinds,
-            keys,
-        } = G::Reader::from((&self.binding.reader, self.source, GraphBuffers::Components))
-            .read(GraphRequest {
-                shape,
-                start: endpoints.start,
-                end: endpoints.end,
-                partitions: &[],
-            })
-            .map_err(|error| {
-                if matches!(error, TableError::ShapesDiffer | TableError::TooManyRows) {
-                    GraphFault::ShapeMismatch
-                } else {
-                    GraphFault::Table(error)
+        // This span covers opening and validation. The cycles item also times lazy iteration.
+        self.kit.measure(
+            concat!(module_path!(), stringify!(::component_edges)).into(),
+            || {
+                let GraphInput {
+                    origin: from,
+                    destination: to,
+                    endpoints: kinds,
+                    keys,
+                } = G::Reader::from((&self.binding.reader, self.source, GraphBuffers::Components))
+                    .read(GraphRequest {
+                        shape,
+                        start: endpoints.start,
+                        end: endpoints.end,
+                        partitions: &[],
+                    })
+                    .map_err(|error| {
+                        if matches!(error, TableError::ShapesDiffer | TableError::TooManyRows) {
+                            GraphFault::ShapeMismatch
+                        } else {
+                            GraphFault::Table(error)
+                        }
+                    })?;
+                let last = last_row(self.source.rows())?;
+                if kinds[0] != kinds[1] || !keys.0.as_ref().is_empty() {
+                    return Err(GraphFault::ShapeMismatch);
                 }
-            })?;
-        let last = last_row(self.source.rows())?;
-        if kinds[0] != kinds[1] || !keys.0.as_ref().is_empty() {
-            return Err(GraphFault::ShapeMismatch);
+                Ok(last
+                    .into_iter()
+                    .flat_map(|row| 0..=u32::from(row))
+                    .map(move |ordinal| {
+                        let row = RowNumber::from(ordinal);
+                        DirectedEdge {
+                            origin: Vertex(from.at(row)),
+                            successor: Vertex(to.at(row)),
+                        }
+                    }))
+            },
+        )
+    }
+}
+impl<G: GraphReadBindingServicePort, C: ColumnReadServicePort, W: RowWriteServicePort>
+    GraphPublishServicePort for GraphWalkService<'_, GraphIndexBindingService<G>, C, &mut W>
+{
+    fn write_graph(self, destinations: Destinations) -> Result<(), GraphFault> {
+        let Self {
+            source: columns,
+            scratch,
+            emit: writer,
+            ..
+        } = self;
+        for &PartitionedVertex(partition, origin) in &scratch.edges.start_order {
+            let _reset_work = reset_search(&mut scratch.walk);
+            DepthFirst::new(
+                &scratch.edges,
+                &mut scratch.walk,
+                &columns.destination,
+                |word, _position| {
+                    writer.emit_partitioned(
+                        columns,
+                        &scratch.partition_kinds,
+                        partition,
+                        origin.0,
+                        word,
+                    );
+                },
+            )
+            .walk(partition, origin.0, destinations)?;
         }
-        Ok(last
-            .into_iter()
-            .flat_map(|row| 0..=u32::from(row))
-            .map(move |ordinal| {
-                let row = RowNumber::from(ordinal);
-                DirectedEdge {
-                    origin: Vertex(from.at(row)),
-                    successor: Vertex(to.at(row)),
-                }
-            }))
+        Ok(())
     }
 }
 impl<W: RowWriteServicePort> GraphOutputServicePort for W {
@@ -601,33 +655,6 @@ impl<W: RowWriteServicePort> GraphOutputServicePort for W {
                 }),
             });
         }
-    }
-    /// Emit all eligible paths using the opened destination cursor and partition keys.
-    fn write_graph(
-        &mut self,
-        scratch: &mut GraphScratch,
-        columns: &GraphColumns<impl ColumnReadServicePort>,
-        destinations: Destinations,
-    ) -> Result<(), GraphFault> {
-        for &PartitionedVertex(partition, origin) in &scratch.edges.start_order {
-            let _reset_work = reset_search(&mut scratch.walk);
-            DepthFirst::new(
-                &scratch.edges,
-                &mut scratch.walk,
-                &columns.destination,
-                |word, _position| {
-                    self.emit_partitioned(
-                        columns,
-                        &scratch.partition_kinds,
-                        partition,
-                        origin.0,
-                        word,
-                    );
-                },
-            )
-            .walk(partition, origin.0, destinations)?;
-        }
-        Ok(())
     }
     /// Emit each vertex in a nontrivial component or with a self-edge exactly once.
     fn emit_components(

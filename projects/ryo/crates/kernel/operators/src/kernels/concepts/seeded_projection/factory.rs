@@ -14,7 +14,7 @@ pub(crate) fn new<'a, I, D, G, C, S>(
     kit: &'a I,
     driver: &'a D,
     graph: &'a G,
-    columns: &'a GraphColumns<C>,
+    columns: &'a GraphColumns<C, G::State>,
     scratch: &'a mut GraphScratch,
     store: &'a mut S,
     writer: S::Writer,

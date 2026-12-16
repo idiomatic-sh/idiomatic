@@ -10,6 +10,7 @@ use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort 
 use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphPublishServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort as _;
@@ -327,15 +328,21 @@ where
         destinations: Destinations,
     ) -> Result<(), OperatorFault> {
         let scratch = &mut *self.scratch.graph;
+        let graph = self.owner.graph_reads();
         let columns = <Worker::Graph as GraphIndexBindingServicePort>::Index::from((
-            self.owner.graph_reads(),
+            graph,
             self.source,
             &mut *scratch,
         ))
         .index_graph(endpoints, partitions, shape, destinations)?;
-        self.writer
-            .write_graph(scratch, &columns, destinations)
-            .map_err(OperatorFault::from)
+        <Worker::Graph as GraphIndexBindingServicePort>::Publish::from((
+            graph,
+            &columns,
+            scratch,
+            &mut *self.writer,
+        ))
+        .write_graph(destinations)
+        .map_err(OperatorFault::from)
     }
     fn cyclic_vertices(
         &mut self,

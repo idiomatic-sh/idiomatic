@@ -6,6 +6,6 @@ use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingSer
 /// Reuse the physical reader and its recorder for every graph operation.
 pub fn new(
     reader: impl GraphReadBindingServicePort + Clone + Send + Sync,
-) -> impl GraphIndexBindingServicePort + Clone + Send + Sync {
+) -> impl GraphIndexBindingServicePort<State = ()> + Clone + Send + Sync {
     GraphIndexBindingService::new(reader)
 }

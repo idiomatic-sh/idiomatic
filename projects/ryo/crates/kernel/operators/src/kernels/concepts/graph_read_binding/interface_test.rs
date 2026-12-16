@@ -7,6 +7,7 @@ use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServiceP
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::test_dispatch;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
@@ -27,14 +28,14 @@ where
     G::Index::from((binding, source, scratch))
 }
 
-pub(crate) fn worker() -> impl GraphIndexBindingServicePort {
+pub(crate) fn worker() -> impl GraphIndexBindingServicePort<State = ()> {
     crate::kernels::concepts::graph_index_binding::factory::new(factory::new(Off))
 }
 
 pub(crate) fn walk<'a, G, C, F>(
     binding: &'a G,
     scratch: &'a mut GraphScratch,
-    columns: &'a GraphColumns<C>,
+    columns: &'a GraphColumns<C, G::State>,
     emit: F,
 ) -> G::Walk<'a, C, F>
 where
@@ -43,6 +44,20 @@ where
     F: FnMut(CellWord),
 {
     G::Walk::from((binding, columns, scratch, emit))
+}
+
+pub(crate) fn publish<'a, G, C, W>(
+    binding: &'a G,
+    scratch: &'a mut GraphScratch,
+    columns: &'a GraphColumns<C, G::State>,
+    writer: &'a mut W,
+) -> G::Publish<'a, C, W>
+where
+    G: GraphIndexBindingServicePort,
+    C: ColumnReadServicePort,
+    W: RowWriteServicePort,
+{
+    G::Publish::from((binding, columns, scratch, writer))
 }
 
 pub(crate) fn edges<'a, G, T>(binding: &'a G, source: &'a T) -> G::Edges<'a, T>

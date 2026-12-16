@@ -1,63 +1,86 @@
 //! Verify graph loans through the worker selected at the public composition point.
 use super::interface::{
     ComponentEdgesServicePort, GraphIndexBindingServicePort, GraphIndexServicePort,
-    SeededWalkServicePort,
+    GraphPublishServicePort, SeededWalkServicePort,
 };
+use crate::compare::types::Scalar;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::concepts::seeded_projection::{
+    factory as projection, interface::SeededProjectionServicePort as _,
+};
 use crate::kernels::concepts::storage::schema::{DirectedEdge, GraphFault};
 use crate::kernels::concepts::unary_binding;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OperatorName;
 use crate::run::types::NodeTable;
+use crate::test_dispatch;
 use crate::test_operations;
 use crate::test_tables::TestTable;
+use crate::test_tables::{Store, TestWriter};
 use instrumentation::Off;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
 use ryo_table::table::types::{CellWord, ColumnName};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
-use std::marker::PhantomData;
+use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},
 };
 
 #[derive(Clone)]
-struct Alternate(Arc<AtomicUsize>);
+struct Alternate(Arc<AtomicUsize>, Option<CellWord>);
 
 impl GraphIndexBindingServicePort for Alternate {
-    type Index<'a, 'r: 'a, T: TableColumnsServicePort + 'r> = RefusedIndex<'a, T::Cursor<'r>>;
+    type State = CellWord;
+    type Index<'a, 'r: 'a, T: TableColumnsServicePort + 'r> = SelectedIndex<'a, 'r, T>;
     type Edges<'a, T: TableColumnsServicePort + 'a> = Cycle<'a>;
-    type Walk<'a, C: ColumnReadServicePort + 'a, F: FnMut(CellWord)> = MissingIndex;
+    type Walk<'a, C: ColumnReadServicePort + 'a, F: FnMut(CellWord)> = SelectedWalk<'a, C, F>;
+    type Publish<'a, C: ColumnReadServicePort + 'a, W: RowWriteServicePort + 'a> =
+        SelectedWalk<'a, C, &'a mut W>;
 }
 
-struct RefusedIndex<'a, C>(&'a AtomicUsize, PhantomData<C>);
-impl<'a, 'r: 'a, T: TableColumnsServicePort + 'r> From<(&'a Alternate, &'r T, &'a mut GraphScratch)>
-    for RefusedIndex<'a, T::Cursor<'r>>
-{
-    fn from((binding, _, _): (&'a Alternate, &'r T, &'a mut GraphScratch)) -> Self {
-        Self(&binding.0, PhantomData)
+struct SelectedIndex<'a, 'r, T>(&'a Alternate, &'r T);
+impl<'a, 'r, T> From<(&'a Alternate, &'r T, &'a mut GraphScratch)> for SelectedIndex<'a, 'r, T> {
+    fn from((binding, source, _): (&'a Alternate, &'r T, &'a mut GraphScratch)) -> Self {
+        Self(binding, source)
     }
 }
-impl<C: ColumnReadServicePort> GraphIndexServicePort for RefusedIndex<'_, C> {
-    type Cursor = C;
+impl<'r, T: TableColumnsServicePort> GraphIndexServicePort for SelectedIndex<'_, 'r, T> {
+    type State = CellWord;
+    type Cursor = T::Cursor<'r>;
     fn index_graph(
         self,
         endpoints: Endpoints<'_>,
         partitions: &[ColumnName],
         shape: &Shape,
         _: Destinations,
-    ) -> Result<GraphColumns<C>, GraphFault> {
-        assert_eq!(self.0.fetch_add(1, Ordering::Relaxed), 0);
+    ) -> Result<GraphColumns<Self::Cursor, CellWord>, GraphFault> {
+        let Self(Alternate(calls, origin), source) = self;
+        assert_eq!(calls.fetch_add(1, Ordering::Relaxed), 0);
         assert_eq!(endpoints.start.as_ref(), "parent");
         assert_eq!(endpoints.end.as_ref(), "child");
         assert_eq!(partitions, []);
-        Err(GraphFault::Table(TableError::NoSuchColumn {
-            name: "selected-index".to_owned().into(),
-            shape: shape.clone(),
-        }))
+        let Some(state) = *origin else {
+            return Err(GraphFault::Table(TableError::NoSuchColumn {
+                name: "selected-index".to_owned().into(),
+                shape: shape.clone(),
+            }));
+        };
+        assert_eq!(shape, &test_operations::schema());
+        Ok(GraphColumns {
+            state,
+            destination: source.column(2.into()),
+            keys: Vec::new().into(),
+            endpoints: [CellKind::Node; 2],
+        })
     }
 }
 struct Cycle<'a>(&'a AtomicUsize);
@@ -81,18 +104,143 @@ impl ComponentEdgesServicePort for Cycle<'_> {
             .map(|(from, to)| DirectedEdge::from((CellWord::from(from), CellWord::from(to)))))
     }
 }
-struct MissingIndex;
-impl<'a, C, F> From<(&'a Alternate, &'a GraphColumns<C>, &'a mut GraphScratch, F)>
-    for MissingIndex
+struct SelectedWalk<'a, C, F>(&'a GraphColumns<C, CellWord>, F);
+
+impl<'a, C, F>
+    From<(
+        &'a Alternate,
+        &'a GraphColumns<C, CellWord>,
+        &'a mut GraphScratch,
+        F,
+    )> for SelectedWalk<'a, C, F>
 {
-    fn from(_: (&'a Alternate, &'a GraphColumns<C>, &'a mut GraphScratch, F)) -> Self {
-        Self
+    fn from(
+        (_, columns, _, sink): (
+            &'a Alternate,
+            &'a GraphColumns<C, CellWord>,
+            &'a mut GraphScratch,
+            F,
+        ),
+    ) -> Self {
+        Self(columns, sink)
     }
 }
-impl SeededWalkServicePort for MissingIndex {
-    fn reachable_from(self, _: &[CellWord], _: CellWord) -> Result<(), GraphFault> {
-        Err(GraphFault::ShapeMismatch)
+impl<C: ColumnReadServicePort, F: FnMut(CellWord)> SeededWalkServicePort
+    for SelectedWalk<'_, C, F>
+{
+    fn reachable_from(self, partition: &[CellWord], origin: CellWord) -> Result<(), GraphFault> {
+        let Self(columns, mut emit) = self;
+        assert_eq!(partition, []);
+        if origin == columns.state {
+            emit(columns.destination.at(0.into()));
+        }
+        Ok(())
     }
+}
+impl<C: ColumnReadServicePort, W: RowWriteServicePort> GraphPublishServicePort
+    for SelectedWalk<'_, C, &mut W>
+{
+    fn write_graph(self, destinations: Destinations) -> Result<(), GraphFault> {
+        let Self(columns, writer) = self;
+        let destination = columns.destination.at(0.into());
+        let origin = match destinations {
+            Destinations::Reachable => columns.state,
+            Destinations::Fixed => destination,
+        };
+        writer.row(&[origin, destination]);
+        Ok(())
+    }
+}
+
+#[test]
+fn successful_indexes_select_publication_for_both_native_graph_operators() {
+    for (kind, expected) in [
+        (OperatorName::Closure, [[42, 1]]),
+        (OperatorName::Follow, [[1, 1]]),
+    ] {
+        let calls = Arc::new(AtomicUsize::default());
+        let unary = unary_binding::factory::new(
+            Off,
+            ryo_symbols::factory::new(Off),
+            crate::run::concepts::row_groups::factory::new(Off),
+            Alternate(Arc::clone(&calls), Some(42_u64.into())),
+        );
+        let NodeTable::Materialized(rows) = unary_binding::service_test::run(kind, unary).unwrap()
+        else {
+            panic!("selected graph publication must return a row")
+        };
+        assert_eq!(rows.rows_as_words(), expected);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
+}
+
+#[test]
+fn successful_custom_index_ignores_previous_adjacency_and_cached_rows() {
+    let mut scratch = GraphScratch::default();
+    let shape = test_dispatch::numeric_shape(2);
+    let prior = TestTable::from_rows(&shape, &[&[42, 51], &[51, 64]]);
+    let reader = prior.reader();
+    let worker = graph_reads::worker();
+    let indexed = graph_reads::index(&worker, &reader, &mut scratch)
+        .index_graph(
+            Endpoints {
+                start: &"0".to_owned().into(),
+                end: &"1".to_owned().into(),
+            },
+            &[],
+            &shape,
+            Destinations::Reachable,
+        )
+        .unwrap();
+    let mut previous = Vec::new();
+    graph_reads::walk(&worker, &mut scratch, &indexed, |word| {
+        previous.push(u64::from(word));
+    })
+    .reachable_from(&[], 42_u64.into())
+    .unwrap();
+    assert_eq!(previous, [51, 64]);
+
+    let binding = Alternate(Arc::new(AtomicUsize::default()), Some(42_u64.into()));
+    let next_shape = test_operations::schema();
+    let next = TestTable::from_rows(&next_shape, &[&[0, 42, 69, 0, 0, 0, 0, 0, 0, 0]]);
+    let source = next.reader();
+    let columns = graph_reads::index(&binding, &source, &mut scratch)
+        .index_graph(
+            Endpoints {
+                start: &"parent".to_owned().into(),
+                end: &"child".to_owned().into(),
+            },
+            &[],
+            &next_shape,
+            Destinations::Reachable,
+        )
+        .unwrap();
+    let mut writer = TestWriter::new(&shape);
+    graph_reads::publish(&binding, &mut scratch, &columns, &mut writer)
+        .write_graph(Destinations::Reachable)
+        .unwrap();
+    assert_eq!(writer.finish().rows_as_words(), [[42, 69]]);
+    let drivers = TestTable::from_rows(&shape, &[&[42, 0], &[51, 0]]);
+    let driver = drivers.reader();
+    let mut store = Store::<false>::default();
+    let out = store.write(&shape, 2.into());
+    let terms = [0_u32, 1].map(|col| Scalar::Column(1.into(), col.into(), CellKind::Number));
+    let rows = projection::new(
+        &Off,
+        &driver,
+        &binding,
+        &columns,
+        &mut scratch,
+        &mut store,
+        out,
+    )
+    .project_seed(&SeedProjection {
+        key: 0_u32.into(),
+        residual: None,
+        terms: &terms,
+    })
+    .unwrap();
+    assert_eq!(rows.rows_as_words(), [[42, 69]]);
 }
 
 #[test]
@@ -107,7 +255,7 @@ fn selected_index_and_edge_loans_control_native_dispatch() {
             Off,
             ryo_symbols::factory::new(Off),
             crate::run::concepts::row_groups::factory::new(Off),
-            Alternate(Arc::clone(&calls)),
+            Alternate(Arc::clone(&calls), None),
         );
         let result = unary_binding::service_test::run(kind, unary);
         if kind == OperatorName::Cycles {
@@ -140,7 +288,7 @@ fn check<W>(worker: &W)
 where
     W: GraphIndexBindingServicePort,
 {
-    let shape = crate::test_dispatch::numeric_shape(2);
+    let shape = test_dispatch::numeric_shape(2);
     let source = TestTable::from_rows(&shape, &[&[3, 7], &[1, 3], &[3, 7]]);
     let table = source.reader();
     let endpoints = Endpoints {
