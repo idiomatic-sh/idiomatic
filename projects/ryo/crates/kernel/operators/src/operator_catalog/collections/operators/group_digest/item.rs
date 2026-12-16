@@ -13,6 +13,7 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupDigestArguments;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
 use instrumentation::Instruments as _;
@@ -82,6 +83,7 @@ where
                 let at = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.distinct))?;
                 let distinct = source.column(at);
                 let kind = source.kind(at);
+                let projected = grouping.bind_columns(&keys);
                 let mut groups = Groups::<FxHashSet<ValueDigest>>::default();
                 for index in RowNumbers::try_from(source.rows())? {
                     let word = distinct.at(index);
@@ -104,7 +106,7 @@ where
                         }
                         CellKind::Span => hash.write_i64((value >> u32::BITS).cast_signed()),
                     }
-                    let group = grouping.position(&mut groups, &keys, index);
+                    let group = projected.position(&mut groups, index);
                     let _inserted = grouping
                         .data(&mut groups, group)?
                         .insert(ValueDigest(hash.finish()));

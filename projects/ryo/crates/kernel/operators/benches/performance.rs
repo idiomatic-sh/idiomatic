@@ -4,6 +4,7 @@ use fixtures::DirectKernel;
 use instrumentation::{Instruments, Off};
 use ordered_study::Study;
 use ryo_operators::compare::types::FunctionItems;
+use ryo_operators::run::concepts::row_groups;
 use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_operators::{
     operator_catalog::types::OperatorName, snapshot::interface::SnapshotServicePort,
@@ -32,6 +33,7 @@ use suites::prepare::{
     BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions, Graph,
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
 };
+use suites::run::RowGroupsReplay;
 use suites::run::{
     BoundItemReplay, NestedAnti, PartitionReplay, PlacesReplay, Probe, Restrict, UnionReplay,
     WorkerFrameReplay, WorkerWriteReplay,
@@ -185,6 +187,9 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<IsolatedReplay<ProjectReplay, FirstRows>, _>(
         &run_dir, bind_scan,
     )?;
+    suite.run_corpus_matrix_with::<RowGroupsReplay, _>(&run_dir, |kit| {
+        (kit, row_groups::factory::new(Off))
+    })?;
     suite.run_corpus_matrix_with::<UnionReplay, _>(&run_dir, bind_worker)?;
     let bind_union = |kit| {
         let (kit, words) = fixtures::bind_words(kit);

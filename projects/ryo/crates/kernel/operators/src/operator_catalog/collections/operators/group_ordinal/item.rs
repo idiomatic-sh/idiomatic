@@ -12,6 +12,7 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrdinalArguments;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::Groups;
 use instrumentation::Instruments as _;
@@ -68,11 +69,13 @@ where
                 let mut distinct = Groups::<()>::default();
                 let mut groups = Groups::<Vec<i64>>::default();
                 let mut emitted = Vec::new();
+                let projected = grouping.bind_columns(&key);
+                let unique = grouping.bind_columns(&whole);
                 for index in RowNumbers::try_from(source.rows())? {
-                    if grouping.position(&mut distinct, &whole, index).0 < emitted.len() {
+                    if unique.position(&mut distinct, index).0 < emitted.len() {
                         continue;
                     }
-                    let group = grouping.position(&mut groups, &key, index);
+                    let group = projected.position(&mut groups, index);
                     grouping
                         .data(&mut groups, group)?
                         .push(u64::from(order.at(index)).cast_signed());

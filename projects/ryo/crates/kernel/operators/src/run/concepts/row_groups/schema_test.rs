@@ -5,6 +5,7 @@ use super::schema::{DistinctRows, Occurrence};
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 
 use crate::test_tables::TestTable;
 use crate::{
@@ -43,7 +44,7 @@ fn posting_rows() {
         &found,
     );
     let cols = [reader.column(0.into())];
-    let hashes = [0, 1, 2].map(|at| groups.row_hash(&cols, at.into()).0);
+    let hashes = [0, 1, 2].map(|at| groups.bind_columns(&cols).row_hash(at.into()).0);
     assert_eq!(hashes[0], hashes[2]);
     crate::cases::check(
         EQUALITY,
@@ -57,7 +58,9 @@ fn posting_rows() {
     let mut scratch = DistinctRows::default();
     for row in 0_u32..4 {
         assert_eq!(
-            groups.first(&mut scratch, &distinct_cols, row.into()),
+            groups
+                .bind_columns(&distinct_cols)
+                .first(&mut scratch, row.into()),
             Occurrence::First
         );
     }
@@ -65,7 +68,9 @@ fn posting_rows() {
     assert!(capacity >= 4);
     scratch.clear();
     assert_eq!(
-        groups.first(&mut scratch, &distinct_cols, 0.into()),
+        groups
+            .bind_columns(&distinct_cols)
+            .first(&mut scratch, 0.into()),
         Occurrence::First
     );
     crate::cases::check(
@@ -155,14 +160,14 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "mixing_one_into_zero_is_the_standard_fx_hash_of_one",
         &standard.finish(),
-        &groups.row_hash(&[flag], 0.into()).0,
+        &groups.bind_columns(&[flag]).row_hash(0.into()).0,
     );
     let all = view.all_columns()?;
     crate::cases::check(
         KEYS,
         "a_whole_row_hashes_as_all_of_its_columns",
-        &groups.row_hash(&all, 0.into()).0,
-        &groups.row_hash(&[number, flag], 0.into()).0,
+        &groups.bind_columns(&all).row_hash(0.into()).0,
+        &groups.bind_columns(&[number, flag]).row_hash(0.into()).0,
     );
     // A zero-width key has no words. A present all-ones word remains distinct from zero.
     let empty = &all[..0];
@@ -177,7 +182,7 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "an_absent_cell_hashes_as_the_zero_word",
         &0,
-        &groups.row_hash(empty, 0.into()).0,
+        &groups.bind_columns(empty).row_hash(0.into()).0,
     );
     Ok(())
 }

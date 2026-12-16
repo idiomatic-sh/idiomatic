@@ -1,5 +1,6 @@
 //! Group aggregation in the operator worker.
 #![cfg(test)]
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::Groups;
 use crate::test_streams::{node, relation};
@@ -40,9 +41,10 @@ fn groups_read_each_key_cell_once_per_insert_and_compare() {
     let keys = [CountingGroupCursor(&hits); 3];
     let mut groups = Groups::<()>::default();
     let grouping = crate::run::concepts::row_groups::factory::new(Off);
+    let projected = grouping.bind_columns(&keys);
     for row in 0_u32..1000 {
         assert_eq!(
-            grouping.position(&mut groups, &keys, row.into()).0,
+            projected.position(&mut groups, row.into()).0,
             usize::try_from(row % 7).unwrap()
         );
     }
@@ -51,10 +53,9 @@ fn groups_read_each_key_cell_once_per_insert_and_compare() {
     let mut collided = Groups::<()>::default();
     for row in [0_u32, 1, 7, 8] {
         assert_eq!(
-            grouping
+            projected
                 .position_hashed(
                     &mut collided,
-                    &keys,
                     row.into(),
                     crate::run::concepts::row_groups::schema::GroupHash(99),
                 )

@@ -11,6 +11,7 @@ use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::AggregateCount;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
@@ -120,17 +121,20 @@ where
         } = self.active_pair();
         let right_columns = right.cursors(order);
         let left_columns = left.all_columns()?;
+        let stored = groups.bind_columns(&right_columns);
+        let projected = groups.bind_columns(&left_columns);
         let mut members = DistinctRows::default();
         for row in RowNumbers::try_from(right.rows())? {
-            let _new_member = groups.first(&mut members, &right_columns, row);
+            let _new_member = stored.first(&mut members, row);
         }
         let mut emitted = DistinctRows::default();
         kit.measure_result(
             concat!(module_path!(), stringify!(::copy_matching)).into(),
             || {
                 for row in RowNumbers::try_from(left.rows())? {
-                    if groups.membership(&members, &right_columns, &left_columns, row) == expected
-                        && groups.first(&mut emitted, &left_columns, row) == Occurrence::First
+                    if stored.membership(&members, left_columns.iter().map(|column| column.at(row)))
+                        == expected
+                        && projected.first(&mut emitted, row) == Occurrence::First
                     {
                         RowWriteServicePort::append(writer, &left.selected(&left_columns, row));
                     }

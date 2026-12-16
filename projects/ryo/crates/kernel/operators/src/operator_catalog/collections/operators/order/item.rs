@@ -15,6 +15,7 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderArguments;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
 use instrumentation::Instruments as _;
@@ -199,9 +200,10 @@ where
                 let rankings = std::iter::repeat_with(Ranking::default)
                     .take(length)
                     .collect::<Vec<_>>();
+                let projected = grouping.bind_columns(&keys);
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
                 for (row, ranking) in RowNumbers::try_from(source.rows())?.zip(&rankings) {
-                    let ordinal = grouping.position(&mut partitions, &keys, row);
+                    let ordinal = projected.position(&mut partitions, row);
                     grouping.data(&mut partitions, ordinal)?.push(Entry {
                         row,
                         ranking,

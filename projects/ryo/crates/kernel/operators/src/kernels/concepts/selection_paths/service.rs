@@ -10,6 +10,7 @@ use crate::kernels::concepts::band_paths::factory as band_paths;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 
 use crate::kernels::concepts::flat_eval::factory as flat_compiler;
@@ -434,6 +435,7 @@ where
             crate::operator_catalog::concepts::candidate_cursor::factory::new(self.kit, bound);
         let mut evaluator = self.owner.evaluation(resources);
         let groups = self.owner.row_groups();
+        let projected = unique.as_deref().map(|keys| groups.bind_columns(keys));
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
             evaluator.evaluate_row(term, &columns, rows, scratch.answers)
         };
@@ -447,12 +449,12 @@ where
                     continue;
                 }
                 last_hit = RowHit::Hit;
-                if let Some(keys) = unique.as_deref() {
+                if let Some(keys) = projected.as_ref() {
                     seen_state.ensure_clear(scratch.seen);
                     let [row] = current else {
                         return Err(OperatorFault::ShapeMismatch);
                     };
-                    if groups.first(scratch.seen, keys, *row) == Occurrence::Repeated {
+                    if keys.first(scratch.seen, *row) == Occurrence::Repeated {
                         continue;
                     }
                 }

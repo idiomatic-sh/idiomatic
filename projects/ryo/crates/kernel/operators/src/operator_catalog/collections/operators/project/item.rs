@@ -10,6 +10,7 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ProjectArguments;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use instrumentation::Instruments as _;
@@ -68,12 +69,10 @@ impl<Owner: ObservationServicePort + GroupWorkerServicePort> ProjectKernelServic
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),
             || {
-                let rows = self.row_groups().first_rows(
-                    seen,
-                    &source.cursors(selected),
-                    RowNumbers::try_from(source.rows())?,
-                    kept,
-                );
+                let rows = self
+                    .row_groups()
+                    .bind_columns(&source.cursors(selected))
+                    .first_rows(seen, RowNumbers::try_from(source.rows())?, kept);
                 writer.gather(source, rows, selected);
                 Ok(())
             },

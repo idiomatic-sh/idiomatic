@@ -45,6 +45,7 @@ stop-bind-project = "src/stops/service.rs"
 stop-project = "src/stops/concepts/decision/service.rs"
 
 [operations]
+"run.group-keys" = 1
 "kernel.active" = 1
 "kernel_prepare.shape" = 1
 # Derived workload. Prepare the recorded union first, then time one identity pack.
@@ -389,7 +390,14 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "run.group-keys"
+point = "operators.run.group-keys"
+calls = 1
+counts = { rows_in = 30 }
+
 [expected_outputs]
+"run.group-keys" = ["bulk-rows", "incremental-rows", "field-rows", "group-counts", "membership"]
 "kernel.active" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel_prepare.shape" = ["ordered-output-names"]
 "worker.frame" = ["frame-lifetime", "logical-row-count", "ordered-output-names", "ordered-cell-words"]

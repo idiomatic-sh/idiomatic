@@ -12,6 +12,7 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupOrderArguments;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::Groups;
 use instrumentation::Instruments as _;
@@ -96,10 +97,11 @@ where
             shape,
             &arguments.order,
         ))?);
+        let projected = grouping.bind_columns(&keys);
         let mut groups = Groups::<Option<i64>>::default();
         let mut selected = Vec::new();
         for number in RowNumbers::try_from(source.rows())? {
-            let group = grouping.position(&mut groups, &keys, number);
+            let group = projected.position(&mut groups, number);
             let value = u64::from(order.at(number)).cast_signed();
             let best = grouping.data(&mut groups, group)?;
             *best = Some(best.map_or(value, |previous| match order_by {
@@ -108,7 +110,7 @@ where
             }));
         }
         for number in RowNumbers::try_from(source.rows())? {
-            let group = grouping.position(&mut groups, &keys, number);
+            let group = projected.position(&mut groups, number);
             if *grouping.data(&mut groups, group)?
                 == Some(u64::from(order.at(number)).cast_signed())
             {

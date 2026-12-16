@@ -12,6 +12,7 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupCountArguments;
+use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
 use instrumentation::Instruments as _;
@@ -93,15 +94,17 @@ where
                     distinct_keys.push(value);
                 }
                 let mut distinct_count = 0;
+                let projected = grouping.bind_columns(&hash_keys);
+                let unique = grouping.bind_columns(&distinct_keys);
                 for index in RowNumbers::try_from(source.rows())? {
                     if distinct.is_some() {
-                        let group = grouping.position(&mut distinct_rows, &distinct_keys, index);
+                        let group = unique.position(&mut distinct_rows, index);
                         if group.0 < distinct_count {
                             continue;
                         }
                         distinct_count += 1;
                     }
-                    let group = grouping.position(&mut groups, &hash_keys, index);
+                    let group = projected.position(&mut groups, index);
                     *grouping.data(&mut groups, group)? += 1;
                 }
                 for Group {

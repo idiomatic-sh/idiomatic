@@ -167,6 +167,11 @@ impl TestTable {
 /// An independently borrowable column cursor.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct TestCursor<'a>(&'a [CellWord]);
+impl AsRef<[CellWord]> for TestCursor<'_> {
+    fn as_ref(&self) -> &[CellWord] {
+        self.0
+    }
+}
 impl ColumnRead for TestCursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
         *required(self.0.get(address(u32::from(row))), "requested fixture row")
