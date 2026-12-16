@@ -35,7 +35,6 @@ use crate::run_driver::interface::RunDriverServicePort;
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::interface::RecipeServicePort;
@@ -387,17 +386,18 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
     OrderedSetsBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
-    fn bind_sets<'scan, 'frame, D, S, P, R>(
-        &'scan self,
-        frame: &'scan mut Evaluation<'frame, D, S, P, R>,
-    ) -> impl OrderedSetsServicePort<'scan, 'frame, S> + 'scan
-    where
-        S: Tables + 'frame,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        self.policies.scans().sets().bind_sets(frame)
+    type Policy=<<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::Policy;
+    fn set_policy(&self) -> &Self::Policy {
+        self.policies.scans().sets().set_policy()
     }
+    type Session<'scan,'frame,D,S,P,R>=<<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::Session<'scan,'frame,D,S,P,R>
+    where
+    Self: 'scan,
+    'frame:'scan,
+    D:'frame,
+    S: Tables + 'frame,
+    P: PlanInputsServicePort<S>+'frame,
+    R: FileResourcesServicePort+'frame;
 }
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     SelectionWorkerServicePort

@@ -2,10 +2,8 @@
 use super::super::CountingOutputs;
 use crate::builder;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::kernels::types::Evaluation;
 use crate::operands::types::OutputColumn;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
@@ -60,18 +58,20 @@ struct TraceSets<B> {
     calls: Arc<AtomicUsize>,
 }
 impl<B: OrderedSetsBindingServicePort> OrderedSetsBindingServicePort for TraceSets<B> {
-    fn bind_sets<'scan, 'frame, D, S, P, R>(
-        &'scan self,
-        frame: &'scan mut Evaluation<'frame, D, S, P, R>,
-    ) -> impl OrderedSetsServicePort<'scan, 'frame, S> + 'scan
-    where
-        S: Tables + 'frame,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
+    type Policy = B::Policy;
+    fn set_policy(&self) -> &Self::Policy {
         assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
-        self.inner.bind_sets(frame)
+        self.inner.set_policy()
     }
+    type Session<'scan, 'frame, D, S, P, R>
+        = B::Session<'scan, 'frame, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        D: 'frame,
+        S: Tables + 'frame,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
 }
 
 fn run(

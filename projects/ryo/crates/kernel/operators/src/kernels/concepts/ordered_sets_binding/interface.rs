@@ -7,13 +7,21 @@ use crate::kernels::types::Evaluation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 /// Bind a single live frame to the worker's selected ordered and set kernels.
 pub trait OrderedSetsBindingServicePort {
-    /// Keep exclusive frame access through publication or rollback.
-    fn bind_sets<'scan, 'frame, D, S, P, R>(
-        &'scan self,
-        frame: &'scan mut Evaluation<'frame, D, S, P, R>,
-    ) -> impl OrderedSetsServicePort<'scan, 'frame, S> + 'scan
+    /// Policy retained before any frame is opened.
+    type Policy;
+    /// Keep the same caller choice when the operation resumes.
+    fn set_policy(&self) -> &Self::Policy;
+    /// Borrow exactly one evaluation when the session is constructed.
+    type Session<'scan, 'frame, D, S, P, R>: OrderedSetsServicePort<'scan, 'frame, S>
+        + From<(
+            &'scan Self::Policy,
+            &'scan mut Evaluation<'frame, D, S, P, R>,
+        )> + 'scan
     where
+        Self: 'scan,
+        'frame: 'scan,
+        D: 'frame,
         S: Tables + 'frame,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort;
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
 }

@@ -300,10 +300,14 @@ fn check<'scope, 'frame>(
     );
 }
 
-fn prepared_frame<'a, T: TreeReadServicePort, W: InternServicePort>(
+fn prepared_frame<'a, T, W>(
     work: &'a mut Work<T, W, impl RunServicePort<Store>>,
     slots: &'a [OnceCell<TestTable>; 2],
-) -> Evaluation<'a, impl RunDriverServicePort<Store> + 'a, Store, Inputs<T>, Context<W>> {
+) -> Evaluation<'a, impl RunDriverServicePort<Store> + 'a, Store, Inputs<T>, Context<W>>
+where
+    T: TreeReadServicePort,
+    W: InternServicePort,
+{
     let node = &work.plan.0.nodes[NodeAddress::from(work.node).0];
     let (driver, buffers) = work.worker.split_frame();
     let _slot = buffers.store.ensure_output_slot(
@@ -333,11 +337,11 @@ fn render_preserves_only_rows_with_a_spelling() {
     let source = work.input.tables[0].clone();
     let mut expected = source.rows_as_words().remove(1);
     let spelling = "rendered_name";
-    let word = work
+    let symbol = work
         .context
         .dictionaries
         .intern(&mut work.context.dictionary, spelling.as_bytes().into());
-    expected.push(u64::from(u32::from(word)));
+    expected.push(u64::from(u32::from(symbol)));
     assert_eq!(
         work.context
             .rendered

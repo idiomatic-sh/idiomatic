@@ -17,7 +17,7 @@ sha256 = "eda568326d2b6c2b39226ad89494b42109222faf2431e7e91a3383e1802f9fa9"
 
 [components]
 "kernel.paired-order" = "src/kernels/concepts/select_order/service.rs"
-"kernel.as-of" = "src/kernels/concepts/ordered_sets/service.rs"
+"kernel.as-of" = "src/kernels/concepts/ordered_sets_binding/service.rs"
 "item.as-of" = "src/operator_catalog/collections/operators/as_of/item.rs"
 
 [operations]
@@ -34,7 +34,7 @@ counts = {}
 
 [[points]]
 operation = "kernel.as-of"
-point = "ryo_operators::kernels::concepts::ordered_sets::service::as_of"
+point = "ryo_operators::kernels::concepts::ordered_sets_binding::service::as_of"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

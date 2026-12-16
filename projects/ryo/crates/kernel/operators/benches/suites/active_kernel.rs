@@ -282,27 +282,59 @@ impl<S: Tables, T: PartitionFilterServicePort<S>> PartitionFilterServicePort<S> 
     }
 }
 
+/// Instrument a set session independently of an input resolver borrowing the same frame.
+struct SetTrace<T> {
+    /// Execution supplied by the selected worker.
+    inner: T,
+    /// Recorder chosen by the replay.
+    kit: RecordingKit,
+}
+/// Installed policy for the currently active set session.
+type Sets<P> = <<P as ExecutionPoliciesServicePort>::Scans as ScanBindingsServicePort>::Sets;
 impl<P: ExecutionPoliciesServicePort> OrderedSetsBindingServicePort for Trace<P> {
-    fn bind_sets<'scan, 'frame, D, S, PIn, R>(
-        &'scan self,
-        frame: &'scan mut Evaluation<'frame, D, S, PIn, R>,
-    ) -> impl OrderedSetsServicePort<'scan, 'frame, S> + 'scan
+    type Policy = Self;
+    fn set_policy(&self) -> &Self::Policy {
+        self
+    }
+    type Session<'scan, 'frame, D, S, PIn, R>
+        = SetTrace<<Sets<P> as OrderedSetsBindingServicePort>::Session<'scan, 'frame, D, S, PIn, R>>
     where
+        Self: 'scan,
+        'frame: 'scan,
+        D: 'frame,
         S: Tables + 'frame,
-        PIn: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        let inner = self.kit.measure("operators.policy.bind_sets".into(), || {
-            self.inner.scans().sets().bind_sets(frame)
+        PIn: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+}
+impl<
+    'scan,
+    'frame: 'scan,
+    P: ExecutionPoliciesServicePort + 'scan,
+    D: 'frame,
+    S: Tables + 'frame,
+    PIn: PlanInputsServicePort<S> + 'frame,
+    R: FileResourcesServicePort + 'frame,
+> From<(&'scan Trace<P>, &'scan mut Evaluation<'frame, D, S, PIn, R>)>
+    for SetTrace<<Sets<P> as OrderedSetsBindingServicePort>::Session<'scan, 'frame, D, S, PIn, R>>
+{
+    fn from(
+        (worker, frame): (&'scan Trace<P>, &'scan mut Evaluation<'frame, D, S, PIn, R>),
+    ) -> Self {
+        let inner = worker.kit.measure("operators.policy.bind_sets".into(), || {
+            <Sets<P> as OrderedSetsBindingServicePort>::Session::from((
+                worker.inner.scans().sets().set_policy(),
+                frame,
+            ))
         });
-        Trace {
+        Self {
             inner,
-            kit: self.kit.clone(),
+            kit: worker.kit.clone(),
         }
     }
 }
+
 impl<'scope, 'frame, S: Tables, T: OrderedSetsServicePort<'scope, 'frame, S>>
-    OrderedSetsServicePort<'scope, 'frame, S> for Trace<T>
+    OrderedSetsServicePort<'scope, 'frame, S> for SetTrace<T>
 {
     fn union_many(
         &mut self,

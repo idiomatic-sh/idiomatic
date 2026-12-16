@@ -559,7 +559,7 @@ pub(crate) fn historical_worker_replays(
             AsOf,
             "as-of",
             "kernel.as-of",
-            "ryo_operators::kernels::concepts::ordered_sets::service::as_of"
+            "ryo_operators::kernels::concepts::ordered_sets_binding::service::as_of"
         ),
         (
             PairedOrderReplay,

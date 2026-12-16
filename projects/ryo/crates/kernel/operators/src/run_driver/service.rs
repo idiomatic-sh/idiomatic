@@ -131,7 +131,7 @@ impl<
 > DemandService<'a, D, S, P, R>
 {
     /// Retain the worker's observer and file borrows for this demand chain.
-    pub(super) fn new<I: Instruments>(
+    pub(super) fn new<I>(
         instruments: &'a I,
         driver: &'a D,
         buffers: &'a mut FileBuffers<S>,
@@ -140,10 +140,11 @@ impl<
     ) -> Self
     where
         D: ObservationServicePort<Kit = I>,
+        I: Instruments,
     {
         Self {
-            instruments,
             driver,
+            instruments,
             buffers,
             inputs,
             resources,

@@ -1,5 +1,5 @@
 //! Verify axis traversal helpers execute over native and materialized hierarchies.
-use super::{interface::AxisServicePort, schema::TreeDomainCoverage};
+use super::{interface::AxisServicePort as _, schema::TreeDomainCoverage};
 use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;

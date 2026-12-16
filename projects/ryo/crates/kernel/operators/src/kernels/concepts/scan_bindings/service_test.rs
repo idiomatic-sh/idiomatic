@@ -8,7 +8,7 @@ use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
@@ -299,7 +299,11 @@ where
         SlotAvailability::Vacant
     );
     assert_eq!(
-        service.sets().bind_sets(&mut frame).rows(&step),
+        <S::Sets as OrderedSetsBindingServicePort>::Session::from((
+            service.sets().set_policy(),
+            &mut frame
+        ))
+        .rows(&step),
         Err(OperatorFault::NotRun)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
@@ -309,7 +313,14 @@ where
         WriterSlot::Output(frame.node),
         &node.shape,
     );
-    assert_eq!(service.sets().bind_sets(&mut frame).rows(&step), Ok(()));
+    assert_eq!(
+        <S::Sets as OrderedSetsBindingServicePort>::Session::from((
+            service.sets().set_policy(),
+            &mut frame
+        ))
+        .rows(&step),
+        Ok(())
+    );
     crate::run::concepts::evaluate::factory::new(Off).install(
         frame.buffers,
         frame.node,

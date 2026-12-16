@@ -1,0 +1,100 @@
+//! A failed set write and its retry retain the selected worker and observer.
+use super::super::super::interface::OrderedSetsBindingServicePort;
+use crate::builder;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::types::{Evaluation, PreparedStep};
+use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorName;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::interface::RunServicePort as _;
+use crate::run::types::{NodeTable, TableHandle, WriterSlot};
+use crate::test_operations;
+use crate::test_tables::Store;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use std::cell::OnceCell;
+
+#[test]
+fn binding_retries_on_the_same_frame() {
+    let mut work = test_operations::workload(OperatorName::Rows, 4, Off).expect("literal workload");
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let step = worker
+        .prepare(
+            &work.plan,
+            work.node,
+            &[],
+            &[],
+            &mut work.context.dictionary,
+        )
+        .expect("bound literal rows");
+    let (driver, buffers) = work.worker.split_frame();
+    let mut frame = Evaluation {
+        driver,
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        inputs: &mut work.input,
+        resources: &mut work.context,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let events = Recorder::default();
+    check(
+        &super::super::super::factory::new(
+            ScanRecorder {
+                scope: "ordered sets",
+                events: events.clone(),
+            },
+            builder::paired_columns(Off),
+            crate::run::concepts::writers::factory::new(Off),
+        ),
+        &mut frame,
+        &step,
+    );
+    let NodeTable::Materialized(TableHandle::Owned(table)) = frame.output else {
+        panic!("missing literal output")
+    };
+    assert_eq!(table.rows_as_words(), [[1], [2], [3], [4]]);
+    let snapshot = events.snapshot().expect("completed bindings");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::operator_catalog::collections::operators::rows::item::run"].calls,
+        1
+    );
+    assert_eq!(
+        points["ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets"].calls,
+        2
+    );
+}
+
+fn check<B, D, P, R>(service: &B, frame: &mut Evaluation<'_, D, Store, P, R>, step: &PreparedStep)
+where
+    B: OrderedSetsBindingServicePort + ObservationServicePort<Kit = ScanRecorder>,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    assert_eq!(service.operation_observer().scope, "ordered sets");
+    assert_eq!(
+        B::Session::from((service.set_policy(), &mut *frame)).rows(step),
+        Err(OperatorFault::NotRun)
+    );
+    assert!(matches!(frame.output, NodeTable::Absent));
+    let node = &frame.program.as_ref()[frame.node];
+    let _slot = frame.buffers.store.ensure_output_slot(
+        &mut frame.buffers.scratch,
+        WriterSlot::Output(frame.node),
+        &node.shape,
+    );
+    assert_eq!(
+        B::Session::from((service.set_policy(), &mut *frame)).rows(step),
+        Ok(())
+    );
+}

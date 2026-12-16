@@ -2280,7 +2280,7 @@ where
         'scope: 'active,
         'r: 'active,
     {
-        self.owner.bind_sets(self.run)
+        O::Session::from((self.owner.set_policy(), &mut *self.run))
     }
     fn execute(mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
         self.kit.measure_result(

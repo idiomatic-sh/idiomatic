@@ -396,7 +396,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
         ),
         (
             OperatorName::AsOf,
-            "ryo_operators::kernels::concepts::ordered_sets::service::as_of",
+            "ryo_operators::kernels::concepts::ordered_sets_binding::service::as_of",
             OperatorFault::ShapeMismatch,
         ),
     ] {

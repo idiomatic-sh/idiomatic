@@ -148,7 +148,10 @@ where
     Ok(())
 }
 
-fn check_exclusion<D: RunDriverServicePort<Store>>(driver: &D) -> Result<(), OperatorFault> {
+fn check_exclusion<D>(driver: &D) -> Result<(), OperatorFault>
+where
+    D: RunDriverServicePort<Store>,
+{
     let mut work = test_operations::workload(OperatorName::AsOf, 3, Off)?;
     let mut frame = FileBuffers::from(Store::<false>::default());
     assert_eq!(
@@ -166,7 +169,10 @@ fn check_exclusion<D: RunDriverServicePort<Store>>(driver: &D) -> Result<(), Ope
     Ok(())
 }
 
-fn check_matcher<D: RunDriverServicePort<Store>>(driver: &D) -> Result<(), OperatorFault> {
+fn check_matcher<D>(driver: &D) -> Result<(), OperatorFault>
+where
+    D: RunDriverServicePort<Store>,
+{
     let mut work = test_worker::restore_graph(
         test_worker::empty_tree(),
         ryo_symbols::factory::new(Off),
