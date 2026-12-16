@@ -1,7 +1,6 @@
 //! Lifetime and access of a worker's table handles.
 use super::constants::ROWS_IN;
 use super::interface::RunServicePort;
-use super::schema::FrameLoan;
 use super::types::OperatorsPoint;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
 use crate::compare::constants::{
@@ -45,6 +44,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, Count, PackedColumn, RowCount, WordBinding, WordMap};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::borrow::{Borrow, BorrowMut};
 use std::collections::BTreeMap;
 use std::panic::AssertUnwindSafe;
 
@@ -130,18 +130,6 @@ impl<'loan, S: Tables> WorkerWriteServicePort for &'loan mut S {
     }
 }
 
-impl<'a, S: Tables> From<&'a FileBuffers<S>> for FrameLoan<&'a FileBuffers<S>> {
-    fn from(frame: &'a FileBuffers<S>) -> Self {
-        Self(frame)
-    }
-}
-
-impl<'a, S: Tables> From<&'a mut FileBuffers<S>> for FrameLoan<&'a mut FileBuffers<S>> {
-    fn from(frame: &'a mut FileBuffers<S>) -> Self {
-        Self(frame)
-    }
-}
-
 impl<S: Tables> RequestSeedServicePort<S> for &mut FileBuffers<S> {
     fn publish(self, node: PlanNodeId, value: S::Table) {
         let frame = self;
@@ -176,25 +164,24 @@ impl<D, S: Tables, I: Instruments> RequestSeedServicePort<S> for &mut RunService
 impl<S: Tables, F> WorkerFrameServicePort<S> for F
 where
     for<'a> &'a mut F: RequestSeedServicePort<S>,
-    for<'a> FrameLoan<&'a FileBuffers<S>>: From<&'a F>,
-    for<'a> FrameLoan<&'a mut FileBuffers<S>>: From<&'a mut F>,
+    F: BorrowMut<FileBuffers<S>>,
 {
     fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
     where
         S: 'loan,
     {
-        let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
+        let frame = self.borrow_mut();
         &mut frame.store
     }
     fn counts(&self) -> RunCounts {
-        let FrameLoan(frame): FrameLoan<&FileBuffers<S>> = self.into();
+        let frame = self.borrow();
         RunCounts {
             nodes_made: frame.scratch.counts.nodes_made,
             step_runs: frame.scratch.counts.step_runs,
         }
     }
     fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
-        let FrameLoan(frame): FrameLoan<&FileBuffers<S>> = self.into();
+        let frame = self.borrow();
         match <&NodeTable<_>>::from((&frame.scratch, node)) {
             NodeTable::Absent => NodeRows::Absent,
             NodeTable::Empty => NodeRows::Empty,
@@ -204,7 +191,7 @@ where
         }
     }
     fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {
-        let FrameLoan(frame): FrameLoan<&FileBuffers<S>> = self.into();
+        let frame = self.borrow();
         match <&NodeTable<_>>::from((&frame.scratch, node)) {
             NodeTable::Absent => NodeTable::Absent,
             NodeTable::Empty => NodeTable::Empty,
@@ -215,7 +202,7 @@ where
         self.publish(node, value);
     }
     fn set_coloring(&mut self, coloring: FrameColoring) {
-        let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         let unchanged = match (&state.coloring, &coloring) {
             (FrameColoring::Identity, FrameColoring::Identity) => true,
@@ -246,7 +233,7 @@ where
         state.coloring = coloring;
     }
     fn ended(&mut self) {
-        let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
@@ -279,7 +266,7 @@ where
         };
     }
     fn clear_file_memo(&mut self) {
-        let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         frame.store.clear_dirty(state);
         #[cfg(debug_assertions)]
@@ -294,7 +281,7 @@ where
         }
     }
     fn request_ended(&mut self) {
-        let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         frame.store.clear_constants(state);
         // Indirect consumers can still have an Empty decision derived from a seed.
@@ -312,7 +299,7 @@ where
         clear_local(&mut state.answers);
     }
     fn protect(&mut self, nodes: &[PlanNodeId]) {
-        let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         for &node in nodes {
             let old_slot = FrameSlot::from((&state.coloring, &state.protected, node));
@@ -340,7 +327,7 @@ where
         }
     }
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]) {
-        let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         for &node in nodes {
             if state.protected.contains(&node) {
@@ -354,7 +341,7 @@ where
         }
     }
     fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R {
-        let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
+        let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         let coloring = state.coloring.clone();
         let protection = std::mem::replace(&mut state.frame_protection, FrameProtection::Inherited);
@@ -369,7 +356,7 @@ where
         let prefix = state.prefix.get_or_insert_default().as_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| visit(self)));
-        let FrameLoan(active): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
+        let active = self.borrow_mut();
         let restored = &mut active.scratch;
         if let Some(restored_prefix) = restored.prefix.as_deref_mut() {
             restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
@@ -401,7 +388,7 @@ where
         }
     }
     fn bind_words(&mut self, slot: &S::Validated, make: impl FnOnce() -> WordMap) {
-        let FrameLoan(frame): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
+        let frame = self.borrow_mut();
         if frame.store.words_bound(slot) == WordBinding::Unbound {
             frame.store.bind_words(slot, make());
         }
@@ -512,14 +499,14 @@ impl<D, S: Tables, I> AsRef<S> for RunService<D, S, I> {
         self.frame.as_ref()
     }
 }
-impl<'a, D, S: Tables, I> From<&'a RunService<D, S, I>> for FrameLoan<&'a FileBuffers<S>> {
-    fn from(worker: &'a RunService<D, S, I>) -> Self {
-        Self(&worker.frame)
+impl<D, S: Tables, I> Borrow<FileBuffers<S>> for RunService<D, S, I> {
+    fn borrow(&self) -> &FileBuffers<S> {
+        &self.frame
     }
 }
-impl<'a, D, S: Tables, I> From<&'a mut RunService<D, S, I>> for FrameLoan<&'a mut FileBuffers<S>> {
-    fn from(worker: &'a mut RunService<D, S, I>) -> Self {
-        Self(&mut worker.frame)
+impl<D, S: Tables, I> BorrowMut<FileBuffers<S>> for RunService<D, S, I> {
+    fn borrow_mut(&mut self) -> &mut FileBuffers<S> {
+        &mut self.frame
     }
 }
 impl<D, S, I: Instruments> RunServicePort<S> for RunService<D, S, I>

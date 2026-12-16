@@ -60,6 +60,3 @@ pub(super) enum SlotReplacement {
     /// Slot already held a `Materialized` or `Empty` value for the same node (e.g. worklist re-seed).
     Overwritten,
 }
-
-/// Only the frame and the runner that owns it can lend this internal projection.
-pub(super) struct FrameLoan<T>(pub(super) T);

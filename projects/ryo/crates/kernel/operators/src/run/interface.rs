@@ -35,6 +35,18 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// }
 /// ```
 ///
+/// A worker also keeps its internal buffer borrow private.
+///
+/// ```compile_fail,E0277
+/// use ryo_operators::run::{factory, types::FileBuffers};
+/// use ryo_operators::run_driver::interface::RunDriverServicePort;
+/// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// fn replace<S: WorkerTablesServicePort>(store: S, driver: impl RunDriverServicePort<S>) {
+///     let mut worker = factory::new(driver, store, instrumentation::Off);
+///     let _ = std::borrow::BorrowMut::<FileBuffers<S>>::borrow_mut(&mut worker);
+/// }
+/// ```
+///
 /// Having mutable access to a buffer does not make an outside type a worker.
 ///
 /// ```compile_fail,E0277
