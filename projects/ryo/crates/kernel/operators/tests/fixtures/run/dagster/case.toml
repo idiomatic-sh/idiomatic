@@ -27,6 +27,7 @@ sha256 = "d34a464960767265424ab967d5d9206ffe349f699c8860ba51461567753851b4"
 
 [components]
 "worker.frame" = "src/run/service.rs"
+"worker.words" = "src/run/service.rs"
 "kernel.active" = "src/active_kernel/service.rs"
 "kernel_prepare.shape" = "src/kernel_prepare/service.rs"
 "run.driver" = "src/run_driver/service.rs"
@@ -58,6 +59,8 @@ stop-project = "src/stops/concepts/decision/service.rs"
 "worker.pack" = 1
 # Protect the materialized union, then carry it as a request seed.
 "worker.frame" = 1
+# Bind reversed file ordinals using union column zero. Check against archived IDs.
+"worker.words" = 1
 "run.driver" = 1
 "run.install" = 1
 "prepare.capture-logical" = 1
@@ -400,6 +403,12 @@ calls = 1
 counts = { rows_in = 5 }
 
 [[points]]
+operation = "worker.words"
+point = "operators.worker.bind_words"
+calls = 1
+counts = { rows_in = 5 }
+
+[[points]]
 operation = "kernel_prepare.shape"
 point = "ryo_operators::kernel_prepare::service::shape_of"
 calls = 1
@@ -477,6 +486,7 @@ outcomes = { Ready = 2 }
 "run.group-keys" = ["bulk-rows", "incremental-rows", "field-rows", "group-counts", "membership", "membership-after-reset"]
 "kernel.active" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel_prepare.shape" = ["ordered-output-names"]
+"worker.words" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "worker.frame" = ["frame-lifetime", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "worker.pack" = ["packed-column-words", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.driver" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

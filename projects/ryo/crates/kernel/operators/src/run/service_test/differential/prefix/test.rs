@@ -1547,7 +1547,8 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         extent: NativeExtent::Own,
         filled: Vec::new(),
     };
-    buffers.with_restricted_frame(|buf| {
+    {
+        let buf = &mut *buffers.restricted_frame();
         assert_eq!(
             buf.frame()
                 .scratch
@@ -1558,7 +1559,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
                 .0,
             1
         );
-    });
+    };
     assert_eq!(
         buffers
             .frame()

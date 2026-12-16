@@ -1,9 +1,10 @@
 //! Worker frame operations that do not expose mutable store access.
-use crate::run::types::{FrameColoring, NodeRows, NodeTable, RunCounts};
+use crate::run::types::{FrameColoring, NodeRows, NodeTable, RunCounts, WordSlot};
 use crate::steps::types::PlanNodeId;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use ryo_table::table::types::WordMap;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use std::ops::DerefMut;
 
 /// Own one worker's table store and control access to its request and file frames.
 pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
@@ -79,7 +80,16 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// protections on return or unwind, including nested restrictions.
     /// Changes to request-wide seeds and prepared bindings persist. Invalidated
     /// stop decisions cannot be reused when returning to the caller.
-    fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R;
-    /// Install the worker's word map only on the first whole bind.
-    fn bind_words(&mut self, slot: &S::Validated, make: impl FnOnce() -> WordMap);
+    /// Hold the returned guard for the full duration of the restricted run.
+    /// Restoration runs on drop, including during unwinding. Leaking the guard
+    /// leaves the worker restricted and loses the suspended caller's state.
+    #[must_use = "hold the guard until the restricted run finishes"]
+    fn restricted_frame<'a>(&'a mut self) -> impl DerefMut<Target = Self> + 'a
+    where
+        S: 'a;
+    /// Offer a one-shot write only if this slot still needs its word map.
+    /// Build the map after receiving the write so a bound slot needs no work.
+    fn word_slot<'a>(&'a mut self, slot: &'a S::Validated) -> WordSlot<impl FnOnce(WordMap) + 'a>
+    where
+        S: 'a;
 }

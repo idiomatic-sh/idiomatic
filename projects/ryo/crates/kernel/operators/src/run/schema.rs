@@ -1,13 +1,42 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
-use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
+use crate::run::types::{
+    FrameColoring, FrameProtection, FrameSlot, FrameSlotEntry, KnownStop, RunPhase, StopEpoch,
+};
 use crate::steps::types::NodeAddress;
+#[cfg(debug_assertions)]
+use crate::steps::types::PlanNodeId;
+#[cfg(debug_assertions)]
+use rustc_hash::FxHashSet;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::borrow::BorrowMut;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
+/// The suspended frame belongs to this loan, including on an early return or unwind.
+pub(super) struct RestrictedFrame<'a, S: Tables, W: BorrowMut<FileBuffers<S>>> {
+    /// The worker executing the restricted request.
+    pub(super) worker: &'a mut W,
+    /// Caller-owned bindings restored on exit.
+    pub(super) coloring: FrameColoring,
+    /// The caller's protected nodes, saved on the first change.
+    pub(super) protection: FrameProtection,
+    /// Suspended file-local results.
+    pub(super) original: Vec<FrameSlotEntry<S::Table>>,
+    /// Suspended list of live slots.
+    pub(super) original_dirty: Vec<FrameSlot>,
+    /// Debug history of released slots.
+    #[cfg(debug_assertions)]
+    pub(super) original_released: FxHashSet<PlanNodeId>,
+    /// Cached decisions belonging to the caller.
+    pub(super) known: Vec<KnownStop>,
+    /// Epoch of the caller's cached decisions.
+    pub(super) known_epoch: StopEpoch,
+    /// Initial epoch used to detect changes to shared request seeds.
+    pub(super) entry_epoch: StopEpoch,
+}
 impl<T> AsRef<T> for TableHandle<T> {
     fn as_ref(&self) -> &T {
         match self {

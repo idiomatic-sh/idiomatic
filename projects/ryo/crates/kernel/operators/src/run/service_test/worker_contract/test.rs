@@ -281,7 +281,8 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
         Off,
     )?;
     // Keep the as-of result visible to the downstream project, exactly as the caller does.
-    let scoped = work.worker.with_restricted_frame(|buffers| {
+    let scoped = {
+        let buffers = &mut *work.worker.restricted_frame();
         file_run::new(buffers, &mut work.input, &mut work.context).as_of_excluding(
             &work.plan,
             0.into(),
@@ -289,8 +290,8 @@ fn restricted_as_of_before_nearest() -> Result<(), OperatorFault> {
         )?;
         assert_eq!(published(buffers.table(0.into()))?, [[9, 91]]);
         file_run::new(buffers, &mut work.input, &mut work.context).run(&work.plan, work.node)?;
-        published(buffers.table(work.node))
-    })?;
+        published(buffers.table(work.node))?
+    };
     assert_eq!(scoped, [[91]]);
     assert!(matches!(work.worker.table(work.node), NodeTable::Absent));
     let mut complete = published(test_worker::execute(&mut work)?)?;
@@ -387,7 +388,8 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
     };
     let mut temporary = None;
     let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        work.worker.with_restricted_frame(|buffers| {
+        {
+            let buffers = &mut *work.worker.restricted_frame();
             file_run::new(buffers, &mut work.input, &mut work.context)
                 .run(&work.plan, work.node)
                 .unwrap();
@@ -397,7 +399,7 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
             assert!(!Arc::ptr_eq(loan.as_ref(), owned.as_ref()));
             temporary = Some(Arc::as_ptr(owned.as_ref()).addr());
             panic!("restricted consumer failed");
-        });
+        };
     }))
     .unwrap_err();
     assert_eq!(
@@ -416,10 +418,11 @@ fn unwinding_a_restricted_frame_keeps_the_original_loan_and_recycles_its_tempora
             .pooled_addresses()
             .any(|addr| addr == recycled)
     );
-    let next = work.worker.with_restricted_frame(|buffers| {
+    let next = {
+        let buffers = &mut *work.worker.restricted_frame();
         file_run::new(buffers, &mut work.input, &mut work.context).run(&work.plan, work.node)?;
-        Ok::<_, OperatorFault>(buffers.table(work.node))
-    })?;
+        buffers.table(work.node)
+    };
     let NodeTable::Materialized(next) = next else {
         panic!("expected a second temporary");
     };
@@ -437,14 +440,15 @@ fn restricted_recoloring_restores_the_original_projection() -> Result<(), Operat
         panic!("projection missing");
     };
     let node = work.node;
-    work.worker.with_restricted_frame(|temporary| {
+    {
+        let temporary = &mut *work.worker.restricted_frame();
         temporary.set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
             fingerprint: ColoringFingerprint(17),
             node_to_slot: Box::from([FrameSlot(1)]),
             slot_count: 2_usize.into(),
         })));
         assert!(matches!(temporary.table(node), NodeTable::Absent));
-    });
+    };
     let NodeTable::Materialized(restored) = work.worker.table(node) else {
         panic!("temporary coloring hid the original projection");
     };
@@ -468,10 +472,11 @@ fn restricted_protection_restores_the_original_projection() -> Result<(), Operat
     };
     let node = work.node;
     let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        work.worker.with_restricted_frame(|temporary| {
+        {
+            let temporary = &mut *work.worker.restricted_frame();
             temporary.protect(&[node]);
             panic!("abort protected restriction");
-        });
+        };
     }))
     .unwrap_err();
     assert_eq!(
@@ -533,11 +538,13 @@ fn stop(
 #[test]
 fn a_seed_changed_in_a_nested_restriction_invalidates_outer_stops() {
     let (schema, mut work) = seeded_projection();
-    work.worker.with_restricted_frame(|inner| {
-        inner.with_restricted_frame(|nested| {
+    {
+        let inner = &mut *work.worker.restricted_frame();
+        {
+            let nested = &mut *inner.restricted_frame();
             nested.seed(0.into(), TestTable::from_rows(&schema, &[&[48]]));
-        });
-    });
+        };
+    };
     let NodeTable::Materialized(seed) = work.worker.table(0.into()) else {
         panic!("request seed must persist");
     };
@@ -570,20 +577,22 @@ fn nested_reset_preserves_each_callers_protections_and_releases_the_shared_seed(
     let outer = 1.into();
     let inner = 2.into();
     work.worker.protect(&[root]);
-    work.worker.with_restricted_frame(|first| {
+    {
+        let first = &mut *work.worker.restricted_frame();
         first.protect(&[root, outer]);
-        first.with_restricted_frame(|second| {
+        {
+            let second = &mut *first.restricted_frame();
             assert!(second.frame().scratch.protected.contains(&root));
             assert!(second.frame().scratch.protected.contains(&outer));
             second.request_ended();
             assert!(second.frame().scratch.protected.is_empty());
             second.protect(&[inner]);
-        });
+        };
         assert!(first.frame().scratch.protected.contains(&root));
         assert!(first.frame().scratch.protected.contains(&outer));
         assert!(!first.frame().scratch.protected.contains(&inner));
         assert!(matches!(first.table(root), NodeTable::Absent));
-    });
+    };
     assert!(work.worker.frame().scratch.protected.contains(&root));
     assert!(!work.worker.frame().scratch.protected.contains(&outer));
     assert!(!work.worker.frame().scratch.protected.contains(&inner));
@@ -601,13 +610,15 @@ fn an_unchanged_restriction_preserves_the_live_stop_and_its_storage() {
     let cached = before.known[2];
     assert_eq!(cached.epoch, epoch);
     assert_eq!(cached.answer, StopAnswer::Empty);
-    work.worker.with_restricted_frame(|inner| {
+    {
+        let inner = &mut *work.worker.restricted_frame();
         assert!(inner.frame().scratch.known.is_empty());
         assert!(matches!(inner.table(0.into()), NodeTable::Materialized(_)));
-        inner.with_restricted_frame(|nested| {
+        {
+            let nested = &mut *inner.restricted_frame();
             assert!(matches!(nested.table(0.into()), NodeTable::Materialized(_)));
-        });
-    });
+        };
+    };
     let after = &work.worker.frame().scratch;
     assert_eq!(after.known_epoch, epoch);
     assert_eq!(after.known.as_ptr(), address);
@@ -620,12 +631,14 @@ fn an_unwinding_restriction_keeps_the_new_seed_and_invalidates_the_old_stop() {
     let (schema, mut work) = seeded_projection();
     let epoch = work.worker.frame().scratch.known_epoch;
     let failure = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        work.worker.with_restricted_frame(|inner| {
-            inner.with_restricted_frame(|nested| {
+        {
+            let inner = &mut *work.worker.restricted_frame();
+            {
+                let nested = &mut *inner.restricted_frame();
                 nested.seed(0.into(), TestTable::from_rows(&schema, &[&[73]]));
                 panic!("abort after seed");
-            });
-        });
+            };
+        };
     }))
     .unwrap_err();
     assert_eq!(failure.downcast_ref::<&str>(), Some(&"abort after seed"));

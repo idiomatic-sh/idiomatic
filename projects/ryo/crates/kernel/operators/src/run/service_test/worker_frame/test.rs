@@ -3,6 +3,7 @@ use super::super::test_worker;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::{factory, interface::EvaluateServicePort as _};
 use crate::run::interface::RunServicePort;
+use crate::run::types::WordSlot;
 use crate::run::types::{
     ColoringFingerprint, FileBuffers, FrameColoring, FrameSlot, NodeRows, NodeTable, Publication,
     SlotColoring,
@@ -50,13 +51,17 @@ where
     TableFillServicePort::column(&mut fill, vec![1.into(), 0.into()]);
     let slot = FillWriterServicePort::filled(fill).unwrap();
     let tables = ryo_table::factory::new(Off, IndexSpare::default());
-    service.bind_words(&slot, || {
-        tables.word_map(
-            WordRenumbering(&[23.into(), 41.into()]),
-            tables.reserved_words(CellWord::from(99)),
-        )
-    });
-    service.bind_words(&slot, || panic!("the existing word map must be reused"));
+    let WordSlot::Vacant(bind) = service.word_slot(&slot) else {
+        panic!("new slot must be unbound");
+    };
+    bind(tables.word_map(
+        WordRenumbering(&[23.into(), 41.into()]),
+        tables.reserved_words(CellWord::from(99)),
+    ));
+    assert!(
+        matches!(service.word_slot(&slot), WordSlot::Bound),
+        "the existing word map must be reused"
+    );
     // Request seeds live outside the two per-file node ordinals.
     let request = 2.into();
     let bound = service.as_ref().bound(&slot);
@@ -104,10 +109,11 @@ fn check_retention(service: &mut impl WorkerFrameServicePort<Store>) {
     service.release_frame_nodes(&[source, projected]);
     assert!(matches!(service.rows(source), NodeRows::Absent));
     assert!(matches!(service.rows(projected), NodeRows::Materialized(_)));
-    let observed = service.with_restricted_frame(|nested| {
+    let observed = {
+        let nested = &mut *service.restricted_frame();
         assert!(matches!(nested.table(projected), NodeTable::Absent));
         nested.counts().step_runs
-    });
+    };
     assert_eq!(observed, 2_u64.into());
     assert!(matches!(
         service.table(projected),

@@ -11,6 +11,7 @@ use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::RunServicePort;
 use crate::run::types::Publication;
+use crate::run::types::WordSlot;
 use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
@@ -192,10 +193,11 @@ fn request_ended_clears_the_constant_memo() {
         builder::execute(&mut work).unwrap(),
         NodeTable::Materialized(_)
     ));
-    let staging = work.worker.with_restricted_frame(|worker| {
+    let staging = {
+        let worker = &mut *work.worker.restricted_frame();
         assert!(matches!(worker.rows(0.into()), NodeRows::Absent));
         Err::<(), _>(OperatorFault::NotRun)
-    });
+    };
     assert_eq!(staging, Err(OperatorFault::NotRun));
     let NodeRows::Materialized(source) = work.worker.rows(0.into()) else {
         panic!("original source missing")
@@ -431,13 +433,17 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let raw = buffers.store.raw(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     let tables = ryo_table::factory::new(Off, IndexSpare::default());
-    buffers.bind_words(&slot, || {
-        tables.word_map(
-            WordRenumbering(&[47.into(), 31.into()]),
-            tables.reserved_words(CellWord::from(99)),
-        )
-    });
-    buffers.bind_words(&slot, || panic!("the same slot is bound only once"));
+    let WordSlot::Vacant(bind) = buffers.word_slot(&slot) else {
+        panic!("new slot must be unbound");
+    };
+    bind(tables.word_map(
+        WordRenumbering(&[47.into(), 31.into()]),
+        tables.reserved_words(CellWord::from(99)),
+    ));
+    assert!(
+        matches!(buffers.word_slot(&slot), WordSlot::Bound),
+        "the same slot is bound only once"
+    );
     let mapped = buffers.store.bound(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     assert_eq!(

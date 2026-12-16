@@ -38,7 +38,7 @@ use suites::prepare::{
 };
 use suites::run::{
     BoundItemReplay, NestedAnti, OutputReplay, PlacesReplay, Probe, Restrict, UnionReplay,
-    WorkerFrameReplay, WorkerWriteReplay,
+    WorkerFrameReplay, WorkerWordsReplay, WorkerWriteReplay,
 };
 use suites::run_driver::DirectKernel;
 use suites::run_driver::RunDriverReplay;
@@ -656,6 +656,12 @@ fn transfer_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayErr
         (kit, words, run::restore_union::<_>)
     };
     suite.run_corpus_matrix_with::<WorkerFrameReplay, _>(directory, bind_union)?;
+    suite.run_corpus_matrix_with::<WorkerWordsReplay, _>(directory, |kit| {
+        (
+            bind_union(kit),
+            ryo_table::factory::new(Off, IndexSpare::default()),
+        )
+    })?;
     suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(directory, bind_union)?;
     suite.run_corpus_matrix_with::<OutputReplay, _>(directory, |kit| {
         // Time the complete transfer once. The independent run.finish-lazy case

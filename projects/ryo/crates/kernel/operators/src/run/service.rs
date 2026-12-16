@@ -1,8 +1,9 @@
 //! Lifetime and access of a worker's table handles.
 use super::constants::ROWS_IN;
 use super::interface::RunServicePort;
-use super::types::OperatorsPoint;
+use super::schema::RestrictedFrame;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
+use super::types::{OperatorsPoint, WordSlot};
 use crate::compare::constants::{
     SOFT_CAP_DYNAMIC_LOCAL, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
 };
@@ -47,8 +48,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::borrow::{Borrow, BorrowMut};
 use std::collections::BTreeMap;
-use std::ops::DerefMut;
-use std::panic::AssertUnwindSafe;
+use std::ops::{Deref, DerefMut};
 
 impl<S: Tables> From<S> for FileBuffers<S> {
     /// Own the store opened on this worker's thread and start with an empty frame and memo.
@@ -346,7 +346,10 @@ where
             }
         }
     }
-    fn with_restricted_frame<R>(&mut self, visit: impl FnOnce(&mut Self) -> R) -> R {
+    fn restricted_frame<'a>(&'a mut self) -> impl DerefMut<Target = Self> + 'a
+    where
+        S: 'a,
+    {
         let frame = self.borrow_mut();
         let state = &mut frame.scratch;
         let coloring = state.coloring.clone();
@@ -361,42 +364,68 @@ where
         let entry_epoch = state.known_epoch;
         let prefix = state.prefix.get_or_insert_default().as_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
-        let result = std::panic::catch_unwind(AssertUnwindSafe(|| visit(self)));
-        let active = self.borrow_mut();
+        RestrictedFrame {
+            worker: self,
+            coloring,
+            protection,
+            original,
+            original_dirty,
+            #[cfg(debug_assertions)]
+            original_released,
+            known,
+            known_epoch,
+            entry_epoch,
+        }
+    }
+    fn word_slot<'a>(&'a mut self, slot: &'a S::Validated) -> WordSlot<impl FnOnce(WordMap) + 'a>
+    where
+        S: 'a,
+    {
+        let frame = self.borrow_mut();
+        if frame.store.words_bound(slot) == WordBinding::Bound {
+            return WordSlot::Bound;
+        }
+        WordSlot::Vacant(move |map| frame.store.bind_words(slot, map))
+    }
+}
+
+impl<S: Tables, W: BorrowMut<FileBuffers<S>>> Deref for RestrictedFrame<'_, S, W> {
+    type Target = W;
+    fn deref(&self) -> &W {
+        self.worker
+    }
+}
+impl<S: Tables, W: BorrowMut<FileBuffers<S>>> DerefMut for RestrictedFrame<'_, S, W> {
+    fn deref_mut(&mut self) -> &mut W {
+        self.worker
+    }
+}
+impl<S: Tables, W: BorrowMut<FileBuffers<S>>> Drop for RestrictedFrame<'_, S, W> {
+    fn drop(&mut self) {
+        let active = self.worker.borrow_mut();
         let restored = &mut active.scratch;
         if let Some(restored_prefix) = restored.prefix.as_deref_mut() {
             restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
         }
         active.store.clear_dirty(restored);
-        restored.coloring = coloring;
-        if let FrameProtection::Saved(nodes) =
-            std::mem::replace(&mut restored.frame_protection, protection)
-        {
-            restored.protected = nodes;
+        std::mem::swap(&mut restored.coloring, &mut self.coloring);
+        std::mem::swap(&mut restored.frame_protection, &mut self.protection);
+        if let FrameProtection::Saved(nodes) = &mut self.protection {
+            std::mem::swap(&mut restored.protected, nodes);
         }
-        restored.frame = original;
-        restored.frame_dirty = original_dirty;
+        restored.frame = std::mem::take(&mut self.original);
+        restored.frame_dirty = std::mem::take(&mut self.original_dirty);
         #[cfg(debug_assertions)]
         {
-            restored.released_nodes = original_released;
+            restored.released_nodes = std::mem::take(&mut self.original_released);
         }
         // Request seeds are shared. Carry invalidation across every enclosing
         // frame, but keep the caller's cache after a read-only restriction.
-        let invalidated = restored.known_epoch != entry_epoch;
-        restored.known = known;
-        restored.known_epoch = known_epoch;
+        let invalidated = restored.known_epoch != self.entry_epoch;
+        restored.known = std::mem::take(&mut self.known);
+        restored.known_epoch = self.known_epoch;
         if invalidated {
             active.store.clear_known(restored);
-        }
-        match result {
-            Ok(answer) => answer,
-            Err(panic) => std::panic::resume_unwind(panic),
-        }
-    }
-    fn bind_words(&mut self, slot: &S::Validated, make: impl FnOnce() -> WordMap) {
-        let frame = self.borrow_mut();
-        if frame.store.words_bound(slot) == WordBinding::Unbound {
-            frame.store.bind_words(slot, make());
         }
     }
 }
