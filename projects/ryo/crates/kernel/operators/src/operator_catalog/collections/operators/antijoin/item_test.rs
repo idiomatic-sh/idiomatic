@@ -1020,9 +1020,10 @@ fn a_clean_file_key_can_be_elided_only_when_it_matches_itself() -> Result<(), Op
     };
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&shape);
-    for (file, expected) in [
-        (7, vec![vec![7, 9], vec![7, 7], vec![7, 8]]),
-        (6, vec![vec![6, 7], vec![6, 8]]),
+    for (file, count, expected) in [
+        (7, 0, Vec::new()),
+        (7, 3, vec![vec![7, 9], vec![7, 7], vec![7, 8]]),
+        (6, 3, vec![vec![6, 7], vec![6, 8]]),
     ] {
         let worker = crate::operator_catalog::concepts::columns::factory::new(
             Off,
@@ -1033,7 +1034,8 @@ fn a_clean_file_key_can_be_elided_only_when_it_matches_itself() -> Result<(), Op
             crate::run::concepts::row_groups::factory::new(Off),
             DistinctNulls(7.into()),
         );
-        let left = TestTable::from_rows(&shape, &[&[file, 9], &[file, 7], &[file, 8]]);
+        let rows: [&[u64]; 3] = [&[file, 9], &[file, 7], &[file, 8]];
+        let left = TestTable::from_rows(&shape, &rows[..count]);
         let right = TestTable::from_rows(&shape, &[&[file, 9], &[file, 7]]);
         let mut writer = store.write(&prepared, 3.into());
         pairs::open(&worker, &left.reader(), &right.reader(), [], &mut writer).antijoin(
