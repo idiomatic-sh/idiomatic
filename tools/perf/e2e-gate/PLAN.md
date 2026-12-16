@@ -55,6 +55,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · worker cache correctness and policy replay coverage** · 2026-12-16
+
+- [Worker regressions](https://github.com/idiomatic-sh/idiomatic/blob/cbb4408bf/projects/ryo/crates/kernel/operators/src/run/service_test/worker_contract/test.rs#L434) failed before the fixes in four cases. Temporary slot remapping on return and changed protection during unwind each hid existing rows. Expired request seeds and nested seed replacement both left an indirect consumer stopped at Empty. Workers now restore local projection state and carry shared cache invalidation through enclosing frames. Read-only nesting preserves the live stop and backing storage.
+- Focused Operators fell from 872 at 6884850b4 to 835 at [9bad15c81](https://github.com/idiomatic-sh/idiomatic/commit/9bad15c81), with 44 removed and seven added. New diagnostics include graph traversal construction and instrumentation. Replay method gaps fell from 29 to seven including three test-only accessors. The full workspace scan is pending. The focused result predates the final assertions and fixture validation.
+- At [cbb4408bf](https://github.com/idiomatic-sh/idiomatic/commit/cbb4408bf) all 3,442 replay checks, 867 unit, 20 allocation, 35 contract, six positive and 39 negative documentation tests passed locally. All 39 diagnostics matched. Strict Clippy, rustdoc and Asymptote formatting passed. Opus review led to an independent child-axis oracle, retry assertions and explicit nested epoch checks. No caller changes or end-to-end performance claim.
+- [Previous remote run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49716157521) passed root, changes and pull-request while Ryo was running at last check. Current remote checks remain unverified. Next address the remaining production replay methods and graph service boundaries.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · grouping ownership, planner replays and comparison contracts** · 2026-12-16
 
 - Full scan at [7e6cc3e62](https://github.com/idiomatic-sh/idiomatic/commit/7e6cc3e62) recorded 6,524 findings and 26 suppressions. Operators fell from 1,069 to 909 compared with 12d1f1dab, with 195 removed and 35 added. That includes net reductions of 51 replay-method, 32 factory-call, 20 service-contract and 20 operation-parameter findings. Two file-length suppressions remain in Operators. The focused scan missed 21 findings at the same revision.
