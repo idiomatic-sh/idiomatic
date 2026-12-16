@@ -9,6 +9,7 @@ use crate::{builder, fixtures};
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
+use ryo_operators::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use ryo_operators::prepare::types::LogicalProgram;
@@ -159,7 +160,7 @@ pub(super) fn activate_prefix(
 ) {
     work.worker.begin_active_selection();
     work.worker.activate_root(&work.plan, work.node);
-    work.worker.execute_active_pass(
+    prefix_pass::new(&mut work.worker, |_| NativeExtent::Own).execute_active_pass(
         &work.plan,
         &PrefixPassInput {
             tree: work.input.tree.as_ref(),
@@ -168,7 +169,6 @@ pub(super) fn activate_prefix(
             field_words: work.input.grammar_fields.vocabulary_words(),
             text_kinds: &work.input.text_policy,
         },
-        |_| NativeExtent::Own,
     );
 }
 
@@ -323,7 +323,7 @@ impl<
                     "expected one matcher bound to the single selection",
                 ));
             }
-            work.worker.run_prefix_pass(
+            prefix_pass::new(&mut work.worker, |_| NativeExtent::Own).run_prefix_pass(
                 &work.plan,
                 &[work.node],
                 &PrefixPassInput {
@@ -333,7 +333,6 @@ impl<
                     field_words: work.input.grammar_fields.vocabulary_words(),
                     text_kinds: &work.input.text_policy,
                 },
-                |_| NativeExtent::Own,
             );
             if file_run::new(&mut work.worker, &mut work.input, &mut work.context)
                 .is_known_empty(&work.plan, work.node)

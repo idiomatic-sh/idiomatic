@@ -1,17 +1,11 @@
-//! Prefix result and column layout conversions shared by direct and union output.
-use super::types::{HitLayout, PrefixResolution, VisiblePostings};
+//! Column layout conversions shared by direct and union output.
+use super::types::{HitLayout, VisiblePostings};
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixMatcher, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
 use crate::run::types::NativeExtent;
 use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::Presence;
-
-#[test]
-fn direct_resolution_preserves_zero_and_distinguishes_fallback() {
-    assert_eq!(Option::from(PrefixResolution::Ready(0_u32)), Some(0));
-    assert_eq!(Option::<u32>::from(PrefixResolution::Fallback), None);
-}
 
 #[test]
 fn own_postings_end_before_the_first_embedded_position() {

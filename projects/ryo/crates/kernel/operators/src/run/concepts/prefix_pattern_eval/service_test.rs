@@ -3,6 +3,7 @@
 use super::interface::PrefixPatternEvalServicePort;
 use super::types::{AnchorBudget, PatternState};
 use crate::compare::types::LiteralWord;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::errors::OperatorFault;
@@ -20,7 +21,7 @@ use crate::prepare::types::PlanInput;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::prefix_union::interface::{
-    PrefixUnionServicePort as _, PrefixUnionWriterServicePort as _,
+    PrefixUnionServicePort, PrefixUnionWriterServicePort as _,
 };
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
 use crate::run::concepts::{prefix_match, prefix_materialize, prefix_union, row_groups};
@@ -30,6 +31,7 @@ use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
@@ -91,6 +93,19 @@ fn build_parent_child_pattern() -> TreePattern {
         upstream_all_spans: Presence::Absent,
         rhs_all_spans: Presence::Absent,
     }
+}
+
+fn union_writer<'a, W, S, R>(
+    owner: &'a W,
+    store: &'a mut S,
+    resources: &'a mut R,
+) -> W::Writer<'a, S, R>
+where
+    W: PrefixUnionServicePort,
+    R: FileResourcesServicePort,
+    S: WorkerTablesServicePort,
+{
+    W::Writer::from((owner, store, resources))
 }
 
 #[test]
@@ -323,6 +338,14 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
     assert_eq!(entry.outcomes["Failed"], 1);
 }
 
+fn matcher(plan: MatcherPlan) -> PrefixMatcher {
+    PrefixMatcher {
+        relation: 0.into(),
+        edges_relation: Some(1.into()),
+        plan,
+    }
+}
+
 #[test]
 fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is_valid() {
     let mut work = crate::test_worker::restore_graph(
@@ -342,11 +365,6 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
         matcher: PrefixMatcherId(1),
         output: Box::new([]),
         dedup: PrefixDedup::None,
-    };
-    let matcher = |plan| PrefixMatcher {
-        relation: 0.into(),
-        edges_relation: Some(1.into()),
-        plan,
     };
     work.plan.0.prefix.matchers = Box::new([
         matcher(MatcherPlan::TreePattern(Box::new(valid))),
@@ -391,7 +409,13 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
     );
     assert_eq!(file.states[0].status, MatcherEvalStatus::EmptyOwn);
     assert_eq!(
-        unions.eval_pending_union(program, PrefixMatcherId(2), &input, 0.into(), file),
+        unions.eval_pending_union(
+            program,
+            PrefixMatcherId(2),
+            &input,
+            0.into(),
+            &mut PatternState::from(&mut *file)
+        ),
         Err(OperatorFault::WrongBinding)
     );
     assert_eq!(file.states[1].status, MatcherEvalStatus::PendingOwn);
@@ -411,9 +435,11 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
         file: 0.into(),
     };
     assert!(matches!(
-        unions
-            .writer(&mut buffers.store, &mut work.context)
-            .materialize_union(&ctx, &mut buffers.scratch, &columns),
+        union_writer(&unions, &mut buffers.store, &mut work.context).materialize_union(
+            &ctx,
+            &mut buffers.scratch,
+            &columns
+        ),
         Err(OperatorFault::WrongBinding)
     ));
     assert_eq!(buffers.scratch.prefix_mut().hit_positions, before);

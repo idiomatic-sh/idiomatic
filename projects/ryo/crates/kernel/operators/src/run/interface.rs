@@ -1,9 +1,9 @@
 //! Kernel invocation without access to the worker's internal frame.
-use super::types::PrefixPassInput;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
+use crate::prefix_pass::interface::PrefixPassServicePort;
 use crate::prepare::types::PreparedProgram;
 #[cfg(test)]
 use crate::run::types::FileBuffers;
@@ -93,22 +93,12 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
     fn begin_active_selection(&mut self);
     /// Activate all `Gate`-reachable frontier syntax prefix matchers for `root` (cached per worker).
     fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId);
-    /// Run the single-pass syntax prefix scan for all matchers previously activated via `activate_root`.
-    fn execute_active_pass(
-        &mut self,
-        program: &PreparedProgram,
-        input: &PrefixPassInput<'_>,
-        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-    );
-
-    /// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
-    fn run_prefix_pass(
-        &mut self,
-        program: &PreparedProgram,
-        active_nodes: &[PlanNodeId],
-        input: &PrefixPassInput<'_>,
-        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-    );
+    /// Bind the active selection and file-specific extent lookup for a single pass.
+    type Pass<'a, F>: PrefixPassServicePort + From<(&'a mut Self, F)> + 'a
+    where
+        Self: 'a,
+        S: 'a,
+        F: FnMut(RelationInput) -> NativeExtent + 'a;
 
     /// Inspect the active frame from unit tests within this crate.
     #[cfg(test)]

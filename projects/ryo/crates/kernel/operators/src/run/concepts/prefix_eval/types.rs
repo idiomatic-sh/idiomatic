@@ -1,5 +1,8 @@
 //! Scratch records used while seeding active matchers.
 use crate::compare::types::LiteralWord;
+use crate::prefix::types::{
+    MatcherFileState, PrefixEpoch, PrefixHit, PrefixKindDispatch, PrefixScratch,
+};
 use crate::prepare::concepts::prefix::types::{
     PrefixDispatchOffset, PrefixMatcherId, SyntaxPrefixProgram,
 };
@@ -75,4 +78,36 @@ pub(super) struct KindSlice<'a> {
     pub(super) any_needs_text: Presence,
     /// Whether any active matcher on this kind inspects raw source spans.
     pub(super) any_needs_span: Presence,
+}
+
+/// Single-node buckets mutate hits and dispatch state without access to the root
+/// selection cache, traversal stack, or pending pattern and union queues.
+pub(super) struct KindState<'a> {
+    /// Current selection epoch.
+    pub(super) active_epoch: PrefixEpoch,
+    /// Matcher membership in that selection.
+    pub(super) active_marks: &'a [PrefixEpoch],
+    /// Outcomes for this file.
+    pub(super) states: &'a mut [MatcherFileState],
+    /// Active checks in this bucket.
+    pub(super) kind_active: &'a mut Vec<PrefixMatcherId>,
+    /// Packed positions for the file's materializer.
+    pub(super) hit_positions: &'a mut Vec<Position>,
+    /// Staged multi-kind hits before ordering.
+    pub(super) multi_hits: &'a mut Vec<PrefixHit>,
+    /// Vocabulary-specific dispatch.
+    pub(super) dispatch_cache: &'a mut PrefixKindDispatch,
+}
+impl<'a> From<&'a mut PrefixScratch> for KindState<'a> {
+    fn from(file: &'a mut PrefixScratch) -> Self {
+        Self {
+            active_epoch: file.active_epoch,
+            active_marks: &file.active_marks,
+            states: &mut file.states,
+            kind_active: &mut file.kind_active,
+            hit_positions: &mut file.hit_positions,
+            multi_hits: &mut file.multi_hits,
+            dispatch_cache: &mut file.dispatch_cache,
+        }
+    }
 }

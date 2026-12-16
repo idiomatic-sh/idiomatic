@@ -1,6 +1,6 @@
 //! Unit proofs for `run::concepts::prefix_eval::service` epoch bumping and direct CSR scanning.
 #![cfg(test)]
-use super::interface::PrefixEvalServicePort as _;
+use super::interface::{ActivePassServicePort as _, PrefixEvalServicePort};
 use super::service::bump_file_epoch;
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
@@ -11,12 +11,20 @@ use crate::prepare::concepts::prefix::types::{
     SyntaxPrefixProgram,
 };
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
+use crate::steps::types::RelationInput;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 
+fn active<'a, A, F>(owner: &'a A, file: &'a mut PrefixScratch, resolve: F) -> A::Active<'a, F>
+where
+    A: PrefixEvalServicePort,
+    F: FnMut(RelationInput) -> NativeExtent + 'a,
+{
+    A::Active::from((owner, file, resolve))
+}
 #[test]
 fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     let mut scratch = PrefixScratch {
@@ -85,7 +93,7 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     let unions =
         crate::run::concepts::prefix_union::factory::new(kit.clone(), patterns.clone(), tables);
     let service = super::factory::new(kit.clone(), pass, patterns, unions);
-    service.run_active_pass(
+    active(&service, &mut scratch, |_| NativeExtent::Own).run_active_pass(
         &program,
         &PrefixPassInput {
             tree: tree.as_ref(),
@@ -94,13 +102,14 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
             field_words: &[],
             text_kinds: &text_kinds,
         },
-        |_| NativeExtent::Own,
-        &mut scratch,
     );
     assert_eq!(scratch.states[0].status, MatcherEvalStatus::HitsOwn);
     assert_eq!(scratch.hit_positions, vec![Position::from(1_u32)]);
     for words in [&kind_words[..1], &kind_words[..0]] {
-        service.run_active_pass(
+        active(&service, &mut scratch, |_| {
+            panic!("missing vocabulary must decline before extent lookup")
+        })
+        .run_active_pass(
             &program,
             &PrefixPassInput {
                 tree: tree.as_ref(),
@@ -109,8 +118,6 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
                 field_words: &[],
                 text_kinds: &text_kinds,
             },
-            |_| panic!("missing vocabulary must decline before extent lookup"),
-            &mut scratch,
         );
         assert_eq!(scratch.hit_positions, Vec::<Position>::new());
     }

@@ -1,12 +1,15 @@
 //! Unit tests for `run::concepts::prefix_union::service` prescreening and short-circuiting.
-use super::interface::{PrefixUnionServicePort, PrefixUnionWriterServicePort};
-use super::types::UnionMaterialize;
+use super::interface::{
+    PrefixExtentServicePort as _, PrefixUnionServicePort, PrefixUnionWriterServicePort,
+};
+use super::types::{UnionMaterialize, UnionState};
 use crate::compare::types::LiteralWord;
-use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
+use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{
     MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixScratch,
 };
@@ -16,7 +19,8 @@ use crate::prepare::concepts::prefix::types::{
     SyntaxPrefixProgram, UnionBranch,
 };
 use crate::prepare::types::PlanInput;
-use crate::run::concepts::prefix_materialize::types::{HitColumns, PrefixResolution};
+use crate::run::concepts::prefix_materialize::types::HitColumns;
+use crate::run::concepts::prefix_pattern_eval::types::PatternState;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::FieldWords;
 use crate::run::types::FileBuffers;
@@ -36,6 +40,18 @@ use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 
+fn writer<'a, W, R>(
+    owner: &'a W,
+    store: &'a mut Store,
+    resources: &'a mut R,
+) -> W::Writer<'a, Store, R>
+where
+    W: PrefixUnionServicePort,
+    R: FileResourcesServicePort,
+{
+    W::Writer::from((owner, store, resources))
+}
+
 #[test]
 fn prescreen_union_settles_empty_and_propagates_fallback() {
     let tree = crate::builder::empty_tree();
@@ -51,7 +67,10 @@ fn prescreen_union_settles_empty_and_propagates_fallback() {
     check(&super::factory::new(Off, patterns, tables));
 }
 
-fn check(service: &impl PrefixUnionServicePort) {
+fn check<U>(service: &U)
+where
+    U: PrefixUnionServicePort,
+{
     let program = alternatives();
     let tree = crate::builder::empty_tree();
     let input = PrefixPassInput {
@@ -63,11 +82,11 @@ fn check(service: &impl PrefixUnionServicePort) {
     };
     let union = &program.matchers[2];
     assert!(matches!(
-        service.resolve_matcher_extent(&program, union, |_| NativeExtent::Whole),
+        U::Extents::from(|_| NativeExtent::Whole).resolve_matcher_extent(&program, union),
         PrefixResolution::Ready(NativeExtent::Whole)
     ));
     assert!(matches!(
-        service.resolve_matcher_extent(&program, union, |_| NativeExtent::Filled),
+        U::Extents::from(|_| NativeExtent::Filled).resolve_matcher_extent(&program, union),
         PrefixResolution::Fallback
     ));
     let mk = |status: MatcherEvalStatus| MatcherFileState {
@@ -86,19 +105,25 @@ fn check(service: &impl PrefixUnionServicePort) {
         union_active: vec![PrefixMatcherId(2)],
         ..PrefixScratch::default()
     };
-    service.prescreen_union_matchers(&program, &mut scratch);
+    service.prescreen_union_matchers(&program, UnionState::from(&mut scratch));
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::EmptyOwn);
 
     scratch.states[2].status = MatcherEvalStatus::PendingOwn;
     assert_eq!(
-        service.eval_pending_union(&program, PrefixMatcherId(2), &input, 1.into(), &mut scratch),
+        service.eval_pending_union(
+            &program,
+            PrefixMatcherId(2),
+            &input,
+            1.into(),
+            &mut PatternState::from(&mut scratch)
+        ),
         Ok(())
     );
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::EmptyOwn);
     scratch.states[1].status = MatcherEvalStatus::Fallback;
     scratch.states[2].status = MatcherEvalStatus::PendingOwn;
     scratch.union_active.push(PrefixMatcherId(2));
-    service.prescreen_union_matchers(&program, &mut scratch);
+    service.prescreen_union_matchers(&program, UnionState::from(&mut scratch));
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::Fallback);
     let mut work = crate::test_worker::restore_graph(
         crate::builder::empty_tree(),
@@ -124,7 +149,7 @@ fn check(service: &impl PrefixUnionServicePort) {
     };
     let worker = work.worker.frame_mut();
     check_writer(
-        &mut service.writer(&mut worker.store, &mut work.context),
+        &mut writer(service, &mut worker.store, &mut work.context),
         &mut worker.scratch,
         &ctx,
         &HitColumns {
@@ -228,7 +253,7 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
             )]),
             dedup: PrefixDedup::None,
         }];
-        owner.writer(&mut worker.store, context).materialize_union(
+        writer(&owner, &mut worker.store, context).materialize_union(
             &UnionMaterialize {
                 program: &work.plan,
                 node: work.node,
@@ -337,8 +362,7 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
         crate::run::concepts::row_groups::factory::new(Off),
     );
     let owner = super::factory::new(Off, patterns, tables);
-    let result = owner
-        .writer(&mut worker.store, &mut work.context)
+    let result = writer(&owner, &mut worker.store, &mut work.context)
         .materialize_union(&ctx, &mut worker.scratch, &columns)
         .unwrap();
     let PrefixResolution::Ready(NodeTable::Materialized(table)) = result else {

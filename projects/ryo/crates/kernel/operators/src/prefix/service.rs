@@ -5,6 +5,8 @@ use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScr
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix::types::PrefixResolution;
+use crate::prefix_file::interface::PrefixFileServicePort;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode, SyntaxPrefixProgram,
 };
@@ -14,18 +16,18 @@ use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
 use crate::run::concepts::prefix_materialize::interface::{
     PrefixMaterializeServicePort, PrefixWriterServicePort as _,
 };
-use crate::run::concepts::prefix_materialize::types::{HitColumns, MatchSource, PrefixResolution};
+use crate::run::concepts::prefix_materialize::types::{HitColumns, MatchSource};
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
 use crate::run::concepts::prefix_union::interface::{
-    PrefixUnionServicePort, PrefixUnionWriterServicePort as _,
+    PrefixExtentServicePort as _, PrefixUnionServicePort, PrefixUnionWriterServicePort as _,
 };
 use crate::run::concepts::prefix_union::types::UnionMaterialize;
 use crate::run::types::{
     FieldWords, FileBuffers, NativeExtent, NodeTable, PrefixPassInput, RunPhase, WorkerStorage,
 };
 use crate::steps::types::NodeAddress;
-use crate::steps::types::{PlanNodeId, RelationInput};
+use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -342,33 +344,15 @@ impl<
         }
         let _old = scratch.root_matchers.insert(root, discovered);
     }
-    /// Run the single-pass syntax prefix scan for all matchers previously activated via `activate_root`.
-    fn execute_active_pass<T, Prepared>(
-        &self,
-        program: &PreparedProgram,
-        input: &PrefixPassInput<'_>,
-        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-        buffers: &mut WorkerStorage<T, Prepared>,
-    ) {
-        if program.as_ref().prefix.matchers.is_empty() {
-            return;
-        }
-        self.scan.run_active_pass(
-            &program.as_ref().prefix,
-            input,
-            resolve_extent,
-            buffers.prefix_mut(),
-        );
+    type Eval = A;
+    fn evaluation(&self) -> &A {
+        &self.scan
     }
-
-    /// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
-    fn run_prefix_pass<T, Prepared>(
+    fn activate_nodes<T, Prepared>(
         &self,
+        buffers: &mut WorkerStorage<T, Prepared>,
         program: &PreparedProgram,
         active_nodes: &[PlanNodeId],
-        input: &PrefixPassInput<'_>,
-        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-        buffers: &mut WorkerStorage<T, Prepared>,
     ) {
         let prefix = &program.as_ref().prefix;
         if prefix.matchers.is_empty() || active_nodes.is_empty() {
@@ -386,22 +370,60 @@ impl<
                 mark_matcher_active(scratch, mid);
             }
         }
-        self.execute_active_pass(program, input, resolve_extent, buffers);
     }
-    /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
-    /// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
-    /// lazily on demand and caches the result so dead rules short-circuit inside the stop policy.
-    fn is_known_empty<S>(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
-        inputs: &impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Presence
+    type File<'a, S, D, R>
+        = PrefixFile<'a, Self, S, D, R>
     where
-        S: Tables,
-    {
+        Self: 'a,
+        S: Tables + 'a,
+        D: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+
+/// A file loan retaining the policy, table store and the dictionary supplying its words.
+pub(super) struct PrefixFile<'a, W, S: Tables, D, R> {
+    /// Components selected for this worker.
+    owner: &'a W,
+    /// Frame containing the prefix state and output store.
+    buffers: &'a mut FileBuffers<S>,
+    /// Relation visibility and grammar selected for this file.
+    inputs: &'a D,
+    /// File source bytes and dictionary.
+    resources: &'a mut R,
+}
+
+impl<'a, W, S: Tables, D, R> From<(&'a W, &'a mut FileBuffers<S>, &'a D, &'a mut R)>
+    for PrefixFile<'a, W, S, D, R>
+{
+    fn from(
+        (owner, buffers, inputs, resources): (&'a W, &'a mut FileBuffers<S>, &'a D, &'a mut R),
+    ) -> Self {
+        Self {
+            owner,
+            buffers,
+            inputs,
+            resources,
+        }
+    }
+}
+
+impl<
+    I: Instruments,
+    A,
+    P: PrefixPatternEvalServicePort,
+    U: PrefixMaterializeServicePort,
+    B: PrefixUnionServicePort,
+    S: Tables,
+    D: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+> PrefixFileServicePort for PrefixFile<'_, PrefixService<I, A, P, U, B>, S, D, R>
+{
+    type Table = S::Table;
+    /// A speculative fault leaves the matcher pending for demand.
+    fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
+        let buffers = &mut self.buffers.scratch;
+        let inputs = self.inputs;
+        let resources = &mut *self.resources;
         let Some(mid) = active_node_matcher(program, node, buffers) else {
             return Presence::Absent;
         };
@@ -410,9 +432,8 @@ impl<
         let Some(matcher) = prefix.matchers.get(idx) else {
             return Presence::Absent;
         };
-        let PrefixResolution::Ready(extent) =
-            self.unions
-                .resolve_matcher_extent(prefix, matcher, |rel| inputs.native_extent(rel))
+        let PrefixResolution::Ready(extent) = B::Extents::from(|rel| inputs.native_extent(rel))
+            .resolve_matcher_extent(prefix, matcher)
         else {
             return Presence::Absent;
         };
@@ -435,18 +456,18 @@ impl<
                     field_words,
                     text_kinds: inputs.text_kinds(),
                 };
-                let budget = self.stop_anchor_limit;
+                let budget = self.owner.stop_anchor_limit;
 
                 let result = match &matcher.plan {
-                    MatcherPlan::Union(_) => self.unions.eval_pending_union(
+                    MatcherPlan::Union(_) => self.owner.unions.eval_pending_union(
                         prefix,
                         mid,
                         &pass_in,
                         budget,
-                        buffers.prefix_mut(),
+                        &mut PatternState::from(buffers.prefix_mut()),
                     ),
                     MatcherPlan::TreePattern(_) | MatcherPlan::SingleNode { .. } => {
-                        self.patterns.eval_pending_matcher(
+                        self.owner.patterns.eval_pending_matcher(
                             prefix,
                             mid,
                             &pass_in,
@@ -478,27 +499,24 @@ impl<
         }
     }
 
-    /// Lazily materialize `node` from `PrefixScratch` on first demand inside `evaluate_demanded!`.
-    fn try_materialize<S>(
-        &self,
+    /// Publish on first demand, preserving fallback separately from an absent table.
+    fn try_materialize(
+        &mut self,
         program: &PreparedProgram,
         node: PlanNodeId,
-        buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
-    where
-        S: Tables,
-    {
+    ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault> {
+        let buffers = &mut *self.buffers;
+        let inputs = self.inputs;
+        let resources = &mut *self.resources;
         let RunPhase::File(file) = inputs.phase() else {
-            return Ok(None);
+            return Ok(PrefixResolution::Fallback);
         };
         if buffers
             .scratch
             .prefix_ref()
             .is_none_or(|scratch| scratch.suspended_depth.0 != 0)
         {
-            return Ok(None);
+            return Ok(PrefixResolution::Fallback);
         }
         let prefix = &program.as_ref().prefix;
         let Some(binding) = prefix
@@ -506,84 +524,80 @@ impl<
             .get(NodeAddress::from(node).0)
             .and_then(Option::as_ref)
         else {
-            return Ok(None);
+            return Ok(PrefixResolution::Fallback);
         };
-        let kit = &self.instruments;
+        let kit = &self.owner.instruments;
 
         let point = super::constants::TRY_MATERIALIZE.into();
         let start = kit.enter(point);
-        let answer = (|| {
-            let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
-            let Some(matcher) = prefix.matchers.get(mid) else {
-                return Ok(None);
-            };
-            let Some(scratch) = buffers.scratch.prefix_ref() else {
-                return Ok(None);
-            };
-            let Some(&entry) = scratch.states.get(mid) else {
-                return Ok(None);
-            };
-            if entry.epoch != scratch.file_epoch
-                || scratch.evaluated_fingerprint != prefix.fingerprint
-            {
-                return Ok(None);
-            }
-            let PrefixResolution::Ready(extent) =
-                self.unions
-                    .resolve_matcher_extent(prefix, matcher, |rel| inputs.native_extent(rel))
-            else {
-                return Ok(None);
-            };
-            let columns = HitColumns {
-                tree: inputs.tree(),
-                kind_words: inputs.kind_words(),
-                text_kinds: inputs.text_kinds(),
-                field_words: match inputs.field_words() {
-                    FieldWords::Fixed(words) | FieldWords::File(words) => words,
-                },
-            };
-            if let MatcherPlan::Union(branches) = &matcher.plan {
-                if matches!(
-                    (entry.status, extent),
-                    (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-                        | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
-                ) {
-                    return Ok(Some(NodeTable::Empty));
-                }
-                if entry.status == MatcherEvalStatus::Fallback
-                    || binding.mode != PrefixMaterializeMode::Direct
-                {
-                    return Ok(None);
-                }
-                let ctx = UnionMaterialize {
-                    program,
-                    node,
-                    branches,
-                    extent,
-                    file,
+        let answer =
+            (|| {
+                let mid = usize::try_from(binding.matcher.0).unwrap_or(usize::MAX);
+                let Some(matcher) = prefix.matchers.get(mid) else {
+                    return Ok(PrefixResolution::Fallback);
                 };
-                return self
-                    .unions
-                    .writer(&mut buffers.store, resources)
-                    .materialize_union(&ctx, &mut buffers.scratch, &columns)
-                    .map(Option::from);
-            }
-            let source = MatchSource {
-                file,
-                extent,
-                columns,
-                initial: entry,
-            };
-            self.tables
-                .writer(&mut buffers.store, resources)
-                .materialize_prefix(program, node, &mut buffers.scratch, source)
-                .map(Option::from)
-        })();
+                let Some(scratch) = buffers.scratch.prefix_ref() else {
+                    return Ok(PrefixResolution::Fallback);
+                };
+                let Some(&entry) = scratch.states.get(mid) else {
+                    return Ok(PrefixResolution::Fallback);
+                };
+                if entry.epoch != scratch.file_epoch
+                    || scratch.evaluated_fingerprint != prefix.fingerprint
+                {
+                    return Ok(PrefixResolution::Fallback);
+                }
+                let PrefixResolution::Ready(extent) =
+                    B::Extents::from(|rel| inputs.native_extent(rel))
+                        .resolve_matcher_extent(prefix, matcher)
+                else {
+                    return Ok(PrefixResolution::Fallback);
+                };
+                let columns = HitColumns {
+                    tree: inputs.tree(),
+                    kind_words: inputs.kind_words(),
+                    text_kinds: inputs.text_kinds(),
+                    field_words: match inputs.field_words() {
+                        FieldWords::Fixed(words) | FieldWords::File(words) => words,
+                    },
+                };
+                if let MatcherPlan::Union(branches) = &matcher.plan {
+                    if matches!(
+                        (entry.status, extent),
+                        (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
+                            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole)
+                    ) {
+                        return Ok(PrefixResolution::Ready(NodeTable::Empty));
+                    }
+                    if entry.status == MatcherEvalStatus::Fallback
+                        || binding.mode != PrefixMaterializeMode::Direct
+                    {
+                        return Ok(PrefixResolution::Fallback);
+                    }
+                    let ctx = UnionMaterialize {
+                        program,
+                        node,
+                        branches,
+                        extent,
+                        file,
+                    };
+                    return B::Writer::from((&self.owner.unions, &mut buffers.store, resources))
+                        .materialize_union(&ctx, &mut buffers.scratch, &columns);
+                }
+                let source = MatchSource {
+                    file,
+                    extent,
+                    columns,
+                    initial: entry,
+                };
+                U::Writer::from((&self.owner.tables, &mut buffers.store, resources))
+                    .materialize_prefix(program, node, &mut buffers.scratch, source)
+            })();
         let outcome = match &answer {
-            Ok(None) => stringify!(Fallback),
-            Ok(Some(NodeTable::Empty)) => stringify!(Empty),
-            Ok(Some(NodeTable::Materialized(_))) => stringify!(Materialized),
-            Ok(Some(NodeTable::Absent)) => stringify!(Absent),
+            Ok(PrefixResolution::Fallback) => stringify!(Fallback),
+            Ok(PrefixResolution::Ready(NodeTable::Empty)) => stringify!(Empty),
+            Ok(PrefixResolution::Ready(NodeTable::Materialized(_))) => stringify!(Materialized),
+            Ok(PrefixResolution::Ready(NodeTable::Absent)) => stringify!(Absent),
             Err(_fault) => stringify!(Failed),
         };
         kit.outcome(point, outcome.into());

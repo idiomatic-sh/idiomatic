@@ -1,16 +1,17 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
 use super::service::PrefixWriterService;
-use super::types::{MatchSource, PendingMatcher, PrefixResolution, WriteSpec};
-use crate::file_resources::interface::FileResourcesServicePort as _;
+use super::types::{MatchSource, PendingMatcher, WriteSpec};
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
-use crate::prefix::interface::PrefixServicePort as _;
+use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::PrefixSuspendDepth;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
+use crate::prefix_file::{factory as prefix_file, interface::PrefixFileServicePort as _};
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixOutCol, PrefixPhysicalCol, PrefixReg, SyntaxPrefixProgram,
@@ -50,6 +51,18 @@ use std::collections::BTreeMap;
 use std::ptr;
 use std::sync::atomic::Ordering;
 
+fn writer<'a, W, R>(
+    owner: &'a W,
+    store: &'a mut Store,
+    resources: &'a mut R,
+) -> W::Writer<'a, Store, R>
+where
+    W: PrefixMaterializeServicePort,
+    R: FileResourcesServicePort,
+{
+    W::Writer::from((owner, store, resources))
+}
+
 #[test]
 fn try_materialize_returns_none_when_suspended_or_unbound() {
     let mut buffers = FileBuffers::from(Store::<false>::default());
@@ -74,16 +87,10 @@ fn try_materialize_returns_none_when_suspended_or_unbound() {
         bytes: Vec::new(),
     };
     let owner = builder::prefix(Off, &inputs.tree);
-    let answer = owner
-        .try_materialize(
-            &program,
-            PlanNodeId::from(0_u32),
-            &mut buffers,
-            &inputs,
-            &mut resources,
-        )
+    let answer = prefix_file::new(&owner, &mut buffers, &inputs, &mut resources)
+        .try_materialize(&program, PlanNodeId::from(0_u32))
         .expect("no fault");
-    assert!(answer.is_none());
+    assert!(matches!(answer, PrefixResolution::Fallback));
 }
 
 #[test]
@@ -148,7 +155,7 @@ fn write_hit_tuples_releases_partial_output_and_reports_the_original_fault() {
     let positions = [1.into(), 2.into()];
     let mut write = |context: &mut Context<_>| {
         let buffers = work.worker.frame_mut();
-        owner.writer(&mut buffers.store, context).write_hit_tuples(
+        writer(&owner, &mut buffers.store, context).write_hit_tuples(
             &mut buffers.scratch,
             &columns,
             &spec,
@@ -215,7 +222,7 @@ fn check(service: &impl PrefixMaterializeServicePort) {
     let buffers = work.worker.frame_mut();
     assert_eq!(buffers.store.pooled_tables(), 0);
     let projected = check_writer(
-        &mut service.writer(&mut buffers.store, &mut work.context),
+        &mut writer(service, &mut buffers.store, &mut work.context),
         &mut buffers.scratch,
         work.input.tree(),
         work.node,
@@ -227,7 +234,7 @@ fn check(service: &impl PrefixMaterializeServicePort) {
     };
     assert_eq!(u64::from(projected), u64::from(u32::from(id)));
     check_deduplication(
-        &mut service.writer(&mut buffers.store, &mut work.context),
+        &mut writer(service, &mut buffers.store, &mut work.context),
         &mut buffers.scratch,
         work.node,
     );

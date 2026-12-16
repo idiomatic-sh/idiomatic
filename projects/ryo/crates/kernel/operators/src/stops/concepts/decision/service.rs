@@ -8,6 +8,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
+use crate::prefix_file::interface::PrefixFileServicePort as _;
 use crate::prepare::concepts::stop_meta::service as stop_meta;
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
@@ -120,13 +121,14 @@ impl<
             return StopAnswer::Empty;
         }
         if try_prefix
-            && self.prefix.is_known_empty(
-                program,
-                node,
-                &mut self.buffers.scratch,
+            && Prefix::File::from((
+                self.prefix,
+                &mut *self.buffers,
                 self.inputs,
-                self.resources,
-            ) == Presence::Present
+                &mut *self.resources,
+            ))
+            .is_known_empty(program, node)
+                == Presence::Present
         {
             return StopAnswer::Empty;
         }

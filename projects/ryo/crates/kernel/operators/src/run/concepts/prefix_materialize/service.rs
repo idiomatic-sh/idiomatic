@@ -7,6 +7,7 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
 use crate::prepare::concepts::prefix::types::{
     ChildCountSpec, MatcherPlan, PrefixDedup, PrefixMatcher, PrefixMaterializeMode, PrefixOutCol,
@@ -19,7 +20,7 @@ use crate::run::concepts::prefix_materialize::interface::{
     PrefixMaterializeServicePort, PrefixWriterServicePort,
 };
 use crate::run::concepts::prefix_materialize::types::{
-    HitColumns, HitLayout, PrefixResolution, ProjectedWord, VisiblePostings,
+    HitColumns, HitLayout, ProjectedWord, VisiblePostings,
 };
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
 use crate::run::concepts::prefix_pattern_eval::types::{AnchorBudget, PatternState};
@@ -77,21 +78,45 @@ impl<
     G: RowGroupsServicePort,
 > PrefixMaterializeServicePort for PrefixMaterializeService<I, M, P, G>
 {
-    /// Borrow the selected store and the current dictionary for one file operation.
-    fn writer<'a, S, R>(
-        &'a self,
-        store: &'a mut S,
-        resources: &'a mut R,
-    ) -> impl PrefixWriterServicePort<S> + 'a
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.instruments
+    }
+    type Writer<'a, S, R>
+        = PrefixWriterService<'a, I, M, P, G, S, R>
     where
-        S: Tables,
-        R: FileResourcesServicePort,
-    {
-        PrefixWriterService::new(
-            &self.instruments,
-            &self.pass,
-            &self.patterns,
-            &self.groups,
+        Self: 'a,
+        S: Tables + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+
+impl<
+    'a,
+    I: Instruments,
+    M: PrefixMatchServicePort,
+    P: PrefixPatternEvalServicePort,
+    G: RowGroupsServicePort,
+    S,
+    R,
+>
+    From<(
+        &'a PrefixMaterializeService<I, M, P, G>,
+        &'a mut S,
+        &'a mut R,
+    )> for PrefixWriterService<'a, I, M, P, G, S, R>
+{
+    fn from(
+        (owner, store, resources): (
+            &'a PrefixMaterializeService<I, M, P, G>,
+            &'a mut S,
+            &'a mut R,
+        ),
+    ) -> Self {
+        Self::new(
+            owner.observer(),
+            &owner.pass,
+            &owner.patterns,
+            &owner.groups,
             store,
             resources,
         )

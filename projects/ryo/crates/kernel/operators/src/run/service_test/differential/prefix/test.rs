@@ -21,6 +21,7 @@ use crate::operator_catalog::types::{
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixServicePort as _;
+use crate::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort;
 use crate::prepare::types::BoundObservationPlace;
@@ -637,7 +638,14 @@ fn assert_prefix_parity(
     };
     buf_on.begin_active_selection();
     buf_on.activate_root(run.program, run.root);
-    buf_on.execute_active_pass(
+    prefix_pass::new(&mut buf_on, |rel| {
+        if u32::from(rel) == 0 {
+            run.extent
+        } else {
+            NativeExtent::Filled
+        }
+    })
+    .execute_active_pass(
         run.program,
         &PrefixPassInput {
             tree: run.tree.as_ref(),
@@ -645,13 +653,6 @@ fn assert_prefix_parity(
             kind_words: run.kind_words,
             field_words: &[],
             text_kinds: run.text_kinds,
-        },
-        |rel| {
-            if u32::from(rel) == 0 {
-                run.extent
-            } else {
-                NativeExtent::Filled
-            }
         },
     );
     let out_on = file_run::new(&mut buf_on, &mut in_on, &mut res_on).run(run.program, run.root);
@@ -1411,7 +1412,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         node_to_slot: Box::from([FrameSlot(1), FrameSlot(0), FrameSlot(0)]),
         slot_count: Count::from(2_usize),
     })));
-    buffers.run_prefix_pass(
+    prefix_pass::new(&mut buffers, |_| NativeExtent::Own).run_prefix_pass(
         &program,
         &[first_node, second_node],
         &PrefixPassInput {
@@ -1421,7 +1422,6 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
             field_words: &[],
             text_kinds: &text_kinds,
         },
-        |_| NativeExtent::Own,
     );
     assert!(matches!(buffers.rows(first_node), NodeRows::Absent));
     assert!(matches!(buffers.rows(second_node), NodeRows::Absent));

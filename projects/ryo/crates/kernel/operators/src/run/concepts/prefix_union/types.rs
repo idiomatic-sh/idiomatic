@@ -1,6 +1,6 @@
 //! Materialization context shared across syntax alternatives.
-use crate::prefix::types::MatcherFileState;
-use crate::prepare::concepts::prefix::types::{PrefixDedup, UnionBranch};
+use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixScratch};
+use crate::prepare::concepts::prefix::types::{PrefixDedup, PrefixMatcherId, UnionBranch};
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
@@ -30,4 +30,24 @@ pub(super) struct ResolvedUnion {
     pub non_empty_count: Count,
     /// Deduplication requirement of the sole non-empty branch when `non_empty_count == 1`.
     pub single_dedup: PrefixDedup,
+}
+
+/// Only the active alternatives and settled branch states are needed for prescreening.
+#[derive(Debug)]
+pub struct UnionState<'a> {
+    /// Epoch shared by live branches.
+    pub file_epoch: PrefixEpoch,
+    /// Settled and pending outcomes.
+    pub states: &'a mut [MatcherFileState],
+    /// Union queue consumed by this pass.
+    pub union_active: &'a mut Vec<PrefixMatcherId>,
+}
+impl<'a> From<&'a mut PrefixScratch> for UnionState<'a> {
+    fn from(file: &'a mut PrefixScratch) -> Self {
+        Self {
+            file_epoch: file.file_epoch,
+            states: &mut file.states,
+            union_active: &mut file.union_active,
+        }
+    }
 }

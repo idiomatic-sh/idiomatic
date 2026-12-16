@@ -1,15 +1,14 @@
 //! Operations that evaluate a prepared syntax prefix.
 
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix_file::interface::PrefixFileServicePort;
 use crate::prepare::types::PreparedProgram;
-use crate::run::types::NodeTable;
 use crate::run::types::WorkerStorage;
 
-use crate::run::types::{FileBuffers, NativeExtent, PrefixPassInput};
+use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
+use crate::run::types::FileBuffers;
 use crate::steps::types::PlanNodeId;
-use crate::steps::types::RelationInput;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
@@ -36,50 +35,25 @@ pub trait PrefixServicePort: Clone + Send + Sync {
         program: &PreparedProgram,
         root: PlanNodeId,
     );
-    /// Run the single-pass syntax prefix scan for all matchers previously activated via `activate_root`.
-    fn execute_active_pass<T, Prepared>(
+    /// Select explicit matchers for the next syntax pass.
+    fn activate_nodes<T, Prepared>(
         &self,
-        program: &PreparedProgram,
-        input: &PrefixPassInput<'_>,
-        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
         buffers: &mut WorkerStorage<T, Prepared>,
-    );
-
-    /// Run the single-pass syntax prefix scan for an explicit slice of active `PlanNodeId`s.
-    fn run_prefix_pass<T, Prepared>(
-        &self,
         program: &PreparedProgram,
         active_nodes: &[PlanNodeId],
-        input: &PrefixPassInput<'_>,
-        resolve_extent: impl FnMut(RelationInput) -> NativeExtent,
-        buffers: &mut WorkerStorage<T, Prepared>,
     );
+    /// Selected fused scanner.
+    type Eval: PrefixEvalServicePort;
+    /// Borrow the scanner sharing this worker's matcher and union policies.
+    fn evaluation(&self) -> &Self::Eval;
 
-    /// O(1) stop check returning `Presence::Present` iff `node` is proved empty by `PrefixScratch`.
-    /// For deferred `Pending*` tree patterns with tiny anchors (`<= LAZY_STOP_ANCHOR_LIMIT`), evaluates
-    /// lazily on demand and caches the result so dead rules short-circuit inside the stop policy.
-    fn is_known_empty<S>(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
-        inputs: &impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Presence
+    /// Select the file implementation before probing or publishing any node.
+    type File<'a, S, D, R>: PrefixFileServicePort<Table = S::Table>
+        + From<(&'a Self, &'a mut FileBuffers<S>, &'a D, &'a mut R)>
+        + 'a
     where
-        S: Tables;
-    /// Lazily materialize `node` from `PrefixScratch` on first demand inside `evaluate_demanded!`.
-    ///
-    /// # Errors
-    /// Returns the projection fault if a selected hit cannot be represented.
-    fn try_materialize<S>(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        buffers: &mut FileBuffers<S>,
-        inputs: &impl PlanInputsServicePort<S>,
-        resources: &mut impl FileResourcesServicePort,
-    ) -> Result<Option<NodeTable<S::Table>>, OperatorFault>
-    where
-        S: Tables;
+        Self: 'a,
+        S: Tables + 'a,
+        D: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
 }

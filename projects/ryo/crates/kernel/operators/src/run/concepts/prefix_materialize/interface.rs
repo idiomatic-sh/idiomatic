@@ -3,26 +3,30 @@ use super::types::{MatchSource, PendingMatcher, WriteSpec};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::MatcherFileState;
+use crate::prefix::types::PrefixResolution;
 use crate::prepare::concepts::prefix::types::PrefixOutCol;
 use crate::prepare::types::PreparedProgram;
-use crate::run::concepts::prefix_materialize::types::{HitColumns, PrefixResolution};
+use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{NativeExtent, NodeTable, SourceSpelling};
 use crate::steps::types::PlanNodeId;
+use instrumentation::Instruments;
 use ryo_table::table::types::{CellWord, Position, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Materialize and deduplicate tables directly from syntax matches.
 pub trait PrefixMaterializeServicePort {
-    /// Borrow the selected store and the current dictionary for one file operation.
-    fn writer<'a, S, R>(
-        &'a self,
-        store: &'a mut S,
-        resources: &'a mut R,
-    ) -> impl PrefixWriterServicePort<S> + 'a
+    /// Observer retained from the worker policy.
+    type Kit: Instruments;
+    /// Use the same observer for each output table.
+    fn observer(&self) -> &Self::Kit;
+
+    /// Select a writer bound to this file's dictionary and table store.
+    type Writer<'a, S, R>: PrefixWriterServicePort<S> + From<(&'a Self, &'a mut S, &'a mut R)> + 'a
     where
-        S: Tables,
-        R: FileResourcesServicePort;
+        Self: 'a,
+        S: Tables + 'a,
+        R: FileResourcesServicePort + 'a;
 }
 /// Project matches using the dictionary and store bound at the start of the operation.
 pub trait PrefixWriterServicePort<S: Tables> {

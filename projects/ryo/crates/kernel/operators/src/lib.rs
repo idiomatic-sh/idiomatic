@@ -65,3 +65,7 @@ pub mod worker_write;
 mod cases;
 /// Fused syntax execution selected by the worker.
 pub mod prefix;
+/// Prefix shortcuts bound to the current plan inputs and file resources.
+pub mod prefix_file;
+/// Open a one-shot syntax pass using the worker's selected evaluator.
+pub mod prefix_pass;
