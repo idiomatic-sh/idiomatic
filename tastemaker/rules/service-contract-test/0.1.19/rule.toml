@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. For an imported crate-local port in a file with multiple implementations, call the sibling constructor directly in the factory. A shared checker on the same resolved port may prove an infallible read on that unique product. A nested bound cannot select the product. For a local session, match the worker’s associated type, the imported session port and the ordered From tuple of a shared worker and one or two mutable resources. Compare distinct integer inputs or declared tuple fixtures with different integer payloads or enum variants against independent literal answers, optionally wrapped by the declared result type. Default each resource immediately before its probe, or alternate A/B/A on the same resources in consecutive assertions and repeat the first answer. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer or a read-only slice of the declared element type and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "For a direct unary mapping between local fieldless enums with multiple variants, prove different requests produce different answers. The checker uses literal variants of the declared types. The production types must resolve directly, without macro expansion or following type aliases. Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. For an imported crate-local port in a file with multiple implementations, call the sibling constructor directly in the factory. A shared checker on the same resolved port may prove an infallible read on that unique product. A nested bound cannot select the product. For a local session, match the worker’s associated type, the imported session port and the ordered From tuple of a shared worker and one or two mutable resources. Compare distinct integer inputs or declared tuple fixtures with different integer payloads or enum variants against independent literal answers, optionally wrapped by the declared result type. Default each resource immediately before its probe, or alternate A/B/A on the same resources in consecutive assertions and repeat the first answer. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer or a read-only slice of the declared element type and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -2204,7 +2204,52 @@ let session-independent = select s.file as file,s.id as id,s.checker as checker,
 let session-fresh-proof = select a.file as file,a.id as id from session-independent as a join session-independent as b on a.checker=b.checker and a.id=b.id where a.state!=b.state and a.other!=b.other and a.state!=b.other and a.other!=b.state and a.input!=b.input and a.value!=b.value;
 let session-proof = union(left=session-alternate-proof,right=session-fresh-proof);
 
-let proven = union(left=earlier-proofs,right=session-proof);
+let choice-payloads = select m.definition as definition from payload-live-members as m join edges as e on m.id=e.parent where m.kind="variant-list" and glob_any(e.kind,"{tuple-field-list,record-field-list}");
+let choice-plain = antijoin(left=defined-owners,right=choice-payloads,left-on=["definition"],right-on=["definition"]);
+let choice-cases = select d.package as package,d.address as address,d.name as name,p.name as member from choice-plain as d join payload-items as p on d.definition=p.definition where p.kind="variant-list";
+let choice-counts = group-count(from=choice-cases,keys=["package","address","name"],count="n",distinct="member");
+let choice-types = select package,address,name from choice-counts where n>1;
+let choice-lists = select o.id as id,o.path as path,e.id as list from operations as o join edges as e on o.id=e.parent where e.kind="param-list";
+let choice-params = select o.id as id,o.path as path,e.id as param from choice-lists as o join edges as e on o.list=e.parent where e.kind="param";
+let choice-width = group-count(from=choice-params,keys=["id"],count="n",distinct="param");
+let choice-unary = select o.id as id,o.path as path,o.param as param from choice-params as o join choice-width as c on o.id=c.id where c.n=1;
+let choice-input = select o.id as id,o.path as path,t.target as arg from choice-unary as o join types as t on o.param=t.owner;
+let choice-results = select r.id as id,t.target as answer from valued as r join types as t on r.ty=t.owner;
+let choice-signatures = select p.id as id,p.path as path,p.arg as arg,r.answer as answer from choice-input as p join choice-results as r on p.id=r.id;
+let choice-owners = select s.id as id,s.arg as arg,s.answer as answer,m.crate as package,m.address as address,m.prefix as prefix from choice-signatures as s join module-prefixes as m on s.path=m.path;
+let choice-inputs = select s.id as id,s.package as package,s.answer as answer,s.address as address,s.prefix as prefix,t.address as source,t.name as request from choice-owners as s join choice-types as t on s.package=t.package where s.arg=concat("crate::",t.address,"::",t.name) or (s.arg=t.name or s.arg=concat("self::",t.name)) and s.address=t.address or s.arg=concat("super::types::",t.name) and t.address=concat(s.prefix,"types");
+let choice-methods = select s.id as id,s.package as package,s.source as source,s.request as request,t.address as dest,t.name as report from choice-inputs as s join choice-types as t on s.package=t.package where s.answer=concat("crate::",t.address,"::",t.name) or (s.answer=t.name or s.answer=concat("self::",t.name)) and s.address=t.address or s.answer=concat("super::types::",t.name) and t.address=concat(s.prefix,"types");
+let choice-direct = select s.checker as checker,s.site as site,s.file as file,s.port as port,s.operation as operation,t.id as args from methods-only as s join read-tokens as t on s.site=t.site where t.pos=4;
+let choice-subjects = select s.checker as checker,s.site as site,s.file as file,o.path as path,o.service as service,s.port as port,s.operation as operation from choice-direct as s join exercised as o on s.file=o.file;
+let choice-tested = select s.checker as checker,s.site as site,s.file as file,o.id as id from choice-subjects as s join operations as o on s.path=o.path and s.service=o.service and s.port=o.port and s.operation=o.operation;
+let choice-local = select s.checker as checker,s.site as site,s.file as file,s.id as id,m.package as package,m.source as source,m.request as request,m.dest as dest,m.report as report from choice-tested as s join choice-methods as m on s.id=m.id;
+let choice-sites = select c.site as site,t.args as args from choice-local as c join choice-direct as t on c.site=t.site;
+let choice-raw = select s.site as site,e.child as id,e.ordinal as pos from choice-sites as s join "syntax-child" as e on s.args=e.parent;
+let choice-symbols = select r.site as site,r.id as id,r.pos as pos,t.kind as kind,t.text as text from choice-raw as r join tree as t on r.id=t.id where not glob_any(t.kind,"{whitespace,comment,l-paren,r-paren}");
+let choice-prior = select l.id as id,r.id as prior from choice-symbols as l join choice-symbols as r on l.site=r.site where r.pos<=l.pos;
+let choice-index = group-count(from=choice-prior,keys=["id"],count="pos",distinct="prior");
+let choice-terms = select t.site as site,i.pos as pos,t.kind as kind,t.text as text from choice-symbols as t join choice-index as i on t.id=i.id;
+let choice-source = select l.site as site,l.text as binding,r.text as member from choice-terms as l join choice-terms as r on l.site=r.site where l.pos=1 and r.pos=4 and l.kind="ident" and r.kind="ident";
+let choice-replies = select t.site as site,t.pos as pos,t.text as text,t.kind as kind from choice-sites as c join read-tokens as t on c.site=t.site where t.pos>=6;
+let choice-dest = select l.site as site,l.text as binding,r.text as member from choice-replies as l join choice-replies as r on l.site=r.site where l.pos=6 and r.pos=9 and l.kind="ident" and r.kind="ident";
+let choice-bad-in = select site from choice-terms where (pos=2 or pos=3) and kind!="colon" or pos>4 and (pos!=5 or kind!="comma");
+let choice-bad-out = select site from choice-replies where (pos=7 or pos=8) and kind!="colon" or pos>9 and kind!="r-paren" and (pos!=10 or kind!="comma");
+let choice-requests = antijoin(left=choice-source,right=choice-bad-in,left-on=["site"],right-on=["site"]);
+let choice-expectations = antijoin(left=choice-dest,right=choice-bad-out,left-on=["site"],right-on=["site"]);
+let choice-imports = select c.site as site,c.package as package,c.source as source,c.request as request,i.binding as binding from choice-local as c join imported-worker-import-items as i on c.file=i.file where i.target=concat("crate::",c.source,"::",c.request);
+let choice-exports = select c.site as site,c.package as package,c.dest as dest,c.report as report,i.binding as binding from choice-local as c join imported-worker-import-items as i on c.file=i.file where i.target=concat("crate::",c.dest,"::",c.report);
+let choice-args = select i.site as site,i.package as package,i.source as address,i.request as name,a.member as member from choice-imports as i join choice-requests as a on i.site=a.site and i.binding=a.binding;
+let choice-values = select i.site as site,i.package as package,i.dest as address,i.report as name,a.member as member from choice-exports as i join choice-expectations as a on i.site=a.site and i.binding=a.binding;
+let choice-actual = select a.site as site,a.member as input from choice-args as a join choice-cases as c on a.package=c.package and a.address=c.address and a.name=c.name and a.member=c.member;
+let choice-expected = select a.site as site,a.member as output from choice-values as a join choice-cases as c on a.package=c.package and a.address=c.address and a.name=c.name and a.member=c.member;
+let choice-pairs = select a.site as site,a.input as input,e.output as output from choice-actual as a join choice-expected as e on a.site=e.site;
+let choice-probes = select s.checker as checker,s.file as file,s.id as id,p.input as input,p.output as output from choice-local as s join choice-pairs as p on s.site=p.site;
+let choice-proof = select a.id as id,a.file as file from choice-probes as a join choice-probes as b on a.id=b.id and a.checker=b.checker where a.input!=b.input and a.output!=b.output;
+let unfiltered-proof = union(left=earlier-proofs,right=session-proof);
+let nonchoice-proof = antijoin(left=unfiltered-proof,right=choice-methods,left-on=["id"],right-on=["id"]);
+let validated-choice = intersection(left=unfiltered-proof,right=choice-proof);
+let proven = union(left=nonchoice-proof,right=validated-choice);
+
 
 let coverage = select o.path as path,o.port as port,o.id as id,p.file as file from operations as o join proven as p on o.id=p.id;
 let needed = group-count(from=operations,keys=["path","port"],count="total",distinct="id");
@@ -2225,7 +2270,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "For grouped tests, use declared child modules, the owning factory and interface, and the exact error path. For consuming checks, pass a fresh factory result for each outcome. In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) or service.method::<Type>(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(), including when reading through a selected sibling port. For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize a mutable buffer locally with its default constructor. For a read-only slice, bind let rows = &[entry][..] before the assertion and use W::Reader::from((worker, rows)).method(input). Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. If the operation consumes self, pass separate direct factory products of that port to check and assert each outcome on its own product. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
+help = "For a direct mapping between fieldless enums, assert two different input variants give two different expected variants in one checker. Import both types from their defining crate modules. For grouped tests, use declared child modules, the owning factory and interface, and the exact error path. For consuming checks, pass a fresh factory result for each outcome. In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) or service.method::<Type>(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(), including when reading through a selected sibling port. For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize a mutable buffer locally with its default constructor. For a read-only slice, bind let rows = &[entry][..] before the assertion and use W::Reader::from((worker, rows)).method(input). Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. If the operation consumes self, pass separate direct factory products of that port to check and assert each outcome on its own product. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 files.'src/reader/service.rs' = '''
@@ -18752,3 +18797,223 @@ fn check<W>(worker: &W) where W: BatchServicePort { let mut spare = Frame::from(
     assert_eq!(W::Session::from((worker, &mut spare)).size(2), 5); }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "choice-distinct"
+scenario = "Two independent variant pairs distinguish a constant answer."
+given.files.'src/read/types.rs' = 'pub enum Direction { In, Out } pub enum Route { Local, Remote }'
+given.files.'src/read/service.rs' = '''
+use crate::read::types::{Direction, Route};
+struct ReadService;
+impl ReadServicePort for ReadService {
+    fn read(&self, direction: Direction) -> Route {
+        match direction { Direction::In => Route::Local, Direction::Out => Route::Remote }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::read::types::{Direction, Route};
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(Direction::In), Route::Local);
+    assert_eq!(service.read(Direction::Out), Route::Remote);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "choice-single"
+scenario = "A constant answer would pass a single assertion."
+given.files.'src/read/types.rs' = 'pub enum Direction { In, Out } pub enum Route { Local, Remote }'
+given.files.'src/read/service.rs' = '''
+use crate::read::types::{Direction, Route};
+struct ReadService;
+impl ReadServicePort for ReadService {
+    fn read(&self, direction: Direction) -> Route {
+        match direction { Direction::In => Route::Local, Direction::Out => Route::Remote }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::read::types::{Direction, Route};
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(Direction::In), Route::Local);
+
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "choice-same-answer"
+scenario = "Two requests with the same answer cannot detect a constant."
+given.files.'src/read/types.rs' = 'pub enum Direction { In, Out } pub enum Route { Local, Remote }'
+given.files.'src/read/service.rs' = '''
+use crate::read::types::{Direction, Route};
+struct ReadService;
+impl ReadServicePort for ReadService {
+    fn read(&self, direction: Direction) -> Route {
+        match direction { Direction::In => Route::Local, Direction::Out => Route::Remote }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::read::types::{Direction, Route};
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(Direction::In), Route::Local);
+    assert_eq!(service.read(Direction::Out), Route::Local);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "choice-same-input"
+scenario = "Changing the answer alone does not exercise another input."
+given.files.'src/read/types.rs' = 'pub enum Direction { In, Out } pub enum Route { Local, Remote }'
+given.files.'src/read/service.rs' = '''
+use crate::read::types::{Direction, Route};
+struct ReadService;
+impl ReadServicePort for ReadService {
+    fn read(&self, direction: Direction) -> Route {
+        match direction { Direction::In => Route::Local, Direction::Out => Route::Remote }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::read::types::{Direction, Route};
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(Direction::In), Route::Local);
+    assert_eq!(service.read(Direction::In), Route::Remote);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "choice-invented"
+scenario = "An unknown variant cannot supply an independent witness."
+given.files.'src/read/types.rs' = 'pub enum Direction { In, Out } pub enum Route { Local, Remote }'
+given.files.'src/read/service.rs' = '''
+use crate::read::types::{Direction, Route};
+struct ReadService;
+impl ReadServicePort for ReadService {
+    fn read(&self, direction: Direction) -> Route {
+        match direction { Direction::In => Route::Local, Direction::Out => Route::Remote }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::read::types::{Direction, Route};
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(Direction::In), Route::Local);
+    assert_eq!(service.read(Direction::Out), Route::Unknown);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "choice-comment"
+scenario = "A second assertion in a comment is not evidence."
+given.files.'src/read/types.rs' = 'pub enum Direction { In, Out } pub enum Route { Local, Remote }'
+given.files.'src/read/service.rs' = '''
+use crate::read::types::{Direction, Route};
+struct ReadService;
+impl ReadServicePort for ReadService {
+    fn read(&self, direction: Direction) -> Route {
+        match direction { Direction::In => Route::Local, Direction::Out => Route::Remote }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::read::types::{Direction, Route};
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(Direction::In), Route::Local);
+    // assert_eq!(service.read(Direction::Out), Route::Remote);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "choice-expression"
+scenario = "A conditional expression is not a literal expected answer."
+given.files.'src/read/types.rs' = 'pub enum Direction { In, Out } pub enum Route { Local, Remote }'
+given.files.'src/read/service.rs' = '''
+use crate::read::types::{Direction, Route};
+struct ReadService;
+impl ReadServicePort for ReadService {
+    fn read(&self, direction: Direction) -> Route {
+        match direction { Direction::In => Route::Local, Direction::Out => Route::Remote }
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::read::types::{Direction, Route};
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(Direction::In), Route::Local);
+    assert_eq!(service.read(Direction::Out), Route::Remote.into());
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "choice-identity"
+scenario = "The input and result may share an enum. An alias, a comment and a trailing comma preserve the two decisions."
+given.files.'src/read/types.rs' = 'pub enum Side { Left, Right }'
+given.files.'src/read/service.rs' = '''
+use crate::read::types::Side as Hand;
+impl ReadServicePort for Reader {
+    fn read(&self, value: Hand) -> Hand { value }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::read::types::Side;
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(Side::Left), Side::Left);
+    assert_eq!(service.read(/* next */ Side::Right,), Side::Right,);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "choice-identity-constant"
+scenario = "Repeating a single choice under an imported alias does not distinguish a constant implementation."
+given.files.'src/read/types.rs' = 'pub enum Side { Left, Right }'
+given.files.'src/read/service.rs' = '''
+use crate::read::types::Side as Hand;
+impl ReadServicePort for Reader {
+    fn read(&self, value: Hand) -> Hand { Hand::Left }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::read::types::Side;
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(Side::Left), Side::Left);
+    assert_eq!(service.read(Side::Left), Side::Left);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "choice-singleton"
+scenario = "A single possible result cannot supply two independent answers."
+given.files.'src/read/types.rs' = 'pub enum Side { Left, Right } pub enum Outcome { Present }'
+given.files.'src/read/service.rs' = '''
+use crate::read::types::{Side, Outcome};
+impl ReadServicePort for Reader {
+    fn read(&self, value: Side) -> Outcome { Outcome::Present }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::read::types::{Side, Outcome};
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(Side::Left), Outcome::Present);
+}
+'''
+then.findings = []

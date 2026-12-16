@@ -13,6 +13,13 @@ content = '''
 {% if scaffold | default(false) %}
 compile_error!("TM: import the production contract as {{ part | pascal }}ServicePort");
 
+// For a direct mapping between fieldless enums, import both types from their
+// defining crate modules. Replace the Result assertions below with two actual
+// decisions. The input variants and the independently expected outputs must differ.
+// assert_eq!(service.{{ part }}(Input::First), Output::Left);
+// assert_eq!(service.{{ part }}(Input::Second), Output::Right);
+// Replay both decisions and verify a constant implementation fails.
+//
 // Compare returned values directly. For a command returning (), inject a sink that
 // updates the probe on success. Pass the service first and the same probe second.
 // use std::cell::Cell;

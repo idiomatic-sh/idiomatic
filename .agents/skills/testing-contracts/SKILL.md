@@ -16,6 +16,8 @@ Write the test strategy in the owning Tastemaker spec when defining a role. Give
 | Integration | Exercise public workflows end to end. Use compile-fail cases for type restrictions and the pinned native tool for benchmark parity. |
 | Performance | Check allocation and operation counts, then compare CPU, wall time and peak memory on matched workloads. Confirm component gains end to end. |
 
+**Catch constant answers.** For input-dependent behavior, exercise two requests with different independently expected answers in the same shared checker. TM checks direct mappings between fieldless enums using imported variants. Replay both decisions, then substitute a constant implementation in a disposable copy and verify both checks fail. Changing the expected value in a replay proves only that its comparator notices a mismatch. For commands, check the effect before and after. For fallible operations, cover the precise failure as well as success.
+
 **Substitutability.** Each port’s `fixtures/contract.rs` exercises every method on every implementation, including generated ones. Use real nonempty inputs, ordering, errors, security, containment and high-water shrink cases. Never branch by adapter to skip assertions. Share the production request constructor. Forbid test-only shortcuts like `needs = &[]` or `Unwanted`.
 
 **Consuming selectors.** Give `check` a fresh `super::factory::new(...)` for each by-value `impl super::interface::…ServicePort` input. Compare the returned port’s behavior with an independent answer, as in `assert_eq!(first.reader().read(key), expected)`. Use an infallible value operation on a local port. Keep that port’s own contract tests and the selector’s measured replay.
