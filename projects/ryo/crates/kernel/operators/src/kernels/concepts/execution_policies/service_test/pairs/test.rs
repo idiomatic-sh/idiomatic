@@ -9,6 +9,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
+use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
@@ -125,7 +126,10 @@ fn traversal_and_membership_use_their_own_selected_readers() {
     let loans = Recorder::default();
     let sets = TraceSets {
         inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
-            loans.clone(),
+            ScanRecorder {
+                scope: "sets",
+                events: loans.clone(),
+            },
             nested,
             CountingOutputs {
                 inner: crate::run::concepts::writers::factory::new(Off),
@@ -218,7 +222,10 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
     let loans = Recorder::default();
     let replacement = TraceSets {
         inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
-            loans.clone(),
+            ScanRecorder {
+                scope: "sets",
+                events: loans.clone(),
+            },
             rejected,
             crate::run::concepts::writers::factory::new(Off),
         ),
