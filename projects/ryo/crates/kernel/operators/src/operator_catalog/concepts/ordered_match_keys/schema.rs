@@ -36,9 +36,8 @@ impl<Cursor: ColumnRead> Hash for Key<'_, Cursor> {
                 all(target_family = "wasm", target_feature = "wide-arithmetic")
             ))]
             {
-                let bits = u128::from(left.0) * u128::from(right.0);
-                let folded = bits ^ (bits >> u64::BITS);
-                KeyHash(u64::try_from(folded & u128::from(u64::MAX)).unwrap_or_default())
+                let (low, high) = left.0.carrying_mul(right.0, 0);
+                KeyHash(low ^ high)
             }
             #[cfg(not(any(
                 all(

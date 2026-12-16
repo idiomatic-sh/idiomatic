@@ -3,6 +3,7 @@ use crate::cases::Recipe;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
 use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
+use crate::run::types::NodeTable;
 use crate::test_tables::Store;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::test_worker::{Context, Work};
@@ -227,9 +228,7 @@ fn the_selected_worker_interns_the_extension_once_in_the_active_file() {
     )
     .expect("the extension binds against the selected vocabulary");
     work.input.hosted = vec![source];
-    let crate::run::types::NodeTable::Materialized(table) =
-        crate::test_worker::execute(&mut work).unwrap()
-    else {
+    let NodeTable::Materialized(table) = crate::test_worker::execute(&mut work).unwrap() else {
         panic!("two original rows must survive the extension");
     };
     let rows = table.rows_as_words();

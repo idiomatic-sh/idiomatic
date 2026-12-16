@@ -25,7 +25,7 @@ use ryo_table::table::types::{CellKind, CellWord, ColumnName, RowHit, RowNumber}
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
 /// Pack the signed lexicographic order of two numeric columns into one sortable scalar.
-pub(super) fn numeric_pair<'a, Rows>(
+fn numeric_pair<'a, Rows>(
     input: &Input<'a, Rows>,
     columns: [ColumnNumber; 2],
     opened: &mut OpenedColumns<Rows::Cursor<'a>>,

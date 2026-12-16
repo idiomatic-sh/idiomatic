@@ -1,10 +1,11 @@
 //! Compare distinct spelling identities and the full signed range of compound keys.
-use super::interface::OrderedMatchGroupsServicePort as _;
+use super::interface::OrderedMatchGroupsServicePort;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::collections::operators::ordered_match::item_test::outcomes;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
 use instrumentation::Off;
@@ -13,6 +14,7 @@ use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 #[test]
 fn equal_reserved_spellings_are_one_key_and_do_not_hide_a_duplicate() {
@@ -49,6 +51,16 @@ fn equal_reserved_spellings_are_one_key_and_do_not_hide_a_duplicate() {
 
 #[test]
 fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
+    let kit = Recorder::default();
+    let owner = super::factory::new(kit.clone());
+    check(&owner);
+    let snapshot = kit.snapshot().expect("all grouping spans closed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+}
+
+fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = Recorder>)) {
     let shape: Shape = ["major", "minor", "order"]
         .map(|name| ShapeColumn {
             name: name.to_owned().into(),
@@ -68,23 +80,60 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
         &shape,
         &stored.iter().map(<[u64; 3]>::as_slice).collect::<Vec<_>>(),
     );
+    let later = stored.map(|[major, minor, _]| [major, minor, 1]);
+    let right = TestTable::from_rows(
+        &shape,
+        &later.iter().map(<[u64; 3]>::as_slice).collect::<Vec<_>>(),
+    );
     let order: ColumnName = "order".to_owned().into();
-    let reader = table.reader();
-    let input = Input {
-        rows: &reader,
+    let keys = ["major", "minor"].map(|name| name.to_owned().into());
+    let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let left_reader = table.reader();
+    let right_reader = right.reader();
+    let left = Input {
+        rows: &left_reader,
         shape: &shape,
-        keys: &[],
+        keys: &keys,
         order: &order,
     };
-    let mut opened = OpenedColumns::default();
-    let sorted = super::service::numeric_pair(&input, [0.into(), 1.into()], &mut opened).unwrap();
+    let right_input = Input {
+        rows: &right_reader,
+        shape: &shape,
+        keys: &keys,
+        order: &order,
+    };
+    let mut matched = Vec::new();
     assert_eq!(
-        sorted
-            .into_iter()
-            .map(|entry| u32::from(entry.point.1))
-            .collect::<Vec<_>>(),
-        [2, 1, 3, 4, 0]
+        owner.consume_inputs(
+            &left,
+            &right_input,
+            &mut OpenedColumns::default(),
+            &mut OpenedColumns::default(),
+            &dictionary,
+            |first, second| matched.push((u32::from(first), u32::from(second)))
+        ),
+        Ok(())
     );
+    assert_eq!(matched, [(2, 2), (1, 1), (3, 3), (4, 4), (0, 0)]);
+    let snapshot = owner
+        .operation_observer()
+        .snapshot()
+        .expect("the selected observer closed");
+    let spans = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(spans["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"].calls,1);
+    let mut writer = TestWriter::new(&Shape::from(Vec::new()));
+    assert_eq!(
+        owner.pair_rows(
+            &left,
+            &right_input,
+            &[],
+            Pairing::Nearest(AsOfBound::After),
+            FileScope::All,
+            &mut writer
+        ),
+        Ok(())
+    );
+    assert_eq!(writer.finish().rows_as_words(), vec![Vec::<u64>::new(); 5]);
 }
 
 #[test]
