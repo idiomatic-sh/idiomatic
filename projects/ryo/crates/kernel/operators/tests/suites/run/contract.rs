@@ -1,7 +1,7 @@
 //! Independent call, measurement and output expectations at the public service boundary.
 use crate::builder;
 use crate::builder::Work;
-use crate::operator_catalog::{ReplacementOperators, node_columns};
+use crate::operator_catalog::{self, ReplacementOperators};
 use crate::projection::{OPEN, ProjectionKit, SELECT};
 use crate::tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
@@ -89,8 +89,8 @@ fn select(probe: ProbeMark) -> OperatorCall {
     })
 }
 fn observe(kit: &impl Instruments) {
-    let roots = node_columns(&["root"]);
-    let edges = node_columns(&["parent", "child"]);
+    let roots = operator_catalog::node_columns(&["root"]);
+    let edges = operator_catalog::node_columns(&["parent", "child"]);
     let inputs = [roots.clone(), edges.clone()];
     let tables = || {
         vec![
@@ -136,7 +136,7 @@ fn observe(kit: &impl Instruments) {
     let catalog = ops::operator_catalog::factory::new(OperatorItems, kit.clone());
     assert_eq!(
         catalog.shape(&probed, &[&roots, &edges]).unwrap(),
-        node_columns(&["root", "parent", "child"]),
+        operator_catalog::node_columns(&["root", "parent", "child"]),
         "catalog shape of the probed select"
     );
     let mut probed = builder::restore(
@@ -271,8 +271,8 @@ fn operators_enters_every_point() {
 #[test]
 fn run_enters_its_points() {
     let recorded = Recorder::default();
-    let roots = node_columns(&["root"]);
-    let edges = node_columns(&["parent", "child"]);
+    let roots = operator_catalog::node_columns(&["root"]);
+    let edges = operator_catalog::node_columns(&["parent", "child"]);
     let inputs = [roots.clone(), edges.clone()];
     let tables = vec![
         TestTable::from_rows(&roots, &[&[11]]),
@@ -507,7 +507,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     assert_eq!(catalog.inputs(&call), StepInputs(vec![7.into()]));
     assert_eq!(
         catalog.shape(&call, &[]),
-        Ok(node_columns(&["replacement"]))
+        Ok(operator_catalog::node_columns(&["replacement"]))
     );
 
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
@@ -555,7 +555,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         .unwrap();
     assert_eq!(
         PreparedNode::from((&plan, node)).shape,
-        &node_columns(&["replacement"])
+        &operator_catalog::node_columns(&["replacement"])
     );
 
     assert!(matches!(
