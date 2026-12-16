@@ -55,6 +55,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · worker loans, private service boundaries and prefix lifecycle** · 2026-12-16
+
+- [Code and tests](https://github.com/idiomatic-sh/idiomatic/commit/ea029f450) bind flat evaluation, five catalog items and prefix execution to the selected worker. A compile-fail test checks that a caller cannot borrow the worker's private buffers. Typed plan lookup reuses the validated node. Prefix expiry retains compiled dispatch across files. One visible posting stays borrowed. A pair now needs only the merged output buffer. Opus reviewed the changes and the follow-up. Tests cover tree order for two and three postings. There is no end-to-end performance result yet.
+- Local verification passed strict Clippy and rustdoc, Asymptote formatting, 916 unit tests, 20 allocation checks, 35 contracts and 6 positive and 41 negative doc tests. All 41 expected diagnostics matched. The audit preserved all 3,602 judgments across 161 operations, including 233 wrong-answer controls.
+- Focused Operators on this branch fell from 602 to 538 findings with zero suppressions. 78 cleared and 14 appeared, including seven contract checks. 265 service contract and three replay findings remain. With [separate #1126 assets](https://github.com/idiomatic-sh/idiomatic/commit/6a3fd0256) the same comparison went from 596 to 532, including 262 service contract and zero replay findings. Next address worker contract coverage and remaining construction outside the composition root.
+- The last full scan at [fa6a81be3](https://github.com/idiomatic-sh/idiomatic/commit/fa6a81be3) found 6,240 workspace findings and 24 suppressions, including 621 findings in Operators. The new full scan is running. The [previous remote run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49737660615) passed root, changes and pull-request with Ryo still running at last check. Current remote checks await publication. No caller changes.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · pattern cache retention, traversal binding and seeded projection replay** · 2026-12-16
 
 - [Cache regression](https://github.com/idiomatic-sh/idiomatic/commit/001e068c3) reproduced retained worker memory after a dictionary change. A 256-pattern file left 448 slots in an empty local map because cleanup skipped an already cleared map. The same test observed 112 slots after the fix. It checks that an oversized local cache shrinks, keeps reusable space and preserves the shared entry. This measures map capacity only.
