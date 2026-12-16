@@ -82,7 +82,7 @@ impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
     {
         move |words| {
             self.instruments.measure_leaf(
-                concat!(module_path!(), "::", stringify!(evaluation)).into(),
+                concat!(module_path!(), stringify!(::), stringify!(evaluation)).into(),
                 || {
                     crate::compare::concepts::scalar_evaluation::factory::new(
                         &self.instruments,
