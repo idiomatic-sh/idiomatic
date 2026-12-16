@@ -1,28 +1,13 @@
 //! Both terminal paths close the worker's outstanding probe exactly once.
+use super::super::Probes;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::kernels::constants::ANTI_PROBE;
 use crate::kernels::service_test;
 use crate::test_tables::Store;
-use instrumentation::recording::{Recorder, RecordingError};
-use instrumentation::{Instruments as _, Off, PointName};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments as _, Off};
 use std::cell::OnceCell;
-
-struct Probes(Recorder);
-
-impl Probes {
-    // Dropping a span start leaves OpenSpans. Only its originating recorder can close it.
-    fn completed(&self) -> Option<u64> {
-        match self.0.snapshot() {
-            Err(RecordingError::OpenSpans) => None,
-            Err(error) => panic!("invalid probe recording: {error:?}"),
-            Ok(snapshot) => {
-                let name: &'static str = PointName::from(ANTI_PROBE).into();
-                Some(snapshot.threads[&std::thread::current().id()].points[name].calls)
-            }
-        }
-    }
-}
 
 #[test]
 fn close_the_selected_workers_probes() {

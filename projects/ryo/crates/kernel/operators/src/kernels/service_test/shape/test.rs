@@ -1,6 +1,6 @@
 //! Projection resolves columns from the provided input schema.
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
-
+use crate::compare::types::Function;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
@@ -12,6 +12,7 @@ use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::{test_streams, test_worker};
@@ -19,6 +20,19 @@ use instrumentation::Off;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use std::cell::OnceCell;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TextPredicate(Function);
+
+impl ScalarSelectionServicePort for TextPredicate {
+    fn select(&self, function: Function) -> Function {
+        if function == Function::StartsWith {
+            self.0
+        } else {
+            function
+        }
+    }
+}
 
 #[test]
 fn projection_binds_and_reads_the_named_source_column() {
@@ -38,7 +52,7 @@ fn projection_binds_and_reads_the_named_source_column() {
     >(
         &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
         crate::compare::factory::new(
-            crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
+            crate::builder::evaluation(TextPredicate(Function::EndsWith), &Off),
             Off,
         ),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
@@ -52,7 +66,24 @@ fn projection_binds_and_reads_the_named_source_column() {
     ));
 }
 
-fn check(service: &(impl KernelsServicePort<Store> + OperatorShapeServicePort<OperatorCall>)) {
+fn check(
+    service: &(
+         impl KernelsServicePort<Store, Selection = TextPredicate>
+         + OperatorShapeServicePort<OperatorCall>
+     ),
+) {
+    assert_eq!(
+        service.selected_functions(),
+        &TextPredicate(Function::EndsWith)
+    );
+    assert_eq!(
+        service.selected_functions().select(Function::StartsWith),
+        Function::EndsWith
+    );
+    assert_eq!(
+        service.selected_functions().select(Function::Lower),
+        Function::Lower
+    );
     let (expected, project, _) = crate::kernels::service_test::unary();
     let input = Shape::from(vec![
         ShapeColumn {
@@ -81,13 +112,23 @@ fn check(service: &(impl KernelsServicePort<Store> + OperatorShapeServicePort<Op
         })))
     );
 
-    let table = TestTable::from_rows(&input, &[&[9, 41], &[9, 43], &[8, 41]]);
+    project_rows(service, &input, &expected, &project, unrelated);
+}
+
+fn project_rows(
+    service: &impl KernelsServicePort<Store>,
+    input: &Shape,
+    expected: &Shape,
+    project: &OperatorCall,
+    unrelated: Shape,
+) {
+    let table = TestTable::from_rows(input, &[&[9, 41], &[9, 43], &[8, 41]]);
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
-        &project,
+        project,
         [test_streams::relation()],
-        std::slice::from_ref(&input),
+        std::slice::from_ref(input),
         vec![table],
         Off,
     )
@@ -111,7 +152,7 @@ fn check(service: &(impl KernelsServicePort<Store> + OperatorShapeServicePort<Op
         .prepare(
             &work.plan,
             work.node,
-            &[&input],
+            &[input],
             &[],
             &mut work.context.dictionary,
         )
@@ -120,7 +161,7 @@ fn check(service: &(impl KernelsServicePort<Store> + OperatorShapeServicePort<Op
     let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
         WriterSlot::Output(work.node),
-        &expected,
+        expected,
     );
     let run = KernelRun {
         program: &work.plan,

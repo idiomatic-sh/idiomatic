@@ -129,6 +129,7 @@ pub(crate) struct SelectScratch<'a> {
 }
 
 /// Result of advancing a two-source `Select` keyed partner pushdown state machine.
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(super) enum PairProbeOutcome<T> {
     /// Suspended awaiting upstream node execution.
     NeedNode(PlanNodeId),

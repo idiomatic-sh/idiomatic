@@ -1,0 +1,59 @@
+//! A failed write must leave the same execution available for a fresh set loan.
+use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::service_test;
+use crate::kernels::types::PreparedStep;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorName;
+use crate::run::types::{NodeTable, TableHandle};
+use crate::test_operations;
+use crate::test_tables::Store;
+use instrumentation::Off;
+use std::cell::OnceCell;
+use std::ptr;
+
+#[test]
+fn output_slot_is_shared_across_loans() {
+    let mut work = test_operations::workload(OperatorName::Rows, 3, Off).unwrap();
+    let owner = service_test::worker(ryo_symbols::factory::new(Off), Off);
+    let recipe = owner
+        .prepare(
+            &work.plan,
+            work.node,
+            &[],
+            &[],
+            &mut work.context.dictionary,
+        )
+        .unwrap();
+    let slots = [const { OnceCell::new() }; 2];
+    let mut frame = super::super::evaluation(&mut work, &slots);
+    check(
+        &mut super::super::super::factory::new(&owner, &mut frame),
+        &owner,
+        &recipe,
+    );
+    let NodeTable::Materialized(TableHandle::Owned(rows)) = frame.output else {
+        panic!("the execution must own the recovered rows")
+    };
+    assert_eq!(rows.rows_as_words(), [[1], [2], [3]]);
+}
+
+fn check<'scope, 'r, W>(
+    service: &mut impl KernelExecutionServicePort<'scope, 'r, Store = Store, Worker = W>,
+    owner: &W,
+    recipe: &PreparedStep,
+) where
+    W: 'scope,
+{
+    assert!(ptr::eq(service.worker(), owner));
+    let node = service.frame().node;
+    assert_eq!(
+        service.ordered_sets().rows(recipe),
+        Err(OperatorFault::NotRun)
+    );
+    super::super::prepare_output(service, node);
+    assert_eq!(service.ordered_sets().rows(recipe), Ok(()));
+    assert!(ptr::eq(service.worker(), owner));
+    assert_eq!(service.frame().rows_in, 0_u64.into());
+}

@@ -2,8 +2,9 @@
 use crate::kernels::concepts::execute::schema::{KernelProgress, PairProbeState};
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
-use crate::kernels::concepts::keyed::schema::PairProbePhase;
+use crate::kernels::concepts::keyed::schema::{PairProbePhase, SelectProbe, SelectedKey};
 use crate::kernels::concepts::partition_binding::schema::PartitionEntry;
+use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 
 use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -122,4 +123,65 @@ fn check<'scope, 'r>(
         panic!("select must publish rows")
     };
     assert_eq!(rows.rows_as_words(), source.rows_as_words());
+
+    // Restrict the selection to node 1 and check the full row rather than its count.
+    let selected = TestTable::from_rows(source.shape(), &[&[1, 0, 1, 0, 1, 0, 7, 1, 0, 1]]);
+    let [empty, valid] =
+        [(); 2].map(|()| gather(&entry, &service.frame().buffers.store, &selected));
+    let handles = [OnceCell::new()];
+    assert_eq!(
+        service.finish_restricted_select(empty, &[], &handles),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        service.finish_restricted_select(valid, &readers, &handles),
+        Ok(Some(selected.clone()))
+    );
+    assert!(handles[0].get().is_none());
+
+    check_entry(service, &entry, &selected);
+    // Temporary outputs must not replace the primary publication.
+    let NodeTable::Materialized(TableHandle::Owned(published)) = &service.frame().output else {
+        panic!("the primary selection lost its output")
+    };
+    assert_eq!(published, source);
+}
+
+fn check_entry<'r>(
+    service: &mut impl PartnerProbeServicePort<'r, Store, Off>,
+    entry: &PartitionEntry<'_>,
+    selected: &TestTable,
+) {
+    assert_eq!(
+        service.run_partition_entry_select(entry, selected),
+        Ok(Some(selected.clone()))
+    );
+    let project = super::super::projection(&[&[3]]);
+    let non_select = PartitionEntry {
+        entry_node: &project.plan.as_ref()[project.node],
+        ..*entry
+    };
+    assert_eq!(
+        service.run_partition_entry_select(&non_select, selected),
+        Err(OperatorFault::WrongOperation)
+    );
+}
+
+fn gather<'a>(
+    entry: &PartitionEntry<'a>,
+    store: &Store,
+    selected: &TestTable,
+) -> SelectProbe<'a, Store> {
+    SelectProbe {
+        id: entry.entry_id,
+        node: entry.entry_node,
+        selection_key: SelectedKey {
+            arguments: entry.entry_args,
+            term: ProjectedColumn {
+                source: entry.keyed_source,
+                column: entry.keyed_col,
+            },
+        },
+        keys: store.each_key(selected, entry.keyed_col),
+    }
 }

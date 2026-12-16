@@ -2,6 +2,7 @@
 use super::interface::KernelExecutionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execute::schema::{KernelState, PrimaryCount};
+use crate::kernels::constants::ANTI_PROBE;
 use crate::kernels::service_test;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
@@ -13,12 +14,49 @@ use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
-use crate::test_tables::{Store, TestTable};
+use crate::test_tables::{Store, TestReader, TestTable};
 use crate::test_worker::{self, Work};
-use instrumentation::Off;
+use instrumentation::recording::{Recorder, RecordingError};
+use instrumentation::{Off, PointName};
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
+
+// Compare observable schema and ordered payload, independently of storage and index caches.
+impl PartialEq for TestReader<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.rows() == other.rows()
+            && self.width() == other.width()
+            && (0..usize::from(self.width())).all(|index| {
+                let column = u32::try_from(index).unwrap().into();
+                self.kind(column) == other.kind(column)
+                    && self.column(column).as_ref() == other.column(column).as_ref()
+            })
+    }
+}
+impl PartialEq for TestTable {
+    fn eq(&self, other: &Self) -> bool {
+        self.shape() == other.shape() && self.reader() == other.reader()
+    }
+}
+
+struct Probes(Recorder);
+
+impl Probes {
+    // Dropping a span start leaves OpenSpans. Only its originating recorder can close it.
+    fn completed(&self) -> Option<u64> {
+        match self.0.snapshot() {
+            Err(RecordingError::OpenSpans) => None,
+            Err(error) => panic!("invalid probe recording: {error:?}"),
+            Ok(snapshot) => {
+                let name: &'static str = PointName::from(ANTI_PROBE).into();
+                Some(snapshot.threads[&std::thread::current().id()].points[name].calls)
+            }
+        }
+    }
+}
 
 fn projection(
     values: &[&[u64]],
@@ -138,6 +176,7 @@ mod antijoin;
 mod boundary;
 mod dispatch;
 mod inputs;
+mod ordered;
 mod pair;
 mod probes;
 mod rollback;

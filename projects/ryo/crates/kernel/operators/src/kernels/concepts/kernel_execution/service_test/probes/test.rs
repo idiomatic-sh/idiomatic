@@ -2,9 +2,11 @@
 use crate::kernels::concepts::execute::schema::{AntiPhase, PairProbeState};
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::keyed::schema::PairProbePhase;
+use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingPairFrame};
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
+use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
 use crate::kernels::schema::PairDescent;
+use crate::kernels::schema::PairProbeOutcome;
 use crate::kernels::service_test;
 use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::errors::OperatorFault;
@@ -34,6 +36,7 @@ fn check<'scope, 'r>(
              impl KernelExecutionServicePort<'scope, 'r, Store = Store>
              + KernelDispatchServicePort<'r, Store, Off>
              + PartnerDescentServicePort<'r, Store>
+             + PartnerProbeServicePort<'r, Store, Off>
          ),
     left: &TestTable,
 ) {
@@ -84,4 +87,51 @@ fn check<'scope, 'r>(
         state.anti_phase,
         Some(AntiPhase::Unwind { current: None })
     ));
+
+    // An invalid owner cannot provide the fallback right input.
+    let [first, second, third] = [3, 7, 8].map(|key| [key, 0, 1, key, 0, 0, 7, 0, 0, key]);
+    let filtered = || TestTable::from_rows(&node.source_shapes[0], &[&first, &second, &third]);
+    let right = || TestTable::from_rows(&node.source_shapes[1], &[&second]);
+    let expected = || TestTable::from_rows(&node.shape, &[&first, &third]);
+    assert_eq!(
+        service.unwind_pair_anti(u32::MAX.into(), node, args, filtered(), None),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(
+        service.unwind_pair_anti(owner, node, args, filtered(), Some(right())),
+        Ok(expected())
+    );
+    let entry = |id| PendingPairFrame::Anti {
+        id,
+        node,
+        args,
+        filtered_left: filtered(),
+    };
+    probe.stack.push(entry(u32::MAX.into()));
+    assert_eq!(
+        service.unwind_one_pair_frame(&mut probe, None),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(probe.stack.len(), 1);
+    assert_eq!(
+        service.advance_pair_probe(&mut probe),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(probe.stack.len(), 1);
+    probe.stack.clear();
+    probe.stack.push(entry(owner));
+    assert_eq!(
+        service.unwind_one_pair_frame(&mut probe, Some(right())),
+        Ok(None)
+    );
+    assert!(probe.stack.is_empty());
+    assert_eq!(
+        service.advance_pair_probe(&mut probe),
+        Ok(PairProbeOutcome::Restricted(expected()))
+    );
+    assert!(probe.phase.is_none());
+    assert_eq!(
+        service.advance_pair_probe(&mut probe),
+        Ok(PairProbeOutcome::Fallback)
+    );
 }

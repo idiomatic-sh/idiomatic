@@ -1,11 +1,13 @@
 //! Primary reads count each open once, even across multiple readiness checks.
+use super::super::Probes;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
+use crate::kernels::constants::ANTI_PROBE;
 use crate::kernels::service_test;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::test_tables::Store;
-use instrumentation::Off;
-use ryo_table::stored_read::interface::StoredReadServicePort;
+use crate::test_tables::{Store, TestTable};
+use instrumentation::recording::Recorder;
+use instrumentation::{Instruments as _, Off};
 use std::cell::OnceCell;
 
 #[test]
@@ -13,15 +15,22 @@ fn count_once_and_consume_once() {
     let mut work = super::super::projection(&[&[3], &[8], &[3]]);
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);
-    let owner = service_test::worker(ryo_symbols::factory::new(Off), Off);
-    check(&mut super::super::super::factory::new(&owner, &mut frame));
+    let probes = Probes(Recorder::default());
+    let recorded_worker = |observed: &Probes| {
+        service_test::worker(ryo_symbols::factory::new(Off), observed.0.clone())
+    };
+    check(
+        &mut super::super::super::factory::new(&recorded_worker(&probes), &mut frame),
+        &probes,
+    );
 }
 
 fn check<'scope, 'r>(
     service: &mut (
              impl KernelExecutionServicePort<'scope, 'r, Store = Store>
-             + KernelInputsServicePort<'r, Store, Off>
+             + KernelInputsServicePort<'r, Store, Recorder>
          ),
+    probes: &Probes,
 ) {
     let node = service.frame().node;
     let mut state = super::super::pending();
@@ -40,26 +49,19 @@ fn check<'scope, 'r>(
         Ok(None)
     );
     assert_eq!(service.frame().rows_in, 3_u64.into());
-    assert_eq!(
-        service.take_primary().map(|reader| reader.rows()),
-        Ok(3_usize.into())
-    );
-    assert_eq!(
-        service.take_primary().map(|reader| reader.rows()),
-        Err(OperatorFault::MissingInput)
-    );
+    let (shape, _, _) = service_test::unary();
+    let expected = TestTable::from_rows(&shape, &[&[3], &[8], &[3]]);
+    assert_eq!(service.take_primary(), Ok(expected.reader()));
+    assert_eq!(service.take_primary(), Err(OperatorFault::MissingInput));
     let slot = OnceCell::new();
     assert_eq!(
-        service
-            .pull_ready(node, 1.into(), &slot)
-            .map(|reader| reader.rows()),
+        service.pull_ready(node, 1.into(), &slot),
         Err(OperatorFault::MissingInput)
     );
+    assert!(slot.get().is_none());
     assert_eq!(
-        service
-            .pull_ready(node, 0.into(), &slot)
-            .map(|reader| reader.rows()),
-        Ok(3_usize.into())
+        service.pull_ready(node, 0.into(), &slot),
+        Ok(expected.reader())
     );
     assert_eq!(service.frame().rows_in, 6_u64.into());
     assert_eq!(
@@ -68,17 +70,14 @@ fn check<'scope, 'r>(
     );
     let slots = [const { OnceCell::new() }; 2];
     assert_eq!(
-        service.pull_all(node, &slots[..1]).map(|readers| readers
-            .iter()
-            .map(StoredReadServicePort::rows)
-            .collect::<Vec<_>>()),
-        Ok(vec![3_usize.into()])
+        service.pull_all(node, &slots[..1]),
+        Ok(vec![expected.reader()])
     );
     assert_eq!(service.frame().rows_in, 9_u64.into());
     let extra = [const { OnceCell::new() }; 2];
     assert_eq!(
-        service.pull_all(node, &extra).unwrap_err(),
-        OperatorFault::MissingInput
+        service.pull_all(node, &extra),
+        Err(OperatorFault::MissingInput)
     );
     // Reading the first input succeeded and counts toward work performed.
     // The missing second input must not be filled or counted.
@@ -88,4 +87,11 @@ fn check<'scope, 'r>(
         [vec![3], vec![8], vec![3]]
     );
     assert!(extra[1].get().is_none());
+
+    let completed = Some(1);
+    state.probe_span = Some(probes.0.enter(ANTI_PROBE.into()));
+    assert_ne!(probes.completed(), completed);
+    service.leave_probe(&mut state);
+    assert_eq!(probes.completed(), completed);
+    assert!(state.probe_span.is_none());
 }
