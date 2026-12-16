@@ -6,8 +6,12 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Borrow the current frame only while inspecting a predicate.
 pub trait SetsBindingServicePort: Send + Sync {
+    /// Configuration retained between probes.
+    type Policy;
+    /// Borrow the selected probe configuration before inspecting the frame.
+    fn probe_policy(&self) -> &Self::Policy;
     /// Probe the current tree and filled relations.
-    type Probe<'a, S, P>: SetsServicePort + From<(&'a Self, &'a FileBuffers<S>, &'a P)> + 'a
+    type Probe<'a, S, P>: SetsServicePort + From<(&'a Self::Policy, &'a FileBuffers<S>, &'a P)> + 'a
     where
         Self: 'a,
         S: WorkerTablesServicePort + 'a,

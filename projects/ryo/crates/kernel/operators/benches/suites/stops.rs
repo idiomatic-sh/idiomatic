@@ -7,6 +7,7 @@ use ryo_operators::compare::interface::CompareServicePort;
 use ryo_operators::compare::schema::FileDecision;
 use ryo_operators::compare::types::Scalar;
 use ryo_operators::compare::types::{AnswerBank, AnswerScope, Function, PredicateOutcome};
+use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::operands::types::FileDomain;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
@@ -31,7 +32,7 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::FileBuffers;
-use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;
+use ryo_operators::stop_file::interface::StopFileServicePort as _;
 use ryo_operators::stops::interface::StopsServicePort;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
@@ -370,6 +371,13 @@ impl<T: StopsServicePort<Store>> StopsServicePort<Store> for Admission<T> {
     type Prefix = T::Prefix;
     type Selection = T::Selection;
     type Decision = T::Decision;
+    type File<'a, P, R>
+        = T::File<'a, P, R>
+    where
+        Self: 'a,
+        Store: 'a,
+        P: PlanInputsServicePort<Store> + 'a,
+        R: FileResourcesServicePort + 'a;
     fn prefix(&self) -> &Self::Prefix {
         self.0.prefix()
     }
@@ -379,6 +387,10 @@ impl<T: StopsServicePort<Store>> StopsServicePort<Store> for Admission<T> {
     }
 }
 impl<T: SetsBindingServicePort> SetsBindingServicePort for Admission<T> {
+    type Policy = Self;
+    fn probe_policy(&self) -> &Self {
+        self
+    }
     type Probe<'a, S, P>
         = Admission<T::Probe<'a, S, P>>
     where
@@ -390,7 +402,10 @@ impl<'a, T: SetsBindingServicePort, S: Tables + 'a, P: PlanInputsServicePort<S> 
     From<(&'a Admission<T>, &'a FileBuffers<S>, &'a P)> for Admission<T::Probe<'a, S, P>>
 {
     fn from((worker, buffers, inputs): (&'a Admission<T>, &'a FileBuffers<S>, &'a P)) -> Self {
-        Self((&worker.0, buffers, inputs).into(), worker.1.clone())
+        Self(
+            (worker.0.probe_policy(), buffers, inputs).into(),
+            worker.1.clone(),
+        )
     }
 }
 /// Distinguish an attempted exclusion from one that actually drops a file.

@@ -25,7 +25,7 @@ use crate::run::interface::RunServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
-use crate::stops::concepts::decision::interface::DecisionServicePort as _;
+use crate::stop_file::interface::StopFileServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;

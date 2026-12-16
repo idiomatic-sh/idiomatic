@@ -36,7 +36,7 @@ use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::Publication;
 use crate::run::types::TableHandle;
-use crate::stops::concepts::decision::interface::DecisionServicePort as _;
+use crate::stop_file::interface::StopFileServicePort as _;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::stops::types::{FactPredicate, StopAnswer};
@@ -121,7 +121,7 @@ fn stops_no_rows_leaf_only_after_relation_is_already_filled() {
     assert_eq!(
         stop(&mut work),
         StopAnswer::Proceed,
-        "unfilled base relation must not be eagerly filled by DecisionServicePort::stopped"
+        "unfilled base relation must not be eagerly filled by StopFileServicePort::stopped"
     );
     assert!(
         work.input.fail_next_fill,
@@ -820,7 +820,7 @@ fn check<B>(
     work.input.fail_next_fill = true;
     let node = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(
-        B::Probe::from((sets, work.worker.frame(), &work.input)).excludes_facts(
+        B::Probe::from((sets.probe_policy(), work.worker.frame(), &work.input)).excludes_facts(
             &work.plan,
             node,
             FactPredicate::Base

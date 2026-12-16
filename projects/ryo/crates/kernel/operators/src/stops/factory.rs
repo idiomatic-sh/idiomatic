@@ -3,7 +3,7 @@ use super::interface::StopsServicePort;
 use super::service::StopsService;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::stop_file::interface::StopFileServicePort;
+use crate::stops::concepts::decision::interface::DecisionServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -17,13 +17,13 @@ pub fn new<I, S, D, Prefix>(
     decision: D,
     prefix: Prefix,
     instruments: &I,
-) -> impl StopsServicePort<S, Prefix = Prefix, Selection = D::Selection, Decision = D>
+) -> impl StopsServicePort<S, Prefix = Prefix, Selection = D::Selection, Decision = D::Policy>
 + Clone
 + use<I, S, D, Prefix>
 where
     I: Instruments,
     S: WorkerTablesServicePort,
-    D: StopFileServicePort + Clone,
+    D: DecisionServicePort + Clone,
     D::Selection: ScalarSelectionServicePort + Clone + Send + Sync,
     Prefix: PrefixServicePort,
 {

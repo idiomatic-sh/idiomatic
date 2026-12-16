@@ -4,7 +4,6 @@ use crate::compare::schema::MembershipHit;
 use crate::compare::types::{
     BitMask, BlockIndex, LiteralWord, Membership, Scalar, SymbolSet, SymbolSetBlock,
 };
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
@@ -79,9 +78,9 @@ fn excludes_kinds_records_one_decision_for_the_entire_predicate() {
     assert_eq!(measured.outcomes["Empty"], 2);
 }
 
-fn check(policy: &(impl SetsBindingServicePort + ObservationServicePort<Kit = Recorder>)) {
+fn check(policy: &impl SetsBindingServicePort<Policy = Recorder>) {
     let point = "ryo_operators::stops::concepts::sets::service::excludes_kinds";
-    assert_eq!(policy.operation_observer(), &Calls(point, 0));
+    assert_eq!(policy.probe_policy(), &Calls(point, 0));
     let source = PlanInput::Tree(TreeInput {
         catalog: Relation::SyntaxTree,
         form: TreeForm::Elements,
@@ -121,7 +120,7 @@ fn check(policy: &(impl SetsBindingServicePort + ObservationServicePort<Kit = Re
         probe(policy, buffers, &work.input).excludes_kinds(&work.plan, node, &missing),
         StopAnswer::Proceed
     );
-    assert_eq!(policy.operation_observer(), &Calls(point, 5));
+    assert_eq!(policy.probe_policy(), &Calls(point, 5));
 }
 
 fn kind(word: u64) -> Scalar {
@@ -191,5 +190,5 @@ where
     S: WorkerTablesServicePort,
     P: PlanInputsServicePort<S>,
 {
-    B::Probe::from((policy, buffers, inputs))
+    B::Probe::from((policy.probe_policy(), buffers, inputs))
 }

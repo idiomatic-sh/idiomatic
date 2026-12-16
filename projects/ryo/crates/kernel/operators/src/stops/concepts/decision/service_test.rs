@@ -1,6 +1,6 @@
 //! Verify the scoped stop decision against a real prepared plan.
 use super::interface::DecisionServicePort;
-use super::service::DecisionFactory;
+use super::service::DecisionService;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
@@ -94,7 +94,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
 }
 
 fn check_stop(
-    service: &mut impl DecisionServicePort,
+    service: &mut impl StopFileServicePort,
     plan: &PreparedProgram,
     node: PlanNodeId,
     expected: StopAnswer,
@@ -153,7 +153,7 @@ fn replacing_an_empty_producer_invalidates_the_decision_without_filling_inputs()
     );
 }
 
-fn check(policy: &(impl StopFileServicePort + ObservationServicePort<Kit = Recorder>)) {
+fn check(policy: &(impl DecisionServicePort + ObservationServicePort<Kit = Recorder>)) {
     assert_eq!(policy.operation_observer(), &Calls("operators.stop", 0));
     let mut work = projected_base();
     work.input.fail_next_fill = true;
@@ -232,19 +232,19 @@ fn borrow_file<'a, W, Prefix, P, R>(
     resources: &'a mut R,
 ) -> W::File<'a, Prefix, Store, P, R>
 where
-    W: StopFileServicePort,
+    W: DecisionServicePort,
     Prefix: PrefixServicePort,
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
-    W::File::from((owner, prefix, buffers, inputs, resources))
+    W::File::from((owner.decision_policy(), prefix, buffers, inputs, resources))
 }
 
 #[test]
 fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
     let mut work = projected_base();
     work.input.fail_next_fill = true;
-    let owner = DecisionFactory::new(
+    let owner = DecisionService::new(
         crate::builder::evaluation(FunctionItems, &Off),
         crate::stops::concepts::sets::factory::new(Off),
         Off,
@@ -284,7 +284,7 @@ fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
 }
 
 fn check_proofs(
-    proof: &mut (impl ProofServicePort + DecisionServicePort),
+    proof: &mut (impl ProofServicePort + StopFileServicePort),
     plan: &PreparedProgram,
     node: PlanNodeId,
     file: CellWord,

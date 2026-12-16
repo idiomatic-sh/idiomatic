@@ -13,7 +13,6 @@ use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
 use crate::stop_file::interface::StopFileServicePort;
-use crate::stops::concepts::decision::interface::DecisionServicePort;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
@@ -249,15 +248,11 @@ impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
     fn decision(&self) -> &Self {
         self
     }
-}
-impl<Prefix: PrefixServicePort> StopFileServicePort for Proceed<Prefix> {
-    type Selection = FunctionItems;
-    type File<'a, M, S, P, R>
+    type File<'a, P, R>
         = AlwaysProceed
     where
         Self: 'a,
-        M: PrefixServicePort + 'a,
-        S: WorkerTablesServicePort + 'a,
+        S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
 }
@@ -283,7 +278,7 @@ impl<'a, Prefix, M, S: WorkerTablesServicePort, P, R>
         Self
     }
 }
-impl DecisionServicePort for AlwaysProceed {
+impl StopFileServicePort for AlwaysProceed {
     fn stopped(&mut self, _: &PreparedProgram, _: PlanNodeId) -> StopAnswer {
         StopAnswer::Proceed
     }

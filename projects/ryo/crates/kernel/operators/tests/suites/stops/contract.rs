@@ -2,12 +2,16 @@
 use crate::tables::{Store, TestTable};
 use instrumentation::Off;
 use ryo_operators::compare::types::{FunctionItems, Scalar};
+use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
+use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::types::{BoundNode, PreparedProgram};
 use ryo_operators::prepare::types::{PlanInput, PreparedNode};
 use ryo_operators::run::types::FileBuffers;
-use ryo_operators::stops::concepts::decision::interface::DecisionServicePort as _;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::stop_file::interface::StopFileServicePort;
+use ryo_operators::stops::concepts::decision::interface::DecisionServicePort;
 use ryo_operators::stops::concepts::sets::interface::SetsServicePort;
 use ryo_operators::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use ryo_operators::stops::interface::StopsServicePort;
@@ -23,6 +27,13 @@ impl<S: WorkerTablesServicePort, W: StopsServicePort<S>> StopsServicePort<S> for
         self.0.prefix()
     }
     type Decision = W::Decision;
+    type File<'a, P, R>
+        = W::File<'a, P, R>
+    where
+        Self: 'a,
+        S: 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
     fn decision(&self) -> &Self::Decision {
         self.0.decision()
     }
@@ -62,6 +73,10 @@ fn a_closed_stream_bypasses_the_cached_file_mismatch() {
 #[derive(Clone)]
 struct Absent;
 impl SetsBindingServicePort for Absent {
+    type Policy = Self;
+    fn probe_policy(&self) -> &Self {
+        self
+    }
     type Probe<'a, S, P>
         = Self
     where
@@ -126,4 +141,72 @@ fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
             .stopped(&work.plan, work.node);
     assert!(work.input.fail_next_fill);
     answer
+}
+
+/// The caller knows one producer is empty independently of the file's cached results.
+#[derive(Clone)]
+struct KnownEmpty(PlanNodeId);
+impl DecisionServicePort for KnownEmpty {
+    type Selection = FunctionItems;
+    type Policy = PlanNodeId;
+    fn decision_policy(&self) -> &PlanNodeId {
+        &self.0
+    }
+    type File<'a, Prefix, S, P, R>
+        = SelectedNode<'a>
+    where
+        Prefix: PrefixServicePort + 'a,
+        S: WorkerTablesServicePort + 'a,
+        P: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+struct SelectedNode<'a>(&'a PlanNodeId);
+impl<'a, Prefix, S: WorkerTablesServicePort, P, R>
+    From<(
+        &'a PlanNodeId,
+        &'a Prefix,
+        &'a mut FileBuffers<S>,
+        &'a P,
+        &'a mut R,
+    )> for SelectedNode<'a>
+{
+    fn from(
+        (node, _, _, _, _): (
+            &'a PlanNodeId,
+            &'a Prefix,
+            &'a mut FileBuffers<S>,
+            &'a P,
+            &'a mut R,
+        ),
+    ) -> Self {
+        Self(node)
+    }
+}
+impl StopFileServicePort for SelectedNode<'_> {
+    fn stopped(&mut self, _: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
+        if node == *self.0 {
+            StopAnswer::Empty
+        } else {
+            StopAnswer::Proceed
+        }
+    }
+}
+
+#[test]
+fn external_decision_selects_one_empty_node_without_demanding_the_file() {
+    let mut work = crate::producer::projection(Off, 8, true);
+    let base = PlanNodeId::from(0);
+    assert_ne!(work.node, base);
+    let policy = ryo_operators::stops::factory::new(
+        KnownEmpty(work.node),
+        crate::builder::prefix(Off, &work.input.tree),
+        &Off,
+    );
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    work.input.fail_next_fill = true;
+    let mut file =
+        crate::file_loans::stop_file(&policy, &mut buffers, &work.input, &mut work.context);
+    assert_eq!(file.stopped(&work.plan, base), StopAnswer::Proceed);
+    assert_eq!(file.stopped(&work.plan, work.node), StopAnswer::Empty);
+    assert!(work.input.fail_next_fill);
 }
