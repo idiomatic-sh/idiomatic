@@ -36,12 +36,7 @@ fn scalar_operations_use_the_active_dictionary_and_cache() {
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .expect("valid prefix");
     check(
-        &mut crate::compare::concepts::scalar_evaluation::factory::values(
-            &Off,
-            &FunctionItems,
-            &binder,
-            &mut words,
-        ),
+        &mut super::super::super::factory::new(&Off, &FunctionItems, &binder, &mut words),
         &compiled,
         symbol,
         path_id,

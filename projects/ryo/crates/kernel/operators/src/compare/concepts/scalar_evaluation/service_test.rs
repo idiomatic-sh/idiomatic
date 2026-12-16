@@ -333,7 +333,7 @@ fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
     let predicate = worker
         .bind(Function::Matches, b"[02468]$".as_slice().into())
         .expect("even digit suffix");
-    let mut evaluator = super::factory::values(&Off, &FunctionItems, &worker, &mut words);
+    let mut evaluator = super::factory::new(&Off, &FunctionItems, &worker, &mut words);
     let mut bank = AnswerBank::default();
     bank.matchers.push(AnswerPages::default());
     for &(id, expected) in entries.iter().chain(entries.iter().rev()) {

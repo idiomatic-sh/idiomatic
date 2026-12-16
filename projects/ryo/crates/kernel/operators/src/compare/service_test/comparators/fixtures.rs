@@ -104,7 +104,7 @@ where
         &'a self,
         words: &'a mut impl ScalarWordsServicePort,
     ) -> impl ScalarValuesServicePort + 'a {
-        crate::compare::concepts::scalar_evaluation::factory::values(
+        crate::compare::concepts::scalar_evaluation::factory::new(
             self.0.operation_observer(),
             self.0.selected_functions(),
             &self.0,

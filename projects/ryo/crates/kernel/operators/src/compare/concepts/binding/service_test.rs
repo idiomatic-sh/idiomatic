@@ -220,7 +220,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         bytes: Vec::new(),
     };
     let worker = crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
-    let mut res = crate::compare::concepts::scalar_evaluation::factory::values(
+    let mut res = crate::compare::concepts::scalar_evaluation::factory::new(
         &Off,
         &FunctionItems,
         &worker,
