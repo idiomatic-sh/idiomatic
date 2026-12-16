@@ -5,7 +5,7 @@ use crate::run::types::{NodeTable, TableHandle};
 use crate::steps::types::PlanNodeId;
 
 /// Replace frame slots and release owned tables through this worker's selected store.
-pub(in crate::run) trait FrameStorageServicePort {
+pub(crate) trait FrameStorageServicePort {
     /// Owned or lent table handle accepted by the selected store.
     type Table;
     /// Invalidate memoized stop answers without releasing the retained slots.

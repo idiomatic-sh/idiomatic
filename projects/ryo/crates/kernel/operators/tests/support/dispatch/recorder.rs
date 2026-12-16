@@ -1,5 +1,6 @@
 //! Run and observe the physical operator selected for historical inputs.
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::operands::types::CountedRows;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupCountArguments;
@@ -8,7 +9,6 @@ use crate::operator_catalog::types::UnionArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedProgram;
-use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::types::PlanNodeId;
 use crate::stop_file::interface::StopFileServicePort;
@@ -267,7 +267,7 @@ impl<'a, F, Prefix, M, S: WorkerTablesServicePort, P, R>
     From<(
         &'a Proceed<Prefix, F>,
         &'a M,
-        &'a mut FileBuffers<S>,
+        FrameLoan<'a, S>,
         &'a P,
         &'a mut R,
     )> for AlwaysProceed<'a, F>
@@ -276,7 +276,7 @@ impl<'a, F, Prefix, M, S: WorkerTablesServicePort, P, R>
         (policy, _, _, _, _): (
             &'a Proceed<Prefix, F>,
             &'a M,
-            &'a mut FileBuffers<S>,
+            FrameLoan<'a, S>,
             &'a P,
             &'a mut R,
         ),

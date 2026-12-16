@@ -3,11 +3,13 @@ use super::super::super::interface::StopsServicePort;
 use crate::compare::service_test::Remap;
 use crate::compare::types::Function;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::types::OperatorName;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::PreparedProgram;
-use crate::run::types::{FileBuffers, RunPhase};
+use crate::run::types::RunPhase;
 use crate::steps::types::PlanNodeId;
 use crate::stop_file::interface::StopFileServicePort;
 use crate::stops::concepts::decision::interface::DecisionServicePort;
@@ -43,10 +45,10 @@ impl DecisionServicePort for ExcludedFile {
 struct FileDecision(StopAnswer);
 
 impl<Prefix, S: WorkerTablesServicePort, P: PlanInputsServicePort<S>, R>
-    From<(&ExcludedFile, &Prefix, &mut FileBuffers<S>, &P, &mut R)> for FileDecision
+    From<(&ExcludedFile, &Prefix, FrameLoan<'_, S>, &P, &mut R)> for FileDecision
 {
     fn from(
-        (policy, _, _, inputs, _): (&ExcludedFile, &Prefix, &mut FileBuffers<S>, &P, &mut R),
+        (policy, _, _, inputs, _): (&ExcludedFile, &Prefix, FrameLoan<'_, S>, &P, &mut R),
     ) -> Self {
         match inputs.phase() {
             RunPhase::File(file) if file == policy.file => Self(StopAnswer::Empty),
@@ -109,7 +111,7 @@ fn check(
     let mut work =
         crate::test_operations::workload(OperatorName::Project, 3, Off).expect("project");
     assert_eq!(service.prefix().has_matchers(&work.plan), Presence::Absent);
-    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let mut buffers = crate::frame_owner::factory::new(Store::<false>::default(), Off);
     work.input.fail_next_fill = true;
     for (file, closed, expected) in [
         (17, false, first),
@@ -121,7 +123,7 @@ fn check(
         work.input.file = file.into();
         work.input.closed = closed;
         let mut loan =
-            crate::file_loans::stop_file(service, &mut buffers, &work.input, &mut work.context);
+            crate::file_loans::stop_file(service, buffers.lend(), &work.input, &mut work.context);
         assert_eq!(loan.stopped(&work.plan, work.node), expected);
     }
     assert!(work.input.fail_next_fill);

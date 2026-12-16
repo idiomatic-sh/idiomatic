@@ -26,7 +26,6 @@ use crate::prepare::types::{
 use crate::run::types::{FileBuffers, NodeRows, RunPhase};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, RowCount};
@@ -164,7 +163,7 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
             || producer.lifetime != StepScope::PerFile
             || producer.fault.is_some()
             || self.buffers.scratch.protected.contains(id)
-            || !matches!(self.buffers.rows(*id), NodeRows::Absent)
+            || !matches!(NodeRows::from((self.buffers, *id)), NodeRows::Absent)
         {
             return Ok(None);
         }
@@ -252,7 +251,7 @@ impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S
             || producer.fault.is_some()
             || producer.profile.subgraph_may_fault != FaultRisk::Clean
             || self.buffers.scratch.protected.contains(&target_id)
-            || !matches!(self.buffers.rows(target_id), NodeRows::Absent)
+            || !matches!(NodeRows::from((self.buffers, target_id)), NodeRows::Absent)
         {
             return Ok(None);
         }

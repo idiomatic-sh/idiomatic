@@ -14,7 +14,6 @@ use crate::run::service_test::Calls;
 use crate::run::service_test::ScanRecorder;
 use crate::run::types::{FileBuffers, NodeTable, Publication};
 use crate::test_tables::Store;
-use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use std::ptr;
@@ -84,7 +83,7 @@ fn check(service: &impl ExecutionPoliciesServicePort) {
         Publication(NodeTable::Empty),
         StepScope::PerFile,
     );
-    assert!(matches!(frame.table(node), NodeTable::Empty));
+    assert!(matches!(NodeTable::from((&frame, node)), NodeTable::Empty));
     assert_eq!(
         availability(service.scans().partitions(), &frame, node),
         SlotAvailability::Occupied

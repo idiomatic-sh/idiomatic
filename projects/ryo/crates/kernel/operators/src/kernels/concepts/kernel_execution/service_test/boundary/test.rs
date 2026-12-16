@@ -13,6 +13,7 @@ use crate::operands::types::NullKeyPolicy;
 
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
+use crate::prepare::types::BoundNode;
 use crate::run::concepts::writer_store::interface::{
     WriterSessionServicePort as _, WriterStoreServicePort,
 };
@@ -51,10 +52,9 @@ fn check<'scope, 'r>(
     let frame = service.frame();
     let owner = frame.node;
     let node = &frame.program.as_ref()[owner];
+    let entry = partition(owner, node, nodes);
+    let args = entry.entry_args;
     let step = node.binding.as_deref().unwrap();
-    let OperatorCall::Select(args) = &node.call else {
-        panic!("expected select")
-    };
     let BoundOperation::Select(select) = &step.as_ref().data else {
         panic!("expected a bound select")
     };
@@ -68,15 +68,6 @@ fn check<'scope, 'r>(
     };
     let invalid = boundary();
     let ready = boundary();
-    let entry = PartitionEntry {
-        entry_id: owner,
-        entry_node: node,
-        entry_args: args,
-        keyed_source: 0.into(),
-        keyed_col: 0.into(),
-        external_nodes: &[],
-        subgraph_nodes: nodes,
-    };
     let mut probe = PairProbeState {
         phase: None,
         stack: Vec::new(),
@@ -126,7 +117,9 @@ fn check<'scope, 'r>(
     assert_eq!(rows.rows_as_words(), source.rows_as_words());
 
     // Restrict the selection to node 1 and check the full row rather than its count.
-    let selected = TestTable::from_rows(source.shape(), &[&[1, 0, 1, 0, 1, 0, 7, 1, 0, 1]]);
+    let shape = crate::test_operations::schema();
+    let row = &[1, 0, 1, 0, 1, 0, 7, 1, 0, 1];
+    let selected = TestTable::from_rows(&shape, &[row]);
     let [empty, valid] =
         [(); 2].map(|()| gather(&entry, &service.frame().buffers.store, &selected));
     let handles = [OnceCell::new()];
@@ -136,11 +129,23 @@ fn check<'scope, 'r>(
     );
     assert_eq!(
         service.finish_restricted_select(valid, &readers, &handles),
-        Ok(Some(selected.clone()))
+        Ok(Some(TestTable::from_rows(&shape, &[row])))
     );
     assert!(handles[0].get().is_none());
 
-    check_entry(service, &entry, &selected);
+    assert_eq!(
+        service.run_partition_entry_select(&entry, &selected),
+        Ok(Some(TestTable::from_rows(&shape, &[row])))
+    );
+    let project = super::super::projection(&[&[3]]);
+    let non_select = PartitionEntry {
+        entry_node: &project.plan.as_ref()[project.node],
+        ..entry
+    };
+    assert_eq!(
+        service.run_partition_entry_select(&non_select, &selected),
+        Err(OperatorFault::WrongOperation)
+    );
     // Temporary outputs must not replace the primary publication.
     let NodeTable::Materialized(TableHandle::Owned(published)) = &service.frame().output else {
         panic!("the primary selection lost its output")
@@ -148,24 +153,23 @@ fn check<'scope, 'r>(
     assert_eq!(published, source);
 }
 
-fn check_entry<'r>(
-    service: &mut impl PartnerProbeServicePort<'r, Store, Off>,
-    entry: &PartitionEntry<'_>,
-    selected: &TestTable,
-) {
-    assert_eq!(
-        service.run_partition_entry_select(entry, selected),
-        Ok(Some(selected.clone()))
-    );
-    let project = super::super::projection(&[&[3]]);
-    let non_select = PartitionEntry {
-        entry_node: &project.plan.as_ref()[project.node],
-        ..*entry
+fn partition<'a>(
+    owner: PlanNodeId,
+    node: &'a BoundNode,
+    nodes: &'a [PlanNodeId],
+) -> PartitionEntry<'a> {
+    let OperatorCall::Select(args) = &node.call else {
+        panic!("expected select")
     };
-    assert_eq!(
-        service.run_partition_entry_select(&non_select, selected),
-        Err(OperatorFault::WrongOperation)
-    );
+    PartitionEntry {
+        entry_id: owner,
+        entry_node: node,
+        entry_args: args,
+        keyed_source: 0.into(),
+        keyed_col: 0.into(),
+        external_nodes: &[],
+        subgraph_nodes: nodes,
+    }
 }
 
 fn gather<'a>(

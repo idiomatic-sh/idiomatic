@@ -5,6 +5,7 @@ use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServ
 use crate::compare::schema::FileDecision;
 use crate::compare::types::Scalar;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -111,7 +112,7 @@ impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
     From<(
         &'a DecisionPolicy<I, E, B>,
         &'a Prefix,
-        &'a mut FileBuffers<S>,
+        FrameLoan<'a, S>,
         &'a P,
         &'a mut R,
     )> for DecisionService<&'a DecisionPolicy<I, E, B>, DecisionFrame<'a, Prefix, S, P, R>>
@@ -120,7 +121,7 @@ impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
         (policy, prefix, buffers, inputs, resources): (
             &'a DecisionPolicy<I, E, B>,
             &'a Prefix,
-            &'a mut FileBuffers<S>,
+            FrameLoan<'a, S>,
             &'a P,
             &'a mut R,
         ),
@@ -132,7 +133,7 @@ impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
             policy,
             frame: DecisionFrame {
                 prefix,
-                buffers,
+                buffers: buffers.0,
                 inputs,
                 resources,
             },

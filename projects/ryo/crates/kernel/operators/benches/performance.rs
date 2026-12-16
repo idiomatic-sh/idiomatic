@@ -97,6 +97,7 @@ fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<
             ),
             builder::prefix(recorder.clone(), &tree),
         );
+        let frame = ryo_operators::frame_owner::factory::new(Store::default(), kit.clone());
         let policy = move || {
             ryo_operators::stops::factory::new::<_, Store, _, _>(selected.0, selected.1, &recorder)
         };
@@ -104,7 +105,7 @@ fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<
             kit,
             words,
             (tree, fixtures::services::<RecordingKit, _, _>),
-            policy,
+            (policy, frame),
         )
     })?;
     Ok(())

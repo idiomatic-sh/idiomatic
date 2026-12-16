@@ -27,7 +27,7 @@ use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{CellKind, CellWord, WordMap, WordRenumbering};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::borrow::{Borrow, BorrowMut};
+
 use std::ops::DerefMut;
 use std::sync::Arc;
 
@@ -45,12 +45,12 @@ fn projected_rows_and_word_bindings_obey_the_same_frame_contract() {
         Ok(NodeTable::Materialized(_))
     ));
     check(&mut outer.worker, RunServicePort::frame_mut);
-    check(inner.worker.frame_mut(), |frame| frame);
+    check(inner.worker.frame_owner(), |frame| frame.lend().0);
 }
 
-fn check<W>(service: &mut W, frame: impl FnOnce(&mut W) -> &mut FileBuffers<Store>)
+fn check<W>(service: &mut W, frame: impl Fn(&mut W) -> &mut FileBuffers<Store>)
 where
-    W: WorkerFrameServicePort<Store> + AsRef<Store>,
+    W: WorkerFrameServicePort<Store>,
 {
     check_retention(service);
     let source = 0.into();
@@ -74,7 +74,8 @@ where
     );
     // Request seeds live outside the two per-file node ordinals.
     let request = 2.into();
-    let bound = service.as_ref().bound(&slot);
+    let buffers = frame(service);
+    let bound = buffers.store.bound(&slot);
     service.seed(request, bound);
     worker_tests::publisher(
         &factory::new(Off, crate::run::concepts::worker_recipe::factory::new(Off)),
@@ -140,7 +141,10 @@ fn check_retention(service: &mut impl WorkerFrameServicePort<Store>) {
 #[test]
 fn nested_projections_use_the_injected_owners_seed_policy() {
     check_seed_policy(crate::frame_owner::factory::new(Store::default(), Off), 29);
-    check_seed_policy(FirstSeed(FileBuffers::from(Store::default())), 13);
+    check_seed_policy(
+        FirstSeed(crate::frame_owner::factory::new(Store::default(), Off)),
+        13,
+    );
 }
 
 fn check_seed_policy(frame: impl FrameOwnerServicePort<Store = Store>, expected: u64) {
@@ -176,40 +180,25 @@ fn check_seed_policy(frame: impl FrameOwnerServicePort<Store = Store>, expected:
 }
 
 /// Keep the first seed instead of overwriting an already populated node.
-struct FirstSeed<S: Tables>(FileBuffers<S>);
-
-impl<S: Tables> Borrow<FileBuffers<S>> for FirstSeed<S> {
-    fn borrow(&self) -> &FileBuffers<S> {
-        &self.0
+struct FirstSeed<F>(F);
+impl<F: FrameOwnerServicePort> ObservationServicePort for FirstSeed<F> {
+    type Kit = F::Kit;
+    fn operation_observer(&self) -> &Self::Kit {
+        self.0.operation_observer()
     }
 }
 
-impl<S: Tables> BorrowMut<FileBuffers<S>> for FirstSeed<S> {
-    fn borrow_mut(&mut self) -> &mut FileBuffers<S> {
-        &mut self.0
+impl<F: FrameOwnerServicePort> FrameOwnerServicePort for FirstSeed<F> {
+    type Store = F::Store;
+    fn view(&self) -> FrameView<'_, F::Store> {
+        self.0.view()
+    }
+    fn lend(&mut self) -> FrameLoan<'_, F::Store> {
+        self.0.lend()
     }
 }
 
-impl<S: Tables> ObservationServicePort for FirstSeed<S> {
-    type Kit = Off;
-    fn operation_observer(&self) -> &Off {
-        &Off
-    }
-}
-
-impl<S: Tables> FrameOwnerServicePort for FirstSeed<S> {
-    type Store = S;
-
-    fn view(&self) -> FrameView<'_, S> {
-        FrameView::from(&self.0)
-    }
-
-    fn lend(&mut self) -> FrameLoan<'_, S> {
-        FrameLoan::from(&mut self.0)
-    }
-}
-
-impl<S: Tables> WorkerFrameServicePort<S> for FirstSeed<S> {
+impl<S: Tables, F: FrameOwnerServicePort<Store = S>> WorkerFrameServicePort<S> for FirstSeed<F> {
     fn seed(&mut self, node: PlanNodeId, value: S::Table) {
         if matches!(self.0.rows(node), NodeRows::Absent) {
             self.0.seed(node, value);

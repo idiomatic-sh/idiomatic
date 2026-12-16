@@ -6,6 +6,7 @@ use super::types::{
 };
 use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::types::PrefixResolution;
@@ -86,9 +87,15 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     );
     assert_eq!(usize::from(prefix.compiled_node_count(&program)), 0_usize);
 
-    let mut buffers = FileBuffers::from(Store::<false>::default());
-    reset(&prefix, &mut buffers);
-    let scratch = buffers.scratch.prefix.get_or_insert_default().as_mut();
+    let mut owner = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    reset(&prefix, owner.lend().0);
+    let scratch = owner
+        .lend()
+        .0
+        .scratch
+        .prefix
+        .get_or_insert_default()
+        .as_mut();
     scratch
         .hit_positions
         .resize(SOFT_CAP_PREFIX_HITS * 2, Position::from(0));
@@ -98,8 +105,10 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     let _old = scratch
         .root_matchers
         .insert(0.into(), Box::from([PrefixMatcherId(3)]));
-    buffers.ended();
-    let after_file = buffers
+    owner.ended();
+    let after_file = owner
+        .view()
+        .0
         .scratch
         .prefix
         .as_deref()
@@ -109,8 +118,10 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     assert_eq!(after_file.dispatch_cache.fingerprint, PrefixFingerprint(7));
     assert_eq!(after_file.root_matchers.len(), 1);
     assert!(after_file.hit_positions.capacity() <= SOFT_CAP_PREFIX_HITS);
-    buffers.request_ended();
-    let after_request = buffers
+    owner.request_ended();
+    let after_request = owner
+        .view()
+        .0
         .scratch
         .prefix
         .as_deref()
@@ -239,11 +250,11 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
 
 #[test]
 fn unused_workers_do_not_allocate_prefix_storage_at_file_or_request_boundaries() {
-    let mut buffers = FileBuffers::from(Store::<false>::default());
-    buffers.clear_file_memo();
-    buffers.ended();
-    buffers.request_ended();
-    assert!(buffers.scratch.prefix.is_none());
+    let mut owner = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    owner.clear_file_memo();
+    owner.ended();
+    owner.request_ended();
+    assert!(owner.view().0.scratch.prefix.is_none());
 }
 
 fn check(service: &(impl PrefixServicePort + ObservationServicePort<Kit = Recorder>)) {

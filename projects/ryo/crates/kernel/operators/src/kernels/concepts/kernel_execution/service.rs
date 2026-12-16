@@ -1,6 +1,7 @@
 //! Execute a prepared kernel and suspend for any missing input.
 use super::interface::KernelExecutionServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -26,6 +27,7 @@ use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServiceP
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
+use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::InputCount;
@@ -36,6 +38,7 @@ use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::concepts::writer_store::interface::{
     WriterSessionServicePort as _, WriterStoreServicePort,
 };
+use crate::run::types::FileBuffers;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::schema::NodeAddress;
@@ -103,7 +106,6 @@ use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
@@ -750,7 +752,7 @@ where
         .gather_keys_ordered(left_shape, &left_reader, target_col, keys, policy)?;
         let filtered_rows = self.run.buffers.store.read(&filtered_left).rows();
         if usize::from(filtered_rows) == 0 {
-            self.run.buffers.count_run(target_id);
+            self.count_run(target_id);
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(filtered_left),
             });
@@ -857,7 +859,7 @@ where
         let filtered_rows = self.run.buffers.store.read(&filtered_source).rows();
         if usize::from(filtered_rows) == 0 {
             self.run.buffers.store.release(filtered_source);
-            self.run.buffers.count_run(target_id);
+            self.count_run(target_id);
             let empty = restricted::new(self.kit, self.owner, self.run.buffers, &[])
                 .empty_table_of(target_id, &target_node.shape)?;
             probe.phase = Some(PairProbePhase::Unwind {
@@ -1005,7 +1007,7 @@ where
         };
         self.run.buffers.store.release(filtered_left);
         let table = next?;
-        self.run.buffers.count_run(id);
+        self.count_run(id);
         Ok(table)
     }
 
@@ -1066,7 +1068,7 @@ where
         }
         self.run.buffers.store.release(filtered_source);
         let table = result?;
-        self.run.buffers.count_run(frame.id);
+        self.count_run(frame.id);
         Ok(table)
     }
 
@@ -1258,7 +1260,10 @@ where
             policy,
         } = descent;
         for ext_id in entry.external_nodes {
-            if matches!(self.run.buffers.rows(*ext_id), NodeRows::Absent) {
+            if matches!(
+                NodeRows::from((&*self.run.buffers, *ext_id)),
+                NodeRows::Absent
+            ) {
                 probe.phase = Some(PairProbePhase::Descend {
                     target_id,
                     target_col,
@@ -1304,7 +1309,7 @@ where
                     Publication(NodeTable::Empty),
                     StepScope::PerFile,
                 );
-                self.run.buffers.count_run(entry.entry_id);
+                self.count_run(entry.entry_id);
                 probe.phase = Some(PairProbePhase::RunSubgraph {
                     target_id,
                     subgraph_nodes: entry.subgraph_nodes,
@@ -1330,7 +1335,7 @@ where
             Publication(installed),
             StepScope::PerFile,
         );
-        self.run.buffers.count_run(entry.entry_id);
+        self.count_run(entry.entry_id);
         probe.phase = Some(PairProbePhase::RunSubgraph {
             target_id,
             subgraph_nodes: entry.subgraph_nodes,
@@ -1415,7 +1420,7 @@ where
                     subgraph_nodes,
                 }) => {
                     let buffers = &mut *self.run.buffers;
-                    let owned = match buffers.table(target_id) {
+                    let owned = match NodeTable::from((&*buffers, target_id)) {
                         NodeTable::Materialized(tbl) => Some(tbl),
                         NodeTable::Empty => {
                             let shape = &<&BoundNode>::try_from((
@@ -1430,7 +1435,7 @@ where
                         }
                         NodeTable::Absent => None,
                     };
-                    buffers.clear_temporary_subgraph(subgraph_nodes);
+                    self.clear_temporary_subgraph(subgraph_nodes);
                     probe.phase = Some(PairProbePhase::Unwind { current: owned });
                 }
                 Some(PairProbePhase::Unwind { current }) => {
@@ -1464,7 +1469,10 @@ where
         let Some(Producer::Node(partner_id)) = node.producers.get(usize::from(partner)) else {
             return Ok(PairProbeOutcome::Fallback);
         };
-        if !matches!(self.run.buffers.rows(*partner_id), NodeRows::Absent) {
+        if !matches!(
+            NodeRows::from((&*self.run.buffers, *partner_id)),
+            NodeRows::Absent
+        ) {
             return Ok(PairProbeOutcome::Fallback);
         }
         let Some(eq_cols) = keyed::new(
@@ -1719,7 +1727,7 @@ where
         let frame = &*self.run.buffers;
         if let Some(target) = Option::<SeededTarget<'_>>::from(candidate)
             && !frame.scratch.protected.contains(&target.closure_id)
-            && matches!(frame.rows(target.closure_id), NodeRows::Absent)
+            && matches!(NodeRows::from((frame, target.closure_id)), NodeRows::Absent)
         {
             if let Some(done) = self.ensure_nonempty_primary(owner, 0.into(), state)? {
                 return Ok(done);
@@ -1884,7 +1892,7 @@ where
                     };
                     let ans = self.finish_restricted_select(probe, &readers, &handles)?;
                     if ans.is_some() {
-                        self.run.buffers.count_run(id);
+                        self.count_run(id);
                     }
                     AntiPhase::Unwind { current: ans }
                 }
@@ -2214,8 +2222,7 @@ where
                     self.run.buffers.store.release(owned);
                 }
                 Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
-                    let buffers = &mut *self.run.buffers;
-                    buffers.clear_temporary_subgraph(subgraph_nodes);
+                    self.clear_temporary_subgraph(subgraph_nodes);
                 }
                 Some(PairProbePhase::Descend { .. } | PairProbePhase::Unwind { current: None })
                 | None => {}
@@ -2299,7 +2306,7 @@ where
                         Ok(KernelProgress::NeedNode(producer)) => {
                             let result = D::Demand::from((
                                 self.run.driver,
-                                &mut *self.run.buffers,
+                                FrameLoan(&mut *self.run.buffers),
                                 &mut *self.run.inputs,
                                 &mut *self.run.resources,
                             ))
@@ -2326,5 +2333,14 @@ fn standard_axis_plan(node: &BoundNode, plan: Option<AxisPlan>) -> Result<AxisPl
         plan.ok_or(OperatorFault::WrongBinding)
     } else {
         Ok(AxisPlan::Empty)
+    }
+}
+
+impl<I: Instruments, O, D, S: Tables, P, R, Eval, Resolver, Native, Order> FrameAccessServicePort
+    for KernelExecutionService<'_, '_, I, O, D, S, P, R, Eval, Resolver, Native, Order>
+{
+    type Store = S;
+    fn frame_state(&mut self) -> &mut FileBuffers<S> {
+        self.run.buffers
     }
 }

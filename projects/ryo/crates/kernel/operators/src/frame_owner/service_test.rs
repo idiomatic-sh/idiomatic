@@ -24,13 +24,13 @@ struct ExpectedNode(PlanNodeId, NodeTable<TestTable>);
 
 impl PartialEq<ExpectedNode> for FrameView<'_, Store> {
     fn eq(&self, other: &ExpectedNode) -> bool {
-        self.0.table(other.0) == other.1
+        NodeTable::from((self.0, other.0)) == other.1
     }
 }
 
 impl PartialEq<ExpectedNode> for FrameLoan<'_, Store> {
     fn eq(&self, other: &ExpectedNode) -> bool {
-        self.0.table(other.0) == other.1
+        NodeTable::from((&*self.0, other.0)) == other.1
     }
 }
 
@@ -46,7 +46,7 @@ fn check(service: &mut impl FrameOwnerServicePort<Store = Store, Kit = Recorder>
     assert_eq!(service.lend(), absent);
     service.seed(node, TestTable::from_rows(&shape, &[&[37]]));
     assert_eq!(service.lend(), seeded);
-    service.lend().0.ended();
+    service.ended();
     assert_eq!(service.view(), seeded);
     assert_eq!(
         service.operation_observer(),
@@ -101,4 +101,30 @@ fn frame_loans_observe_the_same_seed_until_request_end() {
     assert_eq!(points["operators.worker.frame"].counts["rows_in"], 1);
     assert_eq!(points["operators.worker.bind_words"].calls, 1);
     assert_eq!(points["operators.worker.bind_words"].counts["rows_in"], 3);
+}
+
+#[test]
+fn each_worker_keeps_its_own_seed_and_records_only_its_own_writes() {
+    let first = Recorder::default();
+    let second = Recorder::default();
+    let shape = test_dispatch::numeric_shape(1);
+    let node = 1.into();
+    let mut left = super::factory::new(Store::<false>::default(), first.clone());
+    let mut right = super::factory::new(Store::default(), second.clone());
+    left.seed(node, TestTable::from_rows(&shape, &[&[17]]));
+    left.ended();
+    assert_eq!(first, Calls("operators.worker.frame", 1));
+    assert_eq!(second, Calls("operators.worker.frame", 0));
+    assert_eq!(right.table(node), NodeTable::Absent);
+    check(&mut right);
+    assert_eq!(
+        left.table(node),
+        NodeTable::Materialized(TestTable::from_rows(&shape, &[&[17]]))
+    );
+    left.request_ended();
+    assert_eq!(left.table(node), NodeTable::Absent);
+    assert_eq!(first, Calls("operators.worker.frame", 1));
+    assert_eq!(first, Calls("operators.worker.bind_words", 0));
+    assert_eq!(second, Calls("operators.worker.frame", 1));
+    assert_eq!(second, Calls("operators.worker.bind_words", 1));
 }

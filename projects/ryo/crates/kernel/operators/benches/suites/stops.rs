@@ -8,6 +8,8 @@ use ryo_operators::compare::schema::FileDecision;
 use ryo_operators::compare::types::Scalar;
 use ryo_operators::compare::types::{AnswerBank, AnswerScope, Function, PredicateOutcome};
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
+use ryo_operators::frame_owner::interface::FrameOwnerServicePort;
+use ryo_operators::frame_owner::types::FrameLoan;
 use ryo_operators::operands::types::FileDomain;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
@@ -34,7 +36,6 @@ use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::FileBuffers;
 use ryo_operators::stop_file::interface::StopFileServicePort as _;
 use ryo_operators::stops::interface::StopsServicePort;
-use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
     operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
     prepare::types::PlanInput, scalar_selection,
@@ -220,7 +221,7 @@ pub(crate) enum StopStage<F, P> {
 /// Keep admission checks for newly constructed workers outside the sample.
 pub(crate) enum StopSample<'a, P, W> {
     /// The constructed worker and the file used to observe its behavior.
-    Worker(Option<P>, &'a mut W, &'a mut FileBuffers<Store>),
+    Worker(Option<P>, &'a mut W, FrameLoan<'a, Store>),
     /// Admission on the file with an existing empty projection.
     Bound(StopAnswer),
 }
@@ -231,6 +232,7 @@ pub(crate) struct StopBindingReplay<const POLICY: bool>;
 impl<
     const POLICY: bool,
     Create: FnOnce() -> Policy + 'static,
+    Frame: FrameOwnerServicePort<Store = Store> + 'static,
     Bind: FnOnce(I, &Tree, Words) -> Services<K, D, G>,
     K: KernelPrepareServicePort + 'static,
     G: LogicalProgramServicePort + 'static,
@@ -239,18 +241,14 @@ impl<
     Words: InternServicePort,
     I: Instruments,
     Policy: StopsServicePort<Store> + 'static,
-> ReplayCase<I, (I, Words, (Tree, Bind), Create)> for StopBindingReplay<POLICY>
+> ReplayCase<I, (I, Words, (Tree, Bind), (Create, Frame))> for StopBindingReplay<POLICY>
 {
     const OPERATION: OperationId = OperationId::new(if POLICY {
         "stop-policy-project"
     } else {
         "stop-bind-project"
     });
-    type Prepared = (
-        Work<Tree, Words, D>,
-        StopStage<Create, Policy>,
-        FileBuffers<Store>,
-    );
+    type Prepared = (Work<Tree, Words, D>, StopStage<Create, Policy>, Frame);
     type Expected = StopAnswer;
     type Output<'a>
         = StopSample<'a, Policy, Work<Tree, Words, D>>
@@ -258,9 +256,9 @@ impl<
         Self::Prepared: 'a;
     fn prepare(
         capture: &Capture,
-        kit: (I, Words, (Tree, Bind), Create),
+        kit: (I, Words, (Tree, Bind), (Create, Frame)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, (tree, bind), policy) = kit;
+        let (kit, dictionaries, (tree, bind), (policy, mut frame)) = kit;
         let services = bind(kit.clone(), &tree, dictionaries.clone());
         let file_tree = (tree, services);
         let result = crate::fixtures::prepare(
@@ -269,7 +267,7 @@ impl<
             capture,
             kit,
             true,
-            <Self as ReplayCase<I, (I, Words, (Tree, Bind), Create)>>::OPERATION,
+            <Self as ReplayCase<I, (I, Words, (Tree, Bind), (Create, Frame))>>::OPERATION,
         )?;
         if result.expected.rows == 0 {
             return Err(crate::fixtures::err(
@@ -277,28 +275,32 @@ impl<
             ));
         }
         let work = result.prepared;
-        let shape = PreparedNode::from((&work.plan, work.node)).shape;
-        let mut buffers = FileBuffers::from(Store::default());
         let (selected, expected) = if POLICY {
             (StopStage::Construct(Some(policy)), StopAnswer::Proceed)
         } else {
-            buffers.seed(work.node, TestTable::from_rows(shape, &[]));
+            let shape = PreparedNode::from((&work.plan, work.node)).shape;
+            frame.seed(work.node, TestTable::from_rows(shape, &[]));
             (StopStage::Bind(policy()), StopAnswer::Empty)
         };
         Ok(Preparation {
-            prepared: (work, selected, buffers),
+            prepared: (work, selected, frame),
             expected,
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let (work, action, buffers) = state;
+        let (work, action, frame) = state;
         match action {
             StopStage::Construct(create) => {
-                StopSample::Worker(create.take().map(|build| build()), work, buffers)
+                StopSample::Worker(create.take().map(|build| build()), work, frame.lend())
             }
             StopStage::Bind(policy) => StopSample::Bound(
-                crate::file_loans::stop_file(&*policy, buffers, &work.input, &mut work.context)
-                    .stopped(&work.plan, work.node),
+                crate::file_loans::stop_file(
+                    &*policy,
+                    frame.lend(),
+                    &work.input,
+                    &mut work.context,
+                )
+                .stopped(&work.plan, work.node),
             ),
         }
     }
@@ -314,8 +316,8 @@ impl<
                 );
                 return;
             }
-            StopSample::Worker(Some(policy), work, buffers) => {
-                crate::file_loans::stop_file(&policy, buffers, &work.input, &mut work.context)
+            StopSample::Worker(Some(policy), work, loan) => {
+                crate::file_loans::stop_file(&policy, loan, &work.input, &mut work.context)
                     .stopped(&work.plan, work.node)
             }
             StopSample::Bound(answer) => answer,

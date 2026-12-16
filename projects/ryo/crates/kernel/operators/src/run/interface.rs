@@ -2,6 +2,8 @@
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort;
 use crate::file_run::types::FileLoan;
+#[cfg(test)]
+use crate::frame_owner::interface::FrameOwnerServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
@@ -119,7 +121,10 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
     /// Inspect the active frame from unit tests within this crate.
     #[cfg(test)]
     fn frame(&self) -> &FileBuffers<S>;
-    /// Seed the worker's private frame for a unit test.
+    /// Exercise the worker's selected frame policy in unit tests.
+    #[cfg(test)]
+    fn frame_owner(&mut self) -> &mut impl FrameOwnerServicePort<Store = S>;
+    /// Inspect the worker's private frame for a unit test.
     #[cfg(test)]
     fn frame_mut(&mut self) -> &mut FileBuffers<S>;
     /// Check that the selected driver and worker storage are paired.

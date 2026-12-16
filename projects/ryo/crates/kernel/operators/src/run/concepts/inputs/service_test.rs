@@ -176,14 +176,14 @@ fn check_fill_retry<P>(
     P: PlanInputsServicePort<Store>,
 {
     let relation = 0.into();
-    let refused = P::Fill::from((&mut *provider, buffers.writes(), &mut *dictionary));
+    let refused = P::Fill::from((&mut *provider, &mut buffers.store, &mut *dictionary));
     assert_eq!(
         refused.fill(relation, &Demand::Exists),
         Err(OperatorFault::Fill(
             String::from("relation provider refused").into()
         ))
     );
-    let retry = P::Fill::from((&mut *provider, buffers.writes(), &mut *dictionary));
+    let retry = P::Fill::from((&mut *provider, &mut buffers.store, &mut *dictionary));
     assert_eq!(retry.fill(relation, &Demand::Exists), Ok(()));
 }
 
@@ -198,9 +198,12 @@ fn a_refused_loan_reuses_the_fill_until_the_file_ends() {
         relation: 0.into(),
         shape: &shape,
     };
-    let TestFrame { buffers, .. } = work.worker.split_frame();
-    check_pending(&kit, buffers, &mut work.input, &mut work.context, source);
-    buffers.ended();
+    let TestFrame {
+        buffers: pending, ..
+    } = work.worker.split_frame();
+    check_pending(&kit, pending, &mut work.input, &mut work.context, source);
+    work.worker.ended();
+    let buffers = work.worker.frame_mut();
     work.input.tables[0] = TestTable::from_rows(&shape, &[&[53]]);
     let slot = OnceCell::new();
     let fresh = <Store as InputStoreServicePort>::Facts::from((

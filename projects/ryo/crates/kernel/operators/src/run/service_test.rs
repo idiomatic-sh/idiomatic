@@ -504,7 +504,7 @@ fn worker_shape(fields: &[(&str, CellKind)]) -> Shape {
 #[test]
 fn worker_storage_retains_column_order_and_bind_identity() {
     let mut work = projections(&[]);
-    let buffers = work.worker.frame_mut();
+    let buffers = &mut work.worker;
     let one = buffers
         .writes()
         .prepare(&worker_shape(&[("name", CellKind::Symbol)]));
@@ -517,7 +517,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
     let mut filled = buffers.writes().write_filled(&one);
     TableFill::column(&mut filled, vec![1.into(), 0.into()]);
     let slot = FillWriterServicePort::filled(filled).expect("one complete column");
-    let raw = buffers.store.raw(&slot);
+    let raw = buffers.as_ref().raw(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     let tables = ryo_table::factory::new(Off, IndexSpare::default());
     let WordBindingSlot::Vacant(bind) = buffers.word_slot(&slot) else {
@@ -531,10 +531,10 @@ fn worker_storage_retains_column_order_and_bind_identity() {
         matches!(buffers.word_slot(&slot), WordBindingSlot::Bound),
         "the same slot is bound only once"
     );
-    let mapped = buffers.store.bound(&slot);
+    let mapped = buffers.as_ref().bound(&slot);
     assert_eq!(raw.cell(0.into(), 0.into()), 1.into());
     assert_eq!(
-        buffers.store.read(&mapped).cell(0.into(), 0.into()),
+        buffers.as_ref().read(&mapped).cell(0.into(), 0.into()),
         31.into()
     );
     assert_eq!(mapped.rows_as_words(), [vec![31], vec![47]]);
@@ -548,25 +548,26 @@ fn worker_storage_retains_column_order_and_bind_identity() {
         .expect("same schema");
     assert_eq!(combined.rows_as_words(), [vec![31], vec![47], vec![73]]);
     assert_eq!(
-        buffers.store.same_rows(&combined, &mapped),
+        buffers.as_ref().same_rows(&combined, &mapped),
         PopulationEquality::Different
     );
     assert_eq!(
-        buffers.store.same_rows(&mapped, &mapped),
+        buffers.as_ref().same_rows(&mapped, &mapped),
         PopulationEquality::Same
     );
     let two = buffers.writes().prepare(&worker_shape(&[
         ("name", CellKind::Symbol),
         ("rank", CellKind::Number),
     ]));
-    let reader = buffers.store.read(&mapped);
-    let opened = TableWrite::finish(buffers.store.write_prefix(
+    let reader = buffers.as_ref().read(&mapped);
+    let opened = TableWrite::finish(buffers.frame_mut().store.write_prefix(
         &two,
         reader.width(),
         reader.rows(),
     ));
     assert_eq!(opened.rows_as_words(), Vec::<Vec<u64>>::new());
     let mut prefix = buffers
+        .frame_mut()
         .store
         .write_prefix(&two, reader.width(), reader.rows());
     RowWriteServicePort::append(&mut prefix, reader.batches(), reader.rows());
@@ -582,7 +583,7 @@ fn worker_storage_retains_column_order_and_bind_identity() {
 #[test]
 fn answer_writer_preserves_each_rows_location() {
     let mut work = projections(&[]);
-    let buffers = work.worker.frame_mut();
+    let buffers = &mut work.worker;
     let three = buffers.writes().prepare(&worker_shape(&[
         ("rule", CellKind::Number),
         ("line", CellKind::Number),
@@ -637,14 +638,14 @@ mod worker_frame;
 #[test]
 fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let mut work = projections(&[]);
-    let buffers = work.worker.frame_mut();
+    let buffers = &mut work.worker;
     let coloring = FrameColoring::Colored(Arc::new(SlotColoring {
         fingerprint: ColoringFingerprint(1_u64),
         node_to_slot: Box::from([FrameSlot(0_u32), FrameSlot(0_u32), FrameSlot(1_u32)]),
         slot_count: Count::from(2_usize),
     }));
     buffers.set_coloring(coloring.clone());
-    assert_eq!(buffers.scratch.frame.len(), 2_usize);
+    assert_eq!(buffers.frame().scratch.frame.len(), 2_usize);
 
     let shape = Shape::from(vec![ShapeColumn {
         name: String::from("id").into(),
@@ -654,7 +655,7 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
     let table_b = TestTable::from_rows(&shape, &[&[2]]);
 
     // Node 0 writes Empty into shared FrameSlot(0); node 1 sharing FrameSlot(0) still sees Absent.
-    publisher(&builder::evaluator(Off), buffers).install(
+    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Empty),
         StepScope::PerFile,
@@ -674,17 +675,17 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         buffers.rows(PlanNodeId::from(0_u32)),
         NodeRows::Absent
     ));
-    publisher(&builder::evaluator(Off), buffers).install(
+    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(table_b))),
         StepScope::PerFile,
     );
-    publisher(&builder::evaluator(Off), buffers).install(
+    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(2_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(table_a))),
         StepScope::PerFile,
     );
-    assert_eq!(buffers.scratch.frame.len(), 2_usize);
+    assert_eq!(buffers.frame().scratch.frame.len(), 2_usize);
     assert!(matches!(
         buffers.rows(PlanNodeId::from(1_u32)),
         NodeRows::Materialized(_)
@@ -706,13 +707,13 @@ fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
         NodeRows::Absent
     ));
     buffers.set_coloring(FrameColoring::Identity);
-    assert_eq!(buffers.scratch.frame.len(), 0_usize);
+    assert_eq!(buffers.frame().scratch.frame.len(), 0_usize);
 }
 
 #[test]
 fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     let mut work = projections(&[]);
-    let buffers = work.worker.frame_mut();
+    let buffers = &mut work.worker;
     // Nodes 0 and 1 share physical FrameSlot(0).
     let coloring_a = FrameColoring::Colored(Arc::new(SlotColoring {
         fingerprint: ColoringFingerprint(7_u64),
@@ -728,7 +729,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
 
     // Case 1: protect node 0 BEFORE install, then release node 0 and install slot-mate node 1.
     buffers.protect(&[PlanNodeId::from(0_u32)]);
-    publisher(&builder::evaluator(Off), buffers).install(
+    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
             TestTable::from_rows(&shape, &[&[11]]),
@@ -736,7 +737,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
         StepScope::PerFile,
     );
     buffers.release_frame_nodes(&[PlanNodeId::from(0_u32)]);
-    publisher(&builder::evaluator(Off), buffers).install(
+    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
             TestTable::from_rows(&shape, &[&[22]]),
@@ -753,15 +754,15 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
     assert_eq!(n1.rows_as_words(), [vec![22]]);
 
     // Releasing and re-writing slot-mate node 1 must not push duplicate FrameSlot(0) entries.
-    let dirty_before = buffers.scratch.frame_dirty.len();
+    let dirty_before = buffers.frame().scratch.frame_dirty.len();
     buffers.release_frame_nodes(&[PlanNodeId::from(1_u32)]);
     buffers.ended();
-    assert_eq!(buffers.scratch.frame_dirty.len(), 0_usize);
+    assert_eq!(buffers.frame().scratch.frame_dirty.len(), 0_usize);
     assert!(dirty_before <= 2_usize);
 
     // Case 2: install node 1 into colored slot, then protect AFTER install, then overwrite with node 0.
     buffers.request_ended();
-    publisher(&builder::evaluator(Off), buffers).install(
+    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(1_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
             TestTable::from_rows(&shape, &[&[33]]),
@@ -769,7 +770,7 @@ fn slot_coloring_preserves_protected_node_and_dedups_dirty_slots() {
         StepScope::PerFile,
     );
     buffers.protect(&[PlanNodeId::from(1_u32)]);
-    publisher(&builder::evaluator(Off), buffers).install(
+    publisher(&builder::evaluator(Off), buffers.frame_mut()).install(
         PlanNodeId::from(0_u32),
         Publication(NodeTable::Materialized(TableHandle::Owned(
             TestTable::from_rows(&shape, &[&[44]]),
@@ -1004,11 +1005,11 @@ fn check_split_cleanup(
         split.driver.prefix().has_matchers(program),
         Presence::Absent
     );
-    let NodeRows::Materialized(rows) = split.buffers.rows(node) else {
+    let NodeRows::Materialized(rows) = NodeRows::from((&*split.buffers, node)) else {
         panic!("the split frame must contain the worker's projection")
     };
     assert_eq!(rows.cell(1.into(), 1.into()), 1.into());
-    split.buffers.ended();
+    service.ended();
     assert!(matches!(service.table(node), NodeTable::Absent));
     assert_eq!(service.counts().step_runs, 0_u64.into());
     assert_eq!(

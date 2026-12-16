@@ -1,36 +1,37 @@
 //! Count sparse nodes once and retire only the temporary subgraph.
 use super::interface::FrameAccountingServicePort;
+use crate::frame_owner::interface::FrameOwnerServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
 use crate::run::schema::SlotReplacement;
-use crate::run::types::{FileBuffers, FrameSlot, KnownStop, NodeTable, StopEpoch, TableHandle};
+use crate::run::types::{FrameSlot, KnownStop, NodeTable, StopEpoch, TableHandle};
 use crate::stops::types::StopAnswer;
 use crate::test_dispatch;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
-use std::borrow::BorrowMut;
+use instrumentation::Off;
 use std::sync::Arc;
 
 #[test]
 fn clearing_a_restricted_result_keeps_its_sibling_and_execution_history() {
-    let mut frame = FileBuffers::from(Store::<true>::default());
+    let mut frame = crate::frame_owner::factory::new(Store::<true>::default(), Off);
     check(&mut frame);
 }
 
 fn check<F>(service: &mut F)
 where
-    F: BorrowMut<FileBuffers<Store<true>>>,
+    F: FrameOwnerServicePort<Store = Store<true>>,
     for<'a> &'a mut F: FrameAccountingServicePort + FrameStorageServicePort<Table = TestTable>,
 {
     let sibling = 0.into();
     let target = 2.into();
     service.count_run(target);
-    assert_eq!(service.borrow().scratch.counts.nodes_made, 1_u64.into());
-    assert_eq!(service.borrow().scratch.counts.step_runs, 1_u64.into());
+    assert_eq!(service.view().0.scratch.counts.nodes_made, 1_u64.into());
+    assert_eq!(service.view().0.scratch.counts.step_runs, 1_u64.into());
     service.count_run(sibling);
     service.count_run(target);
-    assert_eq!(service.borrow().scratch.counts.nodes_made, 2_u64.into());
-    assert_eq!(service.borrow().scratch.counts.step_runs, 3_u64.into());
+    assert_eq!(service.view().0.scratch.counts.nodes_made, 2_u64.into());
+    assert_eq!(service.view().0.scratch.counts.step_runs, 3_u64.into());
 
-    let scratch = &mut service.borrow_mut().scratch;
+    let scratch = &mut service.lend().0.scratch;
     scratch.known_epoch = StopEpoch(3);
     let known = KnownStop {
         epoch: scratch.known_epoch,
@@ -56,23 +57,23 @@ where
     ));
 
     let _prior = PORTS.replace(Some(Vec::new()));
-    assert_eq!(service.borrow().scratch.known[2].epoch, StopEpoch(3));
+    assert_eq!(service.view().0.scratch.known[2].epoch, StopEpoch(3));
     service.clear_temporary_subgraph(&[target]);
-    assert_eq!(service.borrow().scratch.known[2].epoch, StopEpoch(0));
+    assert_eq!(service.view().0.scratch.known[2].epoch, StopEpoch(0));
     service.clear_temporary_subgraph(&[target]);
     assert_eq!(PORTS.take().unwrap(), [released]);
     assert!(matches!(
-        service.borrow().scratch.frame[2].value,
+        service.view().0.scratch.frame[2].value,
         NodeTable::Absent
     ));
     assert!(matches!(
-        service.borrow().scratch.frame[0].value,
+        service.view().0.scratch.frame[0].value,
         NodeTable::Empty
     ));
-    assert_eq!(service.borrow().scratch.known[2].epoch, StopEpoch(0));
-    assert_eq!(service.borrow().scratch.known[0].epoch, StopEpoch(3));
-    assert_eq!(service.borrow().scratch.known_epoch, StopEpoch(3));
+    assert_eq!(service.view().0.scratch.known[2].epoch, StopEpoch(0));
+    assert_eq!(service.view().0.scratch.known[0].epoch, StopEpoch(3));
+    assert_eq!(service.view().0.scratch.known_epoch, StopEpoch(3));
     service.count_run(target);
-    assert_eq!(service.borrow().scratch.counts.nodes_made, 2_u64.into());
-    assert_eq!(service.borrow().scratch.counts.step_runs, 4_u64.into());
+    assert_eq!(service.view().0.scratch.counts.nodes_made, 2_u64.into());
+    assert_eq!(service.view().0.scratch.counts.step_runs, 4_u64.into());
 }

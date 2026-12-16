@@ -1,12 +1,12 @@
 //! Step counts distinguish a new worker materialization from a repeat in another file.
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
-use crate::run::types::FileBuffers;
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use instrumentation::Off;
 
 #[test]
 fn per_file_counters_retain_the_workers_prior_made_marks() {
-    let mut worker = FileBuffers::from(Store::<false>::default());
+    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
     let initial = worker.counts();
     assert_eq!(
         (u64::from(initial.nodes_made), u64::from(initial.step_runs)),

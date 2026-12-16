@@ -1,13 +1,16 @@
 //! Exercise producer order, projected names and the actual bound ordinals.
+use self::projection::fixtures::Projection;
 use super::interface::OperatorBindingsServicePort;
-use super::types::SelectedRecipe;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
+use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::run::service_test::{Calls, ScanRecorder};
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::CellKind;
+
+mod projection;
 
 #[test]
 fn native_bindings_preserve_order_and_reject_missing_shapes() {
@@ -39,12 +42,8 @@ fn native_bindings_preserve_order_and_reject_missing_shapes() {
     );
 }
 
-/// The observable ordinals of a prepared projection.
-#[derive(Debug, PartialEq, Eq)]
-struct Projection(Vec<u32>);
-
-impl From<SelectedRecipe> for Projection {
-    fn from(recipe: SelectedRecipe) -> Self {
+impl From<&SelectedRecipe> for Projection {
+    fn from(recipe: &SelectedRecipe) -> Self {
         let SelectedRecipe::Ready(step) = recipe else {
             panic!("a prepared projection is required")
         };
@@ -77,7 +76,9 @@ fn check(service: &impl OperatorBindingsServicePort) {
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(
-        service.bind_item(&project, &[]).map(Projection::from),
+        service
+            .bind_item(&project, &[])
+            .map(|recipe| Projection::from(&recipe)),
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(
@@ -85,11 +86,15 @@ fn check(service: &impl OperatorBindingsServicePort) {
         Ok(crate::cases::projected(&[("0", CellKind::Number)]))
     );
     assert_eq!(
-        service.bind_item(&other, &[&shape]).map(Projection::from),
+        service
+            .bind_item(&other, &[&shape])
+            .map(|recipe| Projection::from(&recipe)),
         Ok(Projection(vec![0]))
     );
     assert_eq!(
-        service.bind_item(&project, &[&shape]).map(Projection::from),
+        service
+            .bind_item(&project, &[&shape])
+            .map(|recipe| Projection::from(&recipe)),
         Ok(Projection(vec![2, 0]))
     );
 }

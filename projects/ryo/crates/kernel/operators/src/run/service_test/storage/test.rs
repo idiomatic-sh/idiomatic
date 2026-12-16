@@ -1,6 +1,7 @@
 //! Verify first-row identity and hosted table ownership through actual consumers.
 #![cfg(test)]
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, DistinctSlot, GroupHash};
 use crate::run::concepts::row_groups::service_test as grouping;
@@ -20,8 +21,8 @@ use crate::{
     compare::types::RowComparison, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorCall, operator_catalog::types::UnionArguments,
     prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
-    run::types::FileBuffers, run::types::NativeExtent, run::types::NodeTable, test_dispatch,
-    test_streams, test_worker as builder, test_worker,
+    run::types::NativeExtent, run::types::NodeTable, test_dispatch, test_streams,
+    test_worker as builder, test_worker,
 };
 use instrumentation::Off;
 use rustc_hash::FxHasher;
@@ -394,9 +395,9 @@ fn released_address(call: &PortCall) -> Option<usize> {
 
 #[test]
 fn file_end_bounds_graph_partition_buffers_and_keeps_small_allocations() {
-    let mut worker = FileBuffers::from(Store::<false>::default());
+    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
     for size in [8, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH + 1, SOFT_CAP_GRAPH * 4, 8] {
-        let graph = &mut worker.scratch.graph;
+        let graph = &mut worker.lend().0.scratch.graph;
         graph.edges.partition_columns.clear();
         graph.partition_kinds.clear();
         graph.edges.partition_columns.reserve_exact(size);
@@ -410,7 +411,7 @@ fn file_end_bounds_graph_partition_buffers_and_keeps_small_allocations() {
             graph.partition_kinds.capacity(),
         );
         worker.ended();
-        let retained = &worker.scratch.graph;
+        let retained = &worker.view().0.scratch.graph;
         let after = (
             retained.edges.partition_columns.capacity(),
             retained.partition_kinds.capacity(),
@@ -432,9 +433,9 @@ fn file_end_bounds_graph_partition_buffers_and_keeps_small_allocations() {
 
 #[test]
 fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
-    let mut worker = FileBuffers::from(Store::<false>::default());
+    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
     {
-        let state = &mut worker.scratch;
+        let state = &mut worker.lend().0.scratch;
         state.lines.resize(SOFT_CAP_LINES * 4, Count::from(0_usize));
         state.spelling.0.resize(SOFT_CAP_SPELLING_BYTES * 4, b'a');
         state
@@ -455,7 +456,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
         state.projected.len = 1_usize;
     }
     worker.ended();
-    let state = &worker.scratch;
+    let state = &worker.view().0.scratch;
     assert!(state.lines.capacity() <= SOFT_CAP_LINES);
     assert!(state.spelling.0.capacity() <= SOFT_CAP_SPELLING_BYTES);
     assert!(state.numbers.capacity() <= SOFT_CAP_NUMBERS);
@@ -466,7 +467,7 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
 
 #[test]
 fn retained_projection_starts_fresh_in_the_next_file() {
-    let mut worker = FileBuffers::from(Store::<false>::default());
+    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
     let groups = crate::run::concepts::row_groups::factory::new(Off);
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[5], &[5], &[6]]);
@@ -477,18 +478,18 @@ fn retained_projection_starts_fresh_in_the_next_file() {
     let [first, second, third] = [0, 1, 2].map(RowNumber::from);
     assert_eq!(
         projection.first_rows(
-            &mut worker.scratch.projected,
+            &mut worker.lend().0.scratch.projected,
             [first, second, third].into_iter(),
             &mut rows
         ),
         [first, third]
     );
-    let capacity = worker.scratch.projected.slots.capacity();
+    let capacity = worker.view().0.scratch.projected.slots.capacity();
     worker.ended();
-    assert_eq!(worker.scratch.projected.slots.capacity(), capacity);
+    assert_eq!(worker.view().0.scratch.projected.slots.capacity(), capacity);
     assert_eq!(
         projection.first_rows(
-            &mut worker.scratch.projected,
+            &mut worker.lend().0.scratch.projected,
             [third, second, first].into_iter(),
             &mut rows
         ),

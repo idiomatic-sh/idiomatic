@@ -3,6 +3,8 @@ use crate::tables::{Store, TestTable};
 use instrumentation::Off;
 use ryo_operators::compare::types::Scalar;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
+use ryo_operators::frame_owner::interface::FrameOwnerServicePort as _;
+use ryo_operators::frame_owner::types::FrameLoan;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
@@ -53,11 +55,11 @@ fn an_external_policy_can_delegate_to_the_selected_decision() {
         crate::builder::prefix(Off, &work.input.tree),
         &Off,
     ));
-    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let mut frame = ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off);
     let shape = PreparedNode::from((&work.plan, work.node)).shape;
-    buffers.seed(work.node, TestTable::from_rows(shape, &[]));
+    frame.seed(work.node, TestTable::from_rows(shape, &[]));
     let mut check =
-        crate::file_loans::stop_file(&policy, &mut buffers, &work.input, &mut work.context);
+        crate::file_loans::stop_file(&policy, frame.lend(), &work.input, &mut work.context);
     assert_eq!(check.stopped(&work.plan, work.node), StopAnswer::Empty);
 }
 
@@ -136,10 +138,10 @@ fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
         crate::builder::prefix(Off, &work.input.tree),
         &Off,
     );
-    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let mut buffers = ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off);
     work.input.fail_next_fill = true;
     let answer =
-        crate::file_loans::stop_file(&policy, &mut buffers, &work.input, &mut work.context)
+        crate::file_loans::stop_file(&policy, buffers.lend(), &work.input, &mut work.context)
             .stopped(&work.plan, work.node);
     assert!(work.input.fail_next_fill);
     answer
@@ -171,7 +173,7 @@ impl<'a, F, Prefix, S: WorkerTablesServicePort, P, R>
     From<(
         &'a KnownEmpty<F>,
         &'a Prefix,
-        &'a mut FileBuffers<S>,
+        FrameLoan<'a, S>,
         &'a P,
         &'a mut R,
     )> for SelectedNode<'a, F>
@@ -180,7 +182,7 @@ impl<'a, F, Prefix, S: WorkerTablesServicePort, P, R>
         (policy, _, _, _, _): (
             &'a KnownEmpty<F>,
             &'a Prefix,
-            &'a mut FileBuffers<S>,
+            FrameLoan<'a, S>,
             &'a P,
             &'a mut R,
         ),
@@ -212,10 +214,10 @@ fn external_decision_applies_only_to_the_caller_selected_node() {
         crate::builder::prefix(Off, &work.input.tree),
         &Off,
     );
-    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let mut buffers = ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off);
     work.input.fail_next_fill = true;
     let mut file =
-        crate::file_loans::stop_file(&policy, &mut buffers, &work.input, &mut work.context);
+        crate::file_loans::stop_file(&policy, buffers.lend(), &work.input, &mut work.context);
     assert_eq!(file.stopped(&work.plan, base), StopAnswer::Proceed);
     assert_eq!(file.stopped(&work.plan, work.node), StopAnswer::Empty);
     assert!(work.input.fail_next_fill);

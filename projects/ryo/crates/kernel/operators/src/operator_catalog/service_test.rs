@@ -304,3 +304,4 @@ fn fault_messages_preserve_external_diagnostics() {
 }
 
 mod schema;
+mod selection;

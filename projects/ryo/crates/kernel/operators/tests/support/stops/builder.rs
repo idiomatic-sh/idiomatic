@@ -5,12 +5,12 @@ use instrumentation::Off;
 use ryo_operators::compare::types::{
     Comparator, ExpressionColumn, PlanConstant, PlanExpression, RowComparison, SourceAlias,
 };
+use ryo_operators::frame_owner::interface::FrameOwnerServicePort as _;
 use ryo_operators::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
 };
 use ryo_operators::operator_catalog::types::{OperatorCall, SelectArguments};
 use ryo_operators::prepare::types::PlanInput;
-use ryo_operators::run::types::FileBuffers;
 use ryo_operators::scalar_selection;
 use ryo_operators::stop_file::interface::StopFileServicePort as _;
 use ryo_operators::stops::types::StopAnswer;
@@ -30,7 +30,7 @@ pub(crate) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> 
         builder::prefix(Off, &tree),
         &Off,
     );
-    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let mut buffers = ryo_operators::frame_owner::factory::new(Store::<false>::default(), Off);
     let predicate = PlanExpression::Compare(RowComparison {
         comparator: Comparator::Equal,
         left: Box::new(PlanExpression::Column(ExpressionColumn {
@@ -74,7 +74,7 @@ pub(crate) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> 
     move |closed| {
         work.input.closed = closed;
         let decision =
-            crate::file_loans::stop_file(&stops, &mut buffers, &work.input, &mut work.context)
+            crate::file_loans::stop_file(&stops, buffers.lend(), &work.input, &mut work.context)
                 .stopped(&work.plan, work.node);
         assert!(work.input.fail_next_fill);
         decision

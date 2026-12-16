@@ -4,6 +4,7 @@ use super::interface::RunDriverServicePort;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -19,6 +20,7 @@ use crate::prepare::types::Producer;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
+use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::ProducerLoan;
@@ -38,7 +40,6 @@ use crate::steps::types::PlanNodeId;
 use crate::stop_file::interface::StopFileServicePort as _;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
-use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use instrumentation::MeasurementCount;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -118,7 +119,7 @@ pub(super) struct DemandChainService<'a, D: ObservationServicePort, S: Tables, P
     /// Recorder borrowed from this driver for the entire demand chain.
     instruments: &'a D::Kit,
     /// Output slots and reusable kernel scratch.
-    buffers: &'a mut FileBuffers<S>,
+    frame: FrameLoan<'a, S>,
     /// Relations for the current file.
     inputs: &'a mut P,
     /// Symbols and other file resources.
@@ -136,7 +137,7 @@ impl<
     pub(super) fn new<I>(
         instruments: &'a I,
         driver: &'a D,
-        buffers: &'a mut FileBuffers<S>,
+        frame: FrameLoan<'a, S>,
         inputs: &'a mut P,
         resources: &'a mut R,
     ) -> Self
@@ -147,7 +148,7 @@ impl<
         Self {
             driver,
             instruments,
-            buffers,
+            frame,
             inputs,
             resources,
         }
@@ -159,16 +160,15 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> From<(&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R)>
-    for DemandChainService<'a, D, S, P, R>
+> From<(&'a D, FrameLoan<'a, S>, &'a mut P, &'a mut R)> for DemandChainService<'a, D, S, P, R>
 {
     fn from(
-        (driver, buffers, inputs, resources): (&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R),
+        (driver, frame, inputs, resources): (&'a D, FrameLoan<'a, S>, &'a mut P, &'a mut R),
     ) -> Self {
         Self::new(
             driver.operation_observer(),
             driver,
-            buffers,
+            frame,
             inputs,
             resources,
         )
@@ -209,7 +209,7 @@ where
         T::File::from((
             self.driver.stops.decision(),
             self.driver.stops.prefix(),
-            &mut *self.buffers,
+            FrameLoan::from(&mut self.frame),
             &*self.inputs,
             &mut *self.resources,
         ))
@@ -219,7 +219,7 @@ where
     fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
         <T::Prefix as PrefixServicePort>::File::from((
             self.driver.stops.prefix(),
-            &mut *self.buffers,
+            &mut *self.frame.0,
             &*self.inputs,
             &mut *self.resources,
         ))
@@ -232,7 +232,7 @@ where
     ) -> Result<PrefixResolution<NodeTable<Self::Table>>, OperatorFault> {
         <T::Prefix as PrefixServicePort>::File::from((
             self.driver.stops.prefix(),
-            &mut *self.buffers,
+            &mut *self.frame.0,
             &*self.inputs,
             &mut *self.resources,
         ))
@@ -259,10 +259,10 @@ where
         excluded: Option<&[CellWord]>,
     ) -> Result<(), OperatorFault> {
         let start = self.instruments.enter(crate::run::constants::RUN.into());
-        let mark = Count::from(self.buffers.scratch.temporaries.len());
+        let mark = Count::from(self.frame.0.scratch.temporaries.len());
         let cached = excluded.is_none()
             && !matches!(
-                <&NodeTable<_>>::from((&self.buffers.scratch, node)),
+                <&NodeTable<_>>::from((&self.frame.0.scratch, node)),
                 NodeTable::Absent
             );
         let outcome = if cached {
@@ -272,13 +272,13 @@ where
         };
         <E::Recipes as WorkerRecipeServicePort>::Session::from((
             self.driver.evaluator.recipes(),
-            &mut *self.buffers,
+            &mut *self.frame.0,
         ))
         .release_temporaries(mark);
         if !cached && excluded.is_none() && outcome.is_ok() {
             self.release_single_consumers(program, node);
         }
-        let count = match (outcome.is_ok(), self.buffers.rows(node)) {
+        let count = match (outcome.is_ok(), NodeRows::from((&*self.frame.0, node))) {
             (true, NodeRows::Materialized(reader)) => reader.rows(),
             _ => 0.into(),
         };
@@ -299,7 +299,7 @@ where
             return Err(fault.clone());
         }
         if self.stopped(program, node) == StopAnswer::Empty {
-            E::Session::from((&self.driver.evaluator, &mut *self.buffers)).install(
+            E::Session::from((&self.driver.evaluator, &mut *self.frame.0)).install(
                 node,
                 Publication(NodeTable::Empty),
                 lifetime,
@@ -316,12 +316,12 @@ where
                 NodeTable::Empty => NodeTable::Empty,
                 NodeTable::Absent => NodeTable::Absent,
             };
-            E::Session::from((&self.driver.evaluator, &mut *self.buffers)).install(
+            E::Session::from((&self.driver.evaluator, &mut *self.frame.0)).install(
                 node,
                 Publication(output),
                 lifetime,
             );
-            self.buffers.count_run(node);
+            self.count_run(node);
             return Ok(());
         }
 
@@ -340,22 +340,22 @@ where
         let reader = if let ProducerLoan::Lent(source) = ProducerLoan::from((
             program,
             producer,
-            &self.buffers.scratch,
+            &self.frame.0.scratch,
             &self.inputs.phase(),
         )) {
             <Store as InputStoreServicePort>::Facts::from((
                 self.instruments,
-                &mut *self.buffers,
+                &mut *self.frame.0,
                 &mut *self.inputs,
                 &mut *self.resources,
             ))
             .read_fact(source, slot)?
         } else {
             self.run(program, producer)?;
-            match self.buffers.table(producer) {
+            match NodeTable::from((&*self.frame.0, producer)) {
                 NodeTable::Empty => return Ok(None),
                 NodeTable::Absent => return Err(OperatorFault::NotRun),
-                NodeTable::Materialized(tbl) => self.buffers.store.read_held(slot, tbl)?,
+                NodeTable::Materialized(tbl) => self.frame.0.store.read_held(slot, tbl)?,
             }
         };
 
@@ -375,12 +375,12 @@ where
             Option::<&Producer>::from(FrameGate(program, bound))
         {
             let Some(reader) = self.gate(program, producer, &frame_slots[0])? else {
-                E::Session::from((&self.driver.evaluator, &mut *self.buffers)).install(
+                E::Session::from((&self.driver.evaluator, &mut *self.frame.0)).install(
                     node,
                     Publication(NodeTable::Empty),
                     lifetime,
                 );
-                self.buffers.count_run(node);
+                self.count_run(node);
                 return Ok(());
             };
             Some(reader)
@@ -390,7 +390,7 @@ where
         let step = {
             let mut recipes = <E::Recipes as WorkerRecipeServicePort>::Session::from((
                 self.driver.evaluator.recipes(),
-                &mut *self.buffers,
+                &mut *self.frame.0,
             ));
             if let RecipeLookup::Hit(found) = recipes.cached_recipe(node, bound) {
                 found
@@ -422,7 +422,7 @@ where
             self.driver,
             &mut *self.inputs,
             &mut *self.resources,
-            &mut *self.buffers,
+            &mut *self.frame.0,
             primary_reader,
             run,
         ))
@@ -430,7 +430,7 @@ where
         let publication = Publication(result.output);
         let rows_out = <E::Recipes as WorkerRecipeServicePort>::Session::from((
             self.driver.evaluator.recipes(),
-            &mut *self.buffers,
+            &mut *self.frame.0,
         ))
         .output_rows(&publication);
         self.instruments.leave(
@@ -445,19 +445,19 @@ where
         );
         if let Err(fault) = result.answer {
             if let NodeTable::Materialized(TableHandle::Owned(table)) = publication.0 {
-                self.buffers.store.release(table);
+                self.frame.0.store.release(table);
             }
             return Err(fault);
         }
         if matches!(publication.0, NodeTable::Absent) {
             return Err(OperatorFault::NotRun);
         }
-        E::Session::from((&self.driver.evaluator, &mut *self.buffers)).install(
+        E::Session::from((&self.driver.evaluator, &mut *self.frame.0)).install(
             node,
             publication,
             lifetime,
         );
-        self.buffers.count_run(node);
+        self.count_run(node);
         Ok(())
     }
     /// Release materialized single-consumer intermediate tables whose sole consumer is `node` (and
@@ -470,7 +470,7 @@ where
     /// accumulating until `request_ended`, while tiny tables (`<= 128` cells) remain available for
     /// request-end reuse memoization.
     fn release_single_consumers(&mut self, program: &PreparedProgram, node: PlanNodeId) {
-        let buffers = &mut *self.buffers;
+        let buffers = &mut *self.frame.0;
         let phase = self.inputs.phase();
         if program.as_ref().emission != EmissionMode::Declared {
             return;
@@ -527,5 +527,14 @@ where
                 }
             }
         }
+    }
+}
+
+impl<D: ObservationServicePort, S: Tables, P, R> FrameAccessServicePort
+    for DemandChainService<'_, D, S, P, R>
+{
+    type Store = S;
+    fn frame_state(&mut self) -> &mut FileBuffers<S> {
+        self.frame.0
     }
 }

@@ -13,6 +13,7 @@ use crate::compare::types::Scalar;
 use crate::compare::types::SourceAlias;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operands::types::CountMark;
 use crate::operands::types::ProbeMark;
 use crate::operands::types::RowCondition;
@@ -580,8 +581,9 @@ fn unrelated_empty_fill_preserves_known_cache_while_dependent_fill_invalidates()
         StopAnswer::Proceed
     );
     // Re-checking node 0 after clearing its stored slot still sees relation 0's empty fill bit.
-    let frame = work.worker.frame_mut();
-    frame.clear_temporary_subgraph(&[0.into()]);
+    work.worker
+        .frame_owner()
+        .clear_temporary_subgraph(&[0.into()]);
     assert_eq!(
         file_run::new(&mut work.worker, &mut work.input, &mut work.context)
             .stopped(&work.plan, 0.into()),
@@ -825,7 +827,7 @@ fn check<B>(
     );
     let mut probe = crate::file_loans::stop_file(
         service,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     );
@@ -835,7 +837,7 @@ fn check<B>(
     assert_eq!(
         crate::file_loans::stop_file(
             service,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context
         )

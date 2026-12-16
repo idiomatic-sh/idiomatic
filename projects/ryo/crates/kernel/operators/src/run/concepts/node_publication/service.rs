@@ -2,17 +2,17 @@
 use super::interface::NodePublicationServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prepare::types::StepScope;
+use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
-use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
+use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::schema::SlotReplacement;
-use crate::run::types::FrameSlotEntry;
 use crate::run::types::Materialization::{Counted, Unseen};
 use crate::run::types::Publication;
 use crate::run::types::StopEpoch;
-use crate::run::types::{FileBuffers, FrameColoring, NodeTable, TableHandle};
-use crate::run::types::{FrameSlot, OperatorsPoint, SlotDirty};
+use crate::run::types::{FileBuffers, FrameColoring};
+use crate::run::types::{FrameSlot, OperatorsPoint};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
@@ -83,7 +83,7 @@ impl<I: Instruments, S: Tables> PublicationSessionServicePort<S>
 
         let state = &mut buffers.scratch;
         let overwritten = match scope {
-            StepScope::CrossFile => buffers.replace_constant(node, value),
+            StepScope::CrossFile => self.replace_constant(node, value),
             StepScope::PerFile => {
                 #[cfg(debug_assertions)]
                 if matches!(state.coloring, FrameColoring::Colored(_)) {
@@ -93,20 +93,27 @@ impl<I: Instruments, S: Tables> PublicationSessionServicePort<S>
                     );
                 }
                 let slot = FrameSlot::from((&state.coloring, &state.protected, node));
-                buffers.replace_frame(slot, node, value)
+                self.replace_frame(slot, node, value)
             }
         };
         if overwritten == SlotReplacement::Overwritten {
-            buffers.clear_known();
+            self.clear_known();
         }
         kit.outcome(point, overwritten.into());
         kit.leave(start, &[]);
     }
 }
 
-impl<S: Tables> FrameAccountingServicePort for &mut FileBuffers<S> {
+impl<I, S: Tables> FrameAccessServicePort for NodePublicationService<&I, &mut FileBuffers<S>> {
+    type Store = S;
+    fn frame_state(&mut self) -> &mut FileBuffers<S> {
+        self.state
+    }
+}
+
+impl<W: FrameAccessServicePort> FrameAccountingServicePort for &mut W {
     fn count_run(self, node: PlanNodeId) {
-        let state = &mut self.scratch;
+        let state = &mut self.frame_state().scratch;
         let ordinal = NodeAddress::from(node).0;
         let first_run = if let Some(made) = state.made.get_mut(ordinal) {
             std::mem::replace(made, Counted) == Unseen
@@ -124,161 +131,10 @@ impl<S: Tables> FrameAccountingServicePort for &mut FileBuffers<S> {
     fn clear_temporary_subgraph(self, nodes: &[PlanNodeId]) {
         for &node in nodes {
             self.release_frame_slot(node);
-            let state = &mut self.scratch;
+            let state = &mut self.frame_state().scratch;
             if let Some(known) = state.known.get_mut(NodeAddress::from(node).0) {
                 known.epoch = StopEpoch(0);
             }
-        }
-    }
-}
-impl<S: Tables> FrameStorageServicePort for &mut FileBuffers<S> {
-    type Table = S::Table;
-    fn clear_known(self) {
-        let state = &mut self.scratch;
-        let epoch = &mut state.known_epoch;
-        let known = &mut state.known;
-        let next = epoch.0.wrapping_add(1);
-        if next == 0 {
-            for entry in known {
-                entry.epoch = StopEpoch(0);
-            }
-            *epoch = StopEpoch(1);
-        } else {
-            *epoch = StopEpoch(next);
-        }
-    }
-
-    fn release_frame_slot(self, node: PlanNodeId) {
-        let FileBuffers {
-            store,
-            scratch: state,
-        } = self;
-        let slot_idx =
-            usize::try_from(FrameSlot::from((&state.coloring, &state.protected, node)).0)
-                .unwrap_or(usize::MAX);
-        if let Some(entry) = state.frame.get_mut(slot_idx)
-            && entry.owner == node
-        {
-            entry.owner = PlanNodeId::from(u32::MAX);
-            if let NodeTable::Materialized(TableHandle::Owned(table)) =
-                std::mem::replace(&mut entry.value, NodeTable::Absent)
-            {
-                store.release(table);
-            }
-        }
-    }
-    fn clear_dirty(self) {
-        let FileBuffers {
-            store,
-            scratch: state,
-        } = self;
-        for slot_id in state.frame_dirty.drain(..) {
-            let Ok(slot_idx) = usize::try_from(slot_id.0) else {
-                continue;
-            };
-            if let Some(entry) = state.frame.get_mut(slot_idx) {
-                entry.owner = PlanNodeId::from(u32::MAX);
-                entry.dirty = SlotDirty::Clean;
-                if let NodeTable::Materialized(TableHandle::Owned(value)) =
-                    std::mem::replace(&mut entry.value, NodeTable::Absent)
-                {
-                    store.release(value);
-                }
-            }
-        }
-    }
-    fn clear_constants(self) {
-        let FileBuffers {
-            store,
-            scratch: state,
-        } = self;
-        for (_, node) in std::mem::take(&mut state.constants) {
-            if let NodeTable::Materialized(TableHandle::Owned(value)) = node {
-                store.release(value);
-            }
-        }
-    }
-    fn replace_frame(
-        self,
-        slot: FrameSlot,
-        node: PlanNodeId,
-        value: NodeTable<TableHandle<S::Table>>,
-    ) -> SlotReplacement {
-        let FileBuffers {
-            store,
-            scratch: state,
-        } = self;
-        let frame = &mut state.frame;
-        let dirty = &mut state.frame_dirty;
-        let is_present = !matches!(value, NodeTable::Absent);
-        let slot_idx = usize::try_from(slot.0).unwrap_or(usize::MAX);
-        if let Some(entry) = frame.get_mut(slot_idx) {
-            let was_absent = matches!(entry.value, NodeTable::Absent);
-            let same_owner_present = !was_absent && entry.owner == node;
-            if let NodeTable::Materialized(TableHandle::Owned(old)) =
-                std::mem::replace(&mut entry.value, value)
-            {
-                store.release(old);
-            }
-            entry.owner = if is_present {
-                node
-            } else {
-                PlanNodeId::from(u32::MAX)
-            };
-            if is_present && entry.dirty == SlotDirty::Clean {
-                entry.dirty = SlotDirty::Queued;
-                dirty.push(slot);
-            }
-            if same_owner_present {
-                SlotReplacement::Overwritten
-            } else {
-                SlotReplacement::FirstWrite
-            }
-        } else {
-            frame.resize_with(slot_idx, FrameSlotEntry::default);
-            frame.push(FrameSlotEntry {
-                owner: if is_present {
-                    node
-                } else {
-                    PlanNodeId::from(u32::MAX)
-                },
-                value,
-                dirty: if is_present {
-                    SlotDirty::Queued
-                } else {
-                    SlotDirty::Clean
-                },
-            });
-            if is_present {
-                dirty.push(slot);
-            }
-            SlotReplacement::FirstWrite
-        }
-    }
-    fn replace_constant(
-        self,
-        node: PlanNodeId,
-        value: NodeTable<TableHandle<S::Table>>,
-    ) -> SlotReplacement {
-        let FileBuffers {
-            store,
-            scratch: state,
-        } = self;
-        let constants = &mut state.constants;
-        let previous = if matches!(value, NodeTable::Absent) {
-            constants.remove(&node)
-        } else {
-            constants.insert(node, value)
-        };
-        match previous {
-            Some(NodeTable::Materialized(TableHandle::Owned(old))) => {
-                store.release(old);
-                SlotReplacement::Overwritten
-            }
-            Some(NodeTable::Materialized(TableHandle::Lent(_)) | NodeTable::Empty) => {
-                SlotReplacement::Overwritten
-            }
-            None | Some(NodeTable::Absent) => SlotReplacement::FirstWrite,
         }
     }
 }

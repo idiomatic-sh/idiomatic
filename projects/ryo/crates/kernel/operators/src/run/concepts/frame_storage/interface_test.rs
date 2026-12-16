@@ -1,22 +1,24 @@
 //! Only the active owner can evict a slot, and only owned tables are recycled.
 use super::interface::FrameStorageServicePort as _;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::run::schema::SlotReplacement;
 use crate::run::types::{
-    FileBuffers, FrameColoring, FrameSlot, NodeTable, SlotColoring, SlotDirty, TableHandle,
+    FrameColoring, FrameSlot, NodeTable, SlotColoring, SlotDirty, TableHandle,
 };
 use crate::test_dispatch;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use instrumentation::Off;
 use std::sync::Arc;
 
 #[test]
 fn slot_reuse_rejects_stale_eviction_and_releases_only_owned_results() {
-    let mut frame = FileBuffers::from(Store::<true>::default());
+    let mut frame = crate::frame_owner::factory::new(Store::<true>::default(), Off);
     let shape = test_dispatch::numeric_shape(1);
     let owned = TestTable::from_rows(&shape, &[&[7]]);
     let released = PortCall::Release(Arc::as_ptr(owned.as_ref()).addr());
     let lent = TestTable::from_rows(&shape, &[&[9]]);
     let slot = FrameSlot(0);
-    frame.scratch.coloring = FrameColoring::Colored(Arc::new(SlotColoring {
+    frame.lend().0.scratch.coloring = FrameColoring::Colored(Arc::new(SlotColoring {
         node_to_slot: Box::new([slot, slot]),
         slot_count: 1_usize.into(),
         ..SlotColoring::default()
@@ -41,22 +43,29 @@ fn slot_reuse_rejects_stale_eviction_and_releases_only_owned_results() {
         SlotReplacement::FirstWrite
     ));
     frame.release_frame_slot(first);
-    assert_eq!(frame.scratch.frame_dirty, [slot]);
-    assert_eq!(frame.scratch.frame[0].owner, second);
-    let NodeTable::Materialized(TableHandle::Lent(table)) = &frame.scratch.frame[0].value else {
+    assert_eq!(frame.view().0.scratch.frame_dirty, [slot]);
+    assert_eq!(frame.view().0.scratch.frame[0].owner, second);
+    let NodeTable::Materialized(TableHandle::Lent(table)) = &frame.view().0.scratch.frame[0].value
+    else {
         panic!("stale owner evicted a replacement")
     };
     assert_eq!(table.rows_as_words(), [[9]]);
     frame.clear_dirty();
-    assert_eq!(frame.scratch.frame_dirty, Vec::<FrameSlot>::new());
-    assert!(matches!(frame.scratch.frame[0].value, NodeTable::Absent));
-    assert!(matches!(frame.scratch.frame[0].dirty, SlotDirty::Clean));
+    assert_eq!(frame.view().0.scratch.frame_dirty, Vec::<FrameSlot>::new());
+    assert!(matches!(
+        frame.view().0.scratch.frame[0].value,
+        NodeTable::Absent
+    ));
+    assert!(matches!(
+        frame.view().0.scratch.frame[0].dirty,
+        SlotDirty::Clean
+    ));
     assert_eq!(PORTS.take().unwrap(), [released]);
 }
 
 #[test]
 fn constant_replacement_and_request_end_each_release_their_own_table() {
-    let mut frame = FileBuffers::from(Store::<true>::default());
+    let mut frame = crate::frame_owner::factory::new(Store::<true>::default(), Off);
     let shape = test_dispatch::numeric_shape(1);
     let first = TestTable::from_rows(&shape, &[&[7]]);
     let next = TestTable::from_rows(&shape, &[&[9]]);
@@ -73,6 +82,6 @@ fn constant_replacement_and_request_end_each_release_their_own_table() {
         SlotReplacement::Overwritten
     ));
     frame.clear_constants();
-    assert!(frame.scratch.constants.is_empty());
+    assert!(frame.view().0.scratch.constants.is_empty());
     assert_eq!(PORTS.take().unwrap(), expected);
 }

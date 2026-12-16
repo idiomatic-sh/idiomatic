@@ -1,8 +1,8 @@
 //! Select a worker that borrows the file for one stop decision.
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::run::types::FileBuffers;
 use crate::stop_file::interface::StopFileServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -45,7 +45,7 @@ pub trait DecisionServicePort: Send + Sync {
         + From<(
             &'a Self::Policy,
             &'a Prefix,
-            &'a mut FileBuffers<S>,
+            FrameLoan<'a, S>,
             &'a P,
             &'a mut R,
         )> + 'a

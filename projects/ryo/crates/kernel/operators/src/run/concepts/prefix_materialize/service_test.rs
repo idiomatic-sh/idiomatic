@@ -58,7 +58,7 @@ where
     W: PrefixMaterializeServicePort,
     R: FileResourcesServicePort,
 {
-    W::Writer::from((owner, FrameLoan::from(frame), resources))
+    W::Writer::from((owner, FrameLoan(frame), resources))
 }
 
 #[test]

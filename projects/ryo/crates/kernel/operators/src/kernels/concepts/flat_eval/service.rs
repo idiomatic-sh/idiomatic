@@ -89,12 +89,12 @@ impl<I: Instruments> FlatEvalServicePort for FlatEvalService<I> {
     where
         Self: 'a;
 }
-impl<'a, W: FlatEvalServicePort, C: ColumnRead> From<(&'a W, &'a [Vec<C>])>
-    for FlatEvalService<&'a W::Kit, &'a [Vec<C>]>
+impl<'a, I: Instruments, C: ColumnRead> From<(&'a FlatEvalService<I, ()>, &'a [Vec<C>])>
+    for FlatEvalService<&'a I, &'a [Vec<C>]>
 {
-    fn from((worker, columns): (&'a W, &'a [Vec<C>])) -> Self {
+    fn from((worker, columns): (&'a FlatEvalService<I, ()>, &'a [Vec<C>])) -> Self {
         Self {
-            kit: worker.observer(),
+            kit: &worker.kit,
             columns,
         }
     }

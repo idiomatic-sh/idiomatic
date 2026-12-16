@@ -1,10 +1,10 @@
 //! Only an actual stored rowset can satisfy a stored-only proof. A recursive
 //! probe can additionally reach through an unpublished intermediate projection.
 use super::super::super::service::DecisionService;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments, UnionArguments};
 use crate::prepare::types::{PlanInput, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
-use crate::run::types::FileBuffers;
 use crate::stop_file::interface::StopFileServicePort;
 use crate::stops::concepts::proof::interface::ProofServicePort;
 use crate::stops::types::StopAnswer;
@@ -70,19 +70,19 @@ fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
         crate::stops::concepts::sets::factory::new(Off),
         Off,
     );
-    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let mut projection = crate::frame_owner::factory::new(Store::<false>::default(), Off);
     for (node, table, first, second, combined) in [
         (0, empty.clone(), Empty, Proceed, Proceed),
         (1, empty.clone(), Empty, Empty, Empty),
         (0, rows, Proceed, Empty, Proceed),
         (0, empty, Empty, Empty, Empty),
     ] {
-        buffers.seed(node.into(), table.clone());
+        projection.seed(node.into(), table.clone());
         {
             let mut file = super::super::borrow_file(
                 &public,
                 &prefix,
-                &mut buffers,
+                projection.lend(),
                 &work.input,
                 &mut work.context,
             );
@@ -93,7 +93,7 @@ fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
             let mut loan = super::super::borrow_file(
                 &owner,
                 &prefix,
-                work.worker.frame_mut(),
+                work.worker.frame_owner().lend(),
                 &work.input,
                 &mut work.context,
             );

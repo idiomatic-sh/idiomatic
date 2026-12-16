@@ -1,22 +1,19 @@
 //! Literal binding across original scalar domains.
 use self::comparators::fixtures::PureComparison;
-use super::collections::functions::interface::{FunctionInput, FunctionResult, PredicateInput};
-use super::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use super::concepts::glob_compiler::interface::GlobCompilerServicePort;
-use super::concepts::glob_matching::interface::GlobMatchingServicePort as _;
-use super::concepts::glob_pattern::types::GlobText;
+use super::collections::functions::interface::{FunctionInput, PredicateInput};
 use crate::compare::concepts::evaluation_binding::interface::{
     EvaluationBindingServicePort, EvaluatorConstructorServicePort,
 };
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::kernels::types::SelectionPolicies;
 use crate::operator_catalog::concepts::operator_bindings;
 
 use super::constants::{DYNAMIC_PATTERN_CACHE_CAP, SOFT_CAP_DYNAMIC_LOCAL};
 use super::schema::MembershipHit;
 use super::schema::ScalarCell;
-use super::types::{BoundPredicate, MadeText};
+use super::types::BoundPredicate;
 use crate::compare::concepts::binding::interface::BindingServicePort as _;
 use crate::compare::concepts::binding::schema::{SelectBindStep, SelectBinder};
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
@@ -35,7 +32,6 @@ use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::run::service_test::Calls;
-use crate::run::types::FileBuffers;
 use crate::scalar_match::interface::ScalarMatchServicePort as _;
 use crate::test_tables::Store;
 use crate::test_worker::Context;
@@ -116,8 +112,6 @@ fn check<'a>(
     service: &(
          impl CompareServicePort
          + ScalarDispatchServicePort
-         + GlobCompilerServicePort
-         + ExpressionBindingServicePort
          + EvaluationBindingServicePort
          + MatchBindingServicePort
          + ScalarBindingsServicePort<Selection = GlobChoice<'a>>
@@ -161,7 +155,6 @@ fn check<'a>(
     );
     assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
     assert_eq!(service.holds(&list, b"delta".as_slice().into()), Fails);
-    check_dispatch(service, inputs, &patterns, &list);
     let dictionaries = ryo_symbols::factory::new(Off);
     let dictionary = dictionaries.layer(&FrozenDictionary::default());
     let mut words = Context {
@@ -219,113 +212,6 @@ fn check<'a>(
     );
     // A new selection cannot change an already compiled program.
     assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
-}
-
-fn check_dispatch(
-    service: &(impl ScalarDispatchServicePort + GlobCompilerServicePort + ExpressionBindingServicePort),
-    inputs: [TextBytes<'_>; 2],
-    patterns: &[LiteralText],
-    list: &BoundComparison,
-) {
-    assert_eq!(
-        service.write(Function::GlobAny, &inputs),
-        Err(OperatorFault::WrongBinding)
-    );
-    assert_eq!(
-        service.write(Function::Concat, &inputs),
-        Ok(MadeText(b"alphaa*".to_vec()))
-    );
-    let compiler = service.glob_compiler();
-    let prepared = compiler.compile_globs([GlobText("a*")]);
-    assert_eq!(PredicateOutcome::from((&prepared, inputs[0])), Holds);
-    assert_eq!(
-        PredicateOutcome::from((&prepared, b"beta".as_slice().into())),
-        Fails
-    );
-    assert_eq!(
-        service.scalar_function(Function::GlobAny),
-        Ok(Function::GlobAny)
-    );
-    assert_eq!(
-        service.scalar_function(Function::Concat),
-        Ok(Function::Concat)
-    );
-    let alternatives = PredicateInput::Alternatives(patterns);
-    assert_eq!(
-        service
-            .prepare_predicate(Function::GlobAny, alternatives)
-            .map(|value| Function::from(&value)),
-        Ok(Function::GlobAny)
-    );
-    assert_eq!(
-        service
-            .prepare_predicate(Function::StartsWith, PredicateInput::Alternatives(patterns))
-            .map(|value| Function::from(&value)),
-        Err(OperatorFault::WrongBinding)
-    );
-    assert_eq!(
-        service
-            .bind_literal(Function::EndsWith, inputs[0])
-            .map(|value| Function::from(&value)),
-        Ok(Function::EndsWith)
-    );
-    assert_eq!(
-        service
-            .bind_literal(Function::Concat, inputs[0])
-            .map(|value| Function::from(&value)),
-        Err(OperatorFault::WrongTest)
-    );
-    assert_eq!(
-        service
-            .bind_expression(Function::Matches, inputs[0])
-            .map(|value| Function::from(&value)),
-        Ok(Function::Matches)
-    );
-    assert_eq!(
-        service
-            .bind_expression(Function::Concat, inputs[0])
-            .map(|value| Function::from(&value)),
-        Err(OperatorFault::WrongTest)
-    );
-    assert_eq!(
-        service.evaluate_bound(list, b"beta".as_slice().into()),
-        Holds
-    );
-    assert_eq!(
-        service.evaluate_bound(list, b"delta".as_slice().into()),
-        Fails
-    );
-}
-
-#[test]
-fn rejected_calls_preserve_the_output_buffer_for_the_next_writer() {
-    let service = super::factory::new(crate::builder::native_evaluation(&Off), Off);
-    let inputs = [b"alpha".as_slice().into(), b"a*".as_slice().into()];
-    let mut output = MadeText(b"stale".to_vec());
-    assert!(matches!(
-        service.apply(Function::Concat, FunctionInput::Write(&inputs, &mut output)),
-        Ok(FunctionResult::Written)
-    ));
-    assert_eq!(output.0, b"alphaa*");
-    assert!(matches!(
-        service.apply(
-            Function::GlobAny,
-            FunctionInput::Write(&inputs, &mut output)
-        ),
-        Err(OperatorFault::WrongBinding)
-    ));
-    assert_eq!(output.0, b"alphaa*");
-    assert!(matches!(
-        service.apply(Function::Lower, FunctionInput::Write(&inputs, &mut output)),
-        Err(OperatorFault::WrongBinding)
-    ));
-    assert_eq!(output.0, b"alphaa*");
-    let valid = [b"NEW".as_slice().into()];
-    assert!(matches!(
-        service.apply(Function::Lower, FunctionInput::Write(&valid, &mut output)),
-        Ok(FunctionResult::Written)
-    ));
-    assert_eq!(output.0, b"new");
 }
 
 #[test]
@@ -765,7 +651,7 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
         dict: fixture_words.layer(&frozen),
         path: b"crates/kernel/lib.rs".to_vec(),
     };
-    let mut frame = FileBuffers::from(Store::<false>::default());
+    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
     let base_glob_cell = ScalarCell(CellKind::Symbol, u64::from(u32::from(base_glob)).into());
     let file_zero = ScalarCell(CellKind::File, CellWord::from(0_u64));
 
@@ -775,13 +661,16 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
                 Function::GlobAny,
                 file_zero,
                 base_glob_cell,
-                &mut frame.scratch.answers,
+                &mut frame.lend().0.scratch.answers,
                 &mut words,
             )
             .expect("glob matches");
         assert_eq!(PredicateOutcome::from(hit), Holds);
     }
-    assert_eq!(frame.scratch.answers.dynamic_compilations.0, 1_usize);
+    assert_eq!(
+        frame.view().0.scratch.answers.dynamic_compilations.0,
+        1_usize
+    );
 
     let local_pat_a = words
         .dictionaries
@@ -797,19 +686,22 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
                 Function::GlobAny,
                 rs_cell,
                 local_cell,
-                &mut frame.scratch.answers,
+                &mut frame.lend().0.scratch.answers,
                 &mut words,
             )
             .expect("local glob a");
         assert_eq!(PredicateOutcome::from(ok), Holds);
     }
-    assert_eq!(frame.scratch.answers.dynamic_compilations.0, 2_usize);
+    assert_eq!(
+        frame.view().0.scratch.answers.dynamic_compilations.0,
+        2_usize
+    );
 
-    assert_eq!(frame.scratch.answers.dynamic_local.len(), 1);
+    assert_eq!(frame.view().0.scratch.answers.dynamic_local.len(), 1);
     words.dictionaries.clear(&mut words.dict);
     frame.ended();
-    assert!(frame.scratch.answers.dynamic_local.is_empty());
-    assert_eq!(frame.scratch.answers.dynamic_base.len(), 1);
+    assert!(frame.view().0.scratch.answers.dynamic_local.is_empty());
+    assert_eq!(frame.view().0.scratch.answers.dynamic_base.len(), 1);
     words.path = b"docs/readme.md".to_vec();
     let local_pat_b = words
         .dictionaries
@@ -826,24 +718,30 @@ fn dynamic_glob_cache_reuses_base_and_resets_local_and_file_verdicts() {
             Function::GlobAny,
             file_zero,
             base_glob_cell,
-            &mut frame.scratch.answers,
+            &mut frame.lend().0.scratch.answers,
             &mut words,
         )
         .expect("base glob refreshed file");
     assert_eq!(PredicateOutcome::from(miss_file), Fails);
-    assert_eq!(frame.scratch.answers.dynamic_compilations.0, 2_usize);
+    assert_eq!(
+        frame.view().0.scratch.answers.dynamic_compilations.0,
+        2_usize
+    );
 
     let miss_local = compare
         .evaluate_dynamic_pattern(
             Function::GlobAny,
             rs_cell_2,
             local_cell_b,
-            &mut frame.scratch.answers,
+            &mut frame.lend().0.scratch.answers,
             &mut words,
         )
         .expect("local glob b");
     assert_eq!(PredicateOutcome::from(miss_local), Fails);
-    assert_eq!(frame.scratch.answers.dynamic_compilations.0, 3_usize);
+    assert_eq!(
+        frame.view().0.scratch.answers.dynamic_compilations.0,
+        3_usize
+    );
 }
 
 #[test]
@@ -900,6 +798,7 @@ fn dynamic_regex_cache_reuses_valid_and_does_not_cache_invalid() {
 }
 
 pub(crate) mod comparators;
+mod dispatch;
 mod matching;
 mod numbers;
 pub(crate) mod registration;
@@ -1007,8 +906,8 @@ fn a_changed_dictionary_cannot_leave_an_oversized_empty_pattern_cache_after_file
         crate::builder::native_evaluation(&Off),
         Off,
     ));
-    let mut frame = FileBuffers::from(Store::<false>::default());
-    let bank = &mut frame.scratch.answers;
+    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let bank = &mut frame.lend().0.scratch.answers;
     let file = ScalarCell(CellKind::File, 0_u64.into());
     for i in 0..256_usize {
         let id = words.intern_word(format!("other/{i}").as_bytes().into());
@@ -1033,13 +932,13 @@ fn a_changed_dictionary_cannot_leave_an_oversized_empty_pattern_cache_after_file
     assert_eq!(PredicateOutcome::from(found), Holds);
     assert!(bank.dynamic_local.is_empty());
     frame.ended();
-    let retained = frame.scratch.answers.dynamic_local.capacity();
+    let retained = frame.view().0.scratch.answers.dynamic_local.capacity();
     assert!(retained >= SOFT_CAP_DYNAMIC_LOCAL);
     assert!(
         retained < peak,
         "empty cache retained {retained} of {peak} slots"
     );
-    assert_eq!(frame.scratch.answers.dynamic_base.len(), 1);
+    assert_eq!(frame.view().0.scratch.answers.dynamic_base.len(), 1);
 }
 
 #[test]

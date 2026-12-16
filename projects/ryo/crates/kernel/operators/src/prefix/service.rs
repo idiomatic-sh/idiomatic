@@ -668,7 +668,7 @@ impl<
                     TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
                 },
             };
-            let frame = FrameLoan::from(buffers);
+            let frame = FrameLoan(buffers);
             if let MatcherPlan::Union(branches) = &matcher.plan {
                 if matches!(
                     (entry.status, extent),

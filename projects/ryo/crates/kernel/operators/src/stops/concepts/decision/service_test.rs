@@ -2,6 +2,8 @@
 use super::interface::DecisionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
+use crate::frame_owner::types::FrameLoan;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
@@ -12,7 +14,6 @@ use crate::prepare::types::{PlanInput, PreparedProgram};
 use crate::prepare::types_test as prepared;
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::Calls;
-use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
@@ -55,7 +56,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     check_stop(
         &mut crate::file_loans::stop_file(
             &policy,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context,
         ),
@@ -72,7 +73,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     check_stop(
         &mut crate::file_loans::stop_file(
             &policy,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context,
         ),
@@ -163,7 +164,7 @@ fn check(policy: &(impl DecisionServicePort + ObservationServicePort<Kit = Recor
         let mut file = borrow_file(
             policy,
             &prefix,
-            work.worker.frame_mut(),
+            work.worker.frame_owner().lend(),
             &work.input,
             &mut work.context,
         );
@@ -181,7 +182,7 @@ fn check(policy: &(impl DecisionServicePort + ObservationServicePort<Kit = Recor
     let mut file = borrow_file(
         policy,
         &prefix,
-        work.worker.frame_mut(),
+        work.worker.frame_owner().lend(),
         &work.input,
         &mut work.context,
     );
@@ -225,7 +226,7 @@ fn projected_base()
 fn borrow_file<'a, W, Prefix, P, R>(
     owner: &'a W,
     prefix: &'a Prefix,
-    buffers: &'a mut FileBuffers<Store>,
+    frame: FrameLoan<'a, Store>,
     inputs: &'a P,
     resources: &'a mut R,
 ) -> W::File<'a, Prefix, Store, P, R>
@@ -235,7 +236,7 @@ where
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
-    W::File::from((owner.decision_policy(), prefix, buffers, inputs, resources))
+    W::File::from((owner.decision_policy(), prefix, frame, inputs, resources))
 }
 
 mod proof;

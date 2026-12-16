@@ -17,11 +17,7 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::run::concepts::{
-    prefix_eval::{self, interface::PrefixEvalServicePort as _},
-    prefix_materialize::{self, interface::PrefixMaterializeServicePort as _},
-    prefix_pattern_eval,
-    prefix_union::{self, interface::PrefixUnionServicePort as _},
-    row_groups,
+    prefix_eval, prefix_materialize, prefix_pattern_eval, prefix_union, row_groups,
 };
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
@@ -106,15 +102,9 @@ where
         patterns.clone(),
         row_groups::factory::new(kit.clone()),
     );
-    let unions =
-        prefix_union::factory::new(tables.observer().clone(), patterns.clone(), tables.clone());
-    let scan = prefix_eval::factory::new(
-        unions.observer().clone(),
-        pass,
-        patterns.clone(),
-        unions.clone(),
-    );
-    let policy = prefix_policy::new(scan.observer().clone(), scan, patterns, tables, unions);
+    let unions = prefix_union::factory::new(kit.clone(), patterns.clone(), tables.clone());
+    let scan = prefix_eval::factory::new(kit.clone(), pass, patterns.clone(), unions.clone());
+    let policy = prefix_policy::new(kit.clone(), scan, patterns, tables, unions);
     fixtures::with_prefix(kit, policy, words)
 }
 

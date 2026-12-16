@@ -74,14 +74,6 @@ fn only_reachable_residuals_preserve_the_driving_value() {
     assert_eq!(point.outcomes["Failed"], 1);
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Rows(Vec<Vec<u64>>);
-impl From<&TestTable> for Rows {
-    fn from(table: &TestTable) -> Self {
-        Self(table.rows_as_words())
-    }
-}
-
 fn check(
     service: impl SeededProjectionServicePort<Table = TestTable>,
     refused: impl SeededProjectionServicePort<Table = TestTable>,
@@ -94,15 +86,14 @@ fn check(
         terms: &terms,
     };
     assert_eq!(
-        service
-            .project_seed(&projection)
-            .map(|table| Rows::from(&table)),
-        Ok(Rows(vec![vec![91, 1, 5]]))
+        service.project_seed(&projection),
+        Ok(TestTable::from_rows(
+            &test_dispatch::numeric_shape(3),
+            &[&[91, 1, 5]]
+        ))
     );
     assert_eq!(
-        refused
-            .project_seed(&projection)
-            .map(|table| Rows::from(&table)),
+        refused.project_seed(&projection),
         Err(OperatorFault::ShapeMismatch)
     );
 }

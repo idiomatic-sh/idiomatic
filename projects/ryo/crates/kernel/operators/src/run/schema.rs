@@ -1,24 +1,25 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
 use super::types::FrameIdentity;
+use super::types::NodeTable;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
+use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
 use crate::run::types::{
     FrameColoring, FrameProtection, FrameSlot, FrameSlotEntry, KnownStop, RunPhase, StopEpoch,
 };
 use crate::steps::schema::NodeAddress;
-#[cfg(debug_assertions)]
 use crate::steps::types::PlanNodeId;
 #[cfg(debug_assertions)]
 use rustc_hash::FxHashSet;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::borrow::BorrowMut;
+
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::sync::Arc;
 
 /// The suspended frame belongs to this loan, including on an early return or unwind.
-pub struct SuspendedFrame<'a, S: Tables, W: BorrowMut<FileBuffers<S>>> {
+pub(crate) struct SuspendedFrame<'a, S: Tables, W: FrameAccessServicePort<Store = S>> {
     /// Never restore tables against another worker's store after a swap.
     pub(super) identity: Arc<FrameIdentity>,
     /// The worker executing the restricted request.
@@ -41,7 +42,7 @@ pub struct SuspendedFrame<'a, S: Tables, W: BorrowMut<FileBuffers<S>>> {
     /// Initial epoch used to detect changes to shared request seeds.
     pub(super) entry_epoch: StopEpoch,
 }
-impl<S: Tables, W: BorrowMut<FileBuffers<S>>> Debug for SuspendedFrame<'_, S, W> {
+impl<S: Tables, W: FrameAccessServicePort<Store = S>> Debug for SuspendedFrame<'_, S, W> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct("SuspendedFrame")
             .field("slots", &self.original.len())
@@ -98,7 +99,7 @@ impl<S: Tables> Debug for NodeRows<'_, S> {
 
 /// Whether replacing a memo slot overwrote an existing populated entry.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SlotReplacement {
+pub(crate) enum SlotReplacement {
     /// Slot was previously `Absent` for this node (first population in this file/request).
     FirstWrite,
     /// Slot already held a `Materialized` or `Empty` value for the same node (e.g. worklist re-seed).
@@ -128,6 +129,26 @@ impl From<NodePhase<'_>> for StepScope {
         match phase {
             RunPhase::File(_) => node.lifetime,
             RunPhase::AfterLastFile(_) => Self::CrossFile,
+        }
+    }
+}
+
+impl<'a, S: Tables> From<(&'a FileBuffers<S>, PlanNodeId)> for NodeRows<'a, S> {
+    fn from((frame, node): (&'a FileBuffers<S>, PlanNodeId)) -> Self {
+        match <&NodeTable<_>>::from((&frame.scratch, node)) {
+            NodeTable::Absent => Self::Absent,
+            NodeTable::Empty => Self::Empty,
+            NodeTable::Materialized(value) => Self::Materialized(frame.store.read(value.as_ref())),
+        }
+    }
+}
+
+impl<S: Tables> From<(&FileBuffers<S>, PlanNodeId)> for NodeTable<S::Table> {
+    fn from((frame, node): (&FileBuffers<S>, PlanNodeId)) -> Self {
+        match <&NodeTable<_>>::from((&frame.scratch, node)) {
+            NodeTable::Absent => Self::Absent,
+            NodeTable::Empty => Self::Empty,
+            NodeTable::Materialized(value) => Self::Materialized(value.as_ref().clone()),
         }
     }
 }

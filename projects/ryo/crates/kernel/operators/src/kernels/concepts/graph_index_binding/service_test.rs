@@ -18,6 +18,7 @@ use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OperatorName;
+use crate::run::service_test::ScanRecorder;
 use crate::run::types::NodeTable;
 use crate::test_dispatch;
 use crate::test_operations;
@@ -291,8 +292,14 @@ fn index_and_walk_share_open_columns_but_cycles_keep_input_order() {
     let recorder = Recorder::default();
     let reads = Recorder::default();
     check(&super::factory::new(
-        recorder.clone(),
-        crate::kernels::concepts::graph_read_binding::factory::new(reads.clone()),
+        ScanRecorder {
+            scope: "graph index",
+            events: recorder.clone(),
+        },
+        crate::kernels::concepts::graph_read_binding::factory::new(ScanRecorder {
+            scope: "physical reads",
+            events: reads.clone(),
+        }),
     ));
     let snapshot = recorder.snapshot().unwrap();
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -324,8 +331,9 @@ fn index_and_walk_share_open_columns_but_cycles_keep_input_order() {
 
 fn check<W>(worker: &W)
 where
-    W: GraphIndexBindingServicePort,
+    W: GraphIndexBindingServicePort<Kit = ScanRecorder>,
 {
+    assert_eq!(worker.observer().scope, "graph index");
     let shape = test_dispatch::numeric_shape(2);
     let source = TestTable::from_rows(&shape, &[&[3, 7], &[1, 3], &[3, 7]]);
     let table = source.reader();

@@ -16,7 +16,6 @@ use crate::run::types::FrameSlot;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
-use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
@@ -131,7 +130,7 @@ impl<I: Instruments, S: Tables> PartitionProbeServicePort
                 let state = &buffers.scratch;
                 for &id in &static_entry.subgraph_nodes {
                     if state.protected.contains(&id)
-                        || !matches!(buffers.rows(id), NodeRows::Absent)
+                        || !matches!(NodeRows::from((buffers, id)), NodeRows::Absent)
                     {
                         return PartitionLookup::Unavailable;
                     }

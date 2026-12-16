@@ -10,6 +10,7 @@ use crate::compare::types::PlanExpression;
 use crate::compare::types::RowComparison;
 use crate::compare::types::SourceAlias;
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operands::types::CountMark;
 use crate::operands::types::ProbeMark;
 use crate::operands::types::RowCondition;
@@ -367,7 +368,7 @@ fn kind_name_checks_observe_only_supported_native_columns() {
                     crate::builder::prefix(Off, &work.input.tree),
                     &Off
                 ),
-                work.worker.frame_mut(),
+                work.worker.frame_owner().lend(),
                 &work.input,
                 &mut work.context
             )

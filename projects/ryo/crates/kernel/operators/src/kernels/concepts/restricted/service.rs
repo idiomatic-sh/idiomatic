@@ -13,6 +13,7 @@ use crate::operator_catalog::concepts::output_binding::interface::OutputBindingS
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::BoundNode;
+use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::writer_store::interface::{
     WriterSessionServicePort as _, WriterStoreServicePort,
@@ -96,7 +97,7 @@ impl<
         ))
         .gather_keys(left_shape, whole, column, keys)?;
         if usize::from(self.buffers.store.read(&left).rows()) == 0 {
-            self.buffers.count_run(id);
+            self.count_run(id);
             return Ok(AntiPhase::Unwind {
                 current: Some(left),
             });
@@ -139,7 +140,7 @@ impl<
         );
         self.buffers.store.release(frame.left);
         let table = next?;
-        self.buffers.count_run(frame.id);
+        self.count_run(frame.id);
         Ok(table)
     }
     /// Complete a restricted union probe and transition into unwind.
@@ -220,7 +221,7 @@ impl<
         };
         self.buffers.store.release(left);
         let table = result?;
-        self.buffers.count_run(id);
+        self.count_run(id);
         Ok(AntiPhase::Unwind {
             current: Some(table),
         })
@@ -281,5 +282,12 @@ impl<
             }],
         );
         result
+    }
+}
+
+impl<I, O, S: Tables> FrameAccessServicePort for RestrictedService<'_, '_, I, O, S> {
+    type Store = S;
+    fn frame_state(&mut self) -> &mut FileBuffers<S> {
+        self.buffers
     }
 }

@@ -23,7 +23,6 @@ use crate::run::types::{
 };
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
-use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
     compare::types::PlanNumber, compare::types::RowComparison, compare::types::SourceAlias,
@@ -285,8 +284,11 @@ where
     });
     frame.scratch.frame_dirty.push(slot);
     // The root has no rows, but using its physical slot would evict the producer.
-    assert!(matches!(frame.rows(root), NodeRows::Absent));
-    assert!(matches!(frame.rows(external), NodeRows::Empty));
+    assert!(matches!(NodeRows::from((&frame, root)), NodeRows::Absent));
+    assert!(matches!(
+        NodeRows::from((&frame, external)),
+        NodeRows::Empty
+    ));
     let collision = B::Probe::from((binding, &frame));
     assert_eq!(collision.slots(&[root]), SlotAvailability::Occupied);
     assert!(matches!(
@@ -304,7 +306,7 @@ where
     drop(released);
     frame.scratch.frame[0].owner = root;
     frame.scratch.frame[0].value = NodeTable::Empty;
-    assert!(matches!(frame.rows(root), NodeRows::Empty));
+    assert!(matches!(NodeRows::from((&frame, root)), NodeRows::Empty));
     assert!(matches!(
         B::Probe::from((binding, &frame)).lookup(plan, &file, root, 0.into(), 1.into()),
         PartitionLookup::Unavailable

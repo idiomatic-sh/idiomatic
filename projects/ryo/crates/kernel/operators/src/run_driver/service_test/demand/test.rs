@@ -1,17 +1,17 @@
 //! Exercise the internal transitions that the public file runner keeps private.
 use super::super::super::concepts::demand::interface::DemandServicePort;
 use super::super::super::service::{DemandChainService, RunDriverService};
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::types::{EmissionMode, PlanInput, PreparedProgram, StepScope};
 use crate::prepare::types_test as prepared;
 use crate::run::service_test::Calls;
-use crate::run::types::{FileBuffers, NodeTable};
+use crate::run::types::NodeTable;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
-use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -60,23 +60,26 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
         crate::builder::evaluator(Off),
         kit.clone(),
     );
-    let mut frame = FileBuffers::from(Store::<false>::default());
+    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
     check(
-        &mut DemandChainService::from((&driver, &mut frame, &mut work.input, &mut work.context)),
+        &mut DemandChainService::from((&driver, frame.lend(), &mut work.input, &mut work.context)),
         &work.plan,
         &driver,
     )?;
     assert_eq!(kit, Calls("operators.run", 5));
-    let NodeTable::Materialized(first) = frame.table(0.into()) else {
+    let NodeTable::Materialized(first) = NodeTable::from((frame.view().0, 0.into())) else {
         panic!("the producer must survive until its consumer finishes");
     };
     assert_eq!(first.rows_as_words(), [[17], [31]]);
     release(
-        &mut DemandChainService::from((&driver, &mut frame, &mut work.input, &mut work.context)),
+        &mut DemandChainService::from((&driver, frame.lend(), &mut work.input, &mut work.context)),
         &work.plan,
     );
-    assert!(matches!(frame.table(0.into()), NodeTable::Absent));
-    let NodeTable::Materialized(last) = frame.table(1.into()) else {
+    assert!(matches!(
+        NodeTable::from((frame.view().0, 0.into())),
+        NodeTable::Absent
+    ));
+    let NodeTable::Materialized(last) = NodeTable::from((frame.view().0, 1.into())) else {
         panic!("release discarded the consumer's result");
     };
     assert_eq!(last.rows_as_words(), [[17], [31]]);

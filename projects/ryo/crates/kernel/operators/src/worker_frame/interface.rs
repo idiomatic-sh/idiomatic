@@ -12,41 +12,45 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     ///
     /// ```
     /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
-    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_operators::frame_owner::factory;
     /// use ryo_operators::worker_write::interface::WorkerWriteServicePort;
     /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::schema::Shape};
-    /// fn prepare<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, shape: &Shape) -> S::Prepared {
-    ///     worker.writes().prepare(shape)
+    /// fn prepare<S: WorkerTablesServicePort>(store: S, shape: &Shape) -> S::Prepared {
+    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     owner.writes().prepare(shape)
     /// }
     /// ```
     ///
     /// The worker never exposes a mutable store reference.
     /// ```compile_fail,E0599
-    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_operators::frame_owner::factory;
     /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-    /// fn replace<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, other: &mut S) {
-    ///     std::mem::swap(worker.as_mut(), other);
+    /// fn replace<S: WorkerTablesServicePort>(store: S, other: &mut S) {
+    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     std::mem::swap(owner.as_mut(), other);
     /// }
     /// ```
     ///
     /// A different store cannot be substituted under live worker tables.
     /// ```compile_fail,E0308
     /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
-    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_operators::frame_owner::factory;
     /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-    /// fn replace<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, other: &mut S) {
-    ///     std::mem::swap(worker.writes(), other);
+    /// fn replace<S: WorkerTablesServicePort>(store: S, other: &mut S) {
+    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     std::mem::swap(owner.writes(), other);
     /// }
     /// ```
     ///
     /// Even with the write port in scope callers cannot rebind a validated fill.
     /// ```compile_fail,E0599
     /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
-    /// use ryo_operators::run::types::FileBuffers;
+    /// use ryo_operators::frame_owner::factory;
     /// use ryo_operators::worker_write::interface::WorkerWriteServicePort;
     /// use ryo_table::{worker_tables::interface::WorkerTablesServicePort, table::types::WordMap};
-    /// fn rebind<S: WorkerTablesServicePort>(worker: &mut FileBuffers<S>, slot: &S::Validated, map: WordMap) {
-    ///     worker.writes().bind_words(slot, map);
+    /// fn rebind<S: WorkerTablesServicePort>(store: S, slot: &S::Validated, map: WordMap) {
+    ///     let mut owner = factory::new(store, instrumentation::Off);
+    ///     owner.writes().bind_words(slot, map);
     /// }
     /// ```
     fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan

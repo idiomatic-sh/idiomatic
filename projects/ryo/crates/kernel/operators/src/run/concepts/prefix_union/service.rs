@@ -27,6 +27,7 @@ use crate::run::concepts::writer_store::interface::{
     WriterSessionServicePort as _, WriterStoreServicePort,
 };
 use crate::run::types::{NativeExtent, NodeTable, PrefixPassInput, WriterSlot};
+use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
 use ryo_table::table::schema::Shape;
@@ -92,11 +93,11 @@ fn branch_positions<'a>(
 }
 
 /// A sole source with distinct hits can bypass the intermediate deduplication table.
-fn unique_branch(resolved: &ResolvedUnion) -> Presence {
+fn union_slot(resolved: &ResolvedUnion, node: PlanNodeId) -> WriterSlot {
     if usize::from(resolved.non_empty_count) == 1 && resolved.single_dedup == PrefixDedup::None {
-        Presence::Present
+        WriterSlot::Output(node)
     } else {
-        Presence::Absent
+        WriterSlot::Source
     }
 }
 
@@ -382,14 +383,16 @@ impl<'a, I: Instruments, A, S: Tables, R> PrefixUnionWriterService<'a, I, A, S, 
     }
 }
 impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResourcesServicePort>
-    PrefixUnionWriterService<'_, I, PrefixUnionService<I, P, U>, S, R>
+    PrefixUnionWriterServicePort<S>
+    for PrefixUnionWriterService<'_, I, PrefixUnionService<I, P, U>, S, R>
 {
-    /// Resolve branches in order, stopping as soon as a branch requires fallback.
-    fn resolve_branches(
+    /// Resolve and materialize a [`MatcherPlan::Union`] node across all branches with full fault parity.
+    fn materialize_union(
         &mut self,
         ctx: &UnionMaterialize<'_>,
         inputs: &HitColumns<'_>,
-    ) -> Result<PrefixResolution<ResolvedUnion>, OperatorFault> {
+    ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault> {
+        // Resolve in branch order. The iterator stops at the first fallback or fault.
         let prefix = &ctx.program.as_ref().prefix;
         let branches = ctx.branches.iter().map(|branch| {
             let Some(PendingBranch { pending, initial }) = self.pending_branch(prefix, branch)
@@ -398,7 +401,7 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
             };
             let PrefixResolution::Ready(state) = U::Writer::from((
                 &self.owner.tables,
-                FrameLoan::from(&mut *self.frame.0),
+                FrameLoan(&mut *self.frame.0),
                 &mut *self.resources,
             ))
             .resolve_pending_state(pending, ctx.extent, initial, inputs)?
@@ -410,20 +413,8 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
                 dedup: branch.dedup,
             }))
         });
-        resolve_union_branches(ctx.extent, branches)
-    }
-}
-impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResourcesServicePort>
-    PrefixUnionWriterServicePort<S>
-    for PrefixUnionWriterService<'_, I, PrefixUnionService<I, P, U>, S, R>
-{
-    /// Resolve and materialize a [`MatcherPlan::Union`] node across all branches with full fault parity.
-    fn materialize_union(
-        &mut self,
-        ctx: &UnionMaterialize<'_>,
-        inputs: &HitColumns<'_>,
-    ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault> {
-        let PrefixResolution::Ready(resolved) = self.resolve_branches(ctx, inputs)? else {
+        let PrefixResolution::Ready(resolved) = resolve_union_branches(ctx.extent, branches)?
+        else {
             return Ok(PrefixResolution::Fallback);
         };
         if usize::from(resolved.non_empty_count) == 0 {
@@ -433,13 +424,8 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
         instruments.measure_result(
             concat!(module_path!(), stringify!(::materialize_union)).into(),
             || {
-                let skip_dedup = unique_branch(&resolved);
+                let slot = union_slot(&resolved, ctx.node);
                 let bound = Index::index(ctx.program.as_ref(), ctx.node);
-                let slot = if skip_dedup == Presence::Present {
-                    WriterSlot::Output(ctx.node)
-                } else {
-                    WriterSlot::Source
-                };
                 let frame = &mut *self.frame.0;
                 let mut out = <S as WriterStoreServicePort>::Session::from((
                     &mut frame.store,
@@ -457,7 +443,7 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
                 let written = (|| -> Result<(), OperatorFault> {
                     let mut writer = U::Writer::from((
                         &self.owner.tables,
-                        FrameLoan::from(&mut *frame),
+                        FrameLoan(&mut *frame),
                         &mut *self.resources,
                     ));
                     let rows = branch_hits(ctx, &bound.shape, &resolved, &hits, inputs);
@@ -494,13 +480,13 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
                     frame.store.release(raw_table);
                     return Ok(PrefixResolution::Ready(NodeTable::Empty));
                 }
-                if skip_dedup == Presence::Present || count == 1 {
+                if matches!(slot, WriterSlot::Output(_)) || count == 1 {
                     return Ok(PrefixResolution::Ready(NodeTable::Materialized(raw_table)));
                 }
                 let dedup_spec = union_write_spec(ctx, &bound.shape);
                 U::Writer::from((
                     &self.owner.tables,
-                    FrameLoan::from(&mut *frame),
+                    FrameLoan(&mut *frame),
                     &mut *self.resources,
                 ))
                 .deduplicate_table(&dedup_spec, raw_table, count.into())

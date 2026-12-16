@@ -1,5 +1,6 @@
 //! File results shadow the request memo only while the file is open.
 use super::types::{NodeTable, TableHandle};
+use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::BoundNode;
@@ -10,36 +11,36 @@ use crate::steps::schema::NodeAddress;
 use crate::test_operations;
 use crate::test_tables::{Store, TestTable};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
-use crate::{prepare::types::StepScope, run::types::FileBuffers, test_dispatch};
+use crate::{prepare::types::StepScope, test_dispatch};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
 #[test]
 fn file_empty_shadows_a_nonempty_constant_until_ended() {
-    let mut worker = FileBuffers::from(Store::<false>::default());
+    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
     let kit = Recorder::default();
     let driver = crate::builder::evaluator(kit.clone());
     let node = 4.into();
     let constant = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[7]]);
     assert!(matches!(
-        <&NodeTable<_>>::from((&worker.scratch, node)),
+        <&NodeTable<_>>::from((&worker.view().0.scratch, node)),
         NodeTable::Absent
     ));
-    worker_tests::publisher(&driver, &mut worker).install(
+    worker_tests::publisher(&driver, worker.lend().0).install(
         node,
         Publication(NodeTable::Materialized(TableHandle::Owned(constant))),
         StepScope::CrossFile,
     );
-    worker_tests::publisher(&driver, &mut worker).install(
+    worker_tests::publisher(&driver, worker.lend().0).install(
         node,
         Publication(NodeTable::Empty),
         StepScope::PerFile,
     );
     assert!(matches!(
-        <&NodeTable<_>>::from((&worker.scratch, node)),
+        <&NodeTable<_>>::from((&worker.view().0.scratch, node)),
         NodeTable::Empty
     ));
-    worker_tests::publisher(&driver, &mut worker).install(
+    worker_tests::publisher(&driver, worker.lend().0).install(
         node,
         Publication(NodeTable::Empty),
         StepScope::PerFile,
@@ -51,13 +52,14 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
     assert_eq!(measured.outcomes["FirstWrite"], 2);
     assert_eq!(measured.outcomes["Overwritten"], 1);
     worker.ended();
-    let NodeTable::Materialized(restored) = <&NodeTable<_>>::from((&worker.scratch, node)) else {
+    let NodeTable::Materialized(restored) = <&NodeTable<_>>::from((&worker.view().0.scratch, node))
+    else {
         panic!("missing constant")
     };
     assert_eq!(restored.as_ref().rows_as_words(), [[7]]);
     worker.request_ended();
     assert!(matches!(
-        <&NodeTable<_>>::from((&worker.scratch, node)),
+        <&NodeTable<_>>::from((&worker.view().0.scratch, node)),
         NodeTable::Absent
     ));
 }

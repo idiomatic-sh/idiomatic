@@ -1,5 +1,4 @@
 //! A refused graph request must not open physical columns.
-use super::factory;
 use super::interface::{GraphReadBindingServicePort, GraphReaderServicePort as _};
 #[cfg(target_pointer_width = "64")]
 use super::interface_test::edges;
@@ -10,6 +9,7 @@ use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServ
 use crate::kernels::concepts::storage::schema::GraphFault;
 #[cfg(target_pointer_width = "64")]
 use crate::kernels::schema::Endpoints;
+use crate::run::service_test::ScanRecorder;
 use crate::test_dispatch;
 use crate::test_tables::TestCursor;
 use instrumentation::Instruments as _;
@@ -56,7 +56,10 @@ impl TableColumnsServicePort for CheckedSource {
 #[test]
 fn cycles_refuse_missing_or_incompatible_endpoints_before_opening_either_cursor() {
     let kit = Recorder::default();
-    check(&factory::new(kit.clone()));
+    check(&super::factory::new(ScanRecorder {
+        scope: "physical reads",
+        events: kit.clone(),
+    }));
     let snapshot = kit.snapshot().unwrap();
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["graph.read.observer"].calls, 1);
@@ -68,8 +71,9 @@ fn cycles_refuse_missing_or_incompatible_endpoints_before_opening_either_cursor(
 
 fn check<G>(selected: &G)
 where
-    G: GraphReadBindingServicePort,
+    G: GraphReadBindingServicePort<Kit = ScanRecorder>,
 {
+    assert_eq!(selected.observer().scope, "physical reads");
     let source = CheckedSource {
         opens: Cell::new(0),
         end_kind: CellKind::Node,

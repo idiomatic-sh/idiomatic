@@ -1,7 +1,7 @@
 //! Verify flat compiled predicates and projections match exact scalar and null semantics.
 use super::interface::{FlatCompilerServicePort, FlatEvalServicePort};
-use super::schema::ScanFilter;
 use super::schema::{Check, FlatCheck, FlatCol, FlatProj, FlatProjection, FlatVerdict};
+use super::schema::{ScanFilter, SelectScanPlan};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar, SymbolSet};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
@@ -396,11 +396,76 @@ fn the_scan_uses_direct_columns_and_the_selected_fallback() {
     );
 }
 
-fn check(service: &impl FlatEvalServicePort<Kit = ScanRecorder>) {
+/// Candidate selection and its remaining checks must agree on bucketing.
+#[derive(Debug)]
+struct ExpectedPlan<'a> {
+    candidates: Candidates,
+    checks: &'a [ExpectedCheck<'a>],
+}
+impl PartialEq<ExpectedPlan<'_>> for SelectScanPlan<'_, DirectCol<'_>> {
+    fn eq(&self, other: &ExpectedPlan<'_>) -> bool {
+        self.candidates == &other.candidates && self.checks == other.checks
+    }
+}
+
+fn check<W>(service: &W)
+where
+    W: FlatEvalServicePort<Kit = ScanRecorder>,
+{
     assert_eq!(service.observer().scope, "flat compiler");
+    let source = [10_u64, 20, 10].map(CellWord::from);
+    let columns = &[vec![DirectCol(&source)]][..];
+    let selection = selection();
+    let one = 1_usize.into();
+    let full = ScanFilter::from((&selection, one, None));
+    let bucketed = ScanFilter::from((&selection, one, Some(0.into())));
     let symbols = [10_u64, 20, 10].map(CellWord::from);
-    let columns = [vec![DirectCol(&symbols)]];
-    check_compiler(&open_compiler(service, &columns));
+    let equality = [ExpectedCheck::Equals(&symbols, 10.into())];
+    let direct = ExpectedPlan {
+        candidates: Candidates::Literal {
+            column: 0.into(),
+            key: 10.into(),
+        },
+        checks: &equality,
+    };
+    let bucket = ExpectedPlan {
+        candidates: Candidates::All,
+        checks: &[],
+    };
+    assert_eq!(
+        W::Compiler::from((service, columns)).plan_select_scan(full),
+        direct
+    );
+    assert_eq!(
+        W::Compiler::from((service, columns)).plan_select_scan(bucketed),
+        bucket
+    );
+    let yes = Scalar::Value(CellKind::Flag, 1.into());
+    let no = Scalar::Value(CellKind::Flag, 0.into());
+    let rejects = [ExpectedCheck::Reject];
+    assert_eq!(
+        W::Compiler::from((service, columns)).compile_checks(&[&yes, &no]),
+        rejects
+    );
+    assert_eq!(
+        W::Compiler::from((service, columns)).compile_checks(&[&selection.condition, &yes]),
+        equality
+    );
+    let outputs = [
+        ExpectedProjection::FirstColumn(&symbols),
+        ExpectedProjection::Fallback(&selection.values[1]),
+    ];
+    assert_eq!(
+        W::Compiler::from((service, columns)).compile_projections(&selection.values),
+        outputs
+    );
+    let values = [Scalar::Value(CellKind::Number, 43.into())];
+    let constant = [ExpectedProjection::Literal(43.into())];
+    assert_eq!(
+        W::Compiler::from((service, columns)).compile_projections(&values),
+        constant
+    );
+    check_compiler(&W::Compiler::from((service, columns)));
 }
 
 #[test]
@@ -460,31 +525,12 @@ fn selection() -> Selection {
 
 fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>) {
     let selection = selection();
-    let literal = &Candidates::Literal {
-        column: 0.into(),
-        key: 10.into(),
-    };
-    let all = &Candidates::All;
     let one = 1_usize.into();
     let full = ScanFilter::from((&selection, one, None));
     let bucketed = ScanFilter::from((&selection, one, Some(0.into())));
-    assert_eq!(service.plan_select_scan(full).candidates, literal);
-    assert_eq!(service.plan_select_scan(bucketed).candidates, all);
     let symbols = [10_u64, 20, 10].map(CellWord::from);
-    let equality = [ExpectedCheck::Equals(&symbols, 10.into())];
     let direct = service.plan_select_scan(full);
-    assert_eq!(direct.checks, equality);
     let bucket = service.plan_select_scan(bucketed);
-    assert!(bucket.checks.is_empty());
-
-    let yes = Scalar::Value(CellKind::Flag, 1.into());
-    let no = Scalar::Value(CellKind::Flag, 0.into());
-    let rejects = [ExpectedCheck::Reject];
-    assert_eq!(service.compile_checks(&[&yes, &no]), rejects);
-    assert_eq!(
-        service.compile_checks(&[&selection.condition, &yes]),
-        equality
-    );
     let residual = Scalar::Column(0.into(), 0.into(), CellKind::Flag);
     let expected = [
         ExpectedCheck::Equals(&symbols, 10.into()),
@@ -492,15 +538,6 @@ fn check_compiler<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>)
     ];
     let checks = service.compile_checks(&[&selection.condition, &residual]);
     assert_eq!(checks, expected);
-    let outputs = [
-        ExpectedProjection::FirstColumn(&symbols),
-        ExpectedProjection::Fallback(&selection.values[1]),
-    ];
-    assert_eq!(service.compile_projections(&selection.values), outputs);
-    let values = [Scalar::Value(CellKind::Number, 43.into())];
-    let constant = [ExpectedProjection::Literal(43.into())];
-    assert_eq!(service.compile_projections(&values), constant);
-
     let mut calls = Vec::new();
     let mut fallback = |term: &Scalar, rows: &[RowNumber]| {
         calls.push(u32::from(rows[0]));

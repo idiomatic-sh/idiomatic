@@ -91,14 +91,15 @@ fn check<'scope, 'r>(
     let [first, second, third] = [3, 7, 8].map(|key| [key, 0, 1, key, 0, 0, 7, 0, 0, key]);
     let filtered = || TestTable::from_rows(&node.source_shapes[0], &[&first, &second, &third]);
     let right = || TestTable::from_rows(&node.source_shapes[1], &[&second]);
-    let expected = || TestTable::from_rows(&node.shape, &[&first, &third]);
+    let shape = crate::test_operations::schema();
+    let expected = || TestTable::from_rows(&shape, &[&first, &third]);
     assert_eq!(
         service.unwind_pair_anti(u32::MAX.into(), node, args, filtered(), None),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(
         service.unwind_pair_anti(owner, node, args, filtered(), None),
-        Ok(TestTable::from_rows(&node.shape, &[&first, &second]))
+        Ok(TestTable::from_rows(&shape, &[&first, &second]))
     );
     assert_eq!(
         service.unwind_pair_anti(owner, node, args, filtered(), Some(right())),

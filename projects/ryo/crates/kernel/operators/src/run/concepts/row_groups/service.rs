@@ -211,7 +211,7 @@ where
 {
     fn from((worker, columns): (&'a RowGroupsService<I, ()>, &'a [C])) -> Self {
         Self {
-            instruments: worker.operation_observer(),
+            instruments: &worker.instruments,
             columns,
         }
     }

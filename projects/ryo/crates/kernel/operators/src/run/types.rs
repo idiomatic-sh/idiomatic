@@ -228,14 +228,15 @@ pub(crate) struct FrameSlotEntry<T> {
 
 /// One worker's tables, request memo and retained per-node shape preparation.
 ///
-/// To migrate from the former `run::service` table helpers, import
+/// Build a worker with [the frame factory](crate::frame_owner::factory::new)
+/// using the selected store and instruments. Import
 /// `worker_write::interface::WorkerWriteServicePort` and call `worker.writes()`
 /// for preparation, writing, packing, population and release. Finish a fill with
 /// `FillWriterServicePort::filled`. Prepare a reduced shape to write a prefix.
 /// Pass the write loan to callers doing packing instead of treating the worker
 /// itself as a `PackTablesServicePort`.
 ///
-/// Use `worker.as_ref()` for shared operations such as `raw`, `bound`, `read` and
+/// Use `buffers.as_ref()` for shared operations such as `raw`, `bound`, `read` and
 /// `same_rows`. These may warm indexes or retain table handles. The selected
 /// store must preserve existing bindings across shared calls. Publish a worker's word
 /// map through the vacant handle returned by `WorkerFrameServicePort::word_slot`.
