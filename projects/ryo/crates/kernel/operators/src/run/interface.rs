@@ -111,7 +111,7 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
-    /// Borrow the selected scanner and this worker's matcher state together.
+    /// Open an empty selection on this worker without allocating matcher storage.
     fn selection(&mut self) -> impl PrefixSelectionServicePort + '_;
     /// Inspect the active frame from unit tests within this crate.
     #[cfg(test)]

@@ -24,6 +24,7 @@ use crate::run::concepts::{
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::Calls;
 use crate::run::types::PrefixPassInput;
+use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -338,7 +339,6 @@ fn check_active_selection<W>(
     // A warm worker can switch to a matcher-free program even when
     // execution is driven by roots rather than an explicit node list.
     let mut none = W::Selection::from((service, &mut buffers.scratch));
-    none.begin_active_selection();
     none.activate_root(empty, 0.into());
     crate::file_loans::prefix_pass(none, |_| panic!("unexpected relation"))
         .execute_active_pass(empty, input);
@@ -358,6 +358,7 @@ fn check_active_selection<W>(
         ));
     }
     let mut next_selection = W::Selection::from((service, &mut buffers.scratch));
+    next_selection.activate_root(active, 0.into());
     next_selection.activate_nodes(active, &[]);
     crate::file_loans::prefix_pass(next_selection, |_| {
         panic!("empty selection resolved a relation")
@@ -388,12 +389,25 @@ where
             extent
         })
         .execute_active_pass(program, input);
-        assert_eq!(relations, [crate::steps::types::RelationInput::from(0)]);
+        assert_eq!(relations, [RelationInput::from(0)]);
         let scratch = buffers.scratch.prefix.as_deref().unwrap();
         assert_eq!(scratch.active_list, [PrefixMatcherId(0)]);
         assert_eq!(scratch.states[0].epoch, PrefixEpoch(epoch));
         assert_eq!(scratch.states[0].status, expected);
     }
+    // A fresh selection is empty even when the last pass populated the worker.
+    let empty = W::Selection::from((service, &mut buffers.scratch));
+    let mut inherited = Vec::new();
+    crate::file_loans::prefix_pass(empty, |relation| {
+        inherited.push(relation);
+        NativeExtent::Own
+    })
+    .execute_active_pass(program, input);
+    assert_eq!(inherited, Vec::<RelationInput>::new());
+    let scratch = buffers.scratch.prefix.as_deref().unwrap();
+    assert_eq!(scratch.active_list, Vec::<PrefixMatcherId>::new());
+    assert_eq!(scratch.file_epoch, PrefixEpoch(4));
+    assert_eq!(scratch.states[0].epoch, PrefixEpoch(3));
 }
 
 fn check_selection_epochs<W>(service: &W, program: &PreparedProgram, input: &PrefixPassInput<'_>)
@@ -411,7 +425,9 @@ where
     scratch.active_epoch = PrefixEpoch(u32::MAX);
     scratch.active_marks = vec![PrefixEpoch(1), PrefixEpoch(u32::MAX)];
     scratch.active_list.push(PrefixMatcherId(1));
-    W::Selection::from((service, &mut buffers.scratch)).begin_active_selection();
+    {
+        let _wrapped = W::Selection::from((service, &mut buffers.scratch));
+    }
     let wrapped = buffers.scratch.prefix.as_deref().unwrap();
     assert_eq!(wrapped.active_epoch, PrefixEpoch(1));
     assert_eq!(wrapped.active_marks, [PrefixEpoch(0), PrefixEpoch(0)]);
@@ -453,6 +469,6 @@ fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
     );
     assert_eq!(
         points["ryo_operators::prefix::service::execute_active_pass"].calls,
-        7
+        8
     );
 }

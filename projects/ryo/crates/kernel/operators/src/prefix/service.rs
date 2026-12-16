@@ -320,7 +320,11 @@ where
     W: ObservationServicePort<Kit = I> + AsRef<A>,
 {
     fn from((owner, buffers): (&'a W, &'a mut WorkerStorage<T, Prepared>)) -> Self {
-        Self::new(owner.operation_observer(), owner.as_ref(), buffers, ())
+        let mut selection = Self::new(owner.operation_observer(), owner.as_ref(), buffers, ());
+        // Clear the old matcher IDs even when the caller supplies no roots.
+        // Keep the program cache and any results until the next pass runs.
+        selection.begin_active_selection();
+        selection
     }
 }
 impl<'a, I: Instruments, A: PrefixEvalServicePort, T, Prepared> PrefixSelectionServicePort
@@ -393,7 +397,15 @@ impl<'a, I: Instruments, A: PrefixEvalServicePort, T, Prepared> PrefixSelectionS
         instruments.measure(
             concat!(module_path!(), stringify!(::activate_nodes)).into(),
             || {
-                self.begin_active_selection();
+                // An explicit list replaces any roots already added on this loan.
+                if self
+                    .buffers
+                    .prefix
+                    .as_deref()
+                    .is_some_and(|state| !state.active_list.is_empty())
+                {
+                    self.begin_active_selection();
+                }
                 let prefix = &program.as_ref().prefix;
                 if prefix.matchers.is_empty() {
                     return;

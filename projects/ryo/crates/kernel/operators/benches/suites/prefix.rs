@@ -246,7 +246,6 @@ pub(super) fn activate_prefix(
     work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) {
     let mut selection = work.worker.selection();
-    selection.begin_active_selection();
     selection.activate_root(&work.plan, work.node);
     crate::file_loans::prefix_pass(selection, |_| NativeExtent::Own).execute_active_pass(
         &work.plan,

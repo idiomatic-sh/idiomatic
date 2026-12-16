@@ -622,7 +622,6 @@ fn assert_prefix_parity(
         filled: filled_vec.clone(),
     };
     let mut selection = buf_on.selection();
-    selection.begin_active_selection();
     selection.activate_root(run.program, run.root);
     crate::file_loans::prefix_pass(selection, |rel| {
         if u32::from(rel) == 0 {

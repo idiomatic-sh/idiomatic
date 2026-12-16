@@ -537,7 +537,6 @@ fn assert_multihop_parity_with_instruments(
         filled_edges: run.filled_edges.clone(),
     };
     let mut selection = buf_on.selection();
-    selection.begin_active_selection();
     selection.activate_root(run.program, run.root);
     crate::file_loans::prefix_pass(selection, |rel| match u32::from(rel) {
         0 => run.elem_extent,

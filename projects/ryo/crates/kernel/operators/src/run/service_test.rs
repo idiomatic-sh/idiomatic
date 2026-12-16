@@ -3,7 +3,7 @@ use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
-use crate::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort};
+use crate::prefix::interface::PrefixServicePort;
 use crate::prefix::types::PrefixEpoch;
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::types::{PreparedProgram, StepScope};
@@ -950,14 +950,18 @@ fn check(service: &mut impl RunServicePort<Store>) {
     assert_eq!(service.counts().step_runs, 0_u64.into());
     // Starting a selection alone must not allocate scratch for a matcher-free plan.
     assert!(service.frame().scratch.prefix.is_none());
-    service.selection().begin_active_selection();
+    {
+        let _selection = service.selection();
+    }
     assert!(service.frame().scratch.prefix.is_none());
     let scratch = service.frame_mut().scratch.prefix.get_or_insert_default();
     scratch.active_epoch = PrefixEpoch(3);
     scratch.active_marks = vec![PrefixEpoch(3)];
     scratch.active_list.push(PrefixMatcherId(0));
     scratch.file_epoch = PrefixEpoch(12);
-    service.selection().begin_active_selection();
+    {
+        let _selection = service.selection();
+    }
     let selected = service.frame().scratch.prefix.as_ref().unwrap();
     assert_eq!(selected.active_epoch, PrefixEpoch(4));
     assert_eq!(selected.active_list, []);
