@@ -119,7 +119,7 @@ fn check_unknown(upstream: bool) {
 }
 
 #[test]
-fn an_unfilled_base_proves_neither_its_own_nor_upstream_emptiness() {
+fn an_unfilled_base_caches_proceed_without_requesting_facts() {
     let mut work = crate::test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     work.input.fail_next_fill = true;
     let evaluation = crate::builder::evaluation(FunctionItems, &Off);
@@ -135,6 +135,10 @@ fn an_unfilled_base_proves_neither_its_own_nor_upstream_emptiness() {
         &mut work.context,
     );
     check(&mut decision, &work.plan, work.node, work.input.file);
+    let scratch = &work.worker.frame().scratch;
+    let cached = &scratch.known[NodeAddress::from(work.node).0];
+    assert_eq!(cached.epoch, scratch.known_epoch);
+    assert_eq!(cached.answer, StopAnswer::Proceed);
     assert!(work.input.fail_next_fill);
 }
 
