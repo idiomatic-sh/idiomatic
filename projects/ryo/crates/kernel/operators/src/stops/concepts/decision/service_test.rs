@@ -1,7 +1,6 @@
 //! Verify the scoped stop decision against a real prepared plan.
 use super::interface::DecisionServicePort;
 use super::service::DecisionService;
-use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -47,7 +46,7 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     let decisions = Recorder::default();
     let policy = crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(
-            crate::builder::evaluation(FunctionItems, &Off),
+            crate::builder::native_evaluation(&Off),
             crate::stops::concepts::sets::factory::new(Off),
             decisions.clone(),
         ),
@@ -135,7 +134,7 @@ fn replacing_an_empty_producer_invalidates_the_decision_without_filling_inputs()
     let decisions = Recorder::default();
     let probes = Recorder::default();
     check(&super::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
+        crate::builder::native_evaluation(&Off),
         crate::stops::concepts::sets::factory::new(probes.clone()),
         decisions.clone(),
     ));
@@ -245,7 +244,7 @@ fn recursive_proofs_for_a_stored_empty_producer_expire_after_replacement() {
     let mut work = projected_base();
     work.input.fail_next_fill = true;
     let owner = DecisionService::new(
-        crate::builder::evaluation(FunctionItems, &Off),
+        crate::builder::native_evaluation(&Off),
         crate::stops::concepts::sets::factory::new(Off),
         Off,
     );

@@ -208,6 +208,21 @@ where
     ops::compare::concepts::evaluation_binding::factory::new(items, globs(kit), kit.clone())
 }
 
+/// Compose the native scalar vocabulary and evaluator with the fixture's observer.
+#[cfg(test)]
+pub(crate) fn native_evaluation<I>(
+    kit: &I,
+) -> impl EvaluationBindingServicePort
++ ScalarBindingsServicePort<Selection: ScalarSelectionServicePort + Clone + Send + Sync>
++ GlobCompilerServicePort
++ Clone
++ use<I>
+where
+    I: Instruments,
+{
+    evaluation(scalar_selection::factory::new(kit.clone()), kit)
+}
+
 /// Inject the same observer into scalar comparison and kernel execution.
 pub(crate) fn kernels<I, Words>(
     dictionaries: Words,

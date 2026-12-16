@@ -1,6 +1,5 @@
 //! The worker's observer and the selected driver's observer keep separate scopes.
 use super::interface::FileRunServicePort as _;
-use crate::compare::types::FunctionItems;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::interface::RunServicePort as _;
@@ -21,7 +20,7 @@ fn worker_and_driver_recorders_stay_separate() -> Result<(), OperatorFault> {
         test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         crate::stops::factory::new(
             crate::stops::concepts::decision::factory::new(
-                test_worker::evaluation(FunctionItems, &Off),
+                test_worker::native_evaluation(&Off),
                 crate::stops::concepts::sets::factory::new(Off),
                 Off,
             ),

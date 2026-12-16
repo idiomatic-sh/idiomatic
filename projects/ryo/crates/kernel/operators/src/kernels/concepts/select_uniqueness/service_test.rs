@@ -19,8 +19,8 @@ use crate::run::interface::RunServicePort;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
-    compare::types::ExpressionColumn, compare::types::FunctionItems, compare::types::LiteralText,
-    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    compare::types::ExpressionColumn, compare::types::LiteralText, compare::types::PlanExpression,
+    compare::types::RowComparison, compare::types::SourceAlias,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::CaptureArguments, operator_catalog::types::GroupCountArguments,
     operator_catalog::types::GroupOrderArguments, operator_catalog::types::OperatorCall,
@@ -156,7 +156,7 @@ fn work_from_prepared(
                 kernels,
                 crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::evaluation(FunctionItems, &Off),
+                        crate::builder::native_evaluation(&Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),

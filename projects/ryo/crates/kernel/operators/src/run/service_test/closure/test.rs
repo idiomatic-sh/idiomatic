@@ -14,8 +14,8 @@ use crate::run::service_test::graphs::test;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, run::types::NodeTable, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -77,7 +77,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let kernel_words = ryo_symbols::factory::new(Off);
     let kernels = crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
         &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
         SelectionPolicies {

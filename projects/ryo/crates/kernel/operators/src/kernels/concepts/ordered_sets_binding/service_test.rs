@@ -1,5 +1,4 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
-use crate::compare::types::FunctionItems;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
@@ -138,7 +137,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
                 crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
                 crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::evaluation(FunctionItems, &Off),
+                        crate::builder::native_evaluation(&Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),

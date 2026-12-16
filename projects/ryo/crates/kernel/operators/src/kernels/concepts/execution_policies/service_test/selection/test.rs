@@ -4,7 +4,7 @@ use crate::compare::concepts::evaluation_binding::interface::{
 };
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::schema::ScalarCell;
-use crate::compare::types::{FunctionItems, Scalar, SourceAlias};
+use crate::compare::types::{Scalar, SourceAlias};
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
@@ -245,7 +245,7 @@ fn scan_rows(
     );
     let worker = KernelsService::new(
         &builder::operator_catalog(Off),
-        crate::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(builder::native_evaluation(&Off), Off),
         crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
         SelectionPolicies {

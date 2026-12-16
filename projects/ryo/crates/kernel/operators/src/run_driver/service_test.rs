@@ -6,10 +6,10 @@ use crate::prefix::interface::PrefixServicePort as _;
 use crate::prefix::types::{MatcherEvalStatus, PrefixResolution};
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::Calls;
+use crate::run::types::FileBuffers;
 use crate::test_tables::Store;
 use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
-use crate::{compare::types::FunctionItems, run::types::FileBuffers};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
     run::types::NodeTable, stops::types::StopAnswer, test_operations, test_worker,
@@ -34,7 +34,7 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
             test_worker::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::builder::native_evaluation(&Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

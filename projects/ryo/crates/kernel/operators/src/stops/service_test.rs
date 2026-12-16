@@ -6,7 +6,6 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::types::Comparator;
 use crate::compare::types::ExpressionColumn;
 use crate::compare::types::ExpressionPair;
-use crate::compare::types::FunctionItems;
 use crate::compare::types::PlanConstant;
 use crate::compare::types::PlanExpression;
 use crate::compare::types::RowComparison;
@@ -771,7 +770,7 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
 fn selected_policy_evaluates_scalars_and_records_file_stops() {
     let tree = crate::builder::empty_tree();
     let kit = Recorder::default();
-    let evaluation = crate::builder::evaluation(FunctionItems, &kit);
+    let evaluation = crate::builder::native_evaluation(&kit);
     let sets = crate::stops::concepts::sets::factory::new(kit.clone());
     check(
         &super::factory::new(

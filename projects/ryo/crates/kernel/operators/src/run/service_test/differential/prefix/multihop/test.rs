@@ -4,7 +4,7 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant, PlanExpression,
     PlanNumber, RowComparison, SourceAlias,
 };
-use crate::compare::types::{Function, FunctionCall, FunctionItems};
+use crate::compare::types::{Function, FunctionCall};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_resources::types::CapturePath;
 use crate::file_resources::types::OpenFileBytes;
@@ -526,7 +526,7 @@ fn assert_multihop_parity_with_instruments(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(FunctionItems, &instruments),
+                    builder::native_evaluation(&instruments),
                     crate::stops::concepts::sets::factory::new(instruments.clone()),
                     instruments.clone(),
                 ),
@@ -598,7 +598,7 @@ fn assert_multihop_parity_with_instruments(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(FunctionItems, &Off),
+                    builder::native_evaluation(&Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

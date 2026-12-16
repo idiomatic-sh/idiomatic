@@ -20,8 +20,7 @@ use crate::test_worker::Context;
 use crate::{
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort as _,
     compare::interface::CompareServicePort as _, compare::types::Function,
-    compare::types::FunctionItems, compare::types::PredicateOutcome,
-    operator_catalog::errors::OperatorFault,
+    compare::types::PredicateOutcome, operator_catalog::errors::OperatorFault,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -47,8 +46,7 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let service =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let service = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let compiled = service
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .expect("valid prefix");
@@ -188,8 +186,7 @@ fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
         crate::builder::evaluation(Remap(Function::StartsWith, Function::EndsWith), &kit),
         kit.clone(),
     );
-    let ordinary =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let ordinary = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let domain = FileDomain::SingleFileClean;
     assert!(matches!(
         ordinary.evaluation()(&mut words).file_rejection(&predicate, 1_u64.into(), domain),
@@ -271,8 +268,8 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let items = FunctionItems;
-    let worker = crate::compare::factory::new(crate::builder::evaluation(items, &Off), Off);
+    let items = crate::compare::concepts::scalar_selection::factory::new(Off);
+    let worker = crate::compare::factory::new(crate::builder::evaluation(items.clone(), &Off), Off);
     let binder = RejectPrefix(Cell::new(0));
     let columns: &[Vec<TestCursor<'_>>] = &[];
     let mut answers = AnswerBank::default();
@@ -338,11 +335,11 @@ fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let worker = crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let worker = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let predicate = worker
         .bind(Function::Matches, b"[02468]$".as_slice().into())
         .expect("even digit suffix");
-    let mut evaluator = super::factory::new(&Off, &FunctionItems, &worker, &mut words);
+    let mut evaluator = super::factory::new(&Off, worker.selected_functions(), &worker, &mut words);
     let mut bank = AnswerBank::default();
     bank.matchers.push(AnswerPages::default());
     for &(id, expected) in entries.iter().chain(entries.iter().rev()) {
@@ -381,7 +378,7 @@ fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let worker = crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let worker = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let predicate = Scalar::Test(
         worker
             .bind(Function::StartsWith, b"src/".as_slice().into())
@@ -393,7 +390,8 @@ fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
         scope: "row scan",
         events: Recorder::default(),
     };
-    let mut evaluator = super::factory::new(&observer, &FunctionItems, &worker, &mut words);
+    let mut evaluator =
+        super::factory::new(&observer, worker.selected_functions(), &worker, &mut words);
     let mut bank = AnswerBank::default();
     bank.matchers.push(AnswerPages::default());
     {

@@ -1,5 +1,4 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
-use crate::compare::types::FunctionItems;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -883,7 +882,7 @@ fn executes_only_the_requested_operation_in_the_requested_frame() {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let stops = crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(
-            builder::evaluation(FunctionItems, &Off),
+            builder::native_evaluation(&Off),
             crate::stops::concepts::sets::factory::new(Off),
             Off,
         ),

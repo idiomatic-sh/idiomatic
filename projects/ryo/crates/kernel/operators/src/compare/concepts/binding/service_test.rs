@@ -10,6 +10,7 @@ use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
 use crate::compare::concepts::glob_pattern::types::GlobText;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort as _;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
@@ -27,9 +28,8 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::run::service_test::Calls;
 use crate::test_worker::Context;
 use crate::{
-    compare::types::FunctionItems, operands::types::CountMark, operands::types::ProbeMark,
-    operands::types::RowCondition, operands::types::SelectedColumns,
-    operator_catalog::types::SelectArguments,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operator_catalog::types::SelectArguments,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -65,7 +65,7 @@ fn binds_columns_literals_and_patterns() {
     });
     let bound = PureBinder::new(
         ryo_symbols::factory::new(Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
     )
     .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
     .expect("valid pattern binds");
@@ -84,7 +84,7 @@ fn binds_columns_literals_and_patterns() {
     });
     let deferred = PureBinder::new(
         ryo_symbols::factory::new(Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
     )
     .bind_pure(&bad, &shapes, aliases.iter(), &mut symbols, &mut admission)
     .expect("invalid regex is deferred to reached rows");
@@ -134,7 +134,7 @@ fn folds_28_leaf_or_into_one_member_set_and_candidate() {
 
     let bound = PureBinder::new(
         ryo_symbols::factory::new(Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
     )
     .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
     .expect("28-leaf Or binds");
@@ -209,7 +209,7 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
 
     let bound = PureBinder::new(
         ryo_symbols::factory::new(Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
     )
     .bind_pure(&expr, &shapes, aliases.iter(), &mut symbols, &mut admission)
     .expect("And of NotEqual binds");
@@ -233,10 +233,10 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         rendered: BTreeMap::new(),
         bytes: Vec::new(),
     };
-    let worker = crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let worker = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let mut res = crate::compare::concepts::scalar_evaluation::factory::new(
         &Off,
-        &FunctionItems,
+        worker.selected_functions(),
         &worker,
         &mut res,
     );

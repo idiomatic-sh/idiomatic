@@ -1,5 +1,6 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::types::ProjectArguments;
@@ -55,10 +56,15 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
             let mut normal = test_operations::workload(name, count, Off)?;
             let mut other = test_operations::workload(name, count, Off)?;
             let expected = published(test_worker::execute(&mut normal)?)?;
+            let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+            let stops = Proceed(
+                crate::builder::prefix(Off, &other.input.tree),
+                kernels.selected_functions().clone(),
+            );
             let mut driver = crate::run::factory::new(
                 crate::run_driver::factory::new(
-                    test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-                    Proceed(crate::builder::prefix(Off, &other.input.tree)),
+                    kernels,
+                    stops,
                     crate::builder::evaluator(Off),
                     Off,
                 ),
@@ -113,10 +119,15 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
             for index in &inputs {
                 work.input.tables[*index] = TestTable::from_rows(&test_operations::schema(), &[]);
             }
+            let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+            let stops = Proceed(
+                crate::builder::prefix(Off, &work.input.tree),
+                kernels.selected_functions().clone(),
+            );
             let mut driver = crate::run::factory::new(
                 crate::run_driver::factory::new(
-                    test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-                    Proceed(crate::builder::prefix(Off, &work.input.tree)),
+                    kernels,
+                    stops,
                     crate::builder::evaluator(Off),
                     Off,
                 ),

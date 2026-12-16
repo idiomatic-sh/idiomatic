@@ -360,7 +360,7 @@ fn kind_name_checks_observe_only_supported_native_columns() {
             crate::file_loans::stop_file(
                 &crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::evaluation(crate::compare::types::FunctionItems, &Off),
+                        crate::builder::native_evaluation(&Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off
                     ),

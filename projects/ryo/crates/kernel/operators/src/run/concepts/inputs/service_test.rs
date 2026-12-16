@@ -18,8 +18,8 @@ use crate::run::types::TestFrame;
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorName, run::types::NodeTable, test_operations,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
+    run::types::NodeTable, test_operations,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -45,7 +45,7 @@ fn reads_lent_relation_inputs_for_union() {
             kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::builder::native_evaluation(&Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

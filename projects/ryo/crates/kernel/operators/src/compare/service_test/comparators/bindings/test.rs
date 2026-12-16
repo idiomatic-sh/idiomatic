@@ -7,7 +7,6 @@ use crate::compare::concepts::binding::service_test::PureBinder;
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Comparator::{Equal, NotEqual};
 use crate::compare::types::Function;
-use crate::compare::types::FunctionItems;
 use crate::compare::types::PlanConstant;
 use crate::compare::types::PlanExpression;
 use crate::compare::types::Scalar;
@@ -53,7 +52,7 @@ fn rejects_absent_and_list_comparison_operands() {
     ] {
         let result = PureBinder::new(
             ryo_symbols::factory::new(Off),
-            crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+            crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
         )
         .bind_pure(
             &PlanExpression::Literal(literal),
@@ -173,7 +172,7 @@ fn an_earlier_missing_operand_precedes_a_rejected_literal() {
     );
     assert_eq!(
         PureComparison(crate::compare::factory::new(
-            crate::builder::evaluation(FunctionItems, &Off),
+            crate::builder::native_evaluation(&Off),
             Off
         ))
         .selected_pure::<super::super::fixtures::Unread>(

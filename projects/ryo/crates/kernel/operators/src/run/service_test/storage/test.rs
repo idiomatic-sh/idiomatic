@@ -1,5 +1,6 @@
 //! Verify first-row identity and hosted table ownership through actual consumers.
 #![cfg(test)]
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, DistinctSlot, GroupHash};
@@ -275,13 +276,13 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
             let mut inputs = Inputs::<_, true>::from(work.input);
             let mut worker = test_dispatch::traced(&work.worker, Off);
             let _previous = PORTS.replace(Some(Vec::new()));
+            let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+            let stops = Proceed(
+                builder::prefix(Off, &builder::empty_tree()),
+                kernels.selected_functions().clone(),
+            );
             let mut alternate = crate::run::factory::new(
-                crate::run_driver::factory::new(
-                    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
-                    Proceed(builder::prefix(Off, &builder::empty_tree())),
-                    builder::evaluator(Off),
-                    Off,
-                ),
+                crate::run_driver::factory::new(kernels, stops, builder::evaluator(Off), Off),
                 Store::<true>::default(),
                 Off,
             );

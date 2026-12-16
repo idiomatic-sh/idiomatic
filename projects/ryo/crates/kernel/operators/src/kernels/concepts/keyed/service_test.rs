@@ -20,8 +20,8 @@ use crate::run::types::{AdmittedSubjects, RunPhase};
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
-    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionItems,
-    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
+    compare::types::RowComparison, compare::types::SourceAlias,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
     operator_catalog::types::SelectArguments, prepare::types::PreparedProgram,
@@ -197,7 +197,7 @@ fn open_probed_work(
                 kernels,
                 crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::evaluation(FunctionItems, &Off),
+                        crate::builder::native_evaluation(&Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),

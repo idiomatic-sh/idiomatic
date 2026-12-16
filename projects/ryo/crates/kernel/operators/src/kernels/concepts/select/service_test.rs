@@ -2,7 +2,6 @@
 use super::interface::SelectServicePort;
 use super::types::{AccessPath, Admission, CandidateSource};
 use crate::compare::types::Comparator;
-use crate::compare::types::FunctionItems;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
@@ -206,7 +205,7 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let candidate_kit = Recorder::default();
     let planner = KernelsService::new(
         &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
         SelectionPolicies {

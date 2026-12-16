@@ -9,9 +9,8 @@ use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::service_test as grouping;
 use crate::test_tables::TestTable;
 use crate::{
-    compare::types::Comparator, compare::types::FunctionItems,
-    operator_catalog::errors::OperatorFault, prepare::types::PlanInput, run::types::NodeTable,
-    test_dispatch, test_streams, test_worker,
+    compare::types::Comparator, operator_catalog::errors::OperatorFault, prepare::types::PlanInput,
+    run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use rustc_hash::FxHasher;
@@ -131,7 +130,7 @@ fn word_keys() -> Result<(), OperatorFault> {
     let one = || Scalar::Value(CellKind::Number, 1.into());
     let equal = Scalar::Compare(Comparator::Equal, Box::new(one()), Box::new(one()));
     let raised = PureComparison(crate::compare::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
+        crate::builder::native_evaluation(&Off),
         Off,
     ))
     .projected_pure(

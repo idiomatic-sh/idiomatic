@@ -5,10 +5,7 @@ use crate::compare::concepts::glob_pattern::types::{
     AuthoredGlob, GlobIndex, GlobMatch, GlobText, OwnedGlobText, Subject, TextGlobProgram,
 };
 use crate::compare::types::{BoundComparison, LiteralText};
-use crate::{
-    compare::interface::CompareServicePort as _, compare::types::FunctionItems,
-    compare::types::PredicateOutcome,
-};
+use crate::{compare::interface::CompareServicePort as _, compare::types::PredicateOutcome};
 use instrumentation::recording::Recorder;
 use std::sync::Arc;
 
@@ -233,7 +230,7 @@ fn deep_braces_and_empty_sets_preserve_fallbacks() {
 fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches() {
     let kit = Recorder::default();
     let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone());
+        crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone());
     for (alternatives, expected) in [
         (vec![], [false, false, false]),
         (vec!["{if-expr,match-expr}"], [true, false, false]),
@@ -310,8 +307,7 @@ fn a_prepared_interpreter_pattern_binds_without_recompilation() {
     assert!(program.compiled.is_empty());
     assert_eq!(program.interpreted.len(), 1);
     let bound = BoundComparison::from(program);
-    let worker =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone());
+    let worker = crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone());
     assert_eq!(
         worker.holds(&bound, "aéc".as_bytes().into()),
         PredicateOutcome::Holds

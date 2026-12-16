@@ -1,6 +1,7 @@
 //! Verify demanded node evaluation helpers and step counts.
 use super::interface::EvaluateServicePort;
-use crate::compare::types::FunctionItems;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -127,13 +128,9 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
     .prepare(&logical, &[], context.symbols())
     .expect("chain prepares");
     let tree = crate::builder::empty_tree();
+    let stops = stop_policy(&tree, kernels.selected_functions().clone());
     let mut buffers = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            kernels,
-            stop_policy(&tree),
-            crate::builder::evaluator(Off),
-            Off,
-        ),
+        crate::run_driver::factory::new(kernels, stops, crate::builder::evaluator(Off), Off),
         Store::<false>::default(),
         Off,
     );
@@ -244,13 +241,9 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let (plan, [n0, n1, n2]) = prepare_cross_file_chain(&shape, kernels.clone(), &mut context);
     let tree = crate::builder::empty_tree();
+    let stops = stop_policy(&tree, kernels.selected_functions().clone());
     let mut buffers = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            kernels,
-            stop_policy(&tree),
-            crate::builder::evaluator(Off),
-            Off,
-        ),
+        crate::run_driver::factory::new(kernels, stops, crate::builder::evaluator(Off), Off),
         Store::<false>::default(),
         Off,
     );
@@ -474,15 +467,16 @@ fn check_rollover(evaluator: &impl EvaluateServicePort) {
     }
 }
 
-fn stop_policy<Tree>(
+fn stop_policy<Tree, F: ScalarSelectionServicePort + Clone + Send + Sync>(
     tree: &Tree,
-) -> impl StopsServicePort<Store, Selection = FunctionItems> + Clone + use<Tree>
+    functions: F,
+) -> impl StopsServicePort<Store, Selection = F> + Clone
 where
     Tree: TreeReadServicePort,
 {
     crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(
-            crate::builder::evaluation(FunctionItems, &Off),
+            crate::builder::evaluation(functions, &Off),
             crate::stops::concepts::sets::factory::new(Off),
             Off,
         ),

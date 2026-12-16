@@ -26,8 +26,8 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    compare::types::FunctionItems, prepare::types::PreparedProgram, run::types::NativeExtent,
-    run::types::NodeTable, test_worker as builder,
+    prepare::types::PreparedProgram, run::types::NativeExtent, run::types::NodeTable,
+    test_worker as builder,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
@@ -1305,7 +1305,7 @@ fn run_real_plan(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(FunctionItems, &Off),
+                    builder::native_evaluation(&Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

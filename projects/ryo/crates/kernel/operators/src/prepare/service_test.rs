@@ -19,13 +19,13 @@ use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
-    prepare::interface::PrepareServicePort, prepare::types::BoundObservationPlace,
-    prepare::types::BoundSource, prepare::types::EmissionMode, prepare::types::FrontierPlace,
-    prepare::types::Gate, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
-    prepare::types::SubjectScope, run::types::NodeTable, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, prepare::interface::PrepareServicePort,
+    prepare::types::BoundObservationPlace, prepare::types::BoundSource,
+    prepare::types::EmissionMode, prepare::types::FrontierPlace, prepare::types::Gate,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::PreparedProgram, prepare::types::StepScope, prepare::types::SubjectScope,
+    run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -140,7 +140,7 @@ fn graph_specific_shared_recipes() {
                     test_worker::kernels(work.context.dictionaries.clone(), recorder.clone()),
                     crate::stops::factory::new(
                         crate::stops::concepts::decision::factory::new(
-                            crate::builder::evaluation(FunctionItems, &recorder),
+                            crate::builder::native_evaluation(&recorder),
                             crate::stops::concepts::sets::factory::new(recorder.clone()),
                             recorder.clone(),
                         ),

@@ -1,7 +1,6 @@
 //! Deterministic seeded Shield A differential oracle for syntax prefix execution comparing
 //! fused single-pass prefix ON vs baseline `RunService` OFF over synthetic `FileTree` + UTF-8 inputs.
 #![cfg(test)]
-use crate::compare::types::FunctionItems;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, PlanConstant,
     PlanExpression, RowComparison, SourceAlias,
@@ -610,7 +609,7 @@ fn assert_prefix_parity(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(FunctionItems, &Off),
+                    builder::native_evaluation(&Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
@@ -671,7 +670,7 @@ fn assert_prefix_parity(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(FunctionItems, &Off),
+                    builder::native_evaluation(&Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
@@ -1399,7 +1398,7 @@ fn coloring_worker(tree: &impl TreeReadServicePort) -> impl RunServicePort<Store
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(FunctionItems, &Off),
+                    builder::native_evaluation(&Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

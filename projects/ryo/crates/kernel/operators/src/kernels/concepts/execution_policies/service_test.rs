@@ -39,7 +39,7 @@ use ryo_table::table::types::CellKind;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
-use crate::compare::types::{FunctionItems, Scalar};
+use crate::compare::types::Scalar;
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
@@ -449,7 +449,7 @@ fn run_configured(
     );
     let kernels = crate::kernels::factory::new(
         &builder::operator_catalog(Off),
-        crate::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off),
+        crate::compare::factory::new(builder::native_evaluation(&Off), Off),
         crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
         SelectionPolicies {
@@ -464,7 +464,7 @@ fn run_configured(
             kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(FunctionItems, &Off),
+                    builder::native_evaluation(&Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

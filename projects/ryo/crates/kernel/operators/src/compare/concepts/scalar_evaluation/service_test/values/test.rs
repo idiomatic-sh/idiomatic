@@ -1,4 +1,5 @@
 //! Check value resolution, comparison and cache transitions on a worker dictionary.
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::interface::CompareServicePort as _;
@@ -6,8 +7,8 @@ use crate::compare::schema::{
     DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
 };
 use crate::compare::types::{
-    AnswerBank, AnswerScope, BoundComparison, Comparator, DynamicPatternKey, Function,
-    FunctionItems, LiteralWord, Membership, Scalar, SymbolSet,
+    AnswerBank, AnswerScope, BoundComparison, Comparator, DynamicPatternKey, Function, LiteralWord,
+    Membership, Scalar, SymbolSet,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_worker::Context;
@@ -32,12 +33,17 @@ fn scalar_operations_use_the_active_dictionary_and_cache() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let binder = crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let binder = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let compiled = binder
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .expect("valid prefix");
     check(
-        &mut super::super::super::factory::new(&Off, &FunctionItems, &binder, &mut words),
+        &mut super::super::super::factory::new(
+            &Off,
+            binder.selected_functions(),
+            &binder,
+            &mut words,
+        ),
         &compiled,
         symbol,
         path_id,
