@@ -55,6 +55,11 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · removable scaffold guidance** · 2026-12-16
+
+- [Shared template changes](https://github.com/idiomatic-sh/idiomatic/commit/7026e1939) place temporary instructions beside the decisions an author must fill in. Removing guidance is mandatory. The [ledger](TASTEMAKER.md#asset-updates) records the fresh scaffold and deletion checks. Root validation passed 328 definitions and Ryo passed 402. Opus reviewed the rule. The template guards restrict instructions to scaffolding. The negative scenario explicitly expects zero findings.
+- Full local scan on the frozen [Operators sources](https://github.com/idiomatic-sh/idiomatic/commit/37d6aed0b) with [the ownership rules](https://github.com/idiomatic-sh/idiomatic/commit/22c309aa5) found 6,176 findings, 248 added, zero removed, 24 unchanged suppressions. Relations had zero and Operators had 431 with no suppressions in either crate. This scan predates the temporary comment check. The new findings break down into 109 in Operators, 129 in the engine, four each in HTML and CLI and two in the language interface.
+
 **[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · ownership and operation parameters** · 2026-12-16
 
 - Local comparison with TM 0.1.8 on [Operators #1122 at 37d6aed0b](https://github.com/idiomatic-sh/idiomatic/commit/37d6aed0b). Both focused scans used identical Rust sources. Against the assets at dc1383a02, Operators moved from 322 to 431 findings. All 83 additional concrete selections or references concern one frame implementation. Another 26 indicate retained state passed to operations. No previous finding disappeared.

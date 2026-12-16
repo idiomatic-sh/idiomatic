@@ -26,7 +26,7 @@ emit found subject file key(span);
 
 [diagnostic]
 primary = "span"
-message = "Unfilled scaffold slot {text}"
+message = "Unfinished scaffold or temporary guidance {text}"
 help = "Fill each compile_error! slot and remove the marked guidance before review."
 
 [given]
@@ -124,3 +124,4 @@ given.files."src/factory.rs" = '''
 /// TM: remove before review is a scaffold marker.
 const EXAMPLE: &str = "// TM: remove before review. Retain the selected reader.";
 '''
+then.findings = []
