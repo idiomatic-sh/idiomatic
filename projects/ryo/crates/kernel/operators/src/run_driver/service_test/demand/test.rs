@@ -1,0 +1,138 @@
+//! Exercise the internal transitions that the public file runner keeps private.
+use super::super::super::concepts::demand::interface::DemandServicePort;
+use super::super::super::service::{DemandService, RunDriverService};
+use crate::compare::service_test::Calls;
+use crate::compare::types::FunctionItems;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
+use crate::prepare::types::{EmissionMode, PlanInput, PreparedProgram, StepScope};
+use crate::run::types::{FileBuffers, NodeTable};
+use crate::test_tables::{Store, TestTable};
+use crate::test_worker;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use instrumentation::Off;
+use instrumentation::recording::Recorder;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::cell::OnceCell;
+
+#[test]
+fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault> {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: String::from("entity").into(),
+        kind: CellKind::Node,
+    }]);
+    let table = TestTable::from_rows(&shape, &[&[17], &[31]]);
+    let project = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec![String::from("entity").into()],
+    });
+    let mut work = test_worker::restore_graph(
+        test_worker::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[
+            (&project, &[PlanInput::Relation(0.into())]),
+            (&project, &[PlanInput::Node(0.into())]),
+        ],
+        &[shape],
+        vec![table],
+        Off,
+    )?;
+    work.plan.0.emission = EmissionMode::Declared;
+    work.input.fail_next_fill = true;
+    let kit = Recorder::default();
+    let driver = RunDriverService::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        crate::stops::factory::new::<_, Store, _, _>(
+            crate::stops::concepts::decision::factory::new(
+                test_worker::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::sets::factory::new(Off),
+                Off,
+            ),
+            test_worker::prefix(Off, &work.input.tree),
+            &Off,
+        ),
+        crate::run::concepts::evaluate::factory::new(Off),
+        kit.clone(),
+    );
+    let mut frame = FileBuffers::from(Store::<false>::default());
+    check(
+        &mut DemandService::from((&driver, &mut frame, &mut work.input, &mut work.context)),
+        &work.plan,
+        &driver,
+    )?;
+    assert_eq!(kit, Calls("operators.run", 5));
+    let NodeTable::Materialized(first) = frame.table(0.into()) else {
+        panic!("the producer must survive until its consumer finishes");
+    };
+    assert_eq!(first.rows_as_words(), [[17], [31]]);
+    release(
+        &mut DemandService::from((&driver, &mut frame, &mut work.input, &mut work.context)),
+        &work.plan,
+    );
+    assert!(matches!(frame.table(0.into()), NodeTable::Absent));
+    let NodeTable::Materialized(last) = frame.table(1.into()) else {
+        panic!("release discarded the consumer's result");
+    };
+    assert_eq!(last.rows_as_words(), [[17], [31]]);
+    Ok(())
+}
+
+fn check(
+    service: &mut impl DemandServicePort<Store>,
+    plan: &PreparedProgram,
+    driver: &impl ObservationServicePort<Kit = Recorder>,
+) -> Result<(), OperatorFault> {
+    assert_eq!(driver.operation_observer(), &Calls("operators.run", 0));
+    let producer = 0.into();
+    let invalid = u32::MAX.into();
+    let first = &plan.0.nodes[0];
+    let second = &plan.0.nodes[1];
+    assert_eq!(
+        service.demand(plan, invalid, None),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(
+        service.compute(plan, invalid, None),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(
+        service.execute(plan, producer, first, StepScope::PerFile, None),
+        Err(OperatorFault::Fill(
+            String::from("relation provider refused").into()
+        ))
+    );
+    assert_eq!(service.compute(plan, producer, None), Ok(()));
+    assert_eq!(service.demand(plan, producer, None), Ok(()));
+    let slot = OnceCell::new();
+    assert!(matches!(
+        service.gate(plan, invalid, &slot),
+        Err(OperatorFault::NotRun)
+    ));
+    assert!(slot.get().is_none());
+    {
+        let rows = service
+            .gate(plan, producer, &slot)?
+            .expect("nonempty projection");
+        assert_eq!(usize::from(rows.rows()), 2);
+        assert_eq!(u64::from(rows.cell(0.into(), 0.into())), 17);
+        assert_eq!(u64::from(rows.cell(1.into(), 0.into())), 31);
+    }
+    assert_eq!(
+        service.execute(plan, 1.into(), second, StepScope::PerFile, None),
+        Ok(())
+    );
+    // Two direct demands, two explicit gates and the consumer’s implicit gate.
+    assert_eq!(driver.operation_observer(), &Calls("operators.run", 5));
+    assert_eq!(
+        driver.operation_observer(),
+        &Calls("operators.kernel.project", 3)
+    );
+    Ok(())
+}
+
+fn release(service: &mut impl DemandServicePort<Store>, plan: &PreparedProgram) {
+    service.release_single_consumers(plan, 1.into());
+}
