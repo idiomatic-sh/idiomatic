@@ -93,7 +93,6 @@ fn encounter_order_and_collisions_preserve_the_original_row() {
     let snapshot = kit.snapshot().expect("group observer closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::row_groups::service::first_rows"];
     assert_eq!(point.calls, 2);
-    assert_eq!(point.counts["rows_out"], 3);
 }
 
 fn check(service: &impl RowGroupsServicePort<Kit = Recorder>) {

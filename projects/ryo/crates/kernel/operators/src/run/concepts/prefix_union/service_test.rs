@@ -123,8 +123,11 @@ where
     // A malformed pending branch cannot settle the union or discard the other branch.
     let mut malformed = alternatives();
     malformed.fingerprint = PrefixFingerprint(2);
-    malformed.matchers[1].plan =
+    // Probe the malformed branch first so a pending sibling cannot short-circuit it.
+    malformed.matchers[0].plan =
         crate::run::concepts::prefix_pattern_eval::service_test::invalid_anchor_plan();
+    scratch.hit_positions.push(5_u32.into());
+    scratch.states[0].status = MatcherEvalStatus::PendingOwn;
     scratch.states[1].status = MatcherEvalStatus::PendingOwn;
     scratch.states[2].status = MatcherEvalStatus::PendingOwn;
     assert_eq!(
@@ -137,7 +140,8 @@ where
         ),
         Err(OperatorFault::WrongBinding)
     );
-    assert_eq!(scratch.states[0].status, MatcherEvalStatus::EmptyOwn);
+    assert_eq!(scratch.hit_positions, [5_u32.into()]);
+    assert_eq!(scratch.states[0].status, MatcherEvalStatus::PendingOwn);
     assert_eq!(scratch.states[1].status, MatcherEvalStatus::PendingOwn);
     assert_eq!(scratch.states[2].status, MatcherEvalStatus::PendingOwn);
     scratch.states[1].status = MatcherEvalStatus::Fallback;

@@ -37,6 +37,7 @@ fn check(
     assert_eq!(scratch.counts.nodes_made, 2_u64.into());
     assert_eq!(scratch.counts.step_runs, 3_u64.into());
 
+    scratch.known_epoch = StopEpoch(3);
     let known = KnownStop {
         epoch: scratch.known_epoch,
         seen_empty_mask: scratch.empty_fills_mask,
@@ -62,14 +63,16 @@ fn check(
     ));
 
     let _prior = PORTS.replace(Some(Vec::new()));
+    assert_eq!(scratch.known[2].epoch, StopEpoch(3));
     service.clear_temporary_subgraph(scratch, &[target]);
+    assert_eq!(scratch.known[2].epoch, StopEpoch(0));
     service.clear_temporary_subgraph(scratch, &[target]);
     assert_eq!(PORTS.take().unwrap(), [released]);
     assert!(matches!(scratch.frame[2].value, NodeTable::Absent));
     assert!(matches!(scratch.frame[0].value, NodeTable::Empty));
     assert_eq!(scratch.known[2].epoch, StopEpoch(0));
-    assert_eq!(scratch.known[0].epoch, known.epoch);
-    assert_eq!(scratch.known_epoch, known.epoch);
+    assert_eq!(scratch.known[0].epoch, StopEpoch(3));
+    assert_eq!(scratch.known_epoch, StopEpoch(3));
     service.count_run(scratch, target);
     assert_eq!(scratch.counts.nodes_made, 2_u64.into());
     assert_eq!(scratch.counts.step_runs, 4_u64.into());

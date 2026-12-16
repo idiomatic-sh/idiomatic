@@ -8,9 +8,9 @@ use crate::operands::types::ExistsMark;
 use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::{
-    AxisPatternDir, CheckPolarity, ExistentialCheck, NodeCheck, PatternChildOrdinal, PatternGuard,
-    PatternKindDispatch, PrefixCondition, PrefixDispatchOffset, PrefixMatcherId, PrefixReg,
-    SyntaxPrefixProgram, TreePattern,
+    AxisPatternDir, CheckPolarity, ExistentialCheck, MatcherPlan, NodeCheck, PatternChildOrdinal,
+    PatternGuard, PatternKindDispatch, PrefixCondition, PrefixDispatchOffset, PrefixMatcher,
+    PrefixMatcherId, PrefixReg, SyntaxPrefixProgram, TreePattern,
 };
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::types::{PrefixPassInput, TextCarriage};
@@ -366,6 +366,7 @@ fn check(service: &impl PrefixPatternWalkServicePort, frame: PatternEvalCtx<'_>)
             .node_codes,
         Box::from([2.into()])
     );
+    check_rebuilt_codes(service, &program, &mut cache);
     let dispatch = service.resolve_pattern_dispatch(&program, input.kind_words, &mut cache);
     assert!(std::ptr::eq(dispatch, &raw const program.pattern_dispatch));
     let mid = PrefixMatcherId(0);
@@ -473,8 +474,40 @@ fn token_pattern() -> TreePattern {
     }
 }
 
+fn check_rebuilt_codes(
+    service: &impl PrefixPatternWalkServicePort,
+    program: &SyntaxPrefixProgram,
+    cache: &mut PrefixKindDispatch,
+) {
+    // The compiled fast path leaves the runtime cache intact. Moving the token
+    // to index zero and removing it again both require resolving the matcher.
+    assert_eq!(
+        service
+            .resolve_pattern_dispatch(program, &[99.into()], cache)
+            .node_codes,
+        Box::from([])
+    );
+    assert_eq!(
+        service
+            .resolve_pattern_dispatch(program, &[12.into(), 99.into()], cache)
+            .node_codes,
+        Box::from([0.into()])
+    );
+    assert_eq!(
+        service
+            .resolve_pattern_dispatch(program, &[99.into()], cache)
+            .node_codes,
+        Box::from([])
+    );
+}
+
 fn token_dispatch() -> SyntaxPrefixProgram {
     SyntaxPrefixProgram {
+        matchers: Box::from([PrefixMatcher {
+            relation: 0.into(),
+            edges_relation: None,
+            plan: MatcherPlan::TreePattern(Box::new(token_pattern())),
+        }]),
         kind_words_snapshot: Box::from([LiteralWord(10), LiteralWord(11), LiteralWord(12)]),
         pattern_dispatch: PatternKindDispatch {
             matcher_node_base: Box::from([PrefixDispatchOffset(0)]),

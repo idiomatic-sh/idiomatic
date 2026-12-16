@@ -22,7 +22,8 @@ fn a_shared_recipe_survives_worker_local_storage_and_prepares_one_shape() {
             &mut work.context.dictionary,
         )
         .unwrap();
-    let node = work.plan.0.nodes.last_mut().unwrap();
+    let address = NodeAddress::from(work.node).0;
+    let node = &mut work.plan.0.nodes[address];
     let shared = node.binding.take().expect("graph binding");
     let FileBuffers {
         mut store,
@@ -35,9 +36,7 @@ fn a_shared_recipe_survives_worker_local_storage_and_prepares_one_shape() {
         .unwrap();
     assert!(Arc::ptr_eq(
         &local,
-        scratch.steps[NodeAddress::from(work.node).0]
-            .as_ref()
-            .unwrap()
+        scratch.steps[address].as_ref().unwrap()
     ));
     let worker_cached = store.cached_recipe(&mut scratch, work.node, node).unwrap();
     assert!(Arc::ptr_eq(&local, &worker_cached));

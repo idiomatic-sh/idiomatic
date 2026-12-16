@@ -5,6 +5,7 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
 use crate::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort as _};
+use crate::prefix::types::PrefixEpoch;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::RunServicePort;
@@ -836,10 +837,14 @@ fn check(service: &mut impl RunServicePort<Store>) {
         0_usize.into()
     );
     assert_eq!(service.counts().step_runs, 0_u64.into());
-    let scratch = service.frame_mut().scratch.prefix.get_or_insert_default();
-    let before = scratch.active_epoch;
+    // Starting a selection alone must not allocate scratch for a matcher-free plan.
+    assert!(service.frame().scratch.prefix.is_none());
     service.selection().begin_active_selection();
-    assert_ne!(
+    assert!(service.frame().scratch.prefix.is_none());
+    let scratch = service.frame_mut().scratch.prefix.get_or_insert_default();
+    scratch.active_epoch = PrefixEpoch(3);
+    service.selection().begin_active_selection();
+    assert_eq!(
         service
             .frame()
             .scratch
@@ -847,7 +852,7 @@ fn check(service: &mut impl RunServicePort<Store>) {
             .as_ref()
             .unwrap()
             .active_epoch,
-        before
+        PrefixEpoch(4)
     );
     assert_eq!(
         file_run::new(service, &mut project.input, &mut project.context)
