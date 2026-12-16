@@ -1,7 +1,6 @@
 //! Recursive emptiness decisions for one active file.
 use super::interface::DecisionServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::schema::FileDecision;
 use crate::compare::types::Scalar;
@@ -24,7 +23,6 @@ use crate::run::types::{
 };
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
-use crate::stop_file::interface::StopFileServicePort;
 use crate::stops::concepts::proof::interface::ProofServicePort;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
@@ -41,9 +39,9 @@ pub(super) struct DecisionFactory<I, E, B> {
     /// Record stop outcomes.
     instruments: I,
     /// Evaluate file predicates.
-    evaluation: E,
+    pub(super) evaluation: E,
     /// Inspect previously established facts.
-    sets: B,
+    pub(super) sets: B,
 }
 impl<I: Instruments, E: EvaluationBindingServicePort, B: SetsBindingServicePort>
     DecisionFactory<I, E, B>
@@ -63,22 +61,6 @@ impl<I: Instruments, E, B> ObservationServicePort for DecisionFactory<I, E, B> {
         &self.instruments
     }
 }
-impl<
-    I: Instruments,
-    E: EvaluationBindingServicePort + ScalarBindingsServicePort + Send + Sync,
-    B: SetsBindingServicePort,
-> StopFileServicePort for DecisionFactory<I, E, B>
-{
-    type Selection = E::Selection;
-    type File<'a, Prefix, S, P, R>
-        = DecisionService<'a, Prefix, I, E, B, S, P, R>
-    where
-        Self: 'a,
-        Prefix: PrefixServicePort + 'a,
-        S: Tables + 'a,
-        P: PlanInputsServicePort<S> + 'a,
-        R: FileResourcesServicePort + 'a;
-}
 /// One exclusive frame borrow throughout a recursive stop check.
 pub(super) struct DecisionService<'a, Prefix, I: Instruments, E, B, S: Tables, P, R> {
     /// Recorder selected when binding the worker frame.
@@ -95,35 +77,6 @@ pub(super) struct DecisionService<'a, Prefix, I: Instruments, E, B, S: Tables, P
     inputs: &'a P,
     /// File path and symbol dictionary.
     resources: &'a mut R,
-}
-impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
-    From<(
-        &'a DecisionFactory<I, E, B>,
-        &'a Prefix,
-        &'a mut FileBuffers<S>,
-        &'a P,
-        &'a mut R,
-    )> for DecisionService<'a, Prefix, I, E, B, S, P, R>
-{
-    fn from(
-        (owner, prefix, buffers, inputs, resources): (
-            &'a DecisionFactory<I, E, B>,
-            &'a Prefix,
-            &'a mut FileBuffers<S>,
-            &'a P,
-            &'a mut R,
-        ),
-    ) -> Self {
-        Self::new(
-            owner.operation_observer(),
-            &owner.evaluation,
-            &owner.sets,
-            prefix,
-            buffers,
-            inputs,
-            resources,
-        )
-    }
 }
 impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
     DecisionService<'a, Prefix, I, E, B, S, P, R>

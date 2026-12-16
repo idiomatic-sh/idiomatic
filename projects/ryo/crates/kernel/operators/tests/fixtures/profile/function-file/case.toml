@@ -52,7 +52,7 @@ counts = { rows_in = 1, rows_out = 1 }
 operation = "function-file"
 point = "operators.prepare.select"
 calls = 1
-counts = {}
+counts = { kind_words = 0 }
 outcomes = { Succeeded = 1 }
 
 [[points]]

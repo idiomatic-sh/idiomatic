@@ -100,7 +100,7 @@ counts = {}
 [[points]]
 operation = "policy.as-of"
 point = "operators.columns.active_pair"
-calls = 2
+calls = 1
 counts = {}
 
 [[points]]

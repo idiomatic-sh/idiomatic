@@ -462,30 +462,18 @@ where
                 let left_groups = lhs.groups(&left_ids, left_keys.as_ref(), FileScope::All)?;
                 let right_ids = Vec::try_from(DeclaredFieldIndices(right.shape, right.keys))?;
                 let right_keys = rhs.rows.bind_columns(rhs.opened, &right_ids);
-                let right_groups = rhs.groups(&right_ids, right_keys.as_ref(), excluded)?;
-                for (left_rows, right_rows) in matched_groups(left_groups, right_groups) {
+                let mut right_groups = rhs.groups(&right_ids, right_keys.as_ref(), excluded)?;
+                let matched = left_groups
+                    .into_iter()
+                    .filter_map(|(key, rows)| right_groups.remove(&key).map(|peers| (rows, peers)));
+                for (left_rows, mut right_rows) in matched {
+                    right_rows.sort_unstable();
                     projection.extend(nearest_pairs(&left_rows, &right_rows, bound));
                 }
             }
         }
         Ok(())
     }
-}
-
-/// Preserve group order, sorting only the matched right rows.
-fn matched_groups<'a, C>(
-    left: Groups<'a, C>,
-    mut right: Groups<'a, C>,
-) -> impl Iterator<Item = (Vec<OrderedRow>, Vec<OrderedRow>)>
-where
-    C: ColumnReadServicePort,
-{
-    left.into_iter().filter_map(move |(key, rows)| {
-        right.remove(&key).map(|mut matches| {
-            matches.sort_unstable();
-            (rows, matches)
-        })
-    })
 }
 
 /// Yield nearest peers in the original left row order.

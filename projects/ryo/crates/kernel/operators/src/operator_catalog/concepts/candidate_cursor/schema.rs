@@ -86,15 +86,20 @@ pub(crate) struct BoundScan<'a, 'q, S: TableRead> {
 impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, '_, S>> for BoundScan<'a, 'q, S> {
     type Error = OperatorFault;
     fn try_from(request: Request<'a, 'q, '_, S>) -> Result<Self, Self::Error> {
-        let Request {
-            inputs,
-            candidates,
-            probe,
-            reaches,
-            phase,
-        } = request;
-        let (mode, direction) = probe_order(inputs.len(), probe);
-        let path = match candidates {
+        let inputs = request.inputs;
+        let reaches = request.reaches;
+        let phase = request.phase;
+        // Drive a semijoin from the side whose rows are kept.
+        let (mode, direction) = match (inputs.len(), request.probe) {
+            (2, ProbeMark::Probed(index)) if usize::from(*index) == 0 => {
+                (ProbeMode::StopOnFirst, PairDirection::Reversed)
+            }
+            (2, ProbeMark::Probed(index)) if usize::from(*index) == 1 => {
+                (ProbeMode::StopOnFirst, PairDirection::Forward)
+            }
+            _ => (ProbeMode::Exhaustive, PairDirection::Forward),
+        };
+        let path = match request.candidates {
             Candidates::Literal { column, key } => {
                 let [source] = inputs else {
                     return Err(OperatorFault::ShapeMismatch);
@@ -181,20 +186,5 @@ impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, '_, S>> for BoundScan<'a, 'q,
             Candidates::All => Path::All(inputs, direction),
         };
         Ok(Self { path, mode })
-    }
-}
-
-/// For a two-source semijoin, drive from the side whose rows are kept.
-fn probe_order(arity: usize, probe: &ProbeMark) -> (ProbeMode, PairDirection) {
-    if arity == 2
-        && let ProbeMark::Probed(index) = probe
-    {
-        match usize::from(*index) {
-            0 => (ProbeMode::StopOnFirst, PairDirection::Reversed),
-            1 => (ProbeMode::StopOnFirst, PairDirection::Forward),
-            _ => (ProbeMode::Exhaustive, PairDirection::Forward),
-        }
-    } else {
-        (ProbeMode::Exhaustive, PairDirection::Forward)
     }
 }
