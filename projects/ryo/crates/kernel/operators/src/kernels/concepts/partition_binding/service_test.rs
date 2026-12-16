@@ -1,18 +1,21 @@
 //! Verify closed partition-keyed subgraph detection and frame-slot vacancy checks.
-use super::interface::SubgraphServicePort as _;
-use super::schema::{PartitionEntry, SlotAvailability};
-use super::service::subgraph_slots_availability;
+use super::interface::PartitionBindingServicePort;
+use super::schema::{PartitionEntry, PartitionLookup, SlotAvailability};
 use crate::compare::types::ExpressionPair;
-use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
+use crate::kernels::concepts::partition_filter::interface::PartitionFilterServicePort as _;
+use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
+use crate::operands::types::NullKeyPolicy;
 use crate::operands::types::{SelectItem, SharedItems};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::concepts::subgraph::service as subgraph;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+use crate::prepare::types::{PartitionTarget, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::{AdmittedSubjects, FileBuffers, RunPhase};
 use crate::steps::types::PlanNodeId;
-use crate::test_tables::TestTable;
+use crate::test_tables::{Store, TestTable};
 use crate::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanExpression,
     compare::types::PlanNumber, compare::types::RowComparison, compare::types::SourceAlias,
@@ -34,20 +37,26 @@ use std::sync::Arc;
 
 #[test]
 fn slot_availability_and_partition_entry_respect_memo_state() {
+    check(&super::factory::new(Off));
+}
+
+fn check<B>(policy: &B)
+where
+    B: PartitionBindingServicePort,
+{
     let mut work =
         test_operations::workload(OperatorName::Select, 3, Off).expect("select workload");
     assert_eq!(
-        subgraph_slots_availability(work.worker.frame(), &[work.node]),
+        B::Probe::from((policy, work.worker.frame())).slots(&[work.node]),
         SlotAvailability::Vacant
     );
-    let _entry = subgraph::compute_static_partition_entry(&work.plan, work.node, 0.into());
     let output = test_worker::execute(&mut work).expect("select executes");
     assert!(matches!(
         output,
         NodeTable::Materialized(_) | NodeTable::Empty
     ));
     assert_eq!(
-        subgraph_slots_availability(work.worker.frame(), &[work.node]),
+        B::Probe::from((policy, work.worker.frame())).slots(&[work.node]),
         SlotAvailability::Occupied
     );
 }
@@ -164,7 +173,7 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
     );
     builder.emit(&mut logical, 0.into(), join_id, 0.into());
     let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let plan = crate::builder::planner(
+    let mut plan = crate::builder::planner(
         crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
         ryo_symbols::factory::new(Off),
         crate::builder::relation_catalog(Off),
@@ -183,12 +192,70 @@ fn unpartitioned_self_join_edge_prunes_shared_producer_out_of_subgraph() {
         &[filtered_id],
         "unpartitioned left self-join edge must prune shared producer into external_nodes"
     );
+    // The emitted join has no downstream probe. Register its boundary as
+    // a consumer would, keeping the graph independent of cost thresholds.
+    let previous = plan.0.partition_subgraphs.insert(
+        PartitionTarget {
+            node: join_id,
+            column: 0.into(),
+        },
+        entry,
+    );
+    assert!(previous.is_none());
+    check_lookup(&super::factory::new(Off), &plan, join_id, filtered_id);
+}
+
+fn check_lookup<B>(binding: &B, plan: &PreparedProgram, root: PlanNodeId, external: PlanNodeId)
+where
+    B: PartitionBindingServicePort,
+{
+    let mut frame = FileBuffers::from(Store::<false>::default());
+    let file = RunPhase::File(0.into());
+    let after = RunPhase::AfterLastFile(AdmittedSubjects(&[]));
+    {
+        let probe = B::Probe::from((binding, &frame));
+        let PartitionLookup::Ready(boundary) = probe.lookup(plan, &file, root, 0.into(), 1.into())
+        else {
+            panic!("vacant partition must admit the self join")
+        };
+        assert_eq!(boundary.entry_id, root);
+        assert_eq!(boundary.external_nodes, &[external]);
+        assert_eq!(boundary.subgraph_nodes, &[root]);
+        assert_eq!(usize::from(boundary.keyed_source), 1);
+        assert!(matches!(
+            probe.lookup(plan, &after, root, 0.into(), 1.into()),
+            PartitionLookup::Unavailable
+        ));
+        assert!(matches!(
+            probe.lookup(plan, &file, root, 1.into(), 1.into()),
+            PartitionLookup::Unavailable
+        ));
+    }
+    assert!(frame.scratch.protected.insert(root));
+    let probe = B::Probe::from((binding, &frame));
+    assert_eq!(probe.slots(&[root]), SlotAvailability::Vacant);
+    assert!(matches!(
+        probe.lookup(plan, &file, root, 0.into(), 1.into()),
+        PartitionLookup::Unavailable
+    ));
 }
 
 #[test]
 fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing() {
     let kit = Recorder::default();
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    check_restriction(&super::factory::new(kit.clone()));
+    let snapshot = kit.snapshot().expect("all restriction decisions close");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::partition_binding::service::restrict_source"];
+    assert_eq!(point.calls, 4);
+    for name in ["Selected", "Empty", "Skipped", "Failed"] {
+        assert_eq!(point.outcomes[name], 1);
+    }
+}
+
+fn check_restriction<B>(owner: &B)
+where
+    B: PartitionBindingServicePort,
+{
     let mut work =
         test_operations::workload(OperatorName::Select, 128, Off).expect("select workload");
     let node = Index::index(work.plan.as_ref(), work.node);
@@ -210,8 +277,7 @@ fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing()
         let table = TestTable::from_rows(&key_shape, rows);
         let keys = work.worker.as_ref().each_key(&table, 0.into());
         let reader = work.worker.as_ref().read(source);
-        owner.restrict_source(
-            work.worker.frame_mut(),
+        B::Filter::from((owner, work.worker.frame_mut())).restrict_source(
             boundary,
             &reader,
             keys,
@@ -244,10 +310,4 @@ fn restrict_source_preserves_order_and_distinguishes_empty_skipped_and_missing()
         restrict(&missing, &keys, data),
         Err(crate::operator_catalog::errors::OperatorFault::MissingInput)
     ));
-    let snapshot = kit.snapshot().expect("all restriction decisions close");
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::subgraph::service::restrict_source"];
-    assert_eq!(point.calls, 4);
-    for name in ["Selected", "Empty", "Skipped", "Failed"] {
-        assert_eq!(point.outcomes[name], 1);
-    }
 }

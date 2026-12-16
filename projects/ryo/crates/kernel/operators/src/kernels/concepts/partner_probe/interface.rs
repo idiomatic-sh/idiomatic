@@ -1,6 +1,6 @@
 //! Resolve a partner while retaining suspended probes.
 use crate::kernels::concepts::execute::schema::{KernelState, PairProbeState};
-use crate::kernels::concepts::subgraph::schema::PartitionEntry;
+use crate::kernels::concepts::partition_binding::schema::PartitionEntry;
 use crate::kernels::schema::{PairPartner, PairProbeOutcome, SubgraphDescent};
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;

@@ -41,12 +41,18 @@ use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _
 use crate::kernels::concepts::keyed::factory as keyed;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
 use crate::kernels::concepts::keyed::schema::{
-    Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeEligibility, ProbeTarget,
-    RestrictedTarget, SelectProbe, SelectedKey,
+    Form, PairProbePhase, PendingPairFrame, ProbeEligibility, ProbeTarget, RestrictedTarget,
+    SelectProbe, SelectedKey,
 };
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
+use crate::kernels::concepts::partition_binding::schema::{
+    PartitionEntry, PartitionLookup, SlotAvailability,
+};
+use crate::kernels::concepts::partition_filter::interface::PartitionFilterServicePort;
+use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::concepts::restricted::factory as restricted;
@@ -57,13 +63,11 @@ use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
-use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
-use crate::kernels::concepts::subgraph::schema::{PartitionEntry, SlotAvailability};
-use crate::kernels::concepts::subgraph::service as subgraph;
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::schema::{Destinations, Endpoints};
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::PreparedStep;
+use crate::operands::types::NullKeyPolicy;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
@@ -96,6 +100,10 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{KeyReach, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
+
+/// The same policy checks a candidate and gathers its boundary rows.
+type Partitions<O> =
+    <<O as WorkerPoliciesServicePort>::Scans as ScanBindingsServicePort>::Partitions;
 
 /// One outstanding kernel invocation. Suspend and resume keep a single borrow of the live frame.
 pub(super) struct KernelExecutionService<
@@ -742,7 +750,12 @@ where
         ) {
             let left_on = ColumnNumber::try_from(DeclaredFieldIndex(left_shape, left_name))?;
             let right_on = ColumnNumber::try_from(DeclaredFieldIndex(right_shape, right_name))?;
-            (keyed::new(self.kit, self.run.buffers).pair_probe_eligibility(
+            (keyed::new(
+                self.kit,
+                self.run.buffers,
+                self.owner.policies().scans().partitions(),
+            )
+            .pair_probe_eligibility(
                 self.run.program,
                 &self.run.inputs.phase(),
                 *right_id,
@@ -835,12 +848,18 @@ where
             target_node.binding.as_ref(),
             target_node.producers.get(usize::from(other_ord)),
         ) && let BoundOperation::Select(inner_sel) = &step.as_ref().as_ref().data
-            && let Some(eq_cols) = keyed::new(self.kit, self.run.buffers).pair_equijoin_columns(
-                inner_sel,
-                other_ord,
-                &target_node.source_shapes,
+            && let Some(eq_cols) = keyed::new(
+                self.kit,
+                self.run.buffers,
+                self.owner.policies().scans().partitions(),
             )
-            && keyed::new(self.kit, self.run.buffers).pair_probe_eligibility(
+            .pair_equijoin_columns(inner_sel, other_ord, &target_node.source_shapes)
+            && keyed::new(
+                self.kit,
+                self.run.buffers,
+                self.owner.policies().scans().partitions(),
+            )
+            .pair_probe_eligibility(
                 self.run.program,
                 &self.run.inputs.phase(),
                 *other_id,
@@ -1242,7 +1261,11 @@ where
                 return Ok(Some(*ext_id));
             }
         }
-        if subgraph::subgraph_slots_availability(self.run.buffers, entry.subgraph_nodes)
+        if <Partitions<O> as PartitionBindingServicePort>::Probe::from((
+            self.owner.policies().scans().partitions(),
+            &*self.run.buffers,
+        ))
+        .slots(entry.subgraph_nodes)
             != SlotAvailability::Vacant
         {
             probe.phase = Some(PairProbePhase::Unwind { current: None });
@@ -1250,13 +1273,19 @@ where
         }
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(entry.entry_id, entry.keyed_source, &keyed_slot)?;
-        let filtered_source = match self.owner.restrict_source(
-            self.run.buffers,
+        let mut filter = <Partitions<O> as PartitionBindingServicePort>::Filter::from((
+            self.owner.policies().scans().partitions(),
+            &mut *self.run.buffers,
+        ));
+        let filtered = PartitionFilterServicePort::restrict_source(
+            &mut filter,
             &entry,
             &keyed_reader,
             keys,
             policy,
-        )? {
+        )?;
+        drop(filter);
+        let filtered_source = match filtered {
             NodeTable::Absent => {
                 probe.phase = Some(PairProbePhase::Unwind { current: None });
                 return Ok(None);
@@ -1330,24 +1359,19 @@ where
                         continue;
                     }
                     let key_rows = RowCount::from(keys.len());
-                    let Some(target) = keyed::new(self.kit, self.run.buffers).pair_probe_target(
-                        self.run.program,
-                        &self.run.inputs.phase(),
-                        target_id,
-                        target_col,
-                        key_rows,
-                    )?
+                    let partitions = self.owner.policies().scans().partitions();
+                    let program = self.run.program;
+                    let phase = self.run.inputs.phase();
+                    let Some(target) = keyed::new(self.kit, self.run.buffers, partitions)
+                        .pair_probe_target(program, &phase, target_id, target_col, key_rows)?
                     else {
-                        if let Some(entry) =
-                            crate::kernels::concepts::subgraph::service::lookup_partition_subgraph_entry(
-                                self.run.program,
-                                self.run.buffers,
-                                &self.run.inputs.phase(),
-                                target_id,
-                                target_col,
-                                key_rows,
-                            )
-                        {
+                        let partition =
+                            <Partitions<O> as PartitionBindingServicePort>::Probe::from((
+                                partitions,
+                                &*self.run.buffers,
+                            ))
+                            .lookup(program, &phase, target_id, target_col, key_rows);
+                        if let PartitionLookup::Ready(entry) = partition {
                             let sub = SubgraphDescent {
                                 target_id,
                                 target_col,
@@ -1442,18 +1466,24 @@ where
         if !matches!(self.run.buffers.rows(*partner_id), NodeRows::Absent) {
             return Ok(PairProbeOutcome::Fallback);
         }
-        let Some(eq_cols) = keyed::new(self.kit, self.run.buffers).pair_equijoin_columns(
-            select,
-            partner,
-            &node.source_shapes,
-        ) else {
+        let Some(eq_cols) = keyed::new(
+            self.kit,
+            self.run.buffers,
+            self.owner.policies().scans().partitions(),
+        )
+        .pair_equijoin_columns(select, partner, &node.source_shapes) else {
             return Ok(PairProbeOutcome::Fallback);
         };
         let Some(kept_table) = self.primary_table(node, kept_ord) else {
             return Ok(PairProbeOutcome::Fallback);
         };
         let kept_rows = self.run.buffers.store.read(kept_table).rows();
-        if keyed::new(self.kit, self.run.buffers).pair_probe_eligibility(
+        if keyed::new(
+            self.kit,
+            self.run.buffers,
+            self.owner.policies().scans().partitions(),
+        )
+        .pair_probe_eligibility(
             self.run.program,
             &self.run.inputs.phase(),
             *partner_id,
@@ -1793,7 +1823,12 @@ where
             form,
             column,
             keys,
-        }) = keyed::new(self.kit, self.run.buffers).probe_target(
+        }) = keyed::new(
+            self.kit,
+            self.run.buffers,
+            self.owner.policies().scans().partitions(),
+        )
+        .probe_target(
             self.run.program,
             &self.run.inputs.phase(),
             cur_owner,

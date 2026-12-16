@@ -156,11 +156,12 @@ pub(crate) fn execution_with_scans(
             unary,
             paired.clone(),
             ops::kernels::concepts::ordered_sets_binding::factory::new(
-                kit,
+                kit.clone(),
                 paired,
                 writers.clone(),
             ),
             selection,
+            ops::kernels::concepts::partition_binding::factory::new(kit),
         ),
         writers,
     )

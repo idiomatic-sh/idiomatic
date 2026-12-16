@@ -64,6 +64,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
 use std::marker::PhantomData;
+use std::num::NonZeroU64;
 use std::path::Path;
 
 /// Record dispatches across the policy boundary. The isolated suite disables
@@ -181,6 +182,10 @@ impl<P: ExecutionPoliciesServicePort> ScanBindingsServicePort for Trace<P> {
     type Sets = Self;
     fn sets(&self) -> &Self::Sets {
         self
+    }
+    type Partitions = <P::Scans as ScanBindingsServicePort>::Partitions;
+    fn partitions(&self) -> &Self::Partitions {
+        self.inner.scans().partitions()
     }
     type Selection = <P::Scans as ScanBindingsServicePort>::Selection;
     fn selection(&self) -> &Self::Selection {
@@ -426,6 +431,28 @@ impl PartitionCase for NestedPolicies {
     }
     const GRAPH: PartitionGraph = PartitionGraph::Nested;
 }
+/// Eligibility and descent each consult the partition boundary.
+pub(crate) struct Lookup;
+impl PartitionCase for Lookup {
+    const OPERATION: OperationId = OperationId::new("kernel.partition-lookup");
+    const CALLS: NonZeroU64 = NonZeroU64::new(2).expect("partition checks");
+    type Observer = ComponentKit;
+    fn observer(kit: RecordingKit) -> ComponentKit {
+        kit.at_batch_point("ryo_operators::kernels::concepts::partition_binding::service::lookup")
+    }
+    const GRAPH: PartitionGraph = PartitionGraph::Ordered;
+}
+/// Check both lookups and the final vacancy before the restricted descent.
+pub(crate) struct Vacancy;
+impl PartitionCase for Vacancy {
+    const OPERATION: OperationId = OperationId::new("kernel.partition-slots");
+    const CALLS: NonZeroU64 = NonZeroU64::new(3).expect("partition checks");
+    type Observer = ComponentKit;
+    fn observer(kit: RecordingKit) -> ComponentKit {
+        kit.at_batch_point("ryo_operators::kernels::concepts::partition_binding::service::slots")
+    }
+    const GRAPH: PartitionGraph = PartitionGraph::Ordered;
+}
 /// Rebuild the selected graph outside the measured call.
 pub(crate) struct PartitionReplay<P>(PhantomData<P>);
 impl<
@@ -447,11 +474,10 @@ impl<
         kit: (RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (file, bind)) = kit;
-        if capture.operation_count(
-            <Self as ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))>>::OPERATION,
-        )? != 1
-        {
-            return Err(fixtures::err("expected a single partition probe"));
+        if capture.operation_count(P::OPERATION)? != P::CALLS.get() {
+            return Err(fixtures::err(
+                "unexpected call count for the partition execution",
+            ));
         }
         let input =
             serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;

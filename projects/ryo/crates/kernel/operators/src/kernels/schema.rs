@@ -1,10 +1,10 @@
 //! Data contracts for file-local graph storage reused by closure, follow, and cycles.
 use crate::compare::types::AnswerBank;
 use crate::kernels::concepts::execute::schema::KernelProgress;
-use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::concepts::storage::schema::{Components, NodeSlot, PartitionedVertex, Vertex};
 use crate::kernels::types::Evaluation;
+use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::types::SelectArguments;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::row_groups::schema::DistinctRows;

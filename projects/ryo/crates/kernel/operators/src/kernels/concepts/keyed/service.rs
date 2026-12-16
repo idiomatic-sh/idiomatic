@@ -3,6 +3,8 @@ use super::schema::{
     Form, PairEquijoinColumns, PairTarget, ProbeEligibility, ProbeTarget, SelectedKey,
 };
 use crate::kernels::concepts::keyed::interface::KeyedServicePort;
+use crate::kernels::concepts::partition_binding::schema::PartitionLookup;
+use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
@@ -69,16 +71,22 @@ fn form<'a>(
 const PAIR_PROBE_MIN_WEIGHT: u16 = 48;
 
 /// Read-only view of the current worker when deciding whether to probe.
-pub(super) struct KeyedService<'work, I, S: Tables> {
+pub(super) struct KeyedService<'work, I, S: Tables, Q> {
     /// Worker recorder.
     kit: &'work I,
     /// Current materializations and protected nodes.
     buffers: &'work FileBuffers<S>,
+    /// Selected closed-partition reader for this frame.
+    partitions: Q,
 }
-impl<'work, I: Instruments, S: Tables> KeyedService<'work, I, S> {
+impl<'work, I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedService<'work, I, S, Q> {
     /// Reuse the active materializations without taking an exclusive borrow.
-    pub(super) const fn new(kit: &'work I, buffers: &'work FileBuffers<S>) -> Self {
-        Self { kit, buffers }
+    pub(super) const fn new(kit: &'work I, buffers: &'work FileBuffers<S>, partitions: Q) -> Self {
+        Self {
+            kit,
+            buffers,
+            partitions,
+        }
     }
     /// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
     fn probe_decision(
@@ -110,15 +118,9 @@ impl<'work, I: Instruments, S: Tables> KeyedService<'work, I, S> {
         {
             return Ok(ProbeEligibility::Eligible);
         }
-        if let Some(entry) =
-            crate::kernels::concepts::subgraph::service::lookup_partition_subgraph_entry(
-                program,
-                self.buffers,
-                phase,
-                target_id,
-                target_col,
-                driver_rows,
-            )
+        if let PartitionLookup::Ready(entry) =
+            self.partitions
+                .lookup(program, phase, target_id, target_col, driver_rows)
             && entry.subgraph_nodes.len()
                 >= crate::prepare::concepts::subgraph::service::HEAVY_PARTITION_MIN_NODES
         {
@@ -128,7 +130,9 @@ impl<'work, I: Instruments, S: Tables> KeyedService<'work, I, S> {
         }
     }
 }
-impl<I: Instruments, S: Tables> KeyedServicePort<S> for KeyedService<'_, I, S> {
+impl<I: Instruments, S: Tables, Q: PartitionProbeServicePort> KeyedServicePort<S>
+    for KeyedService<'_, I, S, Q>
+{
     /// Check whether the right side of an antijoin admits keyed restriction for `left`.
     fn probe_target<'a>(
         &self,

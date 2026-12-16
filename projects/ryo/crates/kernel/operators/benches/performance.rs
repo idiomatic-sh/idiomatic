@@ -17,7 +17,7 @@ use std::io::{Error as IoError, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use suites::active_kernel::{
-    self, ActiveKernelReplay, NestedPolicies, OrderedPolicies, PartitionReplay,
+    self, ActiveKernelReplay, Lookup, NestedPolicies, OrderedPolicies, PartitionReplay, Vacancy,
 };
 use suites::compare::CompareReplay;
 use suites::file_run::{
@@ -219,6 +219,8 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
     };
     let partition = Capture::manifest(&kernels_dir.join("heavy-partition"));
     suite.run_with::<PartitionReplay<Probe>, _>(&partition, bind_scan)?;
+    suite.run_with::<PartitionReplay<Lookup>, _>(&partition, bind_scan)?;
+    suite.run_with::<PartitionReplay<Vacancy>, _>(&partition, bind_scan)?;
     suite.run_with::<PartitionReplay<Restrict>, _>(&partition, bind_scan)?;
     suite.run_with::<PartitionReplay<NestedAnti>, _>(
         &Capture::manifest(&kernels_dir.join("nested-antijoin")),

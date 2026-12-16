@@ -1,4 +1,5 @@
 //! Data contracts for keyed antijoin probe targets and pending nested frames.
+use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::types::{AntijoinArguments, SelectArguments};
 use crate::prepare::types::BoundNode;
@@ -86,15 +87,6 @@ where
     pub selection_key: SelectedKey<'a>,
     /// Sorted distinct left keys to probe.
     pub keys: S::DistinctKeys,
-}
-
-/// Whether `u64::MAX` (`NULL`) key words are discarded when extracting driving join keys.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum NullKeyPolicy {
-    /// Exclude `u64::MAX` (SQL/RyoQL equijoin `Select` semantics where null never equals null).
-    SkipNull,
-    /// Retain `u64::MAX` (`Antijoin` key-equality semantics where null matches null).
-    KeepNull,
 }
 
 /// Oriented equijoin column pair `(kept, partner)` extracted from a two-source `Select`.

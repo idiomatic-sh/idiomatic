@@ -1,7 +1,7 @@
 //! Verify temporary table writers and empty source allocation.
 use super::interface::WritersServicePort;
-use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
+use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;

@@ -7,7 +7,7 @@ use ryo_table::table::schema::ColumnNumber;
 
 /// Whether the physical frame slots mapped to a subgraph are all currently vacant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SlotAvailability {
+pub enum SlotAvailability {
     /// Every node in the closed subgraph maps to a vacant physical frame slot.
     Vacant,
     /// At least one node in the closed subgraph collides with an occupied slot.
@@ -15,8 +15,8 @@ pub(crate) enum SlotAvailability {
 }
 
 /// Single partitioned boundary `Select` entry of a closed partition-keyed subgraph.
-#[derive(Clone, Copy)]
-pub(crate) struct PartitionEntry<'a> {
+#[derive(Clone, Copy, Debug)]
+pub struct PartitionEntry<'a> {
     /// Plan node ID of the boundary `Select` entry inside the closed subgraph.
     pub entry_id: PlanNodeId,
     /// Bound node of `entry_id`.
@@ -31,4 +31,13 @@ pub(crate) struct PartitionEntry<'a> {
     pub external_nodes: &'a [PlanNodeId],
     /// All plan node IDs inside the closed subgraph (cleaned from `frame` and `known` on exit).
     pub subgraph_nodes: &'a [PlanNodeId],
+}
+
+/// Result of checking whether a derived partner can be restricted in the current frame.
+#[derive(Debug, Clone, Copy)]
+pub enum PartitionLookup<'a> {
+    /// Fall back to ordinary producer execution.
+    Unavailable,
+    /// The boundary and its prerequisites are suitable for key restriction.
+    Ready(PartitionEntry<'a>),
 }

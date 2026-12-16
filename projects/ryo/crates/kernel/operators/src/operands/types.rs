@@ -276,3 +276,12 @@ pub enum SortDirection {
     /// Largest key first.
     Descending,
 }
+
+/// Whether `u64::MAX` (`NULL`) key words are discarded when extracting driving join keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NullKeyPolicy {
+    /// Exclude `u64::MAX` (SQL/RyoQL equijoin `Select` semantics where null never equals null).
+    SkipNull,
+    /// Retain `u64::MAX` (`Antijoin` key-equality semantics where null matches null).
+    KeepNull,
+}

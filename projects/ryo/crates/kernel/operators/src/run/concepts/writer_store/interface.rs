@@ -1,5 +1,5 @@
 //! Prepare worker table shapes and open writers for output and temporary rows.
-use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
+use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::types::{NodeTable, PreparedShapeId, TableHandle, WorkerStorage, WriterSlot};
 use crate::steps::types::PlanNodeId;

@@ -28,6 +28,8 @@ fn check(selected: &impl ScanBindingsServicePort) {
     assert!(ptr::eq(paired_columns, selected.paired_columns()));
     let sets = selected.sets();
     assert!(ptr::eq(sets, selected.sets()));
+    let partitions = selected.partitions();
+    assert!(ptr::eq(partitions, selected.partitions()));
     let selection = selected.selection();
     assert!(ptr::eq(selection, selected.selection()));
 }

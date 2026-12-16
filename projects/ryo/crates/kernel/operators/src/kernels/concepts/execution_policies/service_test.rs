@@ -324,6 +324,7 @@ pub(crate) fn configured(
                 crate::run::concepts::writers::factory::new(Off),
             ),
             selection_policy(),
+            crate::kernels::concepts::partition_binding::factory::new(Off),
         ),
         crate::run::concepts::writers::factory::new(Off),
     )
@@ -353,6 +354,7 @@ fn execute_with_bindings(
             paired,
             sets,
             selection_policy(),
+            crate::kernels::concepts::partition_binding::factory::new(Off),
         ),
         crate::run::concepts::writers::factory::new(Off),
     )
@@ -457,6 +459,7 @@ fn policies(
                 crate::run::concepts::writers::factory::new(Off),
             ),
             selection,
+            crate::kernels::concepts::partition_binding::factory::new(Off),
         ),
         crate::run::concepts::writers::factory::new(Off),
     )

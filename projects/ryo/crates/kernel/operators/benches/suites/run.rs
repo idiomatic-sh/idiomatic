@@ -747,6 +747,8 @@ impl<
 
 /// Select an exact production point and the graph that exercises it.
 pub(crate) trait PartitionCase {
+    /// Number of independent measured calls in this file execution.
+    const CALLS: NonZeroU64 = NonZeroU64::MIN;
     /// Select this independent operation from the capture.
     const OPERATION: OperationId;
     /// Select a production component or the ordinary policy workflow.
@@ -772,7 +774,9 @@ impl PartitionCase for Restrict {
     const OPERATION: OperationId = OperationId::new("kernel.restrict-partition");
     type Observer = ComponentKit;
     fn observer(kit: RecordingKit) -> ComponentKit {
-        kit.at_point("ryo_operators::kernels::concepts::subgraph::service::restrict_source")
+        kit.at_point(
+            "ryo_operators::kernels::concepts::partition_binding::service::restrict_source",
+        )
     }
     const GRAPH: PartitionGraph = PartitionGraph::Ordered;
 }

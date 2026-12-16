@@ -1,6 +1,6 @@
 //! Probe ordering and null handling must agree with the caller's join policy.
 use super::interface::WriterStoreServicePort as _;
-use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
+use crate::operands::types::NullKeyPolicy;
 use crate::run::types::{FileBuffers, NodeTable, TableHandle};
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};

@@ -48,7 +48,8 @@ fn evaluates_antijoin_and_as_of_keyed_paths() {
         panic!("expected antijoin")
     };
     let buffers = FileBuffers::from(Store::<false>::default());
-    let service = super::factory::new(&Off, &buffers);
+    let partition = crate::kernels::concepts::partition_binding::factory::new(Off);
+    let service = super::factory::new(&Off, &buffers, &partition);
     // The fixture's right side is a supplied input, not a private producer.
     assert!(
         service
@@ -296,7 +297,11 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), Oper
 fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
     let kit = Recorder::default();
     let buffers = FileBuffers::from(Store::<false>::default());
-    check(&super::factory::new(&kit, &buffers));
+    check(&super::factory::new(
+        &kit,
+        &buffers,
+        &crate::kernels::concepts::partition_binding::factory::new(kit.clone()),
+    ));
     let snapshot = kit.snapshot().expect("both eligibility checks complete");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::keyed::service::pair_probe_eligibility"];
     assert_eq!(point.calls, 2);
