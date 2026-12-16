@@ -1447,7 +1447,7 @@ fn empty_selection_invalidates_previous_prefix_hits() {
             "a proven miss must not fall back, extent {extent:?}"
         );
     }
-    assert!(inputs.filled.is_empty());
+    assert_eq!(inputs.filled, []);
 }
 
 #[test]

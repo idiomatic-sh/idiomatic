@@ -333,7 +333,7 @@ where
     assert_eq!(buffers.scratch.temporaries.len(), 1);
     assert_eq!(buffers.store.pooled_tables(), 0);
     W::Session::from((policy, &mut buffers)).release_temporaries(mark);
-    assert!(buffers.scratch.temporaries.is_empty());
+    assert_eq!(buffers.scratch.temporaries, []);
     assert_eq!(buffers.store.pooled_tables(), 1);
     W::Session::from((policy, &mut buffers)).release_temporaries(mark);
     let trace = PORTS.take().expect("temporary base trace");

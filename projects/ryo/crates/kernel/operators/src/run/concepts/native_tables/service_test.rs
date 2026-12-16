@@ -133,7 +133,7 @@ where
             0.into(),
         );
         assert_eq!(actual.err(), Some(fault));
-        assert!(work.worker.frame().scratch.temporaries.is_empty());
+        assert_eq!(work.worker.frame().scratch.temporaries, []);
     }
     assert_eq!(tables.observer(), expected);
 }
