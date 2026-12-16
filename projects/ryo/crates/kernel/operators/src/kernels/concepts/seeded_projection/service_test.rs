@@ -5,14 +5,16 @@ use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::test_dispatch::numeric_shape;
+use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
+use instrumentation::recording::Recorder;
 use ryo_table::table::types::CellKind;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 
 #[test]
 fn only_reachable_residuals_preserve_the_driving_value() {
-    let shape = numeric_shape(3);
+    let shape = test_dispatch::numeric_shape(3);
+    let kit = Recorder::default();
     let edges = TestTable::from_rows(&shape, &[&[1, 3, 7], &[3, 5, 7]]);
     let edge = edges.reader();
     let drivers = TestTable::from_rows(&shape, &[&[1, 5, 91], &[1, 4, 92], &[u64::MAX, 5, 93]]);
@@ -48,9 +50,22 @@ fn only_reachable_residuals_preserve_the_driving_value() {
     let output = store.write(&shape, 1.into());
     let other = refused.write(&shape, 1.into());
     check(
-        super::factory::new(&driver, &columns, &mut graph, &mut store, output),
-        super::factory::new(&driver, &keyed, &mut partitioned, &mut refused, other),
+        super::factory::new(&kit, &driver, &columns, &mut graph, &mut store, output),
+        super::factory::new(&kit, &driver, &keyed, &mut partitioned, &mut refused, other),
     );
+    let snapshot = kit.snapshot().expect("all projections completed");
+    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::seeded_projection::service::project_seed"];
+    assert_eq!(point.calls, 2);
+    assert_eq!(point.outcomes["Succeeded"], 1);
+    assert_eq!(point.outcomes["Failed"], 1);
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Rows(Vec<Vec<u64>>);
+impl From<&TestTable> for Rows {
+    fn from(table: &TestTable) -> Self {
+        Self(table.rows_as_words())
+    }
 }
 
 fn check(
@@ -67,11 +82,13 @@ fn check(
     assert_eq!(
         service
             .project_seed(&projection)
-            .map(|table| table.rows_as_words()),
-        Ok(vec![vec![91, 1, 5]])
+            .map(|table| Rows::from(&table)),
+        Ok(Rows(vec![vec![91, 1, 5]]))
     );
     assert_eq!(
-        refused.project_seed(&projection).err(),
-        Some(OperatorFault::ShapeMismatch)
+        refused
+            .project_seed(&projection)
+            .map(|table| Rows::from(&table)),
+        Err(OperatorFault::ShapeMismatch)
     );
 }

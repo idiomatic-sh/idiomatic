@@ -123,7 +123,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         let writer = store.write(&node.shape, 1.into());
         let _old = PORTS.replace(Some(vec![]));
         let result = crate::kernels::concepts::seeded_projection::factory::new(
-            &driver, &columns, &mut graph, &mut store, writer,
+            &Off, &driver, &columns, &mut graph, &mut store, writer,
         )
         .project_seed(&target.projection);
         let trace = PORTS.take().expect("observed store calls");

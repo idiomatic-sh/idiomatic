@@ -7,6 +7,7 @@ use crate::operator_catalog::collections::operators::select::types::ProjectedCol
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
+use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort;
@@ -23,7 +24,9 @@ enum ProjectedValue<C> {
 }
 
 /// Exclusive graph and output loan for one seeded selection.
-pub(super) struct SeededProjectionService<'a, D, C, S: Tables> {
+pub(super) struct SeededProjectionService<'a, I, D, C, S: Tables> {
+    /// Worker recorder shared by every projected destination.
+    kit: &'a I,
     /// Already opened driver.
     driver: &'a D,
     /// Indexed edges for all rows.
@@ -36,9 +39,10 @@ pub(super) struct SeededProjectionService<'a, D, C, S: Tables> {
     writer: S::Writer,
 }
 
-impl<'a, D, C, S: Tables> SeededProjectionService<'a, D, C, S> {
+impl<'a, I: Instruments, D, C, S: Tables> SeededProjectionService<'a, I, D, C, S> {
     /// Keep all readers and graph storage borrowed until the writer is returned.
     pub(super) const fn new(
+        kit: &'a I,
         driver: &'a D,
         columns: &'a GraphColumns<C>,
         scratch: &'a mut GraphScratch,
@@ -46,6 +50,7 @@ impl<'a, D, C, S: Tables> SeededProjectionService<'a, D, C, S> {
         writer: S::Writer,
     ) -> Self {
         Self {
+            kit,
             driver,
             columns,
             scratch,
@@ -55,72 +60,80 @@ impl<'a, D, C, S: Tables> SeededProjectionService<'a, D, C, S> {
     }
 }
 
-impl<D: TableColumnsServicePort, C: ColumnReadServicePort, S: Tables> SeededProjectionServicePort
-    for SeededProjectionService<'_, D, C, S>
+impl<I: Instruments, D: TableColumnsServicePort, C: ColumnReadServicePort, S: Tables>
+    SeededProjectionServicePort for SeededProjectionService<'_, I, D, C, S>
 {
     type Table = S::Table;
     fn project_seed(self, projection: &SeedProjection<'_>) -> Result<Self::Table, OperatorFault> {
         let Self {
+            kit,
             driver,
             columns,
             scratch,
             store,
             mut writer,
         } = self;
-        let bind_column = |term: ProjectedColumn| {
-            if usize::from(term.source) == 0 {
-                ProjectedValue::Driver(driver.column(term.column))
-            } else if u32::from(term.column) == 0 {
-                ProjectedValue::Origin
-            } else {
-                ProjectedValue::Destination
-            }
-        };
-        let mut fields = projection
-            .terms
-            .iter()
-            .filter_map(Option::<ProjectedColumn>::from)
-            .map(|term| (writer.take(), bind_column(term)))
-            .collect::<Vec<_>>();
-        let keys = driver.column(projection.key);
-        let residuals = projection.residual.map(|column| driver.column(column));
-        let walked = (|| {
-            for number in RowNumbers::try_from(driver.rows())? {
-                let origin = keys.at(number);
-                if u64::from(origin) == u64::MAX {
-                    continue;
+        kit.measure_result(
+            concat!(module_path!(), stringify!(::project_seed)).into(),
+            || {
+                let bind_column = |term: ProjectedColumn| {
+                    if usize::from(term.source) == 0 {
+                        ProjectedValue::Driver(driver.column(term.column))
+                    } else if u32::from(term.column) == 0 {
+                        ProjectedValue::Origin
+                    } else {
+                        ProjectedValue::Destination
+                    }
+                };
+                let mut fields = projection
+                    .terms
+                    .iter()
+                    .filter_map(Option::<ProjectedColumn>::from)
+                    .map(|term| (writer.take(), bind_column(term)))
+                    .collect::<Vec<_>>();
+                let keys = driver.column(projection.key);
+                let residuals = projection.residual.map(|column| driver.column(column));
+                let walked = (|| {
+                    for number in RowNumbers::try_from(driver.rows())? {
+                        let origin = keys.at(number);
+                        if u64::from(origin) == u64::MAX {
+                            continue;
+                        }
+                        let residual = residuals.as_ref().map(|cursor| cursor.at(number));
+                        SeededWalk::new(&mut *scratch, columns, |reached| {
+                            if residual
+                                .is_some_and(|key| key != reached || u64::from(key) == u64::MAX)
+                            {
+                                return;
+                            }
+                            if fields.is_empty() {
+                                writer.row(&[]);
+                            }
+                            for (field, source) in &mut fields {
+                                let word = match source {
+                                    ProjectedValue::Driver(cursor) => cursor.at(number),
+                                    ProjectedValue::Origin => origin,
+                                    ProjectedValue::Destination => reached,
+                                };
+                                field.push(word);
+                            }
+                        })
+                        .reachable_from(&[], origin)?;
+                    }
+                    Ok(())
+                })();
+                for (field, _) in fields {
+                    TableFillServicePort::column(&mut writer, field);
                 }
-                let residual = residuals.as_ref().map(|cursor| cursor.at(number));
-                SeededWalk::new(&mut *scratch, columns, |reached| {
-                    if residual.is_some_and(|key| key != reached || u64::from(key) == u64::MAX) {
-                        return;
+                let table = writer.finish();
+                match walked {
+                    Ok(()) => Ok(table),
+                    Err(fault) => {
+                        store.release(table);
+                        Err(fault)
                     }
-                    if fields.is_empty() {
-                        writer.row(&[]);
-                    }
-                    for (field, source) in &mut fields {
-                        let word = match source {
-                            ProjectedValue::Driver(cursor) => cursor.at(number),
-                            ProjectedValue::Origin => origin,
-                            ProjectedValue::Destination => reached,
-                        };
-                        field.push(word);
-                    }
-                })
-                .reachable_from(&[], origin)?;
-            }
-            Ok(())
-        })();
-        for (field, _) in fields {
-            TableFillServicePort::column(&mut writer, field);
-        }
-        let table = writer.finish();
-        match walked {
-            Ok(()) => Ok(table),
-            Err(fault) => {
-                store.release(table);
-                Err(fault)
-            }
-        }
+                }
+            },
+        )
     }
 }

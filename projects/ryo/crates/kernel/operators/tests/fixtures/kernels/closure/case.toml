@@ -2,7 +2,7 @@ corpus_revision = "9342229537b221021c571d26db34e83132d5f28f"
 engine_revision = "e4488232b60c1197a5ad44b3f9d7049d063deb2b"
 operator = "closure"
 producer = "Frozen output of the #193 native operator worker on the six-row workload with parent 0 through 5 and child [1, 2, 0, 4, 5, 5] from projects/ryo/crates/kernel/operators/tests/support/run/operations.rs."
-workload = "Rebuild the selected typed call, all source tables, source bytes, and dictionary from the original worker."
+workload = "Rebuild the selected typed call, all source tables, source bytes, and dictionary from the original worker. For seeded projection, use the same edges as a driver with one ordered row per parent, joining each parent to the unmaterialized closure."
 schema = "Check complete returned row words, ordered names, physical column kinds and all decoded dictionary spellings."
 
 [[files]]
@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "590c18bf5e277c5f5927849a864a87679b192ea45129b6417699f274c458af22"
 
 [components]
+"kernel.seeded-projection" = "src/kernels/concepts/seeded_projection/service.rs"
 "item.closure" = "src/operator_catalog/collections/operators/closure/item.rs"
 
 [operations]
+"kernel.seeded-projection" = 1
 "item.closure" = 1
 
 [[points]]
@@ -27,5 +29,13 @@ point = "ryo_operators::operator_catalog::collections::operators::closure::item:
 calls = 1
 counts = {}
 
+[[points]]
+operation = "kernel.seeded-projection"
+point = "ryo_operators::kernels::concepts::seeded_projection::service::project_seed"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
+"kernel.seeded-projection" = ["ordered-table-and-dictionary"]
 "item.closure" = ["ordered-table-and-dictionary"]

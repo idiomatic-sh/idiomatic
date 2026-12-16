@@ -1751,6 +1751,7 @@ where
                 .store
                 .writer(&mut buffers.scratch, owner, driving.rows())?;
             let table = seeded_projection::new(
+                self.kit,
                 &driving,
                 &destination,
                 &mut buffers.scratch.graph,

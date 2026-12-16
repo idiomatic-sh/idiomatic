@@ -6,7 +6,14 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
 use instrumentation::{Instruments, MeasurementCount, Off};
+use op::compare::types::{
+    Comparator, ExpressionColumn, PlanExpression, RowComparison, SourceAlias,
+};
+use op::operands::types::{
+    CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
+};
 use op::operator_catalog::interface::OperatorCatalogServicePort as _;
+use op::operator_catalog::types::SelectArguments;
 use ryo_operators as op;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
@@ -213,6 +220,8 @@ pub(crate) trait WorkerCase {
     const KIND: OperatorName;
     /// The measured entry and its call cardinality.
     const CALLS: NonZeroU64 = NonZeroU64::MIN;
+    /// Whether to visit the captured closure in driver order via its single consumer.
+    const SEED_CLOSURE: bool = false;
     /// Recorder matching the selected operation.
     type Observer: Instruments;
     /// Choose the recorder before constructing the worker.
@@ -333,10 +342,18 @@ impl<
         let observer = T::observer(kit);
         let services = bind(observer.clone(), &file, dictionaries.clone());
         let file_tree = (file, services);
+        let projection = T::SEED_CLOSURE.then(seed_projection);
+        let root = (&call, sources.as_slice());
+        let join_sources = [PlanInput::Relation(0.into()), PlanInput::Node(0.into())];
+        let steps: &[_] = if let Some(select) = &projection {
+            &[root, (select, join_sources.as_slice())]
+        } else {
+            &[root]
+        };
         let mut prepared = fixtures::restore_dictionary(
             file_tree,
             dictionaries.clone(),
-            &[(&call, &sources)],
+            steps,
             &shapes,
             tables,
             observer,
@@ -391,6 +408,65 @@ impl<
                     Ok(())
                 }),
         );
+    }
+}
+
+/// The captured edge table has exactly one row per parent in traversal order.
+/// Drive from those same rows so the frozen full closure remains the exact oracle.
+fn seed_projection() -> OperatorCall {
+    let alias = |text: &str| SourceAlias::Written(text.to_owned().into());
+    let column = |source, field: &str| {
+        PlanExpression::Column(ExpressionColumn {
+            alias: alias(source),
+            column: field.to_owned().into(),
+        })
+    };
+    OperatorCall::Select(SelectArguments {
+        sources: vec![
+            SelectSource {
+                alias: alias("driver"),
+                step: 0.into(),
+            },
+            SelectSource {
+                alias: alias("reach"),
+                step: 1.into(),
+            },
+        ],
+        columns: SelectedColumns::Items(
+            vec![
+                SelectItem {
+                    name: "parent".to_owned().into(),
+                    value: column("driver", "parent"),
+                },
+                SelectItem {
+                    name: "child".to_owned().into(),
+                    value: column("reach", "child"),
+                },
+            ]
+            .into(),
+        ),
+        condition: RowCondition::Tested(
+            PlanExpression::Compare(RowComparison {
+                comparator: Comparator::Equal,
+                left: Box::new(column("driver", "parent")),
+                right: Box::new(column("reach", "parent")),
+            })
+            .into(),
+        ),
+        probe: ProbeMark::Unmarked,
+        count: CountMark::Unmarked,
+    })
+}
+
+/// Measure only the projection of the seeded traversal in a real two-node worker.
+struct SeededProjectionReplay;
+impl WorkerCase for SeededProjectionReplay {
+    const OPERATION: OperationId = OperationId::new("kernel.seeded-projection");
+    const KIND: OperatorName = OperatorName::Closure;
+    const SEED_CLOSURE: bool = true;
+    type Observer = ComponentKit;
+    fn observer(kit: RecordingKit) -> ComponentKit {
+        kit.at_point("ryo_operators::kernels::concepts::seeded_projection::service::project_seed")
     }
 }
 
@@ -583,6 +659,16 @@ impl WorkerCase for WorklistFrontierReplay {
 fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     suite.run_with::<HistoricalWorkerReplay<WorklistFrontierReplay>, _>(
         &Capture::manifest(&directory.join("worklist")),
+        |kit| {
+            fixtures::bind_scan(
+                builder::empty_tree(),
+                fixtures::bind_words(kit),
+                fixtures::services,
+            )
+        },
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<SeededProjectionReplay>, _>(
+        &Capture::manifest(&directory.join("closure")),
         |kit| {
             fixtures::bind_scan(
                 builder::empty_tree(),
