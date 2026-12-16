@@ -147,11 +147,20 @@ impl ObservationServicePort for RefuseGroups {
 }
 
 impl OrderedMatchGroupsServicePort for RefuseGroups {
-    fn bind<'a, 'scan, S>(&'a self, _session: &'a mut S) -> impl OrderedPairServicePort + 'a
+    type Policy = Self;
+    fn group_policy(&self) -> &Self {
+        self
+    }
+    type Pair<'a, 'scan, S>
+        = Self
     where
-        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
-    {
-        self.clone()
+        Self: 'a,
+        'scan: 'a,
+        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a;
+}
+impl<S> From<(&RefuseGroups, &mut S)> for RefuseGroups {
+    fn from((owner, _session): (&RefuseGroups, &mut S)) -> Self {
+        owner.clone()
     }
 }
 impl OrderedPairServicePort for RefuseGroups {

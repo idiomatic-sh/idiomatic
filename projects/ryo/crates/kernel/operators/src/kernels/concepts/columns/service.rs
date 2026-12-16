@@ -6,6 +6,8 @@ use crate::operator_catalog::collections::operators::ordered_match::types::Input
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as Paired;
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -16,6 +18,16 @@ impl<'scan, S> ColumnsServicePort<'scan> for S
 where
     S: Paired<'scan, 0, Right = <S as Paired<'scan, 0>>::Left>,
 {
+    fn ordered_pair<'a>(&'a mut self) -> impl OrderedPairServicePort + 'a
+    where
+        'scan: 'a,
+        Self::Matcher: OrderedMatchGroupsServicePort,
+    {
+        <Self::Matcher as OrderedMatchGroupsServicePort>::Pair::from((
+            self.matcher().group_policy(),
+            self,
+        ))
+    }
     fn bind_projection(
         &mut self,
         left: &Input<'_>,

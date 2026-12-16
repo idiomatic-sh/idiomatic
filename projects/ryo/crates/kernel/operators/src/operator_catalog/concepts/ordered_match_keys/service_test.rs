@@ -1,8 +1,8 @@
 //! Verify semantic key cell ordering and symbol bounds checking.
 use super::interface::OrderedMatchKeysServicePort;
-use super::schema::{Key, KeyCell, KeyFields, SemanticKey};
+use super::schema::{Key, KeyCell, KeyFields, Part, SemanticKey};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
-    OrderedKey, OrderedMatchRows, OrderedRow, Part, SignedWord,
+    OrderedKey, OrderedMatchRows, OrderedRow, SignedWord,
 };
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Off;
@@ -79,6 +79,10 @@ fn orders_symbols_lexically_and_numbers_signed() {
     }
 
     let bad_words = [CellWord::from(999_u64)];
+    assert!(matches!(
+        Part::try_from(KeyCell(&dict, CellKind::Symbol, bad_words[0])),
+        Err(OperatorFault::ShapeMismatch)
+    ));
     let bad_cols = [SliceColumn(&bad_words)];
     assert_eq!(
         SemanticKey::try_from(KeyFields {

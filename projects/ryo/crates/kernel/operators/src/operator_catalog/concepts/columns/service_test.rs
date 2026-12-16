@@ -202,12 +202,26 @@ impl<M: ObservationServicePort> ObservationServicePort for Earlier<M> {
 impl<M: OrderedMatchGroupsServicePort + ObservationServicePort> OrderedMatchGroupsServicePort
     for Earlier<M>
 {
-    fn bind<'a, 'scan, S>(&'a self, session: &'a mut S) -> impl OrderedPairServicePort + 'a
+    type Policy = Self;
+    fn group_policy(&self) -> &Self {
+        self
+    }
+    type Pair<'a, 'scan, S>
+        = Earlier<M::Pair<'a, 'scan, S>>
     where
-        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
-    {
-        let _binding = self.operation_observer().span("earlier.bind".into());
-        Earlier(self.0.bind(session))
+        Self: 'a,
+        'scan: 'a,
+        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a;
+}
+impl<'a, 'scan, M: OrderedMatchGroupsServicePort + ObservationServicePort + 'a, S>
+    From<(&'a Earlier<M>, &'a mut S)> for Earlier<M::Pair<'a, 'scan, S>>
+where
+    'scan: 'a,
+    S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a,
+{
+    fn from((policy, session): (&'a Earlier<M>, &'a mut S)) -> Self {
+        let _binding = policy.operation_observer().span("earlier.bind".into());
+        Self(M::Pair::from((policy.0.group_policy(), session)))
     }
 }
 impl<M: OrderedPairServicePort> OrderedPairServicePort for Earlier<M> {

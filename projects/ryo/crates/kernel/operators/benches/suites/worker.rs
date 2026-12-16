@@ -471,11 +471,28 @@ impl<'a, T: ColumnsServicePort<'a, N>, const N: usize> ColumnsServicePort<'a, N>
     }
 }
 impl<T: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for Scan<T> {
-    fn bind<'a, 'scan, S>(&'a self, session: &'a mut S) -> impl OrderedPairServicePort + 'a
+    type Policy = Self;
+    fn group_policy(&self) -> &Self {
+        self
+    }
+    type Pair<'a, 'scan, S>
+        = Scan<T::Pair<'a, 'scan, S>>
     where
-        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
-    {
-        Scan(self.0.bind(session), self.1.clone())
+        Self: 'a,
+        'scan: 'a,
+        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a;
+}
+impl<'a, 'scan, T: OrderedMatchGroupsServicePort + 'a, S> From<(&'a Scan<T>, &'a mut S)>
+    for Scan<T::Pair<'a, 'scan, S>>
+where
+    'scan: 'a,
+    S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left> + 'a,
+{
+    fn from((policy, session): (&'a Scan<T>, &'a mut S)) -> Self {
+        Self(
+            T::Pair::from((policy.0.group_policy(), session)),
+            policy.1.clone(),
+        )
     }
 }
 impl<T: OrderedPairServicePort> OrderedPairServicePort for Scan<T> {

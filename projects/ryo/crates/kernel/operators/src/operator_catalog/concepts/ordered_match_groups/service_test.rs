@@ -1,5 +1,6 @@
 //! Compare distinct spelling identities and the full signed range of compound keys.
 use super::interface::OrderedMatchGroupsServicePort;
+use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::item_test::outcomes;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
@@ -73,6 +74,11 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
 fn check(
     owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = Recorder> + Sync),
 ) {
+    let selected = owner.group_policy();
+    assert!(std::ptr::eq(
+        selected,
+        OrderedMatchGroupsServicePort::group_policy(&owner)
+    ));
     let shape: Shape = ["major", "minor", "order", "id"]
         .map(|name| ShapeColumn {
             name: name.to_owned().into(),
@@ -129,7 +135,7 @@ fn check(
             [],
             &mut matched,
         );
-        let mut service = owner.bind(&mut session);
+        let mut service = session.ordered_pair();
         check_pair(
             &mut service,
             &left,
@@ -157,7 +163,7 @@ fn check(
             [],
             &mut writer,
         );
-        let mut service = owner.bind(&mut session);
+        let mut service = session.ordered_pair();
         check_pair(
             &mut service,
             &left,
@@ -220,7 +226,7 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
             &mut writer,
         );
         let _attempt = session.recorder().span("pair.attempt".into());
-        owner.bind(&mut session).pair_rows(
+        session.ordered_pair().pair_rows(
             &Input {
                 shape: &shape,
                 keys: &[name.to_owned().into()],
@@ -351,8 +357,8 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
             [],
             &mut writer,
         );
-        owner
-            .bind(&mut session)
+        session
+            .ordered_pair()
             .pair_rows(
                 &source,
                 &source,
