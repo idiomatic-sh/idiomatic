@@ -95,29 +95,41 @@ fn encounter_order_and_collisions_preserve_the_original_row() {
     assert_eq!(point.calls, 2);
 }
 
-fn check(service: &impl RowGroupsServicePort<Kit = Recorder>) {
+fn check<W>(service: &W)
+where
+    W: super::interface::RowGroupsServicePort<Kit = Recorder>,
+{
     assert_eq!(
         service.operation_observer(),
         &Recording(Snapshot::default())
     );
-    let words = [
-        CellWord::from(0_u64),
-        CellWord::from(1_u64),
-        CellWord::from(0_u64),
-    ];
-    let columns = [SliceColumn(&words)];
-    let projected = project_keys(service, &columns);
+    let words = [0_u64, 1, 0].map(CellWord::from);
+    let columns = &[SliceColumn(&words)][..];
     let mut groups = Groups::<usize>::default();
-    let zero = RowNumber::from(0);
-    let one = RowNumber::from(1);
-    let two = RowNumber::from(2);
-    assert_eq!(project_keys(service, &columns).row_hash(zero), GroupHash(0));
-    assert_eq!(projected.row_hash(one), GroupHash(ODD_K_64.rotate_left(26)));
-    assert_eq!(projected.position(&mut groups, zero), GroupIndex(0));
-    assert_eq!(projected.position(&mut groups, one), GroupIndex(1));
-    assert_eq!(projected.position(&mut groups, two), GroupIndex(0));
+    let [zero, one, two] = [0, 1, 2].map(RowNumber::from);
+    assert_eq!(
+        W::Keys::from((service, columns)).row_hash(zero),
+        GroupHash(0)
+    );
+    assert_eq!(
+        W::Keys::from((service, columns)).row_hash(one),
+        GroupHash(0xa8b9_8aa7_17c4_d5eb)
+    );
+    assert_eq!(
+        W::Keys::from((service, columns)).position(&mut groups, zero),
+        GroupIndex(0)
+    );
+    assert_eq!(
+        W::Keys::from((service, columns)).position(&mut groups, one),
+        GroupIndex(1)
+    );
+    assert_eq!(
+        W::Keys::from((service, columns)).position(&mut groups, two),
+        GroupIndex(0)
+    );
     *service.data(&mut groups, GroupIndex(0)).unwrap() = 17;
     assert_eq!(service.data(&mut groups, GroupIndex(0)), Ok(&mut 17));
+    assert_eq!(service.data(&mut groups, GroupIndex(1)), Ok(&mut 0));
     assert_eq!(
         service.data(&mut groups, GroupIndex(2)),
         Err(OperatorFault::NotRun)
@@ -125,27 +137,33 @@ fn check(service: &impl RowGroupsServicePort<Kit = Recorder>) {
     let mut collisions = Groups::<()>::default();
     let hash = GroupHash(99);
     assert_eq!(
-        projected.position_hashed(&mut collisions, zero, hash),
+        W::Keys::from((service, columns)).position_hashed(&mut collisions, zero, hash),
         GroupIndex(0)
     );
     assert_eq!(
-        projected.position_hashed(&mut collisions, one, hash),
+        W::Keys::from((service, columns)).position_hashed(&mut collisions, one, hash),
         GroupIndex(1)
     );
     assert_eq!(
-        projected.position_hashed(&mut collisions, two, hash),
+        W::Keys::from((service, columns)).position_hashed(&mut collisions, two, hash),
         GroupIndex(0)
     );
 
     let mut keys = DistinctRows::default();
-    assert_eq!(projected.first(&mut keys, zero), Occurrence::First);
-    assert_eq!(projected.first(&mut keys, two), Occurrence::Repeated);
     assert_eq!(
-        projected.membership(&keys, [0.into()].into_iter()),
+        W::Keys::from((service, columns)).first(&mut keys, zero),
+        Occurrence::First
+    );
+    assert_eq!(
+        W::Keys::from((service, columns)).first(&mut keys, two),
+        Occurrence::Repeated
+    );
+    assert_eq!(
+        W::Keys::from((service, columns)).membership(&keys, [0.into()].into_iter()),
         RowHit::Hit
     );
     assert_eq!(
-        projected.membership(&keys, [1.into()].into_iter()),
+        W::Keys::from((service, columns)).membership(&keys, [1.into()].into_iter()),
         RowHit::Miss
     );
     keys.clear();
@@ -160,12 +178,14 @@ fn check(service: &impl RowGroupsServicePort<Kit = Recorder>) {
         Occurrence::Repeated
     );
     let mut output = Vec::new();
+    let reverse = [two, one, zero].into_iter();
     assert_eq!(
-        projected.first_rows(&mut keys, [two, one, zero].into_iter(), &mut output),
+        W::Keys::from((service, columns)).first_rows(&mut keys, reverse, &mut output),
         [two, one]
     );
+    let duplicates = [zero, two].into_iter();
     assert_eq!(
-        projected.first_rows(&mut keys, [zero, two].into_iter(), &mut output),
+        W::Keys::from((service, columns)).first_rows(&mut keys, duplicates, &mut output),
         [zero]
     );
     let recording = service
