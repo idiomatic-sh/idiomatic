@@ -203,7 +203,7 @@ fn mismatched_recipe_preserves_the_output_slot() {
             excluded: None,
             frame_slots: &frame_slots,
             primary_reader: None,
-            rows_in: 0_u64.into(),
+            rows_in: 7_u64.into(),
             output: NodeTable::Absent,
         };
         let result =
@@ -215,6 +215,7 @@ fn mismatched_recipe_preserves_the_output_slot() {
             &Err(OperatorFault::WrongOperation),
             &result.answer,
         );
+        assert_eq!(result.rows_in, 7_u64.into());
         assert!(matches!(result.output, NodeTable::Absent));
     }
 }

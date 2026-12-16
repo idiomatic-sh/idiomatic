@@ -1,16 +1,26 @@
 //! Projection resolves columns from the provided input schema.
+use crate::active_kernel;
+use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::compare::types::FunctionItems;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
-use crate::operator_catalog::errors::OperatorFault;
+use crate::kernels::interface::KernelsServicePort;
+use crate::kernels::types::KernelRun;
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorItems;
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::interface::RunServicePort as _;
+use crate::run::types::{NodeTable, TableHandle, WriterSlot};
 use crate::test_tables::Store;
+use crate::test_tables::TestTable;
+use crate::{test_streams, test_worker};
 use instrumentation::Off;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
+use std::cell::OnceCell;
 
 #[test]
-fn projection_requires_its_source_schema() {
+fn projection_binds_and_reads_the_named_source_column() {
     let kernel_words = ryo_symbols::factory::new(Off);
     check(&super::super::super::factory::new::<
         Store,
@@ -34,21 +44,92 @@ fn projection_requires_its_source_schema() {
     ));
 }
 
-fn check(service: &impl OperatorShapeServicePort<OperatorCall>) {
+fn check(service: &(impl KernelsServicePort<Store> + OperatorShapeServicePort<OperatorCall>)) {
     let (expected, project, _) = crate::kernels::service_test::unary();
     let input = Shape::from(vec![
         ShapeColumn {
             name: "unused".to_owned().into(),
-            kind: CellKind::Number,
+            kind: CellKind::Symbol,
         },
         ShapeColumn {
             name: "item".to_owned().into(),
             kind: CellKind::Number,
         },
     ]);
-    assert_eq!(service.shape_of(&project, &[&input]), Ok(expected));
+    assert_eq!(service.shape_of(&project, &[&input]), Ok(expected.clone()));
     assert_eq!(
         service.shape_of(&project, &[]),
         Err(OperatorFault::MissingInput)
     );
+    let unrelated = Shape::from(vec![ShapeColumn {
+        name: "unused".to_owned().into(),
+        kind: CellKind::Symbol,
+    }]);
+    assert_eq!(
+        service.shape_of(&project, &[&unrelated]),
+        Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+            name: "item".to_owned().into(),
+            shape: unrelated.clone(),
+        })))
+    );
+
+    let table = TestTable::from_rows(&input, &[&[9, 41], &[9, 43], &[8, 41]]);
+    let mut work = test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &project,
+        [test_streams::relation()],
+        std::slice::from_ref(&input),
+        vec![table],
+        Off,
+    )
+    .unwrap();
+    assert_eq!(
+        service
+            .prepare(
+                &work.plan,
+                work.node,
+                &[&unrelated],
+                &[],
+                &mut work.context.dictionary
+            )
+            .map(|step| step.as_ref().name),
+        Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+            name: "item".to_owned().into(),
+            shape: unrelated,
+        })))
+    );
+    let step = service
+        .prepare(
+            &work.plan,
+            work.node,
+            &[&input],
+            &[],
+            &mut work.context.dictionary,
+        )
+        .unwrap();
+    let (driver, buffers) = work.worker.split_frame();
+    let _slot = buffers.store.ensure_output_slot(
+        &mut buffers.scratch,
+        WriterSlot::Output(work.node),
+        &expected,
+    );
+    let run = KernelRun {
+        program: &work.plan,
+        node: work.node,
+        buffers,
+        excluded: None,
+        frame_slots: &[const { OnceCell::new() }; 2],
+        primary_reader: None,
+        rows_in: 0_u64.into(),
+        output: NodeTable::Absent,
+    };
+    let outcome = active_kernel::factory::new(service, driver, &mut work.input, &mut work.context)
+        .kernel(&step, run);
+    assert_eq!(outcome.answer, Ok(()));
+    assert_eq!(outcome.rows_in, 3_u64.into());
+    let NodeTable::Materialized(TableHandle::Owned(output)) = outcome.output else {
+        panic!("the projection must publish its owned table");
+    };
+    assert_eq!(output.rows_as_words(), [vec![41], vec![43]]);
 }
