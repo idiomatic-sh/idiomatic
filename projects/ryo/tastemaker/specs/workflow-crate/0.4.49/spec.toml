@@ -1,0 +1,893 @@
+description = "A Ryo workflow exposes inbound use cases and construction through their contracts."
+why = "A use case owns its request, result and errors. The CLI or SDK selects settings and instruments. Domain, application and outbound details stay private when implementations change."
+specs = [
+  { spec = "idiomatic.arch/pipeline@0.1.0", include = ["src/inbound/use_cases/{use-case}"], description = "Check lifecycle runners and their expectations in every workflow use case." },
+  { spec = "idiomatic.ryo/injected-components@0.2.28", include = ["."], params = { declarations = [], proofs = [] }, description = "Apply dependency inversion (DIP) through service traits and dependency injection (DI) through constructors. The factory wires the selected inputs." },
+  { spec = "idiomatic.arch/rust-crate@0.2.8", include = ["."], description = "Zero-mirror Cargo manifest, README, lib root, and standard test/bench layout." },
+  { spec = "idiomatic.arch/nu-hex@0.7.23", include = ["."], params = { adapter-packages = [], domain-libraries = [] }, description = "Hexagonal inbound/application/domain/outbound architecture." },
+  { spec = "idiomatic.ryo/hex-replays@0.1.0", include = ["."], description = "Component replay coverage for concrete services and adapters." },
+]
+templates = [
+  { alias = "license", template = "idiomatic.arch/unchecked@0.1.0", file = "LICENSE", count = { min = 0, max = 1 }, description = "The crate license or its link to the repository license." },
+  { alias = "proof-builder", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/builder.rs", count = { min = 0 }, description = "Build the inputs or backing state of this group’s proofs." },
+  { alias = "proof-fake", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/fake.rs", count = { min = 0 }, description = "Implement one group’s test double for an injected contract." },
+  { alias = "proof-recorder", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/recorder.rs", count = { min = 0 }, description = "Record a contract’s externally visible interactions." },
+  { alias = "proof-contract", template = "idiomatic.arch/local-test-support@0.1.0", file = "tests/support/{group}/contract.rs", count = { min = 0 }, description = "Share the group’s behavioral checks across contract tests and replays." },
+]
+rules = [
+  { rule = "idiomatic.ryo/suite-tests@0.1.1", include = ["tests/support/**/*.rs", "Cargo.toml", "tests/allocations/**/*.rs"], description = "Verify the workflow allocation workloads are dispatched by their selected Cargo harness." },
+  { rule = "idiomatic.arch/crate-public-surface@0.1.4", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures/**", "**/fixtures.rs"], params = { role = "workflow" }, description = "Expose inbound use cases, their data and errors, and construction. Keep implementation layers private." },
+  { rule = "idiomatic.arch/port-layout@0.1.2", params = { external = [] }, include = ["src/outbound/**/*.rs"], description = "Require complete outbound ports and adapter members from their modules and sources." },
+  { rule = "idiomatic.arch/port-contract-test@0.2.0", include = ["src/outbound/*/adapters/*/adapter.rs", "src/outbound/*/adapters/*/adapter_test.rs"], description = "Discover every outbound adapter and require the port checker in an active sibling test." },
+  { rule = "idiomatic.ryo/service-takes-instruments@0.1.3", include = ["src/inbound/use_cases/*/use_case.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Every workflow use case receives instruments through its constructor." },
+]
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [
+  { spec = "idiomatic.ryo/workflow-crate", include = ["flow"] },
+]
+'''
+files.'Cargo.toml' = '''
+[workspace]
+members = ["flow"]
+resolver = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+'''
+files.'flow/Cargo.toml' = '''
+[package]
+name = "demo-flow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[[test]]
+name = "bdd"
+harness = false
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[lints]
+workspace = true
+'''
+files.'flow/README.md' = '''
+# demo-flow
+
+Trims input before counting so surrounding spaces do not affect the result.
+
+## Usage example
+
+```rust
+use demo_flow::inbound::use_cases::read::{interface::ReadUseCase, types::{ReadRequest, ReadReport}};
+
+let reader = demo_flow::factory::new(instrumentation::Off);
+assert!(matches!(reader.read(ReadRequest(" ok ".into())), Ok(ReadReport(2))));
+```
+'''
+files.'flow/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+mod domain;
+mod application;
+pub mod factory;
+pub mod inbound;
+#[cfg(test)]
+mod cases;
+'''
+files.'flow/src/factory.rs' = '''
+use crate::application::{count, trim};
+use crate::inbound::use_cases::read::{self, interface::ReadUseCase};
+use instrumentation::Instruments;
+
+pub fn new(kit: impl Instruments) -> impl ReadUseCase {
+    let trim = trim::factory::new(kit.clone());
+    let count = count::factory::new(kit.clone());
+    read::factory::new(trim, count, kit)
+}
+'''
+files.'flow/src/domain.rs' = 'pub mod item;'
+files.'flow/src/domain/item.rs' = 'pub mod types;'
+files.'flow/src/domain/item/types.rs' = '''
+#[derive(Debug, PartialEq)]
+pub struct Text(pub String);
+#[derive(Debug, PartialEq)]
+pub struct Length(pub usize);
+'''
+files.'flow/src/application.rs' = '''
+pub(crate) mod count;
+pub(crate) mod trim;
+'''
+files.'flow/src/application/count.rs' = '''
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+#[cfg(test)]
+mod service_test;
+'''
+files.'flow/src/application/count/interface.rs' = '''
+use crate::domain::item::types::{Text, Length};
+pub(crate) trait CountServicePort {
+    fn count(&self, value: Text) -> Length;
+}
+'''
+files.'flow/src/application/count/factory.rs' = '''
+use super::{interface::CountServicePort, service::CountService};
+use instrumentation::Instruments;
+pub(crate) fn new(kit: impl Instruments) -> impl CountServicePort {
+    CountService::new(kit)
+}
+'''
+files.'flow/src/application/count/service.rs' = '''
+use super::interface::CountServicePort;
+use crate::domain::item::types::{Text, Length};
+use instrumentation::Instruments;
+pub(super) struct CountService<I>(I);
+impl<I: Instruments> CountService<I> {
+    pub(super) fn new(kit: I) -> Self { Self(kit) }
+}
+impl<I: Instruments> CountServicePort for CountService<I> {
+    fn count(&self, value: Text) -> Length {
+        self.0.measure(instrumentation::point_literal(b"count"), || Length(value.0.len()))
+    }
+}
+'''
+files.'flow/src/application/count/service_test.rs' = '''
+use super::interface::CountServicePort;
+use crate::domain::item::types::{Text, Length};
+#[test]
+fn count_text() {
+    check(&super::factory::new(instrumentation::Off));
+}
+fn check(service: &impl CountServicePort) {
+    assert_eq!(service.count(Text(" ok ".to_owned())), Length(4));
+}
+'''
+files.'flow/src/application/trim.rs' = '''
+pub(crate) mod factory;
+pub(crate) mod interface;
+mod service;
+#[cfg(test)]
+mod service_test;
+'''
+files.'flow/src/application/trim/interface.rs' = '''
+use crate::domain::item::types::Text;
+pub(crate) trait TrimServicePort {
+    fn trim(&self, value: Text) -> Text;
+}
+'''
+files.'flow/src/application/trim/factory.rs' = '''
+use super::{interface::TrimServicePort, service::TrimService};
+use instrumentation::Instruments;
+pub(crate) fn new(kit: impl Instruments) -> impl TrimServicePort {
+    TrimService::new(kit)
+}
+'''
+files.'flow/src/application/trim/service.rs' = '''
+use super::interface::TrimServicePort;
+use crate::domain::item::types::Text;
+use instrumentation::Instruments;
+pub(super) struct TrimService<I>(I);
+impl<I: Instruments> TrimService<I> {
+    pub(super) fn new(kit: I) -> Self { Self(kit) }
+}
+impl<I: Instruments> TrimServicePort for TrimService<I> {
+    fn trim(&self, value: Text) -> Text {
+        self.0.measure(instrumentation::point_literal(b"trim"), || Text(value.0.trim().to_owned()))
+    }
+}
+'''
+files.'flow/src/application/trim/service_test.rs' = '''
+use super::interface::TrimServicePort;
+use crate::domain::item::types::Text;
+#[test]
+fn trim_text() {
+    check(&super::factory::new(instrumentation::Off));
+}
+fn check(service: &impl TrimServicePort) {
+    assert_eq!(service.trim(Text(" ok ".to_owned())), Text("ok".to_owned()));
+}
+'''
+files.'flow/src/inbound.rs' = 'pub mod use_cases;'
+files.'flow/src/inbound/use_cases.rs' = 'pub mod read;'
+files.'flow/src/inbound/use_cases/read.rs' = '''
+pub mod interface;
+pub mod types;
+pub mod errors;
+pub(crate) mod factory;
+mod use_case;
+#[cfg(test)]
+pub(crate) mod fixtures;
+#[cfg(test)]
+mod use_case_test;
+'''
+files.'flow/src/inbound/use_cases/read/types.rs' = '''
+pub struct ReadRequest(pub String);
+#[derive(Debug, PartialEq)]
+pub struct ReadReport(pub usize);
+'''
+files.'flow/src/inbound/use_cases/read/errors.rs' = '''
+#[derive(Debug, PartialEq, thiserror::Error)]
+pub enum ReadError {
+    #[error("the input is empty")]
+    Empty,
+}
+'''
+files.'flow/src/inbound/use_cases/read/interface.rs' = '''
+use super::{errors::ReadError, types::{ReadRequest, ReadReport}};
+pub trait ReadUseCase {
+    fn read(&self, input: ReadRequest) -> Result<ReadReport, ReadError>;
+}
+'''
+files.'flow/src/inbound/use_cases/read/factory.rs' = '''
+use super::{interface::ReadUseCase, use_case::ReadUseCaseImpl};
+use crate::application::{trim::interface::TrimServicePort, count::interface::CountServicePort};
+use instrumentation::Instruments;
+pub(crate) fn new(trim: impl TrimServicePort, count: impl CountServicePort, kit: impl Instruments) -> impl ReadUseCase {
+    ReadUseCaseImpl::new(trim, count, kit)
+}
+'''
+files.'flow/src/inbound/use_cases/read/use_case.rs' = '''
+use super::{errors::ReadError, interface::ReadUseCase, types::{ReadRequest, ReadReport}};
+use crate::application::{trim::interface::TrimServicePort, count::interface::CountServicePort};
+use crate::domain::item::types::{Length, Text};
+use instrumentation::Instruments;
+pub(super) struct ReadUseCaseImpl<T: TrimServicePort, C: CountServicePort, I: Instruments> {
+    trim: T,
+    count: C,
+    kit: I,
+}
+impl<T: TrimServicePort, C: CountServicePort, I: Instruments> ReadUseCaseImpl<T, C, I> {
+    pub(super) fn new(trim: T, count: C, kit: I) -> Self { Self { trim, count, kit } }
+}
+impl<T: TrimServicePort, C: CountServicePort, I: Instruments> ReadUseCase for ReadUseCaseImpl<T, C, I> {
+    fn read(&self, input: ReadRequest) -> Result<ReadReport, ReadError> {
+        self.kit.measure(instrumentation::point_literal(b"read"), || {
+            let trimmed = self.trim.trim(Text(input.0));
+            match self.count.count(trimmed) {
+                Length(0) => Err(ReadError::Empty),
+                Length(length) => Ok(ReadReport(length)),
+            }
+        })
+    }
+}
+'''
+files.'flow/src/inbound/use_cases/read/fixtures.rs' = 'pub(crate) mod contract;'
+files.'flow/src/inbound/use_cases/read/fixtures/contract.rs' = '''
+use super::super::{errors::ReadError, interface::ReadUseCase, types::{ReadRequest, ReadReport}};
+use crate::cases::{Case, CaseName, Expect, Word};
+pub(crate) const CASES: &[Case<ReadRequest, ReadReport, ReadError>] = &[
+    Case { name: CaseName("trims_spaces"), word: Word::Succeeds,
+        input: || ReadRequest(" ok ".to_owned()), expect: Expect::Value(ReadReport(2)) },
+    Case { name: CaseName("refuses_blank_input"), word: Word::Refuses,
+        input: || ReadRequest("  ".to_owned()), expect: Expect::Error(ReadError::Empty) },
+];
+pub(crate) fn check(subject: &impl ReadUseCase, request: ReadRequest) -> Result<ReadReport, ReadError> {
+    subject.read(request)
+}
+'''
+files.'flow/src/inbound/use_cases/read/use_case_test.rs' = '''
+use super::errors::ReadError;
+use super::types::{ReadReport, ReadRequest};
+use super::fixtures::contract::{self, CASES};
+use crate::cases;
+use crate::cases::Word;
+fn subject(input: ReadRequest) -> Result<ReadReport, ReadError> {
+    let reader = crate::factory::new(instrumentation::Off);
+    contract::check(&reader, input)
+}
+#[test]
+fn succeeds() { cases::run(CASES, Word::Succeeds, subject); }
+#[test]
+fn refuses() { cases::run(CASES, Word::Refuses, subject); }
+'''
+# Synthetic placement examples. Each replay exercises one concrete owner.
+files.'flow/benches/inbound/use_cases/read.rs' = '''
+struct ReadReplay<U>(U);
+impl<U: ReadUseCase> ReplayCase for ReadReplay<U> {
+    fn measure(&self) -> Result<ReadReport, ReadError> { self.0.read(ReadRequest(" ok ".to_owned())) }
+}
+'''
+files.'flow/benches/application/trim.rs' = '''
+struct TrimReplay<S>(S);
+impl<S: TrimServicePort> ReplayCase for TrimReplay<S> {
+    fn measure(&self) -> Text { self.0.trim(Text(" ok ".to_owned())) }
+}
+'''
+files.'flow/benches/application/count.rs' = '''
+struct CountReplay<S>(S);
+impl<S: CountServicePort> ReplayCase for CountReplay<S> {
+    fn measure(&self) -> Length { self.0.count(Text(" ok ".to_owned())) }
+}
+'''
+files.'flow/tests/fixtures/read/case.toml' = '''
+[components]
+read = "src/inbound/use_cases/read/use_case.rs"
+[operations]
+read = 1
+[expected_outputs]
+read = ["result"]
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+'''
+files.'flow/tests/fixtures/read/answer.txt' = '2'
+files.'flow/tests/fixtures/trim/case.toml' = '''
+[components]
+trim = "src/application/trim/service.rs"
+[operations]
+trim = 1
+[expected_outputs]
+trim = ["result"]
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df"
+'''
+files.'flow/tests/fixtures/trim/answer.txt' = 'ok'
+files.'flow/tests/fixtures/count/case.toml' = '''
+[components]
+count = "src/application/count/service.rs"
+[operations]
+count = 1
+[expected_outputs]
+count = ["result"]
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "d4735e3a265e16eee03f59718b9b5d03019c07d8b6c51f90da3a666eec13ab35"
+'''
+files.'flow/tests/fixtures/count/answer.txt' = '2'
+files.'flow/benches/performance.rs' = '''
+mod inbound { pub mod use_cases { pub mod read; } }
+mod application { pub(crate) mod count; pub(crate) mod trim; }
+fn main() {}
+'''
+files.'flow/src/cases.rs' = '''
+//! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
+
+use std::fmt::Debug;
+
+/// The case word of a row: the four a part's cases are named with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Word {
+    /// The operation completes and answers the expected value.
+    Succeeds,
+    /// The input is refused with the expected error variant.
+    Refuses,
+    /// A dependency fails and its failure becomes the expected error variant.
+    Fails,
+    /// A weaker implementation is supplied and the expected error variant rejects it.
+    Rejects,
+}
+
+/// What a row expects: a value or a full error.
+#[derive(Debug)]
+pub(crate) enum Expect<V, E> {
+    /// The value the subject answers, compared by equality.
+    Value(V),
+    /// The error the subject fails with, compared in full by equality.
+    Error(E),
+}
+
+/// What a case shows, in the product's nouns.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CaseName(pub(crate) &'static str);
+
+/// One row of a part's cases.
+#[derive(Debug)]
+pub(crate) struct Case<I, V, E> {
+    /// What the case shows.
+    pub(crate) name: CaseName,
+    /// The row's one case word.
+    pub(crate) word: Word,
+    /// Builds the row's input from the fixtures or a constructor.
+    pub(crate) input: fn() -> I,
+    /// The expected value or error.
+    pub(crate) expect: Expect<V, E>,
+}
+
+/// Runs every row of `cases` whose word is `word` through `subject` and asserts its expectation.
+///
+/// A `Succeeds` row expects a `Value` and every other word expects an `Error`; a row that names
+/// the other kind is a failure of the table, reported with the row's name. An `Error` is compared by value, in full. A word no row has
+/// is a failure too: a runner with nothing to run proves nothing.
+///
+/// Every row runs: a row that fails (or whose subject panics) does not hide the rows after it, and the one panic names every failed row.
+///
+/// # Panics
+///
+/// When a row's expectation is not met, or its kind does not match its word.
+pub(crate) fn run<I, V: PartialEq + Debug, E: PartialEq + Debug>(
+    cases: &[Case<I, V, E>],
+    word: Word,
+    subject: impl Fn(I) -> Result<V, E>,
+) {
+    assert!(
+        cases.iter().any(|case| case.word == word),
+        "no row has the case word {word:?}: a runner with nothing to run proves nothing"
+    );
+    let mut failed: Vec<String> = Vec::new();
+    for case in cases.iter().filter(|case| case.word == word) {
+        let kind_matches = match &case.expect {
+            Expect::Value(_) => case.word == Word::Succeeds,
+            Expect::Error(_) => [Word::Refuses, Word::Fails, Word::Rejects].contains(&case.word),
+        };
+        if !kind_matches {
+            failed.push(format!(
+                "{}: a {:?} row expects the wrong kind\n",
+                case.name.0, case.word
+            ));
+            continue;
+        }
+        let answer = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            subject((case.input)())
+        })) {
+            Ok(answer) => answer,
+            Err(_) => {
+                failed.push(format!("{}: the subject panicked\n", case.name.0));
+                continue;
+            }
+        };
+        let met = match (&case.expect, &answer) {
+            (Expect::Value(expected), Ok(actual)) => expected == actual,
+            (Expect::Error(expected), Err(actual)) => expected == actual,
+            _ => false,
+        };
+        if !met {
+            failed.push(format!(
+                "{}: expected {:?}, answered {:?}\n",
+                case.name.0, case.expect, answer
+            ));
+        }
+    }
+    assert!(
+        failed.is_empty(),
+        "{} row(s) of {word:?} failed:\n{}",
+        failed.len(),
+        failed.concat()
+    );
+}
+'''
+files.'flow/tests/bdd.rs' = '''
+use ::cucumber::World;
+use ::cucumber::feature::Ext;
+use ::cucumber::gherkin::{Feature, GherkinEnv};
+use ::cucumber::writer::Stats;
+use ::cargo_metadata::{Error as MetadataError, MetadataCommand};
+use ::std::path::PathBuf;
+
+#[path = "../src/inbound/use_cases/read/acceptance.rs"]
+mod read;
+#[derive(Debug, Default, World)]
+struct Behavior;
+
+/// The colocated acceptance features of this crate, sorted.
+fn features() -> Result<Vec<PathBuf>, MetadataError> {
+    let tests = MetadataCommand::new()
+        .manifest_path(::std::concat!(
+            ::std::env!("CARGO_MANIFEST_DIR"),
+            "/Cargo.toml"
+        ))
+        .no_deps()
+        .other_options(::std::vec!["--offline".into(), "--locked".into()])
+        .exec()?
+        .workspace_root
+        .join(::std::file!())
+        .with_file_name("");
+    let inbound = tests.with_file_name("src").join("inbound");
+    let mut features = Vec::new();
+    for namespace in ["use_cases", "contracts"] {
+        let owners = inbound.join(namespace);
+        if !owners.is_dir() { continue; }
+        for owner in std::fs::read_dir(owners)? {
+            let owner = owner?.path();
+            if owner.is_dir() { features.push(owner.join("acceptance.feature")); }
+        }
+    }
+    features.retain(|path| path.extension().is_some_and(|extension| extension == "feature"));
+    features.sort();
+    Ok(features)
+}
+
+/// Fails unless every feature parses, every scenario and outline carries exactly one case word,
+/// and the features state a success and a refusal.
+fn check(features: &[PathBuf]) -> Vec<usize> {
+    ::std::assert!(!features.is_empty(), "no acceptance features discovered");
+    let parsed = features
+        .iter()
+        .map(|feature| {
+            Feature::parse_path(
+                feature,
+                GherkinEnv::default(),
+            )
+            .map_err(Box::new)
+        })
+        .collect::<Result<Vec<_>, _>>();
+    ::std::assert!(parsed.is_ok(), "every feature parses");
+    let scenarios = parsed
+        .iter()
+        .flatten()
+        .flat_map(|feature| {
+            feature
+                .scenarios
+                .iter()
+                .chain(feature.rules.iter().flat_map(|rule| rule.scenarios.iter()))
+        })
+        .collect::<Vec<_>>();
+    ::std::assert!(scenarios.iter().all(|scenario| !scenario.steps.is_empty()), "every scenario has executable steps");
+    ::std::assert!(scenarios.iter().all(|scenario| {
+        (!::std::matches!(scenario.keyword.as_str(), "Scenario Outline" | "Scenario Template") || !scenario.examples.is_empty())
+            && scenario.examples.iter().all(|examples| examples.table.as_ref().is_some_and(|table| table.rows.len() > 1))
+    }), "every outline and Examples table has a data row");
+    let words = ["succeeds", "refuses", "fails", "rejects"];
+    let one_word_each = scenarios.iter().all(|scenario| {
+        scenario
+            .tags
+            .iter()
+            .filter(|tag| words.contains(&tag.as_str()))
+            .count()
+            == 1
+    });
+    ::std::assert!(
+        one_word_each,
+        "every scenario and outline carries exactly one of @succeeds, @refuses, @fails, @rejects"
+    );
+    for word in ["succeeds", "refuses"] {
+        let stated = scenarios
+            .iter()
+            .any(|scenario| scenario.tags.iter().any(|tag| tag == word));
+        ::std::assert!(stated, "the features have a @{word} scenario");
+    }
+    parsed.iter().flatten().map(|source| {
+        let expanded = Ext::expand_examples(source.clone());
+        ::std::assert!(expanded.is_ok(), "every outline expands");
+        expanded.iter().map(|feature| {
+            let background = feature.background.as_ref().map_or(0, |setup| setup.steps.len());
+            let direct: usize = feature.scenarios.iter().map(|scenario| scenario.steps.len() + background).sum();
+            let rules: usize = feature.rules.iter().map(|rule| {
+                let rule_background = background + rule.background.as_ref().map_or(0, |setup| setup.steps.len());
+                rule.scenarios.iter().map(|scenario| scenario.steps.len() + rule_background).sum::<usize>()
+            }).sum();
+            ::std::assert!(direct + rules > 0, "every feature has executable scenarios");
+            direct + rules
+        }).sum()
+    }).collect()
+
+}
+
+/// Runs one feature, failing on a skipped step, on a failed step and when no step passed.
+async fn run(feature: PathBuf, expected_steps: usize) {
+    let result = <Behavior as World>::cucumber()
+        .with_default_cli()
+        .fail_on_skipped()
+        .run(feature)
+        .await;
+    let failed = Stats::<Behavior>::execution_has_failed(&result);
+    let some_passed = Stats::<Behavior>::passed_steps(&result) != 0;
+    ::std::assert!(!failed, "a step failed or was skipped");
+    ::std::assert!(some_passed, "no step passed");
+    ::std::assert_eq!(Stats::<Behavior>::passed_steps(&result), expected_steps, "every discovered scenario and example must execute");
+}
+
+#[::tokio::main(flavor = "current_thread")]
+async fn main() -> Result<(), MetadataError> {
+    let features = features()?;
+    let expected = check(&features);
+    for (feature, expected_steps) in features.into_iter().zip(expected) {
+        run(feature, expected_steps).await;
+    }
+    Ok(())
+}
+'''
+files.'flow/src/inbound/use_cases/read/acceptance.rs' = '''
+use super::Behavior;
+use demo_flow::{factory, inbound::use_cases::read::{interface::ReadUseCase, types::{ReadRequest, ReadReport}}};
+use instrumentation::Off;
+
+#[cucumber::then("the trimmed length is two")]
+fn reads(world: &mut Behavior) {
+    let reader = factory::new(Off);
+    assert_eq!(reader.read(ReadRequest(" ok ".to_owned())), Ok(ReadReport(2)));
+}
+'''
+files.'flow/src/inbound/use_cases/read/acceptance.feature' = '''
+Feature: read
+  @succeeds
+  Scenario: Reads a short input
+    Then the trimmed length is two
+'''
+
+[[scenarios]]
+id = 'clean-workflow-crate-passes'
+scenario = 'A clean library-only workflow crate passes core workflow rules.'
+given.files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [
+  { spec = "idiomatic.ryo/workflow-crate", include = ["library"] },
+]
+'''
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["library"]
+resolver = "3"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+'''
+given.files.'library/Cargo.toml' = '''
+[package]
+name = "demo-library"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[lints]
+workspace = true
+'''
+given.files.'library/README.md' = '''
+# demo-library
+
+Workflow crate.
+'''
+given.files.'library/src/lib.rs' = '''
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
+
+mod domain;
+'''
+given.files.'library/src/domain.rs' = '''
+//! Domain concepts.
+pub mod item;
+'''
+given.files.'library/src/domain/item.rs' = '''
+//! Item concept.
+pub mod types;
+'''
+given.files.'library/src/domain/item/types.rs' = '''
+//! Item types.
+pub struct Item(pub usize);
+'''
+
+then.only = ['idiomatic.arch/rust-crate/cargo-manifest-shape', 'idiomatic.arch/no-adapter-dependencies', 'idiomatic.ryo/hex-replays/component-replay']
+
+[[scenarios]]
+id = 'injected-workflow-services'
+scenario = 'The public factory binds two application services through their contracts and supplies the same instruments to the workflow.'
+
+[[scenarios]]
+id = 'workflow-depending-on-adapter-fails'
+scenario = 'A workflow crate depending on an adapter package fails no-adapter-dependencies.'
+given.files.'flow/Cargo.toml' = '''
+[package]
+name = "demo-flow"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+autobenches = false
+
+[dependencies]
+backend = { package = "demo-store", path = "../adapters/persist" }
+
+[lints]
+workspace = true
+'''
+given.files.'adapters/persist/Cargo.toml' = '''
+[package]
+name = "demo-store"
+version = "0.1.0"
+'''
+then.only = ['idiomatic.arch/no-adapter-dependencies']
+then.findings = [
+  { rule = 'idiomatic.arch/no-adapter-dependencies', path = 'flow/Cargo.toml', line = 1 },
+]
+
+[[scenarios]]
+id = "nested-service-ownership"
+scenario = "Adding a nested service immediately requires a concrete implementation and trait operations."
+given.files.'flow/src/example/concepts/child/service.rs' = 'pub fn run() {}'
+then.only = ["idiomatic.arch/concrete-service-implementation", "idiomatic.arch/service-operations-on-traits"]
+then.findings = [
+  { rule = "idiomatic.arch/concrete-service-implementation", path = "flow/src/example/concepts/child/service.rs", line = 1 },
+  { rule = "idiomatic.arch/service-operations-on-traits", path = "flow/src/example/concepts/child/service.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "unbound-workflow-services"
+scenario = "Both application services need a concrete implementation. Counting also needs a constructor and a contract."
+given.files.'flow/src/application/trim/service.rs' = 'pub(super) fn trimmed(value: Text) -> Text { Text(value.0.trim().to_owned()) }'
+given.files.'flow/src/application/count/service.rs' = '''
+pub(super) struct CountService(Length);
+impl CountService { pub fn count(&self, value: Text) -> Length { Length(value.0.len()) } }
+'''
+then.findings = [
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/count/service.rs" },
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/count/service.rs" },
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/trim/service.rs" },
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/trim/service.rs" },
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/trim/service.rs" },
+  { rule = "idiomatic.arch/application-service/service#template", path = "flow/src/application/trim/service.rs" },
+  { rule = "idiomatic.arch/component-construction-at-root", path = "flow/src/application/count/factory.rs", line = 4 },
+  { rule = "idiomatic.arch/component-construction-at-root", path = "flow/src/application/trim/factory.rs", line = 4 },
+  { rule = "idiomatic.arch/concrete-service-implementation", path = "flow/src/application/count/service.rs", line = 1 },
+  { rule = "idiomatic.arch/concrete-service-implementation", path = "flow/src/application/trim/service.rs", line = 1 },
+  { rule = "idiomatic.arch/service-operations-on-traits", path = "flow/src/application/count/service.rs", line = 2 },
+  { rule = "idiomatic.arch/service-operations-on-traits", path = "flow/src/application/trim/service.rs", line = 1 },
+  { rule = "idiomatic.ryo/service-constructor-kit", path = "flow/src/application/count/service.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "unmeasured-application-service"
+scenario = "An implementation with a constructor taking an unconstrained parameter still lacks an instrument binding."
+given.files.'flow/src/application/trim/service.rs' = '''
+use super::interface::TrimServicePort;
+pub(super) struct TrimService<I>(I);
+impl<I> TrimService<I> { pub(super) fn new(kit: I) -> Self { Self(kit) } }
+impl<I> TrimServicePort for TrimService<I> { fn trim(&self, value: Text) -> Text { Text(value.0.trim().to_owned()) } }
+'''
+then.findings = [
+  { rule = "idiomatic.ryo/service-constructor-kit", path = "flow/src/application/trim/service.rs", line = 3 },
+  { rule = "idiomatic.ryo/service-takes-instruments", path = "flow/src/application/trim/service.rs", line = 3 },
+]
+
+[[scenarios]]
+id = "distinct-trim-capture"
+scenario = "The inbound use case and application service captures cannot cover a missing trim operation."
+given.files.'flow/tests/fixtures/trim/case.toml' = '''
+[components]
+trim = "src/application/trim/service.rs"
+[operations]
+[expected_outputs]
+trim = ["result"]
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "2689367b205c16ce32ed4200942b8b8b1e262dfc70d9bc9fbc77c49699a4f1df"
+'''
+then.findings = [{ rule = "idiomatic.arch/component-replay", path = "flow/src/application/trim/service.rs" }]
+
+[[scenarios]]
+id = "discovered-pipeline-runner"
+scenario = "A newly discovered use case must run its lifecycle cases through the shared runner."
+given.files."flow/src/inbound/use_cases/refresh/use_case_test.rs" = "#[test] fn arbitrary() {}"
+then.only = ["idiomatic.arch/test-shape"]
+then.findings = [{ rule = "idiomatic.arch/test-shape", path = "flow/src/inbound/use_cases/refresh/use_case_test.rs", line = 1 }]
+
+[[scenarios]]
+id = "domain-name-is-not-a-contract"
+scenario = "A library path alone cannot qualify an arbitrary dependency as an inbound port."
+given.files.'flow/src/inbound/use_cases/read/use_case.rs' = '''
+pub struct ReadUseCaseImpl<F> {
+    stores: F,
+}
+impl<F: ryo_table::StoreFactory> ReadUseCase for ReadUseCaseImpl<F> {
+    fn read(&self, input: ReadRequest) -> Result<ReadReport, ReadError> { Ok(ReadReport(input.0.len())) }
+}
+'''
+then.only = ["idiomatic.arch/use-case/use-case-ports"]
+then.findings = [{ rule = "idiomatic.arch/use-case/use-case-ports", path = "flow/src/inbound/use_cases/read/use_case.rs", line = 2 }]
+
+[[scenarios]]
+id = "new-use-case-needs-contract"
+scenario = "A new use case cannot borrow the existing read contract."
+given.files."flow/src/inbound/use_cases/refresh/use_case.rs" = "pub(super) struct RefreshUseCaseImpl;"
+then.only = ["idiomatic.arch/use-case/use-case-fixture(use-case-contract)#count"]
+then.findings = [{ rule = "idiomatic.arch/use-case/use-case-fixture(use-case-contract)#count", path = "flow/src/inbound/use_cases/refresh" }]
+
+[[scenarios]]
+id = "private-service-module"
+scenario = "A workflow cannot expose the application implementation beside its factory."
+given.files."flow/src/application/trim.rs" = '''
+pub(crate) mod factory;
+pub(crate) mod interface;
+pub(crate) mod service;
+#[cfg(test)]
+mod service_test;
+'''
+then.only = ["idiomatic.arch/component-module"]
+then.findings = [{ rule = "idiomatic.arch/component-module", path = "flow/src/application/trim.rs", line = 3 }]
+
+[[scenarios]]
+id = "no-inbound-service"
+scenario = "An inbound use case delegates to application services. Its directory cannot contain another service."
+given.files."flow/src/inbound/use_cases/read/service.rs" = "pub(super) struct ReadService(Text);"
+then.only = ["idiomatic.arch/use-case#closed"]
+then.findings = [{ rule = "idiomatic.arch/use-case#closed", path = "flow/src/inbound/use_cases/read/service.rs" }]
+
+[[scenarios]]
+id = "discovered-role-needs-replay"
+scenario = "A new executable needs its own unit test and replay selector, even beside tested siblings."
+given.files."flow/src/inbound/use_cases/adjust/use_case.rs" = 'struct Adjust;'
+then.only = ["idiomatic.arch/component-replay", "idiomatic.arch/component-unit"]
+then.findings = [{ rule = "idiomatic.arch/component-replay", path = "flow/src/inbound/use_cases/adjust/use_case.rs" }, { rule = "idiomatic.arch/component-unit", path = "flow/src/inbound/use_cases/adjust/use_case.rs" }]
+
+[[scenarios]]
+id = "replay-needs-own-answer"
+scenario = "A selector with a pinned file still needs a named comparison in this crate."
+given.files."flow/src/inbound/use_cases/adjust/use_case.rs" = 'struct Adjust;'
+given.files."flow/tests/fixtures/adjust/small/case.toml" = '''
+[components]
+adjust = "src/inbound/use_cases/adjust/use_case.rs"
+[operations]
+adjust = 1
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049"
+'''
+given.files."flow/tests/fixtures/adjust/small/answer.txt" = '42'
+then.only = ["idiomatic.arch/component-replay", "idiomatic.arch/replay-expected-outputs"]
+then.findings = [{ rule = "idiomatic.arch/replay-expected-outputs", path = "flow/tests/fixtures/adjust/small/case.toml" }]
+
+[[scenarios]]
+id = "grouped-support-roles"
+scenario = "A proof group can share a fixture, builder, fake, recorder and contract."
+given.files.'flow/tests/support/storage/fixtures.rs' = 'pub struct Example;'
+given.files.'flow/tests/support/storage/builder.rs' = 'pub struct Builder;'
+given.files.'flow/tests/support/storage/fake.rs' = 'pub struct Fake;'
+given.files.'flow/tests/support/storage/recorder.rs' = 'pub struct Recorder;'
+given.files.'flow/tests/support/storage/contract.rs' = 'pub fn check(actual: usize) { assert_eq!(actual, 1); }'
+then.only = ["idiomatic.ryo/workflow-crate#closed", "idiomatic.arch/rust-crate#closed"]
+
+[[scenarios]]
+id = "unowned-proof-helpers"
+scenario = "A proof group cannot accept arbitrary helpers or a nested executable directory."
+given.files.'flow/tests/support/helper.rs' = 'fn hidden() {}'
+given.files.'flow/tests/support/storage/helper.rs' = 'fn hidden() {}'
+given.files.'flow/tests/support/storage/extra/fake.rs' = 'struct Fake;'
+given.files.'flow/tests/support/storage/test.rs' = 'fn hidden() {}'
+then.only = ["idiomatic.ryo/workflow-crate#closed", "idiomatic.arch/rust-crate#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/rust-crate#closed", path = "flow/tests/support/helper.rs" },
+  { rule = "idiomatic.arch/rust-crate#closed", path = "flow/tests/support/storage/helper.rs" },
+  { rule = "idiomatic.arch/rust-crate#closed", path = "flow/tests/support/storage/extra/fake.rs" },
+  { rule = "idiomatic.arch/rust-crate#closed", path = "flow/tests/support/storage/test.rs" },
+]
+
+[[scenarios]]
+id = "disconnected-application-checker"
+scenario = "A checker that no test runs cannot satisfy the application service proof."
+given.files.'flow/src/application/count/service_test.rs' = '''
+use super::interface::CountServicePort;
+use crate::domain::item::types::{Text, Length};
+fn check(service: &impl CountServicePort) {
+    assert_eq!(service.count(Text(" ok ".to_owned())), Length(4));
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/component-unit", path = "flow/src/application/count/service.rs" },
+  { rule = "idiomatic.arch/service-contract-test", path = "flow/src/application/count/service.rs" },
+]
+
+[[scenarios]]
+id = "hollow-domain-data"
+scenario = "A workflow domain cannot leave its types file empty."
+given.files.'flow/src/domain/item/types.rs' = '//! Item types.'
+then.findings = [{ rule = "idiomatic.arch/hollow-types", path = "flow/src/domain/item/types.rs", line = 1 }]
+
+[[scenarios]]
+id = "public-application-operation"
+scenario = "Even with a private application module, declare its operations at crate visibility."
+given.files.'flow/src/application.rs' = '''
+pub mod count;
+pub(crate) mod trim;
+'''
+then.only = ["idiomatic.arch/application#template"]
+then.findings = [{ rule = "idiomatic.arch/application#template", path = "flow/src/application.rs" }]

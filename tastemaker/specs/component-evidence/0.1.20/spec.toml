@@ -1,0 +1,56 @@
+description = "A Rust executable role needs unit coverage and a replay with an independently checked answer."
+why = "Use the same set of roles for both checks. A sibling's test, an unrelated operation or a capture without a reference cannot discharge the obligation."
+closed = false
+rules = [
+  { rule = "idiomatic.arch/component-unit@0.1.2", include = ["src/**/*.rs"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "Every executable role owns a unit test." },
+  { rule = "idiomatic.arch/service-contract-test@0.1.19", include = ["src/**/*.rs"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "Every supplied service runs the same checker through its production contract." },
+  { rule = "idiomatic.arch/component-replay@0.1.1", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" } }, description = "Each executable role has an independent replay operation." },
+  { rule = "idiomatic.arch/replay-expected-outputs@0.1.0", include = ["tests/fixtures/**/case.toml"], description = "Require pinned answers and named comparisons." },
+]
+
+[params]
+roles = { type = "set<string>", description = "Executable placements under src." }
+declarations = { type = "set<string>", description = "Data placements with an independent declaration check." }
+proofs = { type = "list<table>", description = "Mandatory test layouts defined in the owning architecture." }
+
+[given]
+params = { roles = ["**/handler.rs"], declarations = ["data/*/handler.rs"], proofs = [] }
+
+[[scenarios]]
+id = "data-only"
+scenario = "A pure declaration and a fixture are outside both checks."
+given.files.'src/data/words/handler.rs' = 'const NAME: &str = "zip";'
+given.files.'src/sample/fixtures/handler.rs' = 'struct Fake;'
+
+[[scenarios]]
+id = "both-obligations"
+scenario = "A previously unseen executable role immediately needs both proofs."
+given.files.'src/parse/handler.rs' = 'struct Parse;'
+then.findings = [
+  { rule = "idiomatic.arch/component-unit", path = "src/parse/handler.rs" },
+  { rule = "idiomatic.arch/component-replay", path = "src/parse/handler.rs" },
+]
+
+[[scenarios]]
+id = "method-named-answer"
+scenario = "A matching local fixture name remains independent. An alias of a service result does not."
+given.params = { roles = ["**/service.rs"], declarations = [], proofs = [] }
+given.files.'src/scan/service.rs' = 'impl ScanServicePort for ScanService { fn operator(&self, at: u8) -> Option<Row> { Some(Row { at }) } }'
+given.files.'src/scan/service_test.rs' = '''
+#[test] fn looks_up() { check(&super::factory::new(kit)); }
+fn check(service: &impl ScanServicePort) {
+    let operator = Some(Row { at: 5 });
+    assert_eq!(service.operator(5), operator);
+}
+'''
+given.files.'src/lookup/service.rs' = 'impl LookupServicePort for LookupService { fn operator(&self, at: u8) -> Option<Row> { Some(Row { at }) } }'
+given.files.'src/lookup/service_test.rs' = '''
+#[test] fn looks_up() { check(&super::factory::new(kit)); }
+fn check(service: &impl LookupServicePort) {
+    let observed = service.operator(5);
+    let operator = observed;
+    assert_eq!(service.operator(5), operator);
+}
+'''
+then.only = ["idiomatic.arch/service-contract-test"]
+then.findings = [{ rule = "idiomatic.arch/service-contract-test", path = "src/lookup/service.rs" }]
