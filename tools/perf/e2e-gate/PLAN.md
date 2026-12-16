@@ -55,6 +55,12 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · projection retention and input-derived reset expectations** · 2026-12-16
+
+- [Regression coverage](https://github.com/idiomatic-sh/idiomatic/commit/bf2ce0e33c0a9d1e15b9f96b1074c913187e3132) now checks the default projection table at 16,384 slots and above it. It retains space at the limit, drops the whole allocation above it and starts small on reuse. This is a white-box test of existing behavior. Following Opus review the replay derives the expected miss from the source rows, independently of the projected result. All 3,607 audit judgments stayed identical, including 233 rejected wrong answers. All 139 component and 22 workflow operations passed individual selection.
+- Checked the [PR base](https://github.com/idiomatic-sh/idiomatic/tree/2ee7a38135e307e8813fd1ae598acf99632a0486/projects/ryo/crates/kernel/operators/src). The stale prefix match, unchecked node lookups during speculative stops and retention of an oversized empty pattern cache predate the migration. The four focused regression tests passed again. The measured 448 to 112 change is retained map capacity in the cache test. Whole-process peak memory and timing effects remain unverified.
+- Local Operators passed 944 unit tests, 20 allocation checks, 35 contracts, six positive doctests and 41 compile failures with expected diagnostics. Strict Clippy, rustdoc and Asymptote formatting passed. Focused TM stayed at 444 with identical findings. No downstream crate changed. The workspace scan on e9fc75704 and the [previous CI run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49755815792) were in progress at publication. CI for this push is pending.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · read-only projections and reset checks** · 2026-12-16
 
 - [Code and tests](https://github.com/idiomatic-sh/idiomatic/commit/e9fc75704cab9979a9dd788e12168b79c02908cf) use `tm scaffold idiomatic.arch/subconcept` in disposable copies of row_groups, selection_paths and native_tables. Native decoding now resolves file-dependent values at the worker write. Tests read the dictionary after the operation, reuse offsets across different files and check two invalid spans leave no temporary. Select uses the injected grouping policy to reset once on first use. Tests cover wraparound with retained slots. No other crate changed.
