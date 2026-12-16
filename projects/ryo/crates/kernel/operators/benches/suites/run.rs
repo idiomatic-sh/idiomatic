@@ -811,6 +811,8 @@ struct Graph<G> {
     source: TestTable,
     /// Layout used to resolve both endpoint names.
     shape: Shape,
+    /// Physical output layout prepared outside the timed graph traversal.
+    output: Shape,
 }
 
 /// One verified stream of ordered edge pairs.
@@ -821,7 +823,9 @@ enum GraphStream {
     Closure(TestTable),
 }
 
-/// Replay the physical read for cycles or the full publication for closure.
+/// Replay the physical read for cycles or full publication for closure.
+/// Closure wall time includes indexing and writer setup. The component clock
+/// measures only the selected publication span.
 struct GraphReplay<const CYCLES: bool>;
 impl<G: GraphIndexBindingServicePort + 'static, const CYCLES: bool> ReplayCase<RecordingKit, G>
     for GraphReplay<CYCLES>
@@ -868,8 +872,17 @@ impl<G: GraphIndexBindingServicePort + 'static, const CYCLES: bool> ReplayCase<R
         if expected.is_empty() {
             return Err(fixtures::err("graph capture must contain edges"));
         }
+        let output = Shape::from(
+            ["parent", "child"]
+                .map(|name| ShapeColumn {
+                    name: name.to_owned().into(),
+                    kind: CellKind::Node,
+                })
+                .to_vec(),
+        );
         Ok(Preparation {
             prepared: Graph {
+                output,
                 worker: kit,
                 source,
                 shape,
@@ -896,15 +909,7 @@ impl<G: GraphIndexBindingServicePort + 'static, const CYCLES: bool> ReplayCase<R
             &state.shape,
             Destinations::Reachable,
         )?;
-        let shape = Shape::from(
-            ["parent", "child"]
-                .map(|name| ShapeColumn {
-                    name: name.to_owned().into(),
-                    kind: CellKind::Node,
-                })
-                .to_vec(),
-        );
-        let mut writer = TestWriter::new(&shape);
+        let mut writer = TestWriter::new(&state.output);
         G::Publish::from((&state.worker, &columns, &mut scratch, &mut writer))
             .write_graph(Destinations::Reachable)?;
         Ok(GraphStream::Closure(TableWrite::finish(writer)))
@@ -923,7 +928,13 @@ impl<G: GraphIndexBindingServicePort + 'static, const CYCLES: bool> ReplayCase<R
                     }))
             }
             Ok(GraphStream::Closure(table)) => table.rows_as_words() == *expected,
-            Err(_fault) => false,
+            Err(fault) => {
+                checks.check(
+                    "ordered-graph-pairs",
+                    Err(fixtures::err(format!("{fault:?}"))),
+                );
+                return;
+            }
         };
         checks.check(
             "ordered-graph-pairs",
@@ -943,15 +954,16 @@ fn graph_loan_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayE
     suite.run_with::<GraphReplay<true>, _>(
         &Capture::manifest(&directory.join("cycles")),
         |kit| {
-            indexes::new(readers::new(kit.at_point(
-                "ryo_operators::kernels::concepts::graph_read_binding::service::read",
-            )))
+            let scope =
+                kit.at_point("ryo_operators::kernels::concepts::graph_read_binding::service::read");
+            indexes::new(scope.clone(), readers::new(scope))
         },
     )?;
     suite.run_with::<GraphReplay<false>, _>(&Capture::manifest(&directory.join("closure")), |kit| {
-        indexes::new(readers::new(kit.at_point(
+        let scope = kit.at_point(
             "ryo_operators::kernels::concepts::graph_index_binding::service::write_graph",
-        )))
+        );
+        indexes::new(scope.clone(), readers::new(scope))
     })
 }
 

@@ -83,6 +83,7 @@ fn scans_reach_the_independently_selected_policies() {
             ryo_symbols::factory::new(Off),
             single,
             crate::kernels::concepts::graph_index_binding::factory::new(
+                Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
         ),

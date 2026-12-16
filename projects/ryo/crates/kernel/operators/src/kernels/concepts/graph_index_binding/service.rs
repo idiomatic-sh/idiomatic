@@ -363,7 +363,7 @@ impl From<GraphFault> for OperatorFault {
 /// Worker policy sharing one physical reader across adjacency, edge and walk loans.
 #[derive(Clone)]
 pub(super) struct GraphIndexBindingService<G: GraphReadBindingServicePort> {
-    /// Recorder selected with the physical reader.
+    /// Recorder selected for index, traversal and publication operations.
     kit: G::Kit,
     /// Reader reused for every input loan.
     reader: G,

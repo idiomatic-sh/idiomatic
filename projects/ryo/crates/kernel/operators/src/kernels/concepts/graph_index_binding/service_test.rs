@@ -286,18 +286,22 @@ fn selected_index_and_edge_loans_control_native_dispatch() {
 #[test]
 fn index_and_walk_share_open_columns_but_cycles_keep_input_order() {
     let recorder = Recorder::default();
+    let reads = Recorder::default();
     check(&super::factory::new(
-        crate::kernels::concepts::graph_read_binding::factory::new(recorder.clone()),
+        recorder.clone(),
+        crate::kernels::concepts::graph_read_binding::factory::new(reads.clone()),
     ));
     let snapshot = recorder.snapshot().unwrap();
     let points = &snapshot.threads[&std::thread::current().id()].points;
+    let physical = reads.snapshot().unwrap();
+    let reader_points = &physical.threads[&std::thread::current().id()].points;
+    let read = "ryo_operators::kernels::concepts::graph_read_binding::service::read";
+    assert_eq!(reader_points[read].calls, 2);
+    assert!(!reader_points.contains_key("graph.index.observer"));
+    assert!(!points.contains_key(read));
     assert_eq!(points["graph.index.observer"].calls, 1);
     for (name, calls) in [
         ("operators.kernel.closure.adjacency", 1),
-        (
-            "ryo_operators::kernels::concepts::graph_read_binding::service::read",
-            2,
-        ),
         (
             "ryo_operators::kernels::concepts::graph_index_binding::service::reset_search",
             1,

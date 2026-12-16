@@ -233,8 +233,10 @@ fn domain_physical_plan_types_visited_set_value_test_succeeds() {
         )
         .unwrap();
     let kit = Recorder::default();
-    let worker =
-        crate::kernels::concepts::graph_index_binding::factory::new(bindings::new(kit.clone()));
+    let worker = crate::kernels::concepts::graph_index_binding::factory::new(
+        kit.clone(),
+        bindings::new(kit.clone()),
+    );
     let walk = |scratch: &mut GraphScratch, origin: u64| {
         let mut found = Vec::new();
         graph_reads::walk(&worker, scratch, &columns, |word: CellWord| {

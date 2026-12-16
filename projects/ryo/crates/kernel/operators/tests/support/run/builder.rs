@@ -129,6 +129,7 @@ pub(crate) fn execution(
             words,
             ops::run::concepts::row_groups::factory::new(kit.clone()),
             ops::kernels::concepts::graph_index_binding::factory::new(
+                kit.clone(),
                 ops::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
             ),
         ),

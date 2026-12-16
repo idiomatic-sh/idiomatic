@@ -19,9 +19,10 @@ fn only_reachable_residuals_preserve_the_driving_value() {
     let shape = test_dispatch::numeric_shape(3);
     let kit = Recorder::default();
     let searches = Recorder::default();
-    let selected = crate::kernels::concepts::graph_index_binding::factory::new(bindings::new(
+    let selected = crate::kernels::concepts::graph_index_binding::factory::new(
         searches.clone(),
-    ));
+        bindings::new(searches.clone()),
+    );
     let edges = TestTable::from_rows(&shape, &[&[1, 3, 7], &[3, 5, 7]]);
     let edge = edges.reader();
     let drivers = TestTable::from_rows(&shape, &[&[1, 5, 91], &[1, 4, 92], &[u64::MAX, 5, 93]]);

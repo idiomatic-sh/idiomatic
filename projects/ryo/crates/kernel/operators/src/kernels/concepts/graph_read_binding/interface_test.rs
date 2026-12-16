@@ -29,7 +29,7 @@ where
 }
 
 pub(crate) fn worker() -> impl GraphIndexBindingServicePort<State = ()> {
-    crate::kernels::concepts::graph_index_binding::factory::new(factory::new(Off))
+    crate::kernels::concepts::graph_index_binding::factory::new(Off, factory::new(Off))
 }
 
 pub(crate) fn walk<'a, G, C, F>(

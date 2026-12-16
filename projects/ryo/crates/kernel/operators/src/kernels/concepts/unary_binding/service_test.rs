@@ -151,6 +151,7 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
             ryo_symbols::factory::new(Off),
             crate::run::concepts::row_groups::factory::new(Off),
             crate::kernels::concepts::graph_index_binding::factory::new(
+                Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
         );
@@ -177,6 +178,7 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
                         crate::run::concepts::row_groups::factory::new(Off),
                         kind,
                         crate::kernels::concepts::graph_index_binding::factory::new(
+                            Off,
                             crate::kernels::concepts::graph_read_binding::factory::new(Off)
                         ),
                     )
@@ -198,6 +200,7 @@ fn projection_gathers_only_rows_returned_by_the_installed_grouping_policy() {
         ryo_symbols::factory::new(Off),
         grouping,
         crate::kernels::concepts::graph_index_binding::factory::new(
+            kit.clone(),
             crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
         ),
     );
@@ -220,6 +223,7 @@ fn aggregate_partitions_use_the_installed_grouping_policy() {
         ryo_symbols::factory::new(Off),
         grouping,
         crate::kernels::concepts::graph_index_binding::factory::new(
+            Off,
             crate::kernels::concepts::graph_read_binding::factory::new(Off),
         ),
     );
@@ -245,6 +249,7 @@ fn graph_items_use_the_selected_dispatch_once_and_propagate_its_refusal() {
             crate::run::concepts::row_groups::factory::new(Off),
             kind,
             crate::kernels::concepts::graph_index_binding::factory::new(
+                Off,
                 crate::kernels::concepts::graph_read_binding::factory::new(Off),
             ),
         );
@@ -272,6 +277,7 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
             ryo_symbols::factory::new(Off),
             crate::run::concepts::row_groups::factory::new(Off),
             crate::kernels::concepts::graph_index_binding::factory::new(
+                kit.clone(),
                 crate::kernels::concepts::graph_read_binding::factory::new(kit.clone()),
             ),
         );
@@ -305,6 +311,7 @@ fn independent_graph_observer_owns_the_read_and_index_spans() {
         ryo_symbols::factory::new(Off),
         crate::run::concepts::row_groups::factory::new(Off),
         crate::kernels::concepts::graph_index_binding::factory::new(
+            graph.clone(),
             crate::kernels::concepts::graph_read_binding::factory::new(graph.clone()),
         ),
     );
@@ -377,9 +384,10 @@ fn native_unary_dispatch_propagates_the_selected_graph_readers_error_once() {
             Off,
             ryo_symbols::factory::new(Off),
             crate::run::concepts::row_groups::factory::new(Off),
-            crate::kernels::concepts::graph_index_binding::factory::new(RefuseGraph(Arc::clone(
-                &calls,
-            ))),
+            crate::kernels::concepts::graph_index_binding::factory::new(
+                Off,
+                RefuseGraph(Arc::clone(&calls)),
+            ),
         );
         assert_eq!(
             run(kind, unary).err(),
@@ -408,6 +416,7 @@ where
         words,
         crate::run::concepts::row_groups::factory::new(kit.clone()),
         crate::kernels::concepts::graph_index_binding::factory::new(
+            kit.clone(),
             crate::kernels::concepts::graph_read_binding::factory::new(kit),
         ),
     )
@@ -421,6 +430,7 @@ fn selected_projection_can_refuse_before_grouping() {
         ryo_symbols::factory::new(Off),
         groups,
         crate::kernels::concepts::graph_index_binding::factory::new(
+            Off,
             crate::kernels::concepts::graph_read_binding::factory::new(Off),
         ),
     );

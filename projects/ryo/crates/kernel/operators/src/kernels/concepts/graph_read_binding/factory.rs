@@ -4,6 +4,9 @@ use super::service::GraphReadBindingService;
 use instrumentation::Instruments;
 
 /// Read physical graph columns with the caller's instruments.
-pub fn new(kit: impl Instruments) -> impl GraphReadBindingServicePort + Clone + Send + Sync {
+pub fn new<I>(kit: I) -> impl GraphReadBindingServicePort<Kit = I> + Clone + Send + Sync
+where
+    I: Instruments,
+{
     GraphReadBindingService::new(kit)
 }
