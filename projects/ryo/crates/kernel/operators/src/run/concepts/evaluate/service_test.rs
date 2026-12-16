@@ -16,7 +16,9 @@ use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList};
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopEpoch};
-use crate::run::types::{NodeRows, NodeTable, RunPhase};
+use crate::run::types::{
+    FrameSlot, NodeRows, NodeTable, RunPhase, SlotDirty, TableHandle, WorkerStorage,
+};
 use crate::steps::types::PlanNodeId;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
@@ -307,12 +309,122 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
     assert!(matches!(buffers.rows(n0), NodeRows::Materialized(_)));
 }
 
+/// The contents and ownership of each published result.
+#[derive(Debug, PartialEq, Eq)]
+enum Published {
+    Absent,
+    Empty,
+    Owned(Vec<Vec<u64>>),
+    Lent(Vec<Vec<u64>>),
+}
+
+impl From<&NodeTable<TableHandle<TestTable>>> for Published {
+    fn from(table: &NodeTable<TableHandle<TestTable>>) -> Self {
+        match table {
+            NodeTable::Absent => Self::Absent,
+            NodeTable::Empty => Self::Empty,
+            NodeTable::Materialized(TableHandle::Owned(table)) => {
+                Self::Owned(table.rows_as_words())
+            }
+            NodeTable::Materialized(TableHandle::Lent(table)) => Self::Lent(table.rows_as_words()),
+        }
+    }
+}
+
+/// Observable publication state across the two lifetimes and the stop cache.
+#[derive(Debug, PartialEq, Eq)]
+struct Publications {
+    frame: Vec<(PlanNodeId, SlotDirty, Published)>,
+    dirty: Vec<FrameSlot>,
+    constants: BTreeMap<PlanNodeId, Published>,
+    epoch: StopEpoch,
+}
+
+impl PartialEq<Publications> for WorkerStorage<TestTable, Shape> {
+    fn eq(&self, other: &Publications) -> bool {
+        Publications {
+            frame: self
+                .frame
+                .iter()
+                .map(|slot| (slot.owner, slot.dirty, Published::from(&slot.value)))
+                .collect(),
+            dirty: self.frame_dirty.clone(),
+            constants: self
+                .constants
+                .iter()
+                .map(|(&id, table)| (id, Published::from(table)))
+                .collect(),
+            epoch: self.known_epoch,
+        } == *other
+    }
+}
+
 #[test]
 fn only_overwriting_a_live_slot_invalidates_cached_stop_answers() {
     check(&super::factory::new(Off));
 }
 
 fn check(evaluator: &impl EvaluateServicePort) {
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let shape = crate::test_dispatch::numeric_shape(1);
+    let local = TestTable::from_rows(&shape, &[&[5], &[3]]);
+    let shared = TestTable::from_rows(&shape, &[&[17]]);
+    let node = PlanNodeId::from(0);
+    let per_file = Publication(NodeTable::Materialized(TableHandle::Owned(local)));
+    let cross_file = Publication(NodeTable::Materialized(TableHandle::Lent(shared)));
+    let first = Publications {
+        frame: vec![(
+            node,
+            SlotDirty::Queued,
+            Published::Owned(vec![vec![5], vec![3]]),
+        )],
+        dirty: vec![FrameSlot(0)],
+        constants: BTreeMap::new(),
+        epoch: StopEpoch(1),
+    };
+    assert_ne!(buffers.scratch, first);
+    evaluator.install(&mut buffers, node, per_file, StepScope::PerFile);
+    assert_eq!(buffers.scratch, first);
+    let both = Publications {
+        constants: BTreeMap::from([(node, Published::Lent(vec![vec![17]]))]),
+        ..first
+    };
+    assert_ne!(buffers.scratch, both);
+    evaluator.install(&mut buffers, node, cross_file, StepScope::CrossFile);
+    assert_eq!(buffers.scratch, both);
+    let replaced = Publications {
+        frame: vec![(node, SlotDirty::Queued, Published::Empty)],
+        epoch: StopEpoch(2),
+        ..both
+    };
+    assert_ne!(buffers.scratch, replaced);
+    evaluator.install(
+        &mut buffers,
+        node,
+        Publication(NodeTable::Empty),
+        StepScope::PerFile,
+    );
+    assert_eq!(buffers.scratch, replaced);
+    assert_eq!(buffers.store.pooled_tables(), 1);
+    let removed = Publications {
+        constants: BTreeMap::new(),
+        epoch: StopEpoch(3),
+        ..replaced
+    };
+    assert_ne!(buffers.scratch, removed);
+    evaluator.install(
+        &mut buffers,
+        node,
+        Publication(NodeTable::Absent),
+        StepScope::CrossFile,
+    );
+    assert_eq!(buffers.scratch, removed);
+    assert_eq!(buffers.store.pooled_tables(), 1);
+
+    check_rollover(evaluator);
+}
+
+fn check_rollover(evaluator: &impl EvaluateServicePort) {
     for scope in [StepScope::PerFile, StepScope::CrossFile] {
         let mut frame = FileBuffers::from(Store::<false>::default());
         let last = StopEpoch(u32::MAX);

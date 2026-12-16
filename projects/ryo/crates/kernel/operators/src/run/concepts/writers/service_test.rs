@@ -4,6 +4,7 @@ use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
@@ -12,7 +13,7 @@ use crate::test_dispatch;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::{operator_catalog::errors::OperatorFault, run::types::FileBuffers};
 use instrumentation::Off;
-use instrumentation::recording::Recorder;
+
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowCount;
@@ -20,6 +21,8 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+
+mod recording;
 
 fn output<'a, W, S>(
     writers: &'a W,
@@ -99,38 +102,6 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
         2,
         "identical canonical shapes across 32 nodes and sources must prepare only once each"
     );
-}
-
-#[test]
-fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
-    let kit = Recorder::default();
-    let writers = super::factory::new(kit.clone());
-    let mut store = Store::<true>::default();
-    let shape = test_dispatch::numeric_shape(1);
-    for written in [false, true] {
-        for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
-            check_publication(
-                output(&writers, &mut store, &shape, 1.into()),
-                written,
-                outcome,
-            );
-        }
-    }
-    let snapshot = kit.snapshot().expect("finalized writers closed");
-    assert_eq!(
-        writers
-            .observer()
-            .snapshot()
-            .expect("same recorder")
-            .threads
-            .len(),
-        1
-    );
-    let points = &snapshot.threads[&std::thread::current().id()].points;
-    let measured = &points["ryo_operators::run::concepts::writers::service::finish_lazy"];
-    assert_eq!(measured.calls, 4);
-    assert_eq!(measured.outcomes["Failed"], 2);
-    assert_eq!(measured.outcomes["Succeeded"], 2);
 }
 
 #[test]
@@ -247,6 +218,10 @@ fn check_store(
         store.writer(scratch, node, 1.into()),
         Err(OperatorFault::NotRun)
     ));
+    assert_eq!(
+        store.prepared_shape(scratch, node),
+        Err(OperatorFault::NotRun)
+    );
     let slot = store.ensure_output_slot(scratch, WriterSlot::Output(node), &shape);
     assert_eq!(
         slot,
@@ -259,6 +234,8 @@ fn check_store(
     let mut writer = store.writer(scratch, node, 2.into()).unwrap();
     TableWriteServicePort::row(&mut writer, &[8.into()]);
     TableWriteServicePort::row(&mut writer, &[4.into()]);
+    TableWriteServicePort::row(&mut writer, &[8.into()]);
+    TableWriteServicePort::row(&mut writer, &[u64::MAX.into()]);
     let source = store.finish_output(writer, Ok(())).unwrap();
     let reader = store.read(&source);
     let column = 0.into();
@@ -266,7 +243,7 @@ fn check_store(
     let sorted = store
         .gather_keys(scratch, &shape, &reader, column, keys)
         .unwrap();
-    assert_eq!(sorted.rows_as_words(), [[4], [8]]);
+    assert_eq!(sorted.rows_as_words(), [[4], [8], [8], [u64::MAX]]);
     let ordered_keys = store.each_key(&source, column);
     let original = store
         .gather_keys_ordered(
@@ -278,7 +255,25 @@ fn check_store(
             NullKeyPolicy::KeepNull,
         )
         .unwrap();
-    assert_eq!(original.rows_as_words(), [[8], [4]]);
+    assert_eq!(original.rows_as_words(), [[8], [4], [8], [u64::MAX]]);
+    let filtered = store
+        .gather_keys_ordered(
+            scratch,
+            &shape,
+            &reader,
+            column,
+            store.each_key(&source, column),
+            NullKeyPolicy::SkipNull,
+        )
+        .unwrap();
+    assert_eq!(filtered.rows_as_words(), [[8], [4], [8]]);
+    let failed = store.writer(scratch, node, 1.into()).unwrap();
+    assert_eq!(
+        store
+            .finish_output(failed, Err(OperatorFault::DuplicateOrder))
+            .map(|table| table.rows_as_words()),
+        Err(OperatorFault::DuplicateOrder)
+    );
     let temp = store
         .temporary_writer(scratch, WriterSlot::Source, &shape, 0.into())
         .unwrap();
@@ -313,10 +308,14 @@ where
     );
     let mut rows = W::Writer::from((service, &mut store, &shape, room));
     rows.row(&[13.into(), 17.into()]);
+    rows.project_row(ProjectedRow {
+        kinds: [CellKind::Number, CellKind::Number].into_iter(),
+        values: [37.into(), 41.into()].into_iter(),
+    });
     assert_eq!(
         rows.finish_lazy_table(Ok(()))
             .map(|table| table.rows_as_words()),
-        Ok(vec![vec![13, 17]])
+        Ok(vec![vec![13, 17], vec![37, 41]])
     );
     let mut gathered = W::Writer::from((service, &mut store, &shape, room));
     gathered.gather(
