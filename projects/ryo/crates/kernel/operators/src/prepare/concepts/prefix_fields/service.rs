@@ -16,6 +16,7 @@ use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
+use std::ops::{BitAnd, BitOr, Not};
 
 /// Resolve a `Scalar::Column(src, col, Symbol)` referencing a `Field` column in `cols`.
 fn resolve_field_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<PrefixReg> {
@@ -288,5 +289,166 @@ impl From<&PrefixCondition> for ConditionNeeds {
             PrefixCondition::Tree(expr) => visit_expr(expr, &mut needs),
         }
         needs
+    }
+}
+
+/// The empty exclusion set accepts every field, including an absent field.
+impl Default for FieldCondition {
+    fn default() -> Self {
+        Self::Negative {
+            words: Box::new([]),
+            matches_empty: Presence::Present,
+        }
+    }
+}
+
+impl From<&FieldCondition> for FieldConstraint {
+    fn from(condition: &FieldCondition) -> Self {
+        match condition {
+            FieldCondition::Negative {
+                words,
+                matches_empty: Presence::Present,
+            } if words.is_empty() => Self::Always,
+            FieldCondition::Positive {
+                words,
+                matches_empty: Presence::Absent,
+            } if words.is_empty() => Self::Never,
+            FieldCondition::Positive { .. } | FieldCondition::Negative { .. } => Self::Conditional,
+        }
+    }
+}
+
+/// Complement both the set of field words and the absent-field decision.
+impl Not for FieldCondition {
+    type Output = Self;
+    fn not(self) -> Self::Output {
+        let flip = |pres: Presence| match pres {
+            Presence::Present => Presence::Absent,
+            Presence::Absent => Presence::Present,
+        };
+        match self {
+            FieldCondition::Positive {
+                words,
+                matches_empty,
+            } => FieldCondition::Negative {
+                words,
+                matches_empty: flip(matches_empty),
+            },
+            FieldCondition::Negative {
+                words,
+                matches_empty,
+            } => FieldCondition::Positive {
+                words,
+                matches_empty: flip(matches_empty),
+            },
+        }
+    }
+}
+
+/// Intersect sorted field sets, preserving their positive or negative representation.
+impl BitAnd for FieldCondition {
+    type Output = Self;
+    fn bitand(self, rhs: Self) -> Self::Output {
+        let both = |left_empty: Presence, right_empty: Presence| {
+            if left_empty == Presence::Present && right_empty == Presence::Present {
+                Presence::Present
+            } else {
+                Presence::Absent
+            }
+        };
+        match (self, rhs) {
+            (
+                FieldCondition::Positive {
+                    words: lhs,
+                    matches_empty: l_emp,
+                },
+                FieldCondition::Positive {
+                    words: rhs,
+                    matches_empty: r_emp,
+                },
+            ) => {
+                let inter: Vec<LiteralWord> = lhs
+                    .iter()
+                    .copied()
+                    .filter(|word| rhs.binary_search(word).is_ok())
+                    .collect();
+                FieldCondition::Positive {
+                    words: inter.into_boxed_slice(),
+                    matches_empty: both(l_emp, r_emp),
+                }
+            }
+            (
+                FieldCondition::Positive {
+                    words: pos,
+                    matches_empty: p_emp,
+                },
+                FieldCondition::Negative {
+                    words: neg,
+                    matches_empty: n_emp,
+                },
+            )
+            | (
+                FieldCondition::Negative {
+                    words: neg,
+                    matches_empty: n_emp,
+                },
+                FieldCondition::Positive {
+                    words: pos,
+                    matches_empty: p_emp,
+                },
+            ) => {
+                let diff: Vec<LiteralWord> = pos
+                    .iter()
+                    .copied()
+                    .filter(|word| neg.binary_search(word).is_err())
+                    .collect();
+                FieldCondition::Positive {
+                    words: diff.into_boxed_slice(),
+                    matches_empty: both(p_emp, n_emp),
+                }
+            }
+            (
+                FieldCondition::Negative {
+                    words: lhs,
+                    matches_empty: l_emp,
+                },
+                FieldCondition::Negative {
+                    words: rhs,
+                    matches_empty: r_emp,
+                },
+            ) => {
+                let mut merged = [lhs.as_ref(), rhs.as_ref()].concat();
+                merged.sort_unstable();
+                merged.dedup();
+                FieldCondition::Negative {
+                    words: merged.into_boxed_slice(),
+                    matches_empty: both(l_emp, r_emp),
+                }
+            }
+        }
+    }
+}
+
+/// Union through De Morgan's law, including the absent-field decision.
+impl BitOr for FieldCondition {
+    type Output = Self;
+    fn bitor(self, rhs: Self) -> Self::Output {
+        !(!self & !rhs)
+    }
+}
+
+/// An unconstrained check accepts every position without reading text or spans.
+impl Default for NodeCheck {
+    fn default() -> Self {
+        Self {
+            required_kinds: Box::new([]),
+            condition: PrefixCondition::Always,
+            field: FieldCondition::default(),
+            must_have_parent: Presence::Absent,
+            reads_base_text: Presence::Absent,
+            needs_text: Presence::Absent,
+            needs_span: Presence::Absent,
+            seed: None,
+        }
     }
 }
