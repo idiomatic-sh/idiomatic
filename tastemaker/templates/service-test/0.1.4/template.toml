@@ -14,6 +14,7 @@ content = '''
 compile_error!("TM: import the production contract as {{ part | pascal }}ServicePort");
 
 // tastemaker-delete: Compare the returned values directly with independent expectations for valid and refused requests.
+// tastemaker-delete: For a fallible session, open it from the selected worker. On that same session repeat the first success after the refusal to prove recovery.
 // tastemaker-delete: For fieldless enum mappings, import both types and assert two distinct literal input/output pairs. Verify the replays reject a constant implementation.
 // tastemaker-delete: For a command returning (), inject a sink. Pass &mut impl {{ part | pascal }}ServicePort first and the same probe second to check. Assert the change.
 {% endif -%}
