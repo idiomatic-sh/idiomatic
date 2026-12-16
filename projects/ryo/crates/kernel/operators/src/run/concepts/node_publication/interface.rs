@@ -1,4 +1,4 @@
-//! Persist completed outputs in their declared scope.
+//! Lend the selected publication policy to a worker frame.
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::types::FileBuffers;

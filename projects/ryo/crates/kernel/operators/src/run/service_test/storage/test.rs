@@ -396,10 +396,16 @@ fn released_address(call: &PortCall) -> Option<usize> {
 #[test]
 fn file_end_bounds_graph_partition_buffers_and_keeps_small_allocations() {
     let mut worker = FileBuffers::from(Store::<false>::default());
-    for size in [8, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH * 4, 8] {
+    for size in [8, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH + 1, SOFT_CAP_GRAPH * 4, 8] {
         let graph = &mut worker.scratch.graph;
+        graph.edges.partition_columns.clear();
+        graph.partition_kinds.clear();
+        graph.edges.partition_columns.reserve_exact(size);
+        graph.partition_kinds.reserve_exact(size);
         graph.edges.partition_columns.resize(size, 0.into());
         graph.partition_kinds.resize(size, CellKind::Number);
+        let positions = graph.edges.partition_columns.as_ptr();
+        let kinds = graph.partition_kinds.as_ptr();
         let before = (
             graph.edges.partition_columns.capacity(),
             graph.partition_kinds.capacity(),
@@ -411,12 +417,16 @@ fn file_end_bounds_graph_partition_buffers_and_keeps_small_allocations() {
             retained.partition_kinds.capacity(),
         );
         if size > SOFT_CAP_GRAPH {
+            assert!(retained.edges.partition_columns.is_empty());
+            assert!(retained.partition_kinds.is_empty());
             assert!(
                 after.0 <= SOFT_CAP_GRAPH && after.1 <= SOFT_CAP_GRAPH,
                 "retained {after:?} for {size} partition columns"
             );
         } else {
             assert_eq!(after, before);
+            assert_eq!(retained.edges.partition_columns.as_ptr(), positions);
+            assert_eq!(retained.partition_kinds.as_ptr(), kinds);
         }
     }
 }
