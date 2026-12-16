@@ -3,6 +3,33 @@ use super::operator_catalog::PrefixInput;
 use super::prefix;
 use crate::fixtures::Oracle;
 use crate::tables::TestTable;
+use instrumentation::Instruments;
+use ryo_operators::kernels::concepts::axis::interface::AxisServicePort;
+use ryo_operators::kernels::concepts::axis::schema::{AxisPlan, TreeDomainCoverage};
+use ryo_operators::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use ryo_operators::kernels::concepts::axis_binding::schema::AxisRows;
+use ryo_operators::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
+use ryo_operators::kernels::concepts::band::interface::BandServicePort;
+use ryo_operators::kernels::concepts::band::schema::{BandHandled, BandRequest};
+use ryo_operators::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use ryo_operators::kernels::concepts::band_paths::interface::BandPathsServicePort;
+use ryo_operators::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use ryo_operators::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use ryo_operators::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
+use ryo_operators::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
+use ryo_operators::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
+use ryo_operators::operands::types::OutputColumn;
+use ryo_operators::operator_catalog::collections::operators::ordered_match::types::{
+    FileScope, Input, Pairing,
+};
+use ryo_operators::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
+use ryo_operators::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use ryo_operators::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use ryo_operators::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use ryo_operators::operator_catalog::types::AxisArguments;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
+use ryo_operators::prepare::types::{BoundNode, PreparedProgram};
+use ryo_operators::run::types::NativeExtent;
 use ryo_operators::worker::interface::WorkerServicePort;
 use ryo_operators::{
     operator_catalog::errors::OperatorFault, run::types::NodeTable,
@@ -13,7 +40,13 @@ use ryo_replay::{
     ReplayError,
 };
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::RowHit;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::marker::PhantomData;
 
 /// Both selections must cooperate on the same real program. Each replay records one construction.
 pub(crate) struct WorkerReplay<const PREFIX: bool>;
@@ -96,5 +129,343 @@ impl<
             Ok(rows) => crate::fixtures::verify(expected, rows, checks),
             Err(fault) => checks.check("restore", Err(crate::fixtures::err(format!("{fault:?}")))),
         }
+    }
+}
+
+/// Inclusive workflow spans around the actual bound worker and the paths it chooses.
+#[derive(Clone)]
+pub(super) struct Scan<T>(pub(super) T, pub(super) RecordingKit);
+/// Retain a selection's exclusive loan while observing its dispatch.
+pub(super) struct Selection<T>(T, RecordingKit);
+/// Retain a band worker's exclusive loan across both attempts.
+pub(super) struct Pair<T>(T, RecordingKit);
+
+/// Verify that a specialized path handles or declines the request as expected.
+fn attempt(
+    kit: &RecordingKit,
+    name: &'static str,
+    call: impl FnOnce() -> Result<BandHandled, OperatorFault>,
+) -> Result<BandHandled, OperatorFault> {
+    let point = name.into();
+    kit.measure(point, || {
+        let result = call();
+        let status = match &result {
+            Ok(BandHandled::Handled) => "Handled",
+            Ok(BandHandled::Fallback) => "Fallback",
+            Err(_) => "Failed",
+        };
+        kit.outcome(point, status.into());
+        result
+    })
+}
+impl<B: SelectionBindingServicePort> SelectionBindingServicePort for Scan<B> {
+    type Band = B::Band;
+    fn bands(&self) -> &B::Band {
+        self.1
+            .measure("operators.scan.bands".into(), || self.0.bands())
+    }
+    type Scan<'a, P>
+        = Selection<B::Scan<'a, Scan<P>>>
+    where
+        Self: 'a,
+        P: SelectionPathsServicePort + 'a;
+}
+impl<'a, B: SelectionBindingServicePort, P: SelectionPathsServicePort + 'a> From<(&'a Scan<B>, P)>
+    for Selection<B::Scan<'a, Scan<P>>>
+{
+    fn from((worker, paths): (&'a Scan<B>, P)) -> Self {
+        Self(
+            (&worker.0, Scan(paths, worker.1.clone())).into(),
+            worker.1.clone(),
+        )
+    }
+}
+impl<'a, T: SelectionScanServicePort<'a>> SelectionScanServicePort<'a> for Selection<T> {
+    type Kit = T::Kit;
+    fn observer(&self) -> &'a Self::Kit {
+        self.0.observer()
+    }
+    fn empty_input(&self) -> ScanInputs {
+        self.1
+            .measure("operators.scan.empty_input".into(), || self.0.empty_input())
+    }
+    fn scan(self, spec: SelectSpec<'_>) -> Result<(), OperatorFault> {
+        self.1
+            .measure_result("operators.scan.scan".into(), || self.0.scan(spec))
+    }
+}
+impl<T: SelectionPathsServicePort> SelectionPathsServicePort for Scan<T> {
+    fn empty_input(&self) -> ScanInputs {
+        self.0.empty_input()
+    }
+    fn run_select_pair(&mut self, spec: SelectSpec<'_>) -> Result<BandHandled, OperatorFault> {
+        attempt(&self.1, "operators.scan.select_pair", || {
+            self.0.run_select_pair(spec)
+        })
+    }
+    fn run_select_general(&mut self, spec: SelectSpec<'_>) -> Result<(), OperatorFault> {
+        self.1.measure_result("operators.scan.general".into(), || {
+            self.0.run_select_general(spec)
+        })
+    }
+}
+impl<B: BandBindingServicePort> BandBindingServicePort for Scan<B> {
+    type Kit = B::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.0.observer()
+    }
+    type Pair<'a, P>
+        = Pair<B::Pair<'a, Scan<P>>>
+    where
+        Self: 'a,
+        P: BandPathsServicePort + 'a;
+}
+impl<'a, B: BandBindingServicePort, P: BandPathsServicePort + 'a> From<(&'a Scan<B>, P)>
+    for Pair<B::Pair<'a, Scan<P>>>
+{
+    fn from((worker, paths): (&'a Scan<B>, P)) -> Self {
+        Self(
+            (&worker.0, Scan(paths, worker.1.clone())).into(),
+            worker.1.clone(),
+        )
+    }
+}
+impl<T: BandServicePort> BandServicePort for Pair<T> {
+    fn run_pair(&mut self, request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
+        attempt(&self.1, "operators.scan.run_pair", || {
+            self.0.run_pair(request)
+        })
+    }
+}
+impl<T: BandPathsServicePort> BandPathsServicePort for Scan<T> {
+    fn sorted(&mut self, request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
+        attempt(&self.1, "operators.scan.sorted", || self.0.sorted(request))
+    }
+    fn pushed(&mut self, request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
+        attempt(&self.1, "operators.scan.pushed", || self.0.pushed(request))
+    }
+}
+/// Keep the selected store explicit for the input planner's generic loan.
+pub(super) struct Plan<S, T>(T, RecordingKit, PhantomData<S>);
+/// Track both input lifetimes and their common store through the hierarchy walk.
+pub(super) struct Walk<'s, 'e, S, T>(T, RecordingKit, PhantomData<(&'s S, &'e S)>);
+impl<B: AxisBindingServicePort> AxisBindingServicePort for Scan<B> {
+    type Kit = B::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.0.observer()
+    }
+    type Plan<'a, S, P>
+        = Plan<S, B::Plan<'a, S, P>>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        P: PlanInputsServicePort<S> + 'a;
+    type Walk<'a, 's, 'e, S, P, W>
+        = Walk<'s, 'e, S, B::Walk<'a, 's, 'e, S, P, W>>
+    where
+        Self: 'a,
+        's: 'a,
+        'e: 'a,
+        S: Tables + 's + 'e,
+        P: PlanInputsServicePort<S> + 'a,
+        W: RowWriteServicePort + 'a;
+}
+impl<'a, S: Tables + 'a, B: AxisBindingServicePort, P: PlanInputsServicePort<S> + 'a>
+    From<(&'a Scan<B>, &'a P)> for Plan<S, B::Plan<'a, S, P>>
+{
+    fn from((worker, inputs): (&'a Scan<B>, &'a P)) -> Self {
+        Self((&worker.0, inputs).into(), worker.1.clone(), PhantomData)
+    }
+}
+impl<S: Tables, T: AxisPlanServicePort<S>> AxisPlanServicePort<S> for Plan<S, T> {
+    fn coverage(
+        &self,
+        program: &PreparedProgram,
+        node: &BoundNode,
+        args: &AxisArguments,
+        extent: NativeExtent,
+    ) -> TreeDomainCoverage {
+        let point = "operators.axis.coverage".into();
+        self.1.measure(point, || {
+            let coverage = self.0.coverage(program, node, args, extent);
+            let status = match coverage {
+                TreeDomainCoverage::Universal => "Universal",
+                TreeDomainCoverage::Filtered => "Filtered",
+            };
+            self.1.outcome(point, status.into());
+            coverage
+        })
+    }
+    fn extent(
+        &self,
+        program: &PreparedProgram,
+        node: &BoundNode,
+    ) -> Result<NativeExtent, OperatorFault> {
+        let point = "operators.axis.extent".into();
+        self.1.measure(point, || {
+            let extent = self.0.extent(program, node);
+            let status = match &extent {
+                Ok(NativeExtent::Filled) => "Filled",
+                Ok(NativeExtent::Own) => "Own",
+                Ok(NativeExtent::Whole) => "Whole",
+                Err(_) => "Failed",
+            };
+            self.1.outcome(point, status.into());
+            extent
+        })
+    }
+}
+/// All readers remain borrowed from the same store for the duration of this call.
+type AxisLoan<'a, 's, 'e, B, S, P, W> = (
+    &'a Scan<B>,
+    &'a <S as Tables>::Reader<'s>,
+    AxisRows<&'a <S as Tables>::Reader<'e>>,
+    AxisRows<<S as Tables>::Reader<'e>>,
+    &'a P,
+    &'a mut W,
+);
+impl<
+    'a,
+    's: 'a,
+    'e: 'a,
+    B: AxisBindingServicePort,
+    S: Tables + 's + 'e,
+    P: PlanInputsServicePort<S> + 'a,
+    W: RowWriteServicePort + 'a,
+> From<AxisLoan<'a, 's, 'e, B, S, P, W>> for Walk<'s, 'e, S, B::Walk<'a, 's, 'e, S, P, W>>
+{
+    fn from(
+        (worker, reader, domain, edges, inputs, writer): AxisLoan<'a, 's, 'e, B, S, P, W>,
+    ) -> Self {
+        Self(
+            (&worker.0, reader, domain, edges, inputs, writer).into(),
+            worker.1.clone(),
+            PhantomData,
+        )
+    }
+}
+impl<'a, S, T: AxisServicePort<'a>> AxisServicePort<'a> for Walk<'_, '_, S, T> {
+    type Kit = T::Kit;
+    fn observer(&self) -> &'a Self::Kit {
+        self.0.observer()
+    }
+    fn walk(
+        self,
+        plan: AxisPlan,
+        node: &BoundNode,
+        args: &AxisArguments,
+    ) -> Result<(), OperatorFault> {
+        self.1.measure_result("operators.axis.walk".into(), || {
+            self.0.walk(plan, node, args)
+        })
+    }
+    fn run_filled(self, args: &AxisArguments, shapes: &[Shape]) -> Result<(), OperatorFault> {
+        self.0.run_filled(args, shapes)
+    }
+}
+
+/// Follow the paired worker into membership and ordered group dispatch.
+pub(super) fn paired(
+    services: impl Instruments,
+    kit: RecordingKit,
+) -> impl PairedBindingServicePort + Clone + Send + Sync {
+    let matcher = ryo_operators::operator_catalog::concepts::ordered_match_groups::factory::new(
+        services.clone(),
+        ryo_operators::operator_catalog::concepts::ordered_match_keys::factory::new(
+            services.clone(),
+        ),
+    );
+    Scan(
+        ryo_operators::operator_catalog::concepts::columns::factory::new(
+            services.clone(),
+            Scan(matcher, kit.clone()),
+            ryo_operators::run::concepts::row_groups::factory::new(services),
+        ),
+        kit,
+    )
+}
+impl<B: PairedBindingServicePort> PairedBindingServicePort for Scan<B> {
+    type Matcher = B::Matcher;
+    type PairKit = B::PairKit;
+    type Policy = Self;
+    fn pair_policy(&self) -> &Self {
+        self
+    }
+    type Pair<'a, L, R, W, const N: usize>
+        = Scan<B::Pair<'a, L, R, W, N>>
+    where
+        Self: 'a,
+        L: TableColumnsServicePort + 'a,
+        R: TableColumnsServicePort + 'a,
+        W: RowWriteServicePort + 'a;
+}
+impl<
+    'a,
+    B: PairedBindingServicePort,
+    L: TableColumnsServicePort + 'a,
+    R: TableColumnsServicePort + 'a,
+    W: RowWriteServicePort + 'a,
+    const N: usize,
+> From<(&'a Scan<B>, &'a L, &'a R, [&'a R; N], &'a mut W)> for Scan<B::Pair<'a, L, R, W, N>>
+{
+    fn from(
+        (policy, left, right, related, writer): (&'a Scan<B>, &'a L, &'a R, [&'a R; N], &'a mut W),
+    ) -> Self {
+        Self(
+            (policy.0.pair_policy(), left, right, related, writer).into(),
+            policy.1.clone(),
+        )
+    }
+}
+impl<'a, T: ColumnsServicePort<'a, N>, const N: usize> ColumnsServicePort<'a, N> for Scan<T> {
+    type Kit = T::Kit;
+    type Left = T::Left;
+    type Right = T::Right;
+    type Writer = T::Writer;
+    type Matcher = T::Matcher;
+    fn recorder(&self) -> &'a Self::Kit {
+        self.1
+            .measure("operators.columns.recorder".into(), || self.0.recorder())
+    }
+    fn matcher(&self) -> &'a Self::Matcher {
+        self.0.matcher()
+    }
+    fn active_pair(&mut self) -> PairIo<'a, '_, Self::Left, Self::Right, Self::Writer, N> {
+        self.1.measure("operators.columns.active_pair".into(), || {
+            self.0.active_pair()
+        })
+    }
+    fn copy_matching(
+        &mut self,
+        order: &[ColumnNumber],
+        expected: RowHit,
+    ) -> Result<(), OperatorFault> {
+        self.1
+            .measure_result("operators.columns.copy_matching".into(), || {
+                self.0.copy_matching(order, expected)
+            })
+    }
+}
+impl<T: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for Scan<T> {
+    fn bind<'a, 'scan, S>(&'a self, session: &'a mut S) -> impl OrderedPairServicePort + 'a
+    where
+        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
+    {
+        Scan(self.0.bind(session), self.1.clone())
+    }
+}
+impl<T: OrderedPairServicePort> OrderedPairServicePort for Scan<T> {
+    fn pair_rows(
+        &mut self,
+        left: &Input<'_>,
+        right: &Input<'_>,
+        output: &[OutputColumn],
+        pairing: Pairing<'_>,
+        excluded: FileScope<'_>,
+    ) -> Result<(), OperatorFault> {
+        self.1
+            .measure_result("operators.columns.pair_rows".into(), || {
+                self.0.pair_rows(left, right, output, pairing, excluded)
+            })
     }
 }

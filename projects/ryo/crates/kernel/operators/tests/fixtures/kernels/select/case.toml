@@ -244,6 +244,60 @@ calls = 4
 counts = {}
 outcomes = { Declined = 4 }
 
+[[points]]
+operation = "select"
+point = "operators.scan.bands"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "select"
+point = "operators.scan.empty_input"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "select"
+point = "operators.scan.general"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "select"
+point = "operators.scan.pushed"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "select"
+point = "operators.scan.run_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "select"
+point = "operators.scan.scan"
+calls = 2
+counts = {}
+outcomes = { Succeeded = 2 }
+
+[[points]]
+operation = "select"
+point = "operators.scan.select_pair"
+calls = 2
+counts = {}
+outcomes = { Fallback = 1, Handled = 1 }
+
+[[points]]
+operation = "select"
+point = "operators.scan.sorted"
+calls = 1
+counts = {}
+outcomes = { Fallback = 1 }
+
 [expected_outputs]
 "kernel.pushed-pair" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.open-candidates" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

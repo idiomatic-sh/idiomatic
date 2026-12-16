@@ -142,6 +142,20 @@ calls = 3
 counts = {}
 outcomes = { Ready = 3 }
 
+[[points]]
+operation = "axis"
+point = "operators.axis.extent"
+calls = 1
+counts = {}
+outcomes = { Filled = 1 }
+
+[[points]]
+operation = "axis"
+point = "operators.axis.walk"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
 [expected_outputs]
 "kernel.run-filled" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "item.axis" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

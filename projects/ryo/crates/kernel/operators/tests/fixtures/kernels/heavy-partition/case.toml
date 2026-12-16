@@ -115,6 +115,78 @@ calls = 5
 counts = {}
 outcomes = { Declined = 5 }
 
+[[points]]
+operation = "policy.ordered"
+point = "operators.admission.decision"
+calls = 16
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.bands"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.empty_input"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.general"
+calls = 3
+counts = {}
+outcomes = { Succeeded = 3 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.pushed"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.run_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.scan"
+calls = 4
+counts = {}
+outcomes = { Succeeded = 4 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.select_pair"
+calls = 4
+counts = {}
+outcomes = { Fallback = 3, Handled = 1 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.scan.sorted"
+calls = 1
+counts = {}
+outcomes = { Fallback = 1 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.columns.active_pair"
+calls = 24
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.columns.recorder"
+calls = 12
+counts = {}
+
 [expected_outputs]
 "policy.ordered" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.partition-probe" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

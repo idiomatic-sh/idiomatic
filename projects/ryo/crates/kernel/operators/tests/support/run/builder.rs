@@ -6,10 +6,12 @@ use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServ
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
+use ops::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ops::kernels::concepts::select::interface::SelectServicePort;
 use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
+use ops::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use ops::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorSelection,
 };
@@ -114,8 +116,26 @@ pub(crate) fn execution(
     kit: impl Instruments,
     words: impl InternServicePort,
 ) -> impl ExecutionPoliciesServicePort {
+    execution_with_scans(
+        kit.clone(),
+        words,
+        paired_columns(kit.clone()),
+        ops::kernels::concepts::axis::factory::new(kit.clone()),
+        ops::kernels::concepts::selection_scan::factory::new(
+            kit.clone(),
+            ops::kernels::concepts::band::factory::new(kit),
+        ),
+    )
+}
+/// Bind the same worker with caller-supplied hierarchy and selection monitors.
+pub(crate) fn execution_with_scans(
+    kit: impl Instruments,
+    words: impl InternServicePort,
+    paired: impl PairedBindingServicePort + Clone + Send + Sync,
+    axis: impl AxisBindingServicePort + Clone + Send + Sync,
+    selection: impl SelectionBindingServicePort + Clone + Send + Sync,
+) -> impl ExecutionPoliciesServicePort {
     let tables = ops::run::concepts::native_tables::factory::new(kit.clone());
-    let paired = paired_columns(kit.clone());
     let writers = ops::run::concepts::writers::factory::new(kit.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         ops::run::concepts::evaluate::factory::new(kit.clone()),
@@ -123,7 +143,7 @@ pub(crate) fn execution(
         ops::run::concepts::native_keyed::factory::new(kit.clone(), tables),
         ops::kernels::concepts::select_order::factory::new(kit.clone()),
         ops::kernels::concepts::scan_bindings::factory::new(
-            ops::kernels::concepts::axis::factory::new(kit.clone()),
+            axis,
             ops::kernels::concepts::unary_binding::factory::new(
                 kit.clone(),
                 words,
@@ -131,14 +151,11 @@ pub(crate) fn execution(
             ),
             paired.clone(),
             ops::kernels::concepts::ordered_sets_binding::factory::new(
-                kit.clone(),
+                kit,
                 paired,
                 writers.clone(),
             ),
-            ops::kernels::concepts::selection_scan::factory::new(
-                kit.clone(),
-                ops::kernels::concepts::band::factory::new(kit),
-            ),
+            selection,
         ),
         writers,
     )

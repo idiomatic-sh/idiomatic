@@ -126,6 +126,18 @@ calls = 2
 counts = {}
 outcomes = { Ready = 2 }
 
+[[points]]
+operation = "antijoin"
+point = "operators.columns.active_pair"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "antijoin"
+point = "operators.columns.recorder"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "item.antijoin" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "antijoin" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

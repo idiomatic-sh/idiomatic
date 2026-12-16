@@ -383,6 +383,92 @@ calls = 2
 counts = {}
 outcomes = { Declined = 2 }
 
+[[points]]
+operation = "policy.band"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.bands"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.empty_input"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.run_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.select_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.scan.sorted"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.scan.bands"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.scan.empty_input"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.scan.run_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.scan.scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.scan.select_pair"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.scan.sorted"
+calls = 1
+counts = {}
+outcomes = { Handled = 1 }
+
 [expected_outputs]
 "policy.band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.sorted-band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

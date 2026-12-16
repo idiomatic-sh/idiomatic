@@ -20,6 +20,7 @@ sha256 = "a107107aa6b7d24b5ead441d473308a676212640b7636d0b51d7c6c59a336202"
 "item.difference" = "src/operator_catalog/collections/operators/difference/item.rs"
 
 [operations]
+"policy.difference" = 1
 "kernel.copy-matching" = 1
 "item.difference" = 1
 
@@ -43,6 +44,46 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "policy.difference"
+point = "operators.columns.copy_matching"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.difference"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.difference"
+point = "operators.columns.recorder"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.difference"
+point = "operators.policy.bind_sets"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.difference"
+point = "operators.policy.membership"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.difference"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Fact = 2 }
+
 [expected_outputs]
+"policy.difference" = ["ordered-table-and-dictionary"]
 "kernel.copy-matching" = ["ordered-table-and-dictionary"]
 "item.difference" = ["ordered-table-and-dictionary"]

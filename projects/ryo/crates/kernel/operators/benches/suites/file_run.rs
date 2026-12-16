@@ -1,4 +1,5 @@
 //! Full-file projection replays and isolated native input and grouping stages.
+use super::operator_catalog;
 use crate::builder::{Context, Inputs, Work};
 use crate::fixtures::Oracle;
 use crate::fixtures::Services;
@@ -6,6 +7,9 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use instrumentation::Instruments;
 use instrumentation::MeasurementCount;
+use instrumentation::Off;
+use op::operands::types::{Direction, ExistsMark};
+use op::operator_catalog::types::AxisArguments;
 use ryo_operators::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use ryo_operators::run::concepts::row_groups::interface::RowGroupsServicePort;
 use ryo_operators::run::concepts::row_groups::schema::{DistinctRows, Groups, Occurrence};
@@ -566,28 +570,7 @@ impl<
             ))
         });
         let shape = kind_shape();
-        let call = OperatorCall::Select(SelectArguments {
-            sources: vec![op::operands::types::SelectSource {
-                step: 0.into(),
-                alias: SourceAlias::Unwritten,
-            }],
-            columns: SelectedColumns::All,
-            condition: RowCondition::Tested(
-                PlanExpression::In(ExpressionPair {
-                    left: Box::new(fixtures::col_expr(SourceAlias::Unwritten, "kind")),
-                    right: Box::new(PlanExpression::List(
-                        input
-                            .selected
-                            .into_iter()
-                            .map(|word| PlanExpression::Literal(PlanConstant::Text(word.into())))
-                            .collect(),
-                    )),
-                })
-                .into(),
-            ),
-            count: CountMark::Unmarked,
-            probe: ProbeMark::Unmarked,
-        });
+        let call = kind_select(input.selected);
         let columns = [0.into(), 1.into()];
         let source = PlanInput::Tree(TreeInput {
             catalog: Relation::SyntaxTree,
@@ -622,6 +605,144 @@ impl<
         builder::execute(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        fixtures::verify(expected, actual, checks);
+    }
+}
+
+/// Build the same membership predicate for the native scan and its consuming axis.
+fn kind_select(selected: [String; 2]) -> OperatorCall {
+    OperatorCall::Select(SelectArguments {
+        sources: vec![op::operands::types::SelectSource {
+            step: 0.into(),
+            alias: SourceAlias::Unwritten,
+        }],
+        columns: SelectedColumns::All,
+        condition: RowCondition::Tested(
+            PlanExpression::In(ExpressionPair {
+                left: Box::new(fixtures::col_expr(SourceAlias::Unwritten, "kind")),
+                right: Box::new(PlanExpression::List(
+                    selected
+                        .into_iter()
+                        .map(|word| PlanExpression::Literal(PlanConstant::Text(word.into())))
+                        .collect(),
+                )),
+            })
+            .into(),
+        ),
+        count: CountMark::Unmarked,
+        probe: ProbeMark::Unmarked,
+    })
+}
+/// Walk from the captured root to its children admitted by the kind filter.
+pub(crate) struct NativeAxisReplay;
+impl<
+    Bind: FnOnce(RecordingKit, &Tree, Words) -> Services<K, D, G>,
+    K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for NativeAxisReplay
+{
+    const OPERATION: OperationId = OperationId::new("policy.native-axis");
+    type Prepared = Work<Tree, Words, D>;
+    type Expected = Oracle;
+    type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
+    fn prepare(
+        capture: &Capture,
+        (kit, dictionaries, (mut storage, bind)): (RecordingKit, Words, (Tree, Bind)),
+    ) -> Result<Preparation<Self::Prepared, Oracle>, ReplayError> {
+        if capture.operation_count(
+            <Self as ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))>>::OPERATION,
+        )? != 1
+        {
+            return Err(fixtures::err("expected one native hierarchy walk"));
+        }
+        let input: KindInput =
+            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
+        let answer = fixtures::validate_oracle(
+            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?,
+        )?;
+        // Both selected grammar kinds occur on immediate children of node zero.
+        // Preserve the independent reference ids in their captured encounter order.
+        let [ids, _] = answer.columns.as_slice() else {
+            return Err(fixtures::err("expected id and kind columns"));
+        };
+        let expected = Oracle {
+            names: vec!["id".into(), "related".into()],
+            rows: answer.rows,
+            columns: vec![vec![0; answer.rows], ids.clone()],
+        };
+        let mut dictionary = dictionaries.layer(&FrozenDictionary::default());
+        let words = input.kinds.map(|name| {
+            u64::from(u32::from(
+                dictionaries.intern(&mut dictionary, name.as_bytes().into()),
+            ))
+        });
+        populate_kinds(&mut storage, input.elements);
+        let services = bind(kit, &storage, dictionaries.clone());
+        let select = kind_select(input.selected);
+        let axis = OperatorCall::Axis(AxisArguments {
+            from: 2.into(),
+            relation: 1.into(),
+            direction: Direction::Child,
+            domain: 0.into(),
+            exists: ExistsMark::Unmarked,
+        });
+        let source = PlanInput::Tree(TreeInput {
+            catalog: Relation::SyntaxTree,
+            form: TreeForm::Elements,
+            relation: 0.into(),
+            slot: 0.into(),
+            columns: &[0.into(), 1.into()],
+        });
+        let edges = PlanInput::Tree(TreeInput {
+            catalog: Relation::SyntaxChild,
+            form: TreeForm::Edges,
+            relation: 1.into(),
+            slot: 1.into(),
+            columns: &[],
+        });
+        let starts = Shape::from(vec![ShapeColumn {
+            name: "id".to_owned().into(),
+            kind: CellKind::Node,
+        }]);
+        let root = TestTable::from_rows(&starts, &[&[0]]);
+        let mut prepared = fixtures::restore_dictionary(
+            (storage, services),
+            dictionaries,
+            &[
+                (&select, &[source]),
+                (
+                    &axis,
+                    &[
+                        PlanInput::Supplied(2.into()),
+                        edges,
+                        PlanInput::Node(0.into()),
+                    ],
+                ),
+            ],
+            &[
+                kind_shape(),
+                operator_catalog::prefix_shape(TreeForm::Edges),
+                starts,
+            ],
+            vec![TestTable::vocabulary([]), TestTable::vocabulary([]), root],
+            Off,
+            dictionary,
+        )
+        .map_err(fixtures::err)?;
+        prepared.input.extent = NativeExtent::Whole;
+        prepared.input.grammar_kinds = TestTable::vocabulary(words.map(Into::into));
+        Ok(Preparation { prepared, expected })
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        builder::execute(state)
+    }
+    fn verify<'a>(expected: &Oracle, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {

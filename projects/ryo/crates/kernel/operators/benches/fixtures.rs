@@ -48,6 +48,7 @@ use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::run_driver::interface::RunDriverServicePort;
 use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::stops::interface::StopsServicePort;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayError,
@@ -378,7 +379,6 @@ pub(crate) fn configured(
     impl RunServicePort<Store>,
     impl LogicalProgramServicePort,
 > {
-    let builder = ryo_operators::prepare::concepts::logical_program::factory::new(kit.clone());
     let stops = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
             builder::evaluation(FunctionItems, &kit),
@@ -388,6 +388,19 @@ pub(crate) fn configured(
         prefix,
         &kit,
     );
+    with_stops(kit, kernels, stops)
+}
+/// Preserve the caller's choice of observed or ordinary stop decisions.
+pub(crate) fn with_stops(
+    kit: impl Instruments,
+    kernels: impl KernelsServicePort<Store, Selection = FunctionItems>,
+    stops: impl StopsServicePort<Store, Selection = FunctionItems>,
+) -> Services<
+    impl KernelPrepareServicePort,
+    impl RunServicePort<Store>,
+    impl LogicalProgramServicePort,
+> {
+    let builder = ryo_operators::prepare::concepts::logical_program::factory::new(kit.clone());
     let worker = op::run::factory::new(
         op::run_driver::factory::new(
             kernels.clone(),

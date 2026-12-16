@@ -73,6 +73,51 @@ calls = 3
 counts = {}
 outcomes = { Fact = 3 }
 
+[[points]]
+operation = "policy.nested"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.empty_input"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.general"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.scan.select_pair"
+calls = 1
+counts = {}
+outcomes = { Fallback = 1 }
+
+[[points]]
+operation = "policy.nested"
+point = "operators.columns.active_pair"
+calls = 4
+counts = {}
+
+[[points]]
+operation = "policy.nested"
+point = "operators.columns.recorder"
+calls = 2
+counts = {}
+
 [expected_outputs]
 "policy.nested" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.restricted-anti" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

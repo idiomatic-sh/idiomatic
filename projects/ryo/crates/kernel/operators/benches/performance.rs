@@ -21,7 +21,9 @@ use suites::active_kernel::{
     self, ActiveKernelReplay, NestedPolicies, OrderedPolicies, PartitionReplay,
 };
 use suites::compare::CompareReplay;
-use suites::file_run::{KindBucketReplay, KindReplay, ProjectReplay, RowGroupsReplay};
+use suites::file_run::{
+    KindBucketReplay, KindReplay, NativeAxisReplay, ProjectReplay, RowGroupsReplay,
+};
 use suites::kernel_prepare::{self, ReplacementReplay};
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
@@ -221,6 +223,10 @@ fn selection_replays(suite: &mut Suite, kernels_dir: &Path) -> Result<(), Replay
             active_kernel::policy_services,
         )
     };
+    suite.run_with::<NativeAxisReplay, _>(
+        &Capture::manifest(&kernels_dir.join("native-kind")),
+        policies,
+    )?;
     suite.run_with::<PartitionReplay<OrderedPolicies>, _>(&partition, policies)?;
     suite.run_with::<PartitionReplay<NestedPolicies>, _>(
         &Capture::manifest(&kernels_dir.join("nested-antijoin")),

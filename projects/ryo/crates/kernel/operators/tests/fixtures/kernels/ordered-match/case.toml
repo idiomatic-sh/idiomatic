@@ -114,6 +114,31 @@ calls = 2
 counts = {}
 outcomes = { Fact = 2 }
 
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.columns.active_pair"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.columns.pair_rows"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.columns.recorder"
+calls = 2
+counts = {}
+
 [expected_outputs]
 "policy.ordered-match" = ["ordered-table-and-dictionary"]
 "kernel.merge-keys" = ["ordered-table-and-dictionary"]

@@ -1,5 +1,7 @@
 //! Replay active kernel entry and the policy loans used to dispatch captured operations.
 use super::run::{HistoricalWorkerReplay, PartitionCase, WorkerCase};
+use super::stops;
+use super::worker::{self, Scan};
 use crate::builder;
 use crate::builder::Work;
 use crate::fixtures::{self, Oracle, PartitionGraph, Services};
@@ -78,7 +80,23 @@ fn kernels(
     services: impl Instruments,
     kit: RecordingKit,
 ) -> impl KernelsServicePort<Store, Selection = FunctionItems> {
-    let policies = builder::execution(services.clone(), words.clone());
+    let bands = Scan(
+        op::kernels::concepts::band::factory::new(services.clone()),
+        kit.clone(),
+    );
+    let policies = builder::execution_with_scans(
+        services.clone(),
+        words.clone(),
+        worker::paired(services.clone(), kit.clone()),
+        Scan(
+            op::kernels::concepts::axis::factory::new(services.clone()),
+            kit.clone(),
+        ),
+        Scan(
+            op::kernels::concepts::selection_scan::factory::new(services.clone(), bands),
+            kit.clone(),
+        ),
+    );
     builder::configured_kernels(
         OperatorItems,
         Trace {
@@ -370,10 +388,10 @@ where
     Tree: TreeReadServicePort,
     Words: InternServicePort,
 {
-    fixtures::configured(
+    fixtures::with_stops(
         Off,
-        builder::prefix(Off, tree),
-        kernels(dictionaries, Off, kit),
+        kernels(dictionaries, Off, kit.clone()),
+        stops::observed(builder::prefix(Off, tree), kit),
     )
 }
 /// Trace the probe and twelve set operations in the heavy graph.
@@ -466,6 +484,16 @@ impl WorkerCase for OrderedMatchPolicy {
         kit
     }
 }
+/// Check membership projection against the archived set difference.
+struct DifferencePolicy;
+impl WorkerCase for DifferencePolicy {
+    const KIND: OperatorName = OperatorName::Difference;
+    const OPERATION: OperationId = OperationId::new("policy.difference");
+    type Observer = RecordingKit;
+    fn observer(kit: RecordingKit) -> RecordingKit {
+        kit
+    }
+}
 /// Check both ordered dispatches against the complete archived worker answers.
 pub(crate) fn paired_policies(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
     let bind = |kit| {
@@ -475,6 +503,10 @@ pub(crate) fn paired_policies(suite: &mut Suite, directory: &Path) -> Result<(),
             policy_services,
         )
     };
+    suite.run_with::<HistoricalWorkerReplay<DifferencePolicy>, _>(
+        &Capture::manifest(&directory.join("difference")),
+        bind,
+    )?;
     suite.run_with::<HistoricalWorkerReplay<AsOfPolicy>, _>(
         &Capture::manifest(&directory.join("as-of")),
         bind,

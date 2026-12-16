@@ -1,5 +1,13 @@
 //! Construct the observer-backed stop service.
 use crate::builder::Work;
+use ryo_operators::compare::types::Scalar;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
+use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::prepare::types::{BoundNode, PreparedProgram};
+use ryo_operators::stops::concepts::sets::interface::{SetsBindingServicePort, SetsServicePort};
+use ryo_operators::stops::types::FactPredicate;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+
 use crate::fixtures::Services;
 use crate::tables::{Store, TestTable};
 use divan::Bencher;
@@ -324,5 +332,91 @@ impl<const POLICY: bool> Counterexample<StopBindingReplay<POLICY>> for StopAnswe
             Self::Proceed => Self::Empty,
         };
         Ok(())
+    }
+}
+
+/// Track worker policy dispatch separately from the isolated production stop clocks.
+#[derive(Clone)]
+struct Admission<T>(T, RecordingKit);
+/// Share the syntax worker while observing the decision and exclusion checks.
+pub(super) fn observed(
+    prefix: impl PrefixServicePort,
+    kit: RecordingKit,
+) -> impl StopsServicePort<Store, Selection = FunctionItems> {
+    let sets = Admission(
+        ryo_operators::stops::concepts::sets::factory::new(Off),
+        kit.clone(),
+    );
+    let check = ryo_operators::stops::concepts::decision::factory::new(
+        crate::builder::evaluation(FunctionItems, &Off),
+        sets,
+        Off,
+    );
+    Admission(ryo_operators::stops::factory::new(check, prefix, &Off), kit)
+}
+impl<T: StopsServicePort<Store>> StopsServicePort<Store> for Admission<T> {
+    type Prefix = T::Prefix;
+    type Selection = T::Selection;
+    type Decision = T::Decision;
+    fn prefix(&self) -> &Self::Prefix {
+        self.0.prefix()
+    }
+    fn decision(&self) -> &Self::Decision {
+        self.1
+            .measure("operators.admission.decision".into(), || self.0.decision())
+    }
+}
+impl<T: SetsBindingServicePort> SetsBindingServicePort for Admission<T> {
+    type Probe<'a, S, P>
+        = Admission<T::Probe<'a, S, P>>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        P: PlanInputsServicePort<S> + 'a;
+}
+impl<'a, T: SetsBindingServicePort, S: Tables + 'a, P: PlanInputsServicePort<S> + 'a>
+    From<(&'a Admission<T>, &'a FileBuffers<S>, &'a P)> for Admission<T::Probe<'a, S, P>>
+{
+    fn from((worker, buffers, inputs): (&'a Admission<T>, &'a FileBuffers<S>, &'a P)) -> Self {
+        Self((&worker.0, buffers, inputs).into(), worker.1.clone())
+    }
+}
+/// Distinguish an attempted exclusion from one that actually drops a file.
+fn exclusion(
+    kit: &RecordingKit,
+    name: &'static str,
+    call: impl FnOnce() -> StopAnswer,
+) -> StopAnswer {
+    let point = name.into();
+    kit.measure(point, || {
+        let answer = call();
+        let outcome = match answer {
+            StopAnswer::Proceed => "Proceed",
+            StopAnswer::Empty => "Empty",
+        };
+        kit.outcome(point, outcome.into());
+        answer
+    })
+}
+impl<T: SetsServicePort> SetsServicePort for Admission<T> {
+    fn excludes_kinds(
+        &self,
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        test: &Scalar,
+    ) -> StopAnswer {
+        exclusion(&self.1, "operators.admission.kinds", || {
+            self.0.excludes_kinds(program, bound, test)
+        })
+    }
+    fn excludes_facts(
+        &self,
+        program: &PreparedProgram,
+        bound: &BoundNode,
+        predicate: FactPredicate<'_>,
+    ) -> StopAnswer {
+        exclusion(&self.1, "operators.admission.facts", || {
+            self.0.excludes_facts(program, bound, predicate)
+        })
     }
 }
