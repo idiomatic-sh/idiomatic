@@ -299,6 +299,23 @@ fn rejected_calls_preserve_the_output_buffer_for_the_next_writer() {
 }
 
 #[test]
+fn a_single_pattern_selection_cannot_bind_a_glob_list() {
+    let choice = Cell::new(Function::StartsWith);
+    let service = super::factory::new(crate::builder::evaluation(GlobChoice(&choice), &Off), Off);
+    let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
+    assert_eq!(
+        service.scalar_function(Function::GlobAny),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(
+        service
+            .bind_globs(&patterns)
+            .map(|value| Function::from(&value)),
+        Err(OperatorFault::WrongBinding)
+    );
+}
+
+#[test]
 fn text_maker_refused_as_a_test() {
     let compare =
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
