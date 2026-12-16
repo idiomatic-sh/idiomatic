@@ -81,6 +81,7 @@ where
     );
     // The rejection, evaluation and cache hit all close a demand.
     assert_eq!(kit, &Calls("operators.run", 3));
+    assert_eq!(kit, &Calls("operators.kernel.project", 1));
     let NodeTable::Materialized(original) = frame.table(work.node) else {
         panic!("projected rows were not published")
     };
@@ -108,6 +109,8 @@ where
         ),
         Err(OperatorFault::WrongOperation)
     );
+    assert_eq!(kit, &Calls("operators.run", 3));
+    assert_eq!(kit, &Calls("operators.kernel.project", 1));
     let NodeTable::Materialized(retained) = frame.table(work.node) else {
         panic!("rejection cleared the existing projection")
     };
@@ -120,6 +123,7 @@ where
     assert!(matches!(frame.table(work.node), NodeTable::Absent));
     D::Demand::from((driver, &mut *frame, &mut work.input, &mut work.context))
         .run(&work.plan, work.node)?;
+    assert_eq!(kit, &Calls("operators.kernel.project", 2));
     let NodeTable::Materialized(output) = frame.table(work.node) else {
         panic!("projected rows were not published")
     };

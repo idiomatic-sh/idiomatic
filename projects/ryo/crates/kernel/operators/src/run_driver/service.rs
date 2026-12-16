@@ -124,8 +124,7 @@ pub(super) struct DemandService<'a, D: ObservationServicePort, S: Tables, P, R> 
 }
 impl<
     'a,
-    I: Instruments,
-    D: RunDriverServicePort<S> + ObservationServicePort<Kit = I>,
+    D: RunDriverServicePort<S> + ObservationServicePort,
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
@@ -133,14 +132,13 @@ impl<
 {
     /// Retain the worker's observer and file borrows for this demand chain.
     pub(super) fn new(
-        instruments: &'a I,
         driver: &'a D,
         buffers: &'a mut FileBuffers<S>,
         inputs: &'a mut P,
         resources: &'a mut R,
     ) -> Self {
         Self {
-            instruments,
+            instruments: driver.operation_observer(),
             driver,
             buffers,
             inputs,
@@ -159,13 +157,7 @@ impl<
     fn from(
         (driver, buffers, inputs, resources): (&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R),
     ) -> Self {
-        Self::new(
-            driver.operation_observer(),
-            driver,
-            buffers,
-            inputs,
-            resources,
-        )
+        Self::new(driver, buffers, inputs, resources)
     }
 }
 impl<Store, K, T, E, I, P, R> FileRunServicePort

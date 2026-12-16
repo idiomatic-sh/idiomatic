@@ -17,24 +17,27 @@ pub(super) struct SelectionScanService<'a, W: ObservationServicePort, P> {
     paths: P,
 }
 
-impl<'a, I: Instruments, W: ObservationServicePort<Kit = I>, P> SelectionScanService<'a, W, P> {
+impl<'a, W: ObservationServicePort, P> SelectionScanService<'a, W, P> {
     /// Borrow the selected observer for exactly one set of open paths.
-    pub(super) const fn new(kit: &'a I, paths: P) -> Self {
-        Self { kit, paths }
+    pub(super) fn new(worker: &'a W, paths: P) -> Self {
+        Self {
+            kit: worker.operation_observer(),
+            paths,
+        }
     }
 }
 
 impl<'a, W: ObservationServicePort, P> From<(&'a W, P)> for SelectionScanService<'a, W, P> {
     fn from((binding, paths): (&'a W, P)) -> Self {
-        Self::new(binding.operation_observer(), paths)
+        Self::new(binding, paths)
     }
 }
 
-impl<'scan, I: Instruments, B, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
-    for SelectionScanService<'scan, SelectionBindingService<I, B>, P>
+impl<'scan, W: ObservationServicePort, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
+    for SelectionScanService<'scan, W, P>
 {
-    type Kit = I;
-    fn observer(&self) -> &'scan I {
+    type Kit = W::Kit;
+    fn observer(&self) -> &'scan W::Kit {
         self.kit
     }
     fn empty_input(&self) -> ScanInputs {

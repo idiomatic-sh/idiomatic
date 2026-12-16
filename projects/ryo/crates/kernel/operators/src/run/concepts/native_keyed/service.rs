@@ -275,26 +275,17 @@ pub(super) struct NativeProbeService<'a, 'r, W: NativeKeyedServicePort, T, D, S:
     /// Active input and output frame.
     run: &'a mut Evaluation<'r, D, S, P, R>,
 }
-impl<
-    'a,
-    'r,
-    I: Instruments,
-    W: NativeKeyedServicePort<Kit = I>,
-    T: NativeTablesServicePort,
-    D,
-    S: Tables,
-    P,
-    R,
-> NativeProbeService<'a, 'r, W, T, D, S, P, R>
+impl<'a, 'r, W: NativeKeyedServicePort, T: NativeTablesServicePort, D, S: Tables, P, R>
+    NativeProbeService<'a, 'r, W, T, D, S, P, R>
 {
     /// Borrow the worker-selected observer and materializer with one execution frame.
-    pub(super) const fn new(
-        instruments: &'a I,
+    pub(super) fn new(
+        worker: &'a W,
         tables: &'a T,
         run: &'a mut Evaluation<'r, D, S, P, R>,
     ) -> Self {
         Self {
-            instruments,
+            instruments: worker.observer(),
             tables,
             run,
         }
@@ -305,7 +296,7 @@ impl<'a, 'r, W: NativeKeyedServicePort + AsRef<T>, T: NativeTablesServicePort, D
     for NativeProbeService<'a, 'r, W, T, D, S, P, R>
 {
     fn from((owner, run): (&'a W, &'a mut Evaluation<'r, D, S, P, R>)) -> Self {
-        Self::new(owner.observer(), owner.as_ref(), run)
+        Self::new(owner, owner.as_ref(), run)
     }
 }
 impl<W: NativeKeyedServicePort, T, D, S, P, R> NativeProbeService<'_, '_, W, T, D, S, P, R>
@@ -466,10 +457,9 @@ where
     }
 }
 
-impl<I, T, D, S, P, R> NativeProbeServicePort<S>
-    for NativeProbeService<'_, '_, NativeKeyedService<I, T>, T, D, S, P, R>
+impl<W, T, D, S, P, R> NativeProbeServicePort<S> for NativeProbeService<'_, '_, W, T, D, S, P, R>
 where
-    I: Instruments,
+    W: NativeKeyedServicePort,
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,

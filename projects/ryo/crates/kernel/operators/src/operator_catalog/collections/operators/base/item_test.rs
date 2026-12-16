@@ -193,4 +193,8 @@ fn base_ownership_depends_on_temporary_growth_before_row_count() {
         finish(OnceCell::from(9), 1, 2),
         Ok(BaseTable::Lend(9))
     ));
+    assert!(matches!(
+        finish(OnceCell::from(10), 1, 3),
+        Ok(BaseTable::Promote(10))
+    ));
 }

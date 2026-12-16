@@ -114,18 +114,16 @@ pub(super) struct NativeRowsService<'a, W: NativeTablesServicePort, S: Tables, P
     resources: &'a mut R,
 }
 
-impl<'a, I: Instruments, W: NativeTablesServicePort<Kit = I>, S: Tables, P, R>
-    NativeRowsService<'a, W, S, P, R>
-{
+impl<'a, W: NativeTablesServicePort, S: Tables, P, R> NativeRowsService<'a, W, S, P, R> {
     /// Keep the worker's original observer and file state for a single read.
-    pub(super) const fn new(
-        instruments: &'a I,
+    pub(super) fn new(
+        worker: &'a W,
         buffers: &'a mut FileBuffers<S>,
         inputs: &'a P,
         resources: &'a mut R,
     ) -> Self {
         Self {
-            instruments,
+            instruments: worker.observer(),
             buffers,
             inputs,
             resources,
@@ -138,12 +136,12 @@ impl<'a, W: NativeTablesServicePort, S: Tables, P, R>
     fn from(
         (worker, buffers, inputs, resources): (&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R),
     ) -> Self {
-        Self::new(worker.observer(), buffers, inputs, resources)
+        Self::new(worker, buffers, inputs, resources)
     }
 }
-impl<I, S, P, R> NativeRowsServicePort for NativeRowsService<'_, NativeTablesService<I>, S, P, R>
+impl<W, S, P, R> NativeRowsServicePort for NativeRowsService<'_, W, S, P, R>
 where
-    I: Instruments,
+    W: NativeTablesServicePort,
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,

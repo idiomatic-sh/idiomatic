@@ -59,19 +59,20 @@ pub(super) struct PartitionProbeService<'a, W: PartitionBindingServicePort, S: T
     /// Frame borrowed for one operation.
     buffers: &'a FileBuffers<S>,
 }
-impl<'a, I: Instruments, W: PartitionBindingServicePort<Kit = I>, S: Tables>
-    PartitionProbeService<'a, W, S>
-{
+impl<'a, W: PartitionBindingServicePort, S: Tables> PartitionProbeService<'a, W, S> {
     /// Borrow the selected worker state.
-    pub(super) const fn new(kit: &'a I, buffers: &'a FileBuffers<S>) -> Self {
-        Self { kit, buffers }
+    pub(super) fn new(worker: &'a W, buffers: &'a FileBuffers<S>) -> Self {
+        Self {
+            kit: worker.observer(),
+            buffers,
+        }
     }
 }
 impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a FileBuffers<S>)>
     for PartitionProbeService<'a, W, S>
 {
     fn from((owner, buffers): (&'a W, &'a FileBuffers<S>)) -> Self {
-        Self::new(owner.observer(), buffers)
+        Self::new(owner, buffers)
     }
 }
 
@@ -82,24 +83,25 @@ pub(super) struct PartitionFilterService<'a, W: PartitionBindingServicePort, S: 
     /// Frame borrowed for one operation.
     buffers: &'a mut FileBuffers<S>,
 }
-impl<'a, I: Instruments, W: PartitionBindingServicePort<Kit = I>, S: Tables>
-    PartitionFilterService<'a, W, S>
-{
+impl<'a, W: PartitionBindingServicePort, S: Tables> PartitionFilterService<'a, W, S> {
     /// Borrow the selected worker state.
-    pub(super) const fn new(kit: &'a I, buffers: &'a mut FileBuffers<S>) -> Self {
-        Self { kit, buffers }
+    pub(super) fn new(worker: &'a W, buffers: &'a mut FileBuffers<S>) -> Self {
+        Self {
+            kit: worker.observer(),
+            buffers,
+        }
     }
 }
 impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a mut FileBuffers<S>)>
     for PartitionFilterService<'a, W, S>
 {
     fn from((owner, buffers): (&'a W, &'a mut FileBuffers<S>)) -> Self {
-        Self::new(owner.observer(), buffers)
+        Self::new(owner, buffers)
     }
 }
 
-impl<I: Instruments, S: Tables> PartitionProbeServicePort
-    for PartitionProbeService<'_, PartitionBindingService<I>, S>
+impl<W: PartitionBindingServicePort, S: Tables> PartitionProbeServicePort
+    for PartitionProbeService<'_, W, S>
 {
     fn slots(&self, nodes: &[PlanNodeId]) -> SlotAvailability {
         self.kit
@@ -179,8 +181,8 @@ impl<I: Instruments, S: Tables> PartitionProbeServicePort
     }
 }
 
-impl<I: Instruments, S: Tables> PartitionFilterServicePort<S>
-    for PartitionFilterService<'_, PartitionBindingService<I>, S>
+impl<W: PartitionBindingServicePort, S: Tables> PartitionFilterServicePort<S>
+    for PartitionFilterService<'_, W, S>
 {
     fn restrict_source(
         &mut self,

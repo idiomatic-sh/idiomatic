@@ -50,7 +50,7 @@ impl<'a, W: WritersServicePort, S: Tables> From<(&'a W, &'a mut S, &'a S::Prepar
     for WorkerOutputService<'a, W, S>
 {
     fn from((policy, store, shape, room): (&'a W, &'a mut S, &'a S::Prepared, RowCount)) -> Self {
-        Self::new(policy.observer(), store, shape, room)
+        Self::new(policy, store, shape, room)
     }
 }
 
@@ -68,16 +68,16 @@ pub(super) struct WorkerOutputService<'a, W: WritersServicePort, S: Tables> {
     inner: Option<S::Writer>,
 }
 
-impl<'a, I: Instruments, W: WritersServicePort<Kit = I>, S: Tables> WorkerOutputService<'a, W, S> {
+impl<'a, W: WritersServicePort, S: Tables> WorkerOutputService<'a, W, S> {
     /// Borrow the active store while deferring physical allocation to the first write.
-    pub(super) const fn new(
-        instruments: &'a I,
+    pub(super) fn new(
+        worker: &'a W,
         store: &'a mut S,
         shape: &'a S::Prepared,
         room: RowCount,
     ) -> Self {
         Self {
-            instruments,
+            instruments: worker.observer(),
             store,
             shape,
             room,
@@ -86,9 +86,7 @@ impl<'a, I: Instruments, W: WritersServicePort<Kit = I>, S: Tables> WorkerOutput
     }
 }
 
-impl<I: Instruments, S: Tables> WorkerOutputServicePort
-    for WorkerOutputService<'_, WritersService<I>, S>
-{
+impl<W: WritersServicePort, S: Tables> WorkerOutputServicePort for WorkerOutputService<'_, W, S> {
     type Table = S::Table;
     fn finish_lazy(
         self,
@@ -116,9 +114,7 @@ impl<I: Instruments, S: Tables> WorkerOutputServicePort
     }
 }
 
-impl<I: Instruments, S: Tables> RowWriteServicePort
-    for WorkerOutputService<'_, WritersService<I>, S>
-{
+impl<W: WritersServicePort, S: Tables> RowWriteServicePort for WorkerOutputService<'_, W, S> {
     #[inline]
     fn row(&mut self, cells: &[CellWord]) {
         TableWriteServicePort::row(self.projection(), cells);
@@ -154,8 +150,8 @@ impl<I: Instruments, S: Tables> RowWriteServicePort
     }
 }
 
-impl<I: Instruments, S: Tables> ProjectionWriterServicePort
-    for WorkerOutputService<'_, WritersService<I>, S>
+impl<W: WritersServicePort, S: Tables> ProjectionWriterServicePort
+    for WorkerOutputService<'_, W, S>
 {
     type Sink = S::Writer;
     #[inline]
