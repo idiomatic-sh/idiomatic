@@ -66,8 +66,8 @@ pub(crate) fn check(
     );
     assert_eq!(service.stopped(plan, node), StopAnswer::Proceed);
     assert_eq!(service.is_known_empty(plan, node), Presence::Absent);
-    assert_eq!(service.run(plan, node), Ok(()));
     assert_eq!(service.as_of_excluding(plan, node, &[1.into()]), Ok(()));
+    assert_eq!(service.run(plan, node), Ok(()));
 }
 
 /// A projection must remain available after the wrong operation and an absent node.
@@ -126,6 +126,26 @@ fn excluded_files_leave_only_the_requested_keys() -> Result<(), OperatorFault> {
         panic!("missing retained keys")
     };
     assert_eq!(rows.rows_as_words(), [[0, 0], [2, 2]]);
+    Ok(())
+}
+
+#[test]
+fn a_fresh_as_of_removes_only_keys_from_excluded_files() -> Result<(), OperatorFault> {
+    for (excluded, expected) in [
+        (vec![], vec![[0, 0], [1, 1], [2, 2]]),
+        (vec![1.into()], vec![[0, 0], [2, 2]]),
+    ] {
+        let mut work = matcher()?;
+        super::factory::new(&mut work.worker, &mut work.input, &mut work.context)
+            .as_of_excluding(&work.plan, work.node, &excluded)?;
+        let NodeTable::Materialized(rows) = work.worker.table(work.node) else {
+            panic!("missing as-of output")
+        };
+        // Nearest visits hash groups. Compare every pair, including duplicates.
+        let mut pairs = rows.rows_as_words();
+        pairs.sort_unstable();
+        assert_eq!(pairs, expected);
+    }
     Ok(())
 }
 

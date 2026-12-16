@@ -144,6 +144,20 @@ where
     D: RunDriverServicePort<Store>,
 {
     let mut work = files::matcher()?;
+    let mut control = FileBuffers::from(Store::<false>::default());
+    D::Demand::from((driver, &mut control, &mut work.input, &mut work.context)).as_of_excluding(
+        &work.plan,
+        work.node,
+        &[],
+    )?;
+    let NodeTable::Materialized(all_rows) = control.table(work.node) else {
+        panic!("missing unfiltered keys");
+    };
+    // Distinct (file, key) groups have no defined visitation order.
+    let mut pairs = all_rows.rows_as_words();
+    pairs.sort_unstable();
+    assert_eq!(pairs, [[0, 0], [1, 1], [2, 2]]);
+
     let mut frame = FileBuffers::from(Store::<false>::default());
     files::seed_match(&mut frame, MatcherEvalStatus::HitsOwn);
     files::check(

@@ -1,39 +1,44 @@
-//! The selected driver and outer observer retain their own scopes on a borrowed file.
-use super::types::FileLoan;
-use crate::file_run::interface::FileRunServicePort as _;
+//! The worker's observer and the selected driver's observer keep separate scopes.
+use super::interface::FileRunServicePort as _;
+use crate::compare::service_test::Calls;
+use crate::compare::types::FunctionItems;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::run::interface::RunServicePort;
+use crate::run::interface::RunServicePort as _;
 use crate::test_operations;
 use crate::test_tables::Store;
-use crate::test_worker::Work;
+use crate::test_worker;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_symbols::intern::interface::InternServicePort;
-use ryo_tree::tree_read::interface::TreeReadServicePort;
 
 #[test]
 fn loan_retains_the_worker_recorder_and_driver_session() -> Result<(), OperatorFault> {
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
-    let recorder = Recorder::default();
-    check_loan(&mut work, &recorder)?;
-    assert_eq!(u64::from(work.worker.counts().step_runs), 1);
-    Ok(())
-}
-
-fn check_loan<Tree, Words, W>(
-    work: &mut Work<Tree, Words, W>,
-    recorder: &Recorder,
-) -> Result<(), OperatorFault>
-where
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-    W: RunServicePort<Store>,
-{
-    let chosen = W::File::from((&mut work.worker, &mut work.input, &mut work.context)).into();
-    let mut loan = FileLoan::from((recorder, chosen.demand));
-    assert!(std::ptr::eq(loan.observer, recorder));
-    loan.demand.run(&work.plan, work.node)?;
+    let outer = Recorder::default();
+    let nested = Recorder::default();
+    let driver = crate::run_driver::factory::new(
+        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        crate::stops::factory::new(
+            crate::stops::concepts::decision::factory::new(
+                test_worker::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::sets::factory::new(Off),
+                Off,
+            ),
+            work.worker.prefix().clone(),
+            &Off,
+        ),
+        test_worker::evaluator(Off),
+        nested.clone(),
+    );
+    let mut worker = crate::run::factory::new(driver, Store::<false>::default(), outer.clone());
+    super::factory::new(&mut worker, &mut work.input, &mut work.context)
+        .run(&work.plan, work.node)?;
+    assert_eq!(outer, Calls("operators.worker.run", 1));
+    assert_eq!(outer, Calls("operators.run", 0));
+    assert_eq!(nested, Calls("operators.worker.run", 0));
+    assert_eq!(nested, Calls("operators.run", 1));
+    assert_eq!(nested, Calls("operators.kernel.project", 1));
+    assert_eq!(u64::from(worker.counts().step_runs), 1);
     Ok(())
 }
