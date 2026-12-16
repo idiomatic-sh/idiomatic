@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the order operator.
-use super::types::{Key, SortBytes, SortText};
+use super::types::{Key, ResolvedBytes, SortBytes, SortText};
 use crate::compare::types::NaturalKey;
-use crate::file_resources::interface::FileResourcesServicePort;
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
@@ -24,7 +24,7 @@ use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, CellWord, RowNumber, ShapeColumn};
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use std::cell::{Cell, OnceCell};
@@ -50,6 +50,63 @@ fn shape(arguments: &OrderArguments, shapes: &[&Shape]) -> Result<Shape, Operato
             },
         ],
     )))
+}
+
+/// Materialize a non-null sort operand after resolving its file-local bytes.
+fn text_key(how: OrderKind, word: CellWord, bytes: ResolvedBytes) -> Key {
+    match how {
+        OrderKind::Text => Key::Text(SortBytes(bytes.0.into())),
+        OrderKind::Natural | OrderKind::NaturalFolded => {
+            let original = SortText(String::from_utf8_lossy(&bytes.0).into());
+            if how == OrderKind::NaturalFolded {
+                Key::Folded {
+                    lower: SortText(original.0.to_lowercase().into()),
+                    original,
+                }
+            } else {
+                Key::Natural(original)
+            }
+        }
+        OrderKind::Number => Key::Number(u64::from(word).cast_signed().into()),
+    }
+}
+
+/// Apply the declared direction to the first differing operand.
+fn directed(order: Ordering, direction: SortDirection) -> Ordering {
+    if direction == SortDirection::Descending {
+        order.reverse()
+    } else {
+        order
+    }
+}
+
+/// Allocate the lazy operand slots without overflowing on wide orders.
+fn comparison_cache(rows: RowCount, columns: Count) -> Result<Vec<OnceCell<Key>>, OperatorFault> {
+    let slots = usize::from(rows)
+        .checked_mul(usize::from(columns))
+        .ok_or(OperatorFault::ShapeMismatch)?;
+    Ok(std::iter::repeat_with(OnceCell::new).take(slots).collect())
+}
+
+/// Encode a row's relative position against its predecessor.
+fn step_code(order: Ordering) -> CellWord {
+    match order {
+        Ordering::Less => 0_u64.into(),
+        Ordering::Equal => 1_u64.into(),
+        Ordering::Greater => 2_u64.into(),
+    }
+}
+
+/// Assign the final sorted positions while retaining input order for publication.
+fn record_ranks(partition: &[Entry<'_>]) -> Result<(), OperatorFault> {
+    for (rank, entry) in partition.iter().enumerate() {
+        entry.ranking.rank.set(
+            u64::try_from(rank)
+                .map_err(|_overflow| OperatorFault::ShapeMismatch)?
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 /// Compare the same character and decimal runs as a bound natural comparison.
@@ -150,21 +207,7 @@ where
                 CellKind::Number => number.cast_signed().to_string().into_bytes(),
                 CellKind::Node | CellKind::Flag | CellKind::Span => number.to_string().into_bytes(),
             };
-            match how {
-                OrderKind::Text => Key::Text(SortBytes(bytes.into())),
-                OrderKind::Natural | OrderKind::NaturalFolded => {
-                    let original = SortText(String::from_utf8_lossy(&bytes).into());
-                    if how == OrderKind::NaturalFolded {
-                        Key::Folded {
-                            lower: SortText(original.0.to_lowercase().into()),
-                            original,
-                        }
-                    } else {
-                        Key::Natural(original)
-                    }
-                }
-                OrderKind::Number => Key::Number(number.cast_signed().into()),
-            }
+            text_key(how, word, ResolvedBytes(bytes))
         };
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
@@ -184,16 +227,9 @@ where
                     ));
                 }
                 let length = usize::from(source.rows());
-                let cache_size = length
-                    .checked_mul(comparisons.len())
-                    .ok_or(OperatorFault::ShapeMismatch)?;
-                let cached_keys = std::iter::repeat_with(OnceCell::new)
-                    .take(cache_size)
-                    .collect::<Vec<_>>();
+                let cached_keys = comparison_cache(source.rows(), comparisons.len().into())?;
                 let mut caches = cached_keys.chunks(comparisons.len().max(1));
-                let rankings = std::iter::repeat_with(Ranking::default)
-                    .take(length)
-                    .collect::<Vec<_>>();
+                let rankings = Vec::from_iter(std::iter::repeat_with(Ranking::default).take(length));
                 let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &keys));
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
                 for (row, ranking) in RowNumbers::try_from(source.rows())?.zip(&rankings) {
@@ -219,11 +255,7 @@ where
                             right_cache.get_or_init(|| prepared(*kind, *mode, second));
                         let order = compare(left_key, right_key);
                         if order != Ordering::Equal {
-                            return if *direction == SortDirection::Descending {
-                                order.reverse()
-                            } else {
-                                order
-                            };
+                            return directed(order, *direction);
                         }
                     }
                     Ordering::Equal
@@ -235,21 +267,11 @@ where
                 {
                     partition.sort_by_key(|entry| u64::from(position.at(entry.row)).cast_signed());
                     for [previous, current] in partition.array_windows() {
-                        let step = match compare_rows(current, previous) {
-                            Ordering::Less => 0_u64.into(),
-                            Ordering::Equal => 1_u64.into(),
-                            Ordering::Greater => 2_u64.into(),
-                        };
+                        let step = step_code(compare_rows(current, previous));
                         current.ranking.step.set(step);
                     }
                     partition.sort_by(&mut compare_rows);
-                    for (rank, entry) in partition.iter().enumerate() {
-                        entry.ranking.rank.set(
-                            u64::try_from(rank)
-                                .map_err(|_overflow| OperatorFault::ShapeMismatch)?
-                                .into(),
-                        );
-                    }
+                    record_ranks(&partition)?;
                 }
 
                 RowWriteServicePort::append(io.writer, source.batches(), source.rows());

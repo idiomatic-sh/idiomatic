@@ -111,8 +111,6 @@ where
 
 /// The active driver holds the exclusive worker frame for a complete demand chain.
 pub(super) struct DemandService<'a, D: ObservationServicePort, S: Tables, P, R> {
-    /// Observer selected for the entire worker.
-    instruments: &'a D::Kit,
     /// Policies shared by recursive requests.
     driver: &'a D,
     /// Output slots and reusable kernel scratch.
@@ -138,7 +136,6 @@ impl<
         resources: &'a mut R,
     ) -> Self {
         Self {
-            instruments: driver.operation_observer(),
             driver,
             buffers,
             inputs,
@@ -244,7 +241,10 @@ where
         node: PlanNodeId,
         excluded: Option<&[CellWord]>,
     ) -> Result<(), OperatorFault> {
-        let start = self.instruments.enter(crate::run::constants::RUN.into());
+        let start = self
+            .driver
+            .operation_observer()
+            .enter(crate::run::constants::RUN.into());
         let mark = Count::from(self.buffers.scratch.temporaries.len());
         let cached = excluded.is_none()
             && !matches!(
@@ -266,7 +266,9 @@ where
             (true, NodeRows::Materialized(reader)) => reader.rows(),
             _ => 0.into(),
         };
-        self.instruments.leave(start, &rows_out_count(count));
+        self.driver
+            .operation_observer()
+            .leave(start, &rows_out_count(count));
         outcome
     }
     /// Reject invalid nodes before consulting file state or preparing the physical step.
@@ -329,7 +331,7 @@ where
             &self.inputs.phase(),
         )) {
             <Store as InputStoreServicePort>::Facts::from((
-                self.instruments,
+                self.driver.operation_observer(),
                 &mut *self.buffers,
                 &mut *self.inputs,
                 &mut *self.resources,
@@ -395,7 +397,8 @@ where
                 .store_recipe(&mut self.buffers.scratch, node, bound, built)?
         };
         let kernel_start = self
-            .instruments
+            .driver
+            .operation_observer()
             .enter(OperatorsPoint::Kernel(step.as_ref().as_ref().name).into());
         let run = KernelRun {
             program,
@@ -415,7 +418,7 @@ where
         ))
         .kernel(&step, run);
         let rows_out = self.buffers.store.output_rows(&result.output);
-        self.instruments.leave(
+        self.driver.operation_observer().leave(
             kernel_start,
             &[
                 MeasurementCount {

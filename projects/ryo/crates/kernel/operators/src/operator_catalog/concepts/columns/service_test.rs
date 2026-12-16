@@ -49,6 +49,10 @@ impl Instruments for ScanRecorder {
         self.events.enter(point)
     }
 
+    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
+        self.events.measure(point, operation)
+    }
+
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
         self.events.outcome(point, outcome);
     }

@@ -1,6 +1,5 @@
 //! Base rows belong to the declared relation; the worker opens their provider on first demand.
 use super::super::interface::OperatorsItem;
-use super::types::BaseTable;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
@@ -8,10 +7,13 @@ use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectedRecipe};
+use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
+use crate::run::types::{FileBuffers, NodeTable, TableHandle};
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{Count, RowCount};
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
 /// Operations on an authored base relation.
@@ -45,26 +47,30 @@ impl OperatorsItem for BaseItem<'_> {
     }
 }
 
-impl<Owner: ObservationServicePort> BaseKernelServicePort for Owner {
-    fn base_span(&self) -> impl Drop + '_ {
-        self.operation_observer()
-            .span(concat!(module_path!(), stringify!(::run)).into())
-    }
-
-    fn finish_base<T>(
-        &self,
-        slot: OnceCell<T>,
+impl<Owner: ObservationServicePort, S: Tables> BaseKernelServicePort
+    for (&Owner, &mut FileBuffers<S>)
+{
+    type Table = S::Table;
+    fn finish_base(
+        self,
+        slot: OnceCell<S::Table>,
         rows: RowCount,
         mark: Count,
-        temporaries: Count,
-    ) -> Result<BaseTable<T>, OperatorFault> {
-        let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
-        Ok(if usize::from(temporaries) > usize::from(mark) {
-            BaseTable::Promote(result)
-        } else if usize::from(rows) == 0 {
-            BaseTable::Empty
-        } else {
-            BaseTable::Lend(result)
-        })
+    ) -> Result<NodeTable<TableHandle<S::Table>>, OperatorFault> {
+        let (owner, buffers) = self;
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
+                let result = slot.into_inner().ok_or(OperatorFault::NotRun)?;
+                Ok(if buffers.scratch.temporaries.len() > usize::from(mark) {
+                    drop(buffers.scratch.temporaries.pop());
+                    buffers.store.publish_output(Some(result))
+                } else if usize::from(rows) == 0 {
+                    NodeTable::Empty
+                } else {
+                    NodeTable::Materialized(TableHandle::Lent(result))
+                })
+            },
+        )
     }
 }

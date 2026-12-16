@@ -59,20 +59,19 @@ pub(super) struct PartitionProbeService<'a, W: PartitionBindingServicePort, S: T
     /// Frame borrowed for one operation.
     buffers: &'a FileBuffers<S>,
 }
-impl<'a, W: PartitionBindingServicePort, S: Tables> PartitionProbeService<'a, W, S> {
+impl<'a, I: Instruments, W: PartitionBindingServicePort<Kit = I>, S: Tables>
+    PartitionProbeService<'a, W, S>
+{
     /// Borrow the selected worker state.
-    pub(super) fn new(worker: &'a W, buffers: &'a FileBuffers<S>) -> Self {
-        Self {
-            kit: worker.observer(),
-            buffers,
-        }
+    pub(super) const fn new(kit: &'a I, buffers: &'a FileBuffers<S>) -> Self {
+        Self { kit, buffers }
     }
 }
 impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a FileBuffers<S>)>
     for PartitionProbeService<'a, W, S>
 {
     fn from((owner, buffers): (&'a W, &'a FileBuffers<S>)) -> Self {
-        Self::new(owner, buffers)
+        Self::new(owner.observer(), buffers)
     }
 }
 
@@ -83,20 +82,19 @@ pub(super) struct PartitionFilterService<'a, W: PartitionBindingServicePort, S: 
     /// Frame borrowed for one operation.
     buffers: &'a mut FileBuffers<S>,
 }
-impl<'a, W: PartitionBindingServicePort, S: Tables> PartitionFilterService<'a, W, S> {
+impl<'a, I: Instruments, W: PartitionBindingServicePort<Kit = I>, S: Tables>
+    PartitionFilterService<'a, W, S>
+{
     /// Borrow the selected worker state.
-    pub(super) fn new(worker: &'a W, buffers: &'a mut FileBuffers<S>) -> Self {
-        Self {
-            kit: worker.observer(),
-            buffers,
-        }
+    pub(super) const fn new(kit: &'a I, buffers: &'a mut FileBuffers<S>) -> Self {
+        Self { kit, buffers }
     }
 }
 impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a mut FileBuffers<S>)>
     for PartitionFilterService<'a, W, S>
 {
     fn from((owner, buffers): (&'a W, &'a mut FileBuffers<S>)) -> Self {
-        Self::new(owner, buffers)
+        Self::new(owner.observer(), buffers)
     }
 }
 

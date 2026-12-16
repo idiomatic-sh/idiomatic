@@ -50,7 +50,7 @@ impl<'a, W: WritersServicePort, S: Tables> From<(&'a W, &'a mut S, &'a S::Prepar
     for WorkerOutputService<'a, W, S>
 {
     fn from((policy, store, shape, room): (&'a W, &'a mut S, &'a S::Prepared, RowCount)) -> Self {
-        Self::new(policy, store, shape, room)
+        Self::new(policy.observer(), store, shape, room)
     }
 }
 
@@ -68,16 +68,16 @@ pub(super) struct WorkerOutputService<'a, W: WritersServicePort, S: Tables> {
     inner: Option<S::Writer>,
 }
 
-impl<'a, W: WritersServicePort, S: Tables> WorkerOutputService<'a, W, S> {
+impl<'a, I: Instruments, W: WritersServicePort<Kit = I>, S: Tables> WorkerOutputService<'a, W, S> {
     /// Borrow the active store while deferring physical allocation to the first write.
-    pub(super) fn new(
-        worker: &'a W,
+    pub(super) const fn new(
+        instruments: &'a I,
         store: &'a mut S,
         shape: &'a S::Prepared,
         room: RowCount,
     ) -> Self {
         Self {
-            instruments: worker.observer(),
+            instruments,
             store,
             shape,
             room,

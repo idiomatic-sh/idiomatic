@@ -1,6 +1,5 @@
 //! The historical file-three fixture using the worker's physical native table reader.
 use super::super::interface::OperatorsItem as _;
-use super::types::BaseTable;
 use crate::cases::Recipe;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
@@ -11,11 +10,12 @@ use crate::prepare::types::PlanInput;
 use crate::prepare::types::TreeForm;
 use crate::prepare::types::TreeInput;
 use crate::run::types::NativeExtent;
-use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
-use crate::test_tables::TestTable;
+use crate::run::types::{FileBuffers, NodeTable, TableHandle};
+use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{FactForm, Relation};
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -173,28 +173,43 @@ fn base_binding_rejects_multiple_relation_schemas() {
 
 #[test]
 fn base_ownership_depends_on_temporary_growth_before_row_count() {
-    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let finish = |slot: OnceCell<u32>, rows: usize, after: usize| {
-        worker.finish_base(slot, rows.into(), 2_usize.into(), after.into())
-    };
+    let kit = Recorder::default();
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    let shape = crate::test_operations::schema();
+    let empty = TestTable::from_rows(&shape, &[]);
+    let rows = TestTable::from_rows(&shape, &[&[7; 10]]);
+    buffers.scratch.temporaries.push(empty.clone());
+    let mark = 1_usize.into();
     assert!(matches!(
-        finish(OnceCell::new(), 1, 2),
+        (&worker, &mut buffers).finish_base(OnceCell::new(), 1_usize.into(), mark),
         Err(OperatorFault::NotRun)
     ));
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    buffers.scratch.temporaries.push(empty.clone());
     assert!(matches!(
-        finish(OnceCell::from(7), 0, 3),
-        Ok(BaseTable::Promote(7))
+        (&worker, &mut buffers).finish_base(OnceCell::from(empty.clone()), 0_usize.into(), mark),
+        Ok(NodeTable::Empty)
+    ));
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    assert!(matches!(
+        (&worker, &mut buffers).finish_base(OnceCell::from(empty), 0_usize.into(), mark),
+        Ok(NodeTable::Empty)
     ));
     assert!(matches!(
-        finish(OnceCell::from(8), 0, 2),
-        Ok(BaseTable::Empty)
+        (&worker, &mut buffers).finish_base(OnceCell::from(rows.clone()), 1_usize.into(), mark),
+        Ok(NodeTable::Materialized(TableHandle::Lent(table))) if table.rows_as_words() == [[7; 10]]
     ));
+    buffers.scratch.temporaries.push(rows.clone());
     assert!(matches!(
-        finish(OnceCell::from(9), 1, 2),
-        Ok(BaseTable::Lend(9))
+        (&worker, &mut buffers).finish_base(OnceCell::from(rows), 1_usize.into(), mark),
+        Ok(NodeTable::Materialized(TableHandle::Owned(table))) if table.rows_as_words() == [[7; 10]]
     ));
-    assert!(matches!(
-        finish(OnceCell::from(10), 1, 3),
-        Ok(BaseTable::Promote(10))
-    ));
+    assert_eq!(buffers.scratch.temporaries.len(), 1);
+    let snapshot = kit.snapshot().expect("all publication spans closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::operator_catalog::collections::operators::base::item::run"].calls,
+        5
+    );
 }

@@ -80,17 +80,17 @@ pub(super) struct InputReaderService<'a, 'p, W: InputsServicePort, T, D, S: Tabl
     /// Provider, store and resources of the active invocation.
     run: &'a mut Evaluation<'p, D, S, P, R>,
 }
-impl<'a, 'p, W: InputsServicePort, T, D, S: Tables, P, R>
+impl<'a, 'p, I: Instruments, W: InputsServicePort<Kit = I>, T, D, S: Tables, P, R>
     InputReaderService<'a, 'p, W, T, D, S, P, R>
 {
     /// Bind the execution once, before reading producer ordinals.
     pub(super) fn new(
-        worker: &'a W,
+        instruments: &'a I,
         tables: &'a T,
         run: &'a mut Evaluation<'p, D, S, P, R>,
     ) -> Self {
         Self {
-            instruments: worker.observer(),
+            instruments,
             tables,
             run,
         }
@@ -101,7 +101,7 @@ impl<'a, 'p, W: InputsServicePort + AsRef<T>, T: NativeTablesServicePort, D, S: 
     for InputReaderService<'a, 'p, W, T, D, S, P, R>
 {
     fn from((worker, run): (&'a W, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
-        Self::new(worker, worker.as_ref(), run)
+        Self::new(worker.observer(), worker.as_ref(), run)
     }
 }
 impl<

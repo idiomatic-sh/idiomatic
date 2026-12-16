@@ -66,16 +66,23 @@ fn binding_retries_on_the_same_frame() {
     let snapshot = events.snapshot().expect("completed bindings");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(
+        points["ryo_operators::operator_catalog::collections::operators::rows::item::run"].calls,
+        1
+    );
+    assert_eq!(
         points["ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets"].calls,
         2
     );
 }
 
-fn check<D, P: PlanInputsServicePort<Store>, R: FileResourcesServicePort>(
+fn check<D, P, R>(
     service: &(impl OrderedSetsBindingServicePort + ObservationServicePort<Kit = ScanRecorder>),
     frame: &mut Evaluation<'_, D, Store, P, R>,
     step: &PreparedStep,
-) {
+) where
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
     assert_eq!(service.operation_observer().scope, "ordered sets");
     assert_eq!(
         service.bind_sets(frame).rows(step),

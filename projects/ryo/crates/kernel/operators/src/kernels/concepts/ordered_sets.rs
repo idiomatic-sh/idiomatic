@@ -1,5 +1,5 @@
 //! Execute ordered-pair and set-algebra kernels on worker buffers.
-pub mod factory;
+pub(crate) mod factory;
 pub mod interface;
 mod service;
 #[cfg(test)]

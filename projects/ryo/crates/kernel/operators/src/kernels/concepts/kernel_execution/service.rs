@@ -73,7 +73,6 @@ use crate::kernels::types::Evaluation;
 use crate::kernels::types::PreparedStep;
 use crate::operands::types::NullKeyPolicy;
 use crate::operands::types::{FileDomain, ProbeMark};
-use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
@@ -98,7 +97,6 @@ use crate::run::types::{NodeRows, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
-use operators::base::types::BaseTable;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{KeyReach, RowCount};
@@ -2116,18 +2114,8 @@ where
                 let mark = self.run.buffers.scratch.temporaries.len().into();
                 let slot = OnceCell::new();
                 let rows = self.pull_ready(owner, 0.into(), &slot)?.rows();
-                let temporaries = self.run.buffers.scratch.temporaries.len().into();
-                let _publication = self.owner.base_span();
-                match self.owner.finish_base(slot, rows, mark, temporaries)? {
-                    BaseTable::Promote(result) => {
-                        drop(self.run.buffers.scratch.temporaries.pop());
-                        self.run.output = self.run.buffers.store.publish_output(Some(result));
-                    }
-                    BaseTable::Lend(result) => {
-                        self.run.output = NodeTable::Materialized(TableHandle::Lent(result));
-                    }
-                    BaseTable::Empty => self.run.output = NodeTable::Empty,
-                }
+                self.run.output =
+                    (self.owner, &mut *self.run.buffers).finish_base(slot, rows, mark)?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {

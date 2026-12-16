@@ -1,20 +1,18 @@
 //! Publish a ready base table according to its ownership and row count.
-use crate::operator_catalog::collections::operators::base::types::BaseTable;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::types::{NodeTable, TableHandle};
 use ryo_table::table::types::{Count, RowCount};
 use std::cell::OnceCell;
 
-/// Publish a ready base table according to its ownership and row count.
+/// Publish a ready base table in its worker's store.
 pub(crate) trait BaseKernelServicePort {
-    /// Cover the ownership decision and the subsequent publication.
-    #[must_use = "hold the guard through publication"]
-    fn base_span(&self) -> impl Drop + '_;
-    /// Choose how to publish a ready base table from its ownership and row count.
-    fn finish_base<T>(
-        &self,
-        slot: OnceCell<T>,
+    /// Table representation selected by the store.
+    type Table;
+    /// Promote newly produced temporaries and lend previously published tables.
+    fn finish_base(
+        self,
+        slot: OnceCell<Self::Table>,
         rows: RowCount,
         mark: Count,
-        temporaries: Count,
-    ) -> Result<BaseTable<T>, OperatorFault>;
+    ) -> Result<NodeTable<TableHandle<Self::Table>>, OperatorFault>;
 }
