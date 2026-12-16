@@ -11,6 +11,7 @@ use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
 use crate::compare::concepts::glob_pattern::types::GlobText;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
+use crate::compare::concepts::scalar_evaluation::service_test::CellWorker;
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort as _;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
 use crate::compare::schema::ScalarCell;
@@ -25,7 +26,6 @@ use crate::operator_catalog::concepts::select_execution::interface::SelectExecut
 use crate::operator_catalog::errors::InvalidPatternFault;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::service_test::Calls;
-use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_worker::Context;
 use crate::{
     operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
@@ -234,12 +234,8 @@ fn folds_and_of_not_equal_into_outside_present_preserving_null_semantics() {
         bytes: Vec::new(),
     };
     let worker = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
-    let mut res = crate::compare::concepts::scalar_evaluation::factory::new(
-        &Off,
-        worker.selected_functions(),
-        &worker,
-        &mut res,
-    );
+    let cells = CellWorker::from(&worker);
+    let mut res = cells.loan(&mut res);
     let null_cell = ScalarCell(CellKind::Symbol, u64::MAX.into());
     assert_eq!(
         PredicateOutcome::from(res.evaluate_member_set(

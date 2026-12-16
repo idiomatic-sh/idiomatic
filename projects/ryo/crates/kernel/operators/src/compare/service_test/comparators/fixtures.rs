@@ -1,6 +1,7 @@
 //! Shared worker fixture for comparator unit tests.
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use crate::compare::concepts::scalar_evaluation::service_test::CellWorker;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::observation::interface::ObservationServicePort;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -99,18 +100,6 @@ where
         + GlobCompilerServicePort,
     B::Selection: ScalarSelectionServicePort,
 {
-    fn values<'a>(
-        &'a self,
-        words: &'a mut impl ScalarWordsServicePort,
-    ) -> impl ScalarValuesServicePort + 'a {
-        crate::compare::concepts::scalar_evaluation::factory::new(
-            self.0.operation_observer(),
-            self.0.selected_functions(),
-            &self.0,
-            words,
-        )
-    }
-
     /// Evaluate one bound expression against row cursors using pure literal binding (for unit tests).
     fn evaluate_row_pure<C>(
         &self,
@@ -228,7 +217,7 @@ where
             predicate,
             columns,
             rows,
-            &mut self.values(resources),
+            &mut CellWorker::from(&self.0).loan(resources),
         )?))
     }
     /// Evaluate one output expression into the worker's word domain in unit tests.
@@ -243,7 +232,12 @@ where
         C: ColumnRead,
     {
         Ok(self
-            .evaluate_row_pure(operand, columns, rows, &mut self.values(resources))?
+            .evaluate_row_pure(
+                operand,
+                columns,
+                rows,
+                &mut CellWorker::from(&self.0).loan(resources),
+            )?
             .1)
     }
     /// Evaluate a dynamic `glob_any` or `matches` predicate with worker-local per-`TextId` caching.
@@ -255,7 +249,8 @@ where
         answers: &mut AnswerBank,
         res: &mut impl ScalarWordsServicePort,
     ) -> Result<ScalarCell, OperatorFault> {
-        self.values(res)
+        CellWorker::from(&self.0)
+            .loan(res)
             .evaluate_dynamic_pattern(function, left, right, answers)
     }
 }

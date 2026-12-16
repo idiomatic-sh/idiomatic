@@ -189,6 +189,11 @@ impl<B: SelectionBindingServicePort> SelectionBindingServicePort for Scan<B> {
         self.1
             .measure("operators.scan.bands".into(), || self.0.bands())
     }
+    type PairPaths = B::PairPaths;
+    fn pair_paths(&self) -> &Self::PairPaths {
+        self.1
+            .measure("operators.scan.pair_paths".into(), || self.0.pair_paths())
+    }
     type Candidates = B::Candidates;
     fn candidates(&self) -> &Self::Candidates {
         self.0.candidates()

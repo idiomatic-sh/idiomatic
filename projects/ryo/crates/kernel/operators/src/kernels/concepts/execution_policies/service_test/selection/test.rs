@@ -8,6 +8,7 @@ use crate::compare::types::{Scalar, SourceAlias};
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::flat_eval;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
@@ -86,6 +87,10 @@ impl<B: SelectionBindingServicePort> SelectionBindingServicePort for GeneralOnly
     fn flat(&self) -> &Self::Flat {
         self.0.flat()
     }
+    type PairPaths = B::PairPaths;
+    fn pair_paths(&self) -> &Self::PairPaths {
+        self.0.pair_paths()
+    }
     type Candidates = B::Candidates;
     fn candidates(&self) -> &Self::Candidates {
         self.0.candidates()
@@ -129,6 +134,7 @@ fn selection_and_nested_pair_strategy_can_be_replaced_independently() {
     let normal = product(selection_scan::factory::new(
         Off,
         band::factory::new(Off),
+        crate::kernels::concepts::band_paths::factory::new(Off),
         candidate_cursor::factory::new(Off),
         flat_eval::factory::new(Off),
     ))
@@ -137,6 +143,7 @@ fn selection_and_nested_pair_strategy_can_be_replaced_independently() {
     let rejected = product(selection_scan::factory::new(
         Off,
         RejectPair,
+        crate::kernels::concepts::band_paths::factory::new(Off),
         candidate_cursor::factory::new(Off),
         flat_eval::factory::new(Off),
     ));
@@ -432,6 +439,7 @@ fn cursor_and_compiler_loans_are_independently_selected() {
     let skipped = selection_scan::factory::new(
         Off,
         RejectPair,
+        crate::kernels::concepts::band_paths::factory::new(Off),
         SkipFirst(candidate_cursor::factory::new(Off)),
         flat_eval::factory::new(Off),
     );
@@ -442,6 +450,7 @@ fn cursor_and_compiler_loans_are_independently_selected() {
     let reversed = selection_scan::factory::new(
         Off,
         band::factory::new(Off),
+        crate::kernels::concepts::band_paths::factory::new(Off),
         candidate_cursor::factory::new(Off),
         Reversed(flat_eval::factory::new(Off)),
     );
@@ -460,6 +469,7 @@ fn cursor_and_compiler_observe_their_own_worker_recorders() {
     let binding = selection_scan::factory::new(
         Off,
         RejectPair,
+        crate::kernels::concepts::band_paths::factory::new(Off),
         candidate_cursor::factory::new(cursors.clone()),
         flat_eval::factory::new(flat.clone()),
     );
@@ -502,4 +512,59 @@ fn general_and_pair_dispatch_reuse_the_policy_selected_for_the_scan() {
     .unwrap();
     assert_eq!(paired, general);
     assert_eq!(calls.get(), 1);
+}
+
+#[derive(Clone)]
+struct RejectPaths(OperatorFault);
+
+impl BandPathBindingServicePort for RejectPaths {
+    type Kit = Off;
+    fn observer(&self) -> &Off {
+        &Off
+    }
+    type Paths<'scan, 'read, 'cols, S, P, E, F>
+        = &'scan RejectPaths
+    where
+        'cols: 'read,
+        'read: 'scan,
+        S: TableReadServicePort + 'cols,
+        P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
+        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+        F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan;
+}
+
+impl<'a, S, C, P, E, F> From<(&'a RejectPaths, S, C, P, E, F)> for &'a RejectPaths {
+    fn from((policy, ..): (&'a RejectPaths, S, C, P, E, F)) -> Self {
+        policy
+    }
+}
+
+impl BandPathsServicePort for &RejectPaths {
+    fn sorted(&mut self, _request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
+        Ok(BandHandled::Fallback)
+    }
+    fn pushed(&mut self, _request: BandRequest<'_>) -> Result<BandHandled, OperatorFault> {
+        Err(self.0.clone())
+    }
+}
+
+#[test]
+fn the_selected_pair_algorithms_control_both_product_paths() {
+    let binding = selection_scan::factory::new(
+        Off,
+        band::factory::new(Off),
+        RejectPaths(OperatorFault::NotRun),
+        candidate_cursor::factory::new(Off),
+        flat_eval::factory::new(Off),
+    );
+    assert_eq!(product(binding.clone()), Err(OperatorFault::NotRun));
+    let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
+    assert_eq!(
+        select_rows(binding.clone(), groups, SelectionCase::DistinctPair),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(
+        product(GeneralOnly(binding, Off)).unwrap(),
+        [[5, 9], [5, 3], [2, 9], [2, 3]]
+    );
 }

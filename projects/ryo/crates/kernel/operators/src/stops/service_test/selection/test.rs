@@ -1,6 +1,5 @@
 //! A caller can rule out a specific file independently of the provider.
 use super::super::super::interface::StopsServicePort;
-use crate::compare::service_test::Remap;
 use crate::compare::types::Function;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
@@ -10,6 +9,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::RunPhase;
+use crate::scalar_selection::service_test::Remap;
 use crate::steps::types::PlanNodeId;
 use crate::stop_file::interface::StopFileServicePort;
 use crate::stops::concepts::decision::interface::DecisionServicePort;

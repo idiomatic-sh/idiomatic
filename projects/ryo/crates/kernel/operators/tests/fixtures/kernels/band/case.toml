@@ -397,6 +397,12 @@ counts = {}
 
 [[points]]
 operation = "policy.band"
+point = "operators.scan.pair_paths"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.band"
 point = "operators.scan.empty_input"
 calls = 1
 counts = {}
@@ -432,6 +438,12 @@ outcomes = { Handled = 1 }
 [[points]]
 operation = "band"
 point = "operators.scan.bands"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "band"
+point = "operators.scan.pair_paths"
 calls = 1
 counts = {}
 

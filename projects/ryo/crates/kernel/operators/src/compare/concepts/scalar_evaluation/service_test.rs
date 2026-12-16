@@ -1,11 +1,13 @@
 //! Check the scanner's active dictionary and independently known outcomes.
 use super::interface::ScalarEvaluationServicePort;
+use super::service::ScalarEvaluationService;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
+use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
+use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::compare::schema::FileDecision;
 use crate::compare::schema::ScalarCell;
-use crate::compare::service_test::Remap;
 use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundComparison, Comparator, Scalar,
 };
@@ -15,12 +17,14 @@ use crate::operator_catalog::errors::OperatorFault::WrongBinding;
 use crate::run::service_test::Calls;
 use crate::run::service_test::ScanRecorder;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_match::interface::ScalarMatchServicePort as _;
+use crate::scalar_selection::service_test::Remap;
 use crate::test_tables::{TestCursor, TestTable};
 use crate::test_worker::Context;
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::Function,
     compare::types::PredicateOutcome, operator_catalog::errors::OperatorFault,
-    scalar_selection::interface::ScalarSelectionServicePort as _,
+    scalar_selection::interface::ScalarSelectionServicePort,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -32,6 +36,59 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 
 mod values;
+
+struct Selected<'a, F>(&'a F);
+
+impl<F: ScalarSelectionServicePort> ScalarSelectionServicePort for Selected<'_, F> {
+    fn select(&self, function: Function) -> Function {
+        self.0.select(function)
+    }
+}
+
+/// Exercise private cell operations through the native worker's production session.
+/// Alternate workers only owe the public evaluator contract.
+pub(in crate::compare) struct CellWorker<'a, B: ObservationServicePort + ScalarBindingsServicePort>
+{
+    worker: ScalarEvaluationService<B::Kit, Selected<'a, B::Selection>>,
+    binder: &'a B,
+}
+impl<'a, B> From<&'a B> for CellWorker<'a, B>
+where
+    B: ObservationServicePort + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>,
+{
+    fn from(binder: &'a B) -> Self {
+        Self {
+            worker: ScalarEvaluationService::new(
+                binder.operation_observer().clone(),
+                Selected(binder.selected_functions()),
+            ),
+            binder,
+        }
+    }
+}
+impl<B> CellWorker<'_, B>
+where
+    B: ObservationServicePort
+        + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
+        + ExpressionBindingServicePort,
+{
+    pub(in crate::compare) fn loan<'a>(
+        &'a self,
+        words: &'a mut impl ScalarWordsServicePort,
+    ) -> impl ScalarEvaluationServicePort + ScalarValuesServicePort + 'a {
+        session(&self.worker, self.binder, words)
+    }
+}
+
+/// Open a file through whichever implementation the worker selected.
+fn session<'a, S, B, W>(worker: &'a S, binder: &'a B, words: &'a mut W) -> S::Session<'a, B, W>
+where
+    S: ScalarWorkerServicePort,
+    B: ExpressionBindingServicePort,
+    W: ScalarWordsServicePort,
+{
+    S::Session::from((worker.scalar_policy(), words, binder))
+}
 
 #[test]
 fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
@@ -51,17 +108,21 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .expect("valid prefix");
     let kit = Recorder::default();
+    let worker = super::factory::new(kit.clone(), Remap(Function::StartsWith, Function::EndsWith));
     check(
-        &mut super::factory::new(
-            &kit,
-            &Remap(Function::StartsWith, Function::EndsWith),
-            &service,
-            &mut words,
-        ),
-        &kit,
+        &worker,
+        &service,
+        &mut words,
         &compiled,
         ScalarCell(CellKind::Symbol, u64::from(u32::from(mixed)).into()),
         ScalarCell(CellKind::Symbol, u64::from(u32::from(path)).into()),
+    );
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::compare::collections::functions::lower::item::write",
+            2
+        )
     );
 }
 
@@ -76,17 +137,22 @@ impl PartialEq for FileDecision<'_> {
     }
 }
 
-fn check(
-    service: &mut (
-             impl ScalarEvaluationServicePort
-             + ScalarBindingsServicePort<Selection = Remap>
-             + ObservationServicePort<Kit = Recorder>
-         ),
-    kit: &Recorder,
+fn check<S>(
+    worker: &S,
+    binder: &impl ExpressionBindingServicePort,
+    words: &mut impl ScalarWordsServicePort,
     predicate: &BoundComparison,
     mixed: ScalarCell,
     path: ScalarCell,
-) {
+) where
+    S: ScalarWorkerServicePort<Selection = Remap, Kit = Recorder>,
+{
+    let mut service = S::Session::from((worker.scalar_policy(), words, binder));
+    let kit = worker.operation_observer();
+    assert!(std::ptr::eq(
+        service.selected_functions(),
+        worker.selected_functions()
+    ));
     assert_eq!(
         service.selected_functions(),
         &Remap(Function::StartsWith, Function::EndsWith)
@@ -119,6 +185,7 @@ fn check(
     let bad = Scalar::Call(Function::StartsWith, vec![]);
     assert_eq!(service.evaluate_file(&one, file.1), Ok(low));
     assert_eq!(service.evaluate_file(&bad, file.1), Err(WrongBinding));
+    assert_eq!(service.evaluate_file(&one, file.1), Ok(low));
     let domain = FileDomain::General;
     let value = |cell: ScalarCell| Box::new(Scalar::Value(cell.0, cell.1));
     let passing = Scalar::Compare(Comparator::Less, value(low), value(high));
@@ -287,6 +354,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
     };
     let items = crate::scalar_selection::factory::new(Off);
     let worker = crate::compare::factory::new(crate::builder::evaluation(items.clone(), &Off), Off);
+    let scalar = super::factory::new(Off, items);
     let binder = RejectPrefix(Cell::new(0));
     let columns: &[Vec<TestCursor<'_>>] = &[];
     let mut answers = AnswerBank::default();
@@ -299,7 +367,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
     );
     let yes = ScalarCell(CellKind::Flag, 1_u64.into());
     {
-        let mut rejected = super::factory::new(&Off, &items, &binder, &mut words);
+        let mut rejected = session(&scalar, &binder, &mut words);
         {
             let mut scan = rejected.row_evaluator()(columns, &mut answers);
             assert_eq!(scan(&predicate, &[]), Err(WrongBinding));
@@ -314,7 +382,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
     assert_eq!(binder.0.get(), 3);
     {
         let overridden = RejectVerdict(&worker);
-        let mut rejecting = super::factory::new(&Off, &items, &overridden, &mut words);
+        let mut rejecting = session(&scalar, &overridden, &mut words);
         let no = ScalarCell(CellKind::Flag, 0_u64.into());
         assert_eq!(
             rejecting.row_evaluator()(columns, &mut answers)(&predicate, &[]),
@@ -322,7 +390,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         );
         assert_eq!(rejecting.evaluate_file(&predicate, 1_u64.into()), Ok(no));
     }
-    let mut accepting = super::factory::new(&Off, &items, &worker, &mut words);
+    let mut accepting = session(&scalar, &worker, &mut words);
     assert_eq!(
         accepting.row_evaluator()(columns, &mut answers)(&predicate, &[]),
         Ok(yes)
@@ -356,7 +424,8 @@ fn symbol_answers_reuse_positive_and_negative_verdicts_across_pages() {
     let predicate = worker
         .bind(Function::Matches, b"[02468]$".as_slice().into())
         .expect("even digit suffix");
-    let mut evaluator = super::factory::new(&Off, worker.selected_functions(), &worker, &mut words);
+    let cells = CellWorker::from(&worker);
+    let mut evaluator = cells.loan(&mut words);
     let mut bank = AnswerBank::default();
     bank.matchers.push(AnswerPages::default());
     for &(id, expected) in entries.iter().chain(entries.iter().rev()) {
@@ -395,7 +464,17 @@ fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let worker = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
+    let observer = ScanRecorder {
+        scope: "row scan",
+        events: Recorder::default(),
+    };
+    let scalar = super::factory::new(observer.clone(), crate::scalar_selection::factory::new(Off));
+    let binding = crate::compare::concepts::evaluation_binding::factory::new(
+        scalar,
+        crate::builder::globs(&Off),
+        Off,
+    );
+    let worker = crate::compare::factory::new(binding, Off);
     let predicate = Scalar::Test(
         worker
             .bind(Function::StartsWith, b"src/".as_slice().into())
@@ -403,12 +482,7 @@ fn one_column_scan_reuses_the_workers_positive_and_negative_symbol_answers() {
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
         AnswerScope::Worker(AnswerSlot(0)),
     );
-    let observer = ScanRecorder {
-        scope: "row scan",
-        events: Recorder::default(),
-    };
-    let mut evaluator =
-        super::factory::new(&observer, worker.selected_functions(), &worker, &mut words);
+    let mut evaluator = worker.evaluation()(&mut words);
     let mut bank = AnswerBank::default();
     bank.matchers.push(AnswerPages::default());
     {

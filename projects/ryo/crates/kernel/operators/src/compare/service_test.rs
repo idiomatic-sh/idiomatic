@@ -9,6 +9,7 @@ use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::frame_owner::interface::FrameOwnerServicePort as _;
 use crate::kernels::types::SelectionPolicies;
 use crate::operator_catalog::concepts::operator_bindings;
+use crate::scalar_selection::service_test::Remap;
 
 use super::constants::{DYNAMIC_PATTERN_CACHE_CAP, SOFT_CAP_DYNAMIC_LOCAL};
 use super::schema::MembershipHit;
@@ -68,16 +69,6 @@ impl From<&BoundComparison> for Function {
             BoundPredicate::Finite(_) => Self::FloatTextGreaterOrEqual,
             BoundPredicate::Successor(_) => Self::IntegerSuccessor,
         }
-    }
-}
-
-/// Replace a single predicate, leaving all other scalar calls unchanged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Remap(pub(crate) Function, pub(crate) Function);
-
-impl ScalarSelectionServicePort for Remap {
-    fn select(&self, function: Function) -> Function {
-        if function == self.0 { self.1 } else { function }
     }
 }
 

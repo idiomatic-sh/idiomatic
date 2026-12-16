@@ -6,7 +6,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
-use crate::kernels::concepts::band_paths::factory as band_paths;
+use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
 use crate::kernels::concepts::band_paths::types::PairContext;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
@@ -262,6 +262,7 @@ where
                 let ctx = PairContext::from((columns.as_slice(), spec));
                 let compiler = Compiler::<B, _>::from((self.policies.flat(), columns.as_slice()));
                 let binding = self.policies.bands();
+                let algorithms = self.policies.pair_paths();
                 let request = BandRequest {
                     select,
                     probe: &spec.args.probe,
@@ -286,7 +287,8 @@ where
                 let outcome = match distinct {
                     None => {
                         let emit = |rows, eval_fn: &mut _| append(rows, eval_fn, &mut fields);
-                        let paths = band_paths::new(self.kit, &pair, ctx, &compiler, eval, emit);
+                        let loan = (algorithms, pair.as_slice(), ctx, &compiler, eval, emit);
+                        let paths = <B::PairPaths as BandPathBindingServicePort>::Paths::from(loan);
                         <B::Band as BandBindingServicePort>::Pair::from((binding, paths))
                             .run_pair(request)
                     }
@@ -321,7 +323,8 @@ where
                             }
                             Ok(())
                         };
-                        let paths = band_paths::new(self.kit, &pair, ctx, &compiler, eval, emit);
+                        let loan = (algorithms, pair.as_slice(), ctx, &compiler, eval, emit);
+                        let paths = <B::PairPaths as BandPathBindingServicePort>::Paths::from(loan);
                         <B::Band as BandBindingServicePort>::Pair::from((binding, paths))
                             .run_pair(request)
                     }

@@ -1,28 +1,14 @@
-//! Bind the chosen scalar policy, recorder and active dictionary for one scan.
-use super::interface::ScalarEvaluationServicePort;
+//! Select the scalar mapping and recorder shared by active file evaluators.
 use super::service::ScalarEvaluationService;
-use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
-use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
-use crate::observation::interface::ObservationServicePort;
-use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
 use instrumentation::Instruments;
 
-/// Borrow each dependency without cloning or allocating row state.
-pub(crate) fn new<'a, I, F>(
-    kit: &'a I,
-    items: &'a F,
-    binder: &'a impl ExpressionBindingServicePort,
-    words: &'a mut impl ScalarWordsServicePort,
-) -> impl ScalarEvaluationServicePort
-+ ScalarValuesServicePort
-+ ScalarBindingsServicePort<Selection = F>
-+ ObservationServicePort<Kit = I>
-+ 'a
+/// Choose the reusable scalar worker before opening any dictionaries.
+pub fn new<I, F>(kit: I, items: F) -> impl ScalarWorkerServicePort<Kit = I, Selection = F> + Clone
 where
     I: Instruments,
-    F: ScalarSelectionServicePort,
+    F: ScalarSelectionServicePort + Clone,
 {
-    ScalarEvaluationService::new(kit, items, binder, words)
+    ScalarEvaluationService::new(kit, items)
 }

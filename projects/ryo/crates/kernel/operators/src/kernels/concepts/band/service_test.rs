@@ -64,9 +64,14 @@ where
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
-    let kit = owner.operation_observer();
-    let paths =
-        crate::kernels::concepts::band_paths::factory::new(kit, inputs, ctx, compiler, eval, emit);
+    let paths = crate::kernels::concepts::band_path_binding::interface_test::open(
+        owner.selection().pair_paths(),
+        inputs,
+        ctx,
+        compiler,
+        eval,
+        emit,
+    );
     dispatch(owner.selection().bands(), paths)
 }
 
@@ -897,8 +902,8 @@ fn factory_retries_the_failed_row_before_advancing() {
     let mut observed = Vec::new();
     check(
         &super::factory::new(Recorder::default()),
-        crate::kernels::concepts::band_paths::factory::new(
-            &Off,
+        crate::kernels::concepts::band_path_binding::interface_test::open(
+            &crate::kernels::concepts::band_paths::factory::new(Off),
             &readers.each_ref(),
             ctx,
             &flat_tests::open_compiler(&flat, ctx.columns),

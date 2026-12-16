@@ -6,6 +6,7 @@ use crate::compare::concepts::expression_binding::interface::ExpressionBindingSe
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
 use crate::compare::constants::DYNAMIC_PATTERN_CACHE_CAP;
 use crate::compare::constants::{FALSE, TRUE};
 use crate::compare::constants::{
@@ -40,39 +41,76 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::num::NonZeroU32;
 
-/// A scan-scoped worker with no independently allocated state.
-pub(super) struct ScalarEvaluationService<'a, I, F, B, W> {
+/// Retain owned policy choices between scans and borrow each for the active evaluator.
+#[derive(Clone)]
+pub(super) struct ScalarEvaluationService<I, F, B = (), W = ()> {
     /// Same kit used by scalar dispatch in this worker.
-    kit: &'a I,
+    kit: I,
     /// The caller's function choices.
-    items: &'a F,
+    items: F,
     /// Predicate binding strategy selected at the scan boundary.
-    binder: &'a B,
+    binder: B,
     /// Active dictionary and file path.
-    words: &'a mut W,
+    words: W,
 }
-impl<I: Instruments, F, B, W> ObservationServicePort for ScalarEvaluationService<'_, I, F, B, W> {
+impl<I: Instruments, F: ScalarSelectionServicePort> ScalarEvaluationService<I, F> {
+    /// Bind the policy and recording implementation before opening the first file.
+    pub(super) const fn new(kit: I, items: F) -> Self {
+        Self {
+            kit,
+            items,
+            binder: (),
+            words: (),
+        }
+    }
+}
+impl<I: Instruments, F> ObservationServicePort for ScalarEvaluationService<I, F> {
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.kit
+    }
+}
+impl<I, F> ScalarBindingsServicePort for ScalarEvaluationService<I, F> {
+    type Selection = F;
+    fn selected_functions(&self) -> &F {
+        &self.items
+    }
+}
+impl<I: Instruments, F: ScalarSelectionServicePort> ScalarWorkerServicePort
+    for ScalarEvaluationService<I, F>
+{
+    type Session<'a, B, W>
+        = ScalarEvaluationService<&'a I, &'a F, &'a B, &'a mut W>
+    where
+        Self: 'a,
+        B: ExpressionBindingServicePort + 'a,
+        W: ScalarWordsServicePort + 'a;
+    type Policy<'a>
+        = (&'a I, &'a F)
+    where
+        Self: 'a;
+    fn scalar_policy(&self) -> Self::Policy<'_> {
+        (&self.kit, &self.items)
+    }
+}
+impl<I: Instruments, F, B, W> ObservationServicePort
+    for ScalarEvaluationService<&I, &F, &B, &mut W>
+{
     type Kit = I;
     fn operation_observer(&self) -> &I {
         self.kit
     }
 }
-impl<I, F, B, W> ScalarBindingsServicePort for ScalarEvaluationService<'_, I, F, B, W> {
+impl<I, F, B, W> ScalarBindingsServicePort for ScalarEvaluationService<&I, &F, &B, &mut W> {
     type Selection = F;
     fn selected_functions(&self) -> &F {
         self.items
     }
 }
-impl<
-    'a,
-    I: Instruments,
-    F: ScalarSelectionServicePort,
-    B: ExpressionBindingServicePort,
-    W: ScalarWordsServicePort,
-> ScalarEvaluationService<'a, I, F, B, W>
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)>
+    for ScalarEvaluationService<&'a I, &'a F, &'a B, &'a mut W>
 {
-    /// Select each collaborator before the first row.
-    pub(super) const fn new(kit: &'a I, items: &'a F, binder: &'a B, words: &'a mut W) -> Self {
+    fn from(((kit, items), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self {
         Self {
             kit,
             items,
@@ -87,7 +125,7 @@ impl<
     F: ScalarSelectionServicePort,
     B: ExpressionBindingServicePort,
     W: ScalarWordsServicePort,
-> ScalarEvaluationServicePort for ScalarEvaluationService<'_, I, F, B, W>
+> ScalarEvaluationServicePort for ScalarEvaluationService<&I, &F, &B, &mut W>
 {
     fn row_evaluator<'a, C>(&'a mut self) -> impl RowConstructorServicePort<'a, C>
     where
@@ -219,7 +257,7 @@ impl<
     F: ScalarSelectionServicePort,
     B: ExpressionBindingServicePort,
     W: ScalarWordsServicePort,
-> ScalarValuesServicePort for ScalarEvaluationService<'_, I, F, B, W>
+> ScalarValuesServicePort for ScalarEvaluationService<&I, &F, &B, &mut W>
 {
     /// Evaluate a dynamic `glob_any` or `matches` predicate with worker-local per-`TextId` caching.
     fn evaluate_dynamic_pattern(
@@ -555,7 +593,7 @@ impl<
     F: ScalarSelectionServicePort,
     B: ExpressionBindingServicePort,
     W: ScalarWordsServicePort,
-> ScalarMatchServicePort for ScalarEvaluationService<'_, I, F, B, W>
+> ScalarMatchServicePort for ScalarEvaluationService<&I, &F, &B, &mut W>
 {
     fn matched(&self, kind: CellKind, word: CellWord, test: &BoundComparison) -> PredicateOutcome {
         self.kit.measure_leaf(

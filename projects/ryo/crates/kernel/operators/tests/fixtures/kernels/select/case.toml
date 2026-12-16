@@ -252,6 +252,12 @@ counts = {}
 
 [[points]]
 operation = "select"
+point = "operators.scan.pair_paths"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "select"
 point = "operators.scan.empty_input"
 calls = 2
 counts = {}

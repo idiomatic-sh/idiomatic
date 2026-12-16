@@ -18,7 +18,8 @@ use crate::observation::interface::ObservationServicePort;
 ///
 /// let patterns = glob_pattern::factory::new(Off);
 /// let compiler = glob_matching::factory::new(Off, patterns);
-/// let evaluation = compare::concepts::evaluation_binding::factory::new(scalar_selection::factory::new(Off), compiler.clone(), Off);
+/// let scalar = compare::concepts::scalar_evaluation::factory::new(Off, scalar_selection::factory::new(Off));
+/// let evaluation = compare::concepts::evaluation_binding::factory::new(scalar, compiler.clone(), Off);
 /// let worker = compare::factory::new(evaluation, Off);
 /// let member = glob_any::factory::new(&worker, &compiler);
 /// let choices = ["part*".to_owned().into(), "entry[1-3]".to_owned().into()];

@@ -157,6 +157,7 @@ impl<'a, S: Tables, W: FrameAccessServicePort<Store = S>> From<&'a mut W>
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         SuspendedFrame {
             identity,
+            depth: prefix.suspended_depth,
             worker,
             coloring,
             protection,
@@ -195,9 +196,16 @@ impl<S: Tables, W: FrameAccessServicePort<Store = S>> Drop for SuspendedFrame<'_
         {
             return;
         }
-        if let Some(restored_prefix) = active.scratch.prefix.as_deref_mut() {
-            restored_prefix.suspended_depth.0 = restored_prefix.suspended_depth.0.saturating_sub(1);
+        // A swap can return the original worker under a newer guard. Only
+        // the current scope may restore. At saturation the depth no longer
+        // distinguishes scopes, so leave them restricted as for a leaked guard.
+        let Some(prefix) = active.scratch.prefix.as_deref_mut() else {
+            return;
+        };
+        if prefix.suspended_depth != self.depth || self.depth.0 == u32::MAX {
+            return;
         }
+        prefix.suspended_depth.0 -= 1;
         self.worker.clear_dirty();
         let restored = &mut self.worker.frame_state().scratch;
         std::mem::swap(&mut restored.coloring, &mut self.coloring);

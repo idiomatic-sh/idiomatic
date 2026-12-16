@@ -107,7 +107,10 @@ fn single_and_list_bindings_use_both_selected_glob_services() {
     let aliases = Aliases(glob_matching::factory::new(Off, paths));
     let worker = ryo_operators::compare::factory::new(
         ryo_operators::compare::concepts::evaluation_binding::factory::new(
-            scalar_selection::factory::new(Off),
+            ryo_operators::compare::concepts::scalar_evaluation::factory::new(
+                Off,
+                scalar_selection::factory::new(Off),
+            ),
             aliases,
             Off,
         ),

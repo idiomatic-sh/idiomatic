@@ -85,10 +85,11 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// Changes to request-wide seeds and prepared bindings persist. Invalidated
     /// stop decisions cannot be reused when returning to the caller.
     /// Hold the returned guard for the full duration of the restricted run.
-    /// Restoration runs on drop, including during unwinding. Leaking the guard
-    /// leaves the worker restricted and loses the suspended caller's state.
-    /// Moving another worker into this guard also forfeits restoration.
-    /// Its own tables remain intact and never receive the original worker's handles.
+    /// Dropping the guard restores its original worker at the same nesting
+    /// depth, including during unwinding. Leaking or displacing an inner guard
+    /// leaves that worker restricted and forfeits the suspended caller's state.
+    /// Enclosing guards cannot restore over that restriction. A replacement
+    /// worker keeps its own tables and never receives the original handles.
     #[must_use = "hold the guard until the restricted run finishes"]
     fn restricted_frame<'a>(&'a mut self) -> impl DerefMut<Target = Self> + 'a
     where

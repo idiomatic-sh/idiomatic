@@ -8,6 +8,8 @@ pub mod axis_plan;
 pub mod band;
 /// Bind the selected two-source scan.
 pub mod band_binding;
+/// Choose pair algorithms separately from their dispatcher.
+pub mod band_path_binding;
 /// Available algorithms over one pair of readers.
 pub mod band_paths;
 pub mod base_kernel;

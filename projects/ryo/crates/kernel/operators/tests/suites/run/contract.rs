@@ -219,7 +219,10 @@ fn observe_render(kit: &impl Instruments, tables: Vec<TestTable>) {
 fn observe_compare(kit: &impl Instruments) {
     let compare = ryo_operators::compare::factory::new(
         ryo_operators::compare::concepts::evaluation_binding::factory::new(
-            scalar_selection::factory::new(kit.clone()),
+            ryo_operators::compare::concepts::scalar_evaluation::factory::new(
+                kit.clone(),
+                scalar_selection::factory::new(kit.clone()),
+            ),
             builder::globs(kit),
             kit.clone(),
         ),

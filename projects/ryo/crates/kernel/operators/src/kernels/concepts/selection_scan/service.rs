@@ -2,6 +2,7 @@
 use super::types::{ScanReadiness, SelectSpec};
 use crate::kernels::concepts::band::schema::BandHandled;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
@@ -52,9 +53,11 @@ impl<'scan, I: Instruments + 'scan, P: SelectionPathsServicePort> SelectionScanS
 
 /// Path policies shared across selection requests.
 #[derive(Clone)]
-pub(super) struct PathPolicies<B, C, F> {
+pub(super) struct PathPolicies<B, C, F, A> {
     /// Chosen dispatch for two source readers.
     bands: B,
+    /// Worker-selected algorithms for both pair attempts.
+    pair_paths: A,
     /// Reader paths selected by the caller.
     candidates: C,
     /// Compiler used by general and paired scans.
@@ -64,16 +67,18 @@ pub(super) struct PathPolicies<B, C, F> {
 impl<
     I: Instruments,
     B: BandBindingServicePort,
+    A: BandPathBindingServicePort,
     C: CandidateCursorServicePort,
     F: FlatEvalServicePort,
-> SelectionScanService<I, PathPolicies<B, C, F>>
+> SelectionScanService<I, PathPolicies<B, C, F, A>>
 {
     /// Retain the worker dependencies selected by the caller.
-    pub(super) const fn new(kit: I, bands: B, candidates: C, flat: F) -> Self {
+    pub(super) const fn new(kit: I, bands: B, pair_paths: A, candidates: C, flat: F) -> Self {
         Self {
             kit,
             paths: PathPolicies {
                 bands,
+                pair_paths,
                 candidates,
                 flat,
             },
@@ -81,8 +86,8 @@ impl<
     }
 }
 
-impl<I: Instruments, B, C, F> ObservationServicePort
-    for SelectionScanService<I, PathPolicies<B, C, F>>
+impl<I: Instruments, B, C, F, A> ObservationServicePort
+    for SelectionScanService<I, PathPolicies<B, C, F, A>>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
@@ -93,13 +98,18 @@ impl<I: Instruments, B, C, F> ObservationServicePort
 impl<
     I: Instruments,
     B: BandBindingServicePort,
+    A: BandPathBindingServicePort,
     C: CandidateCursorServicePort,
     F: FlatEvalServicePort,
-> SelectionBindingServicePort for SelectionScanService<I, PathPolicies<B, C, F>>
+> SelectionBindingServicePort for SelectionScanService<I, PathPolicies<B, C, F, A>>
 {
     type Band = B;
     fn bands(&self) -> &B {
         &self.paths.bands
+    }
+    type PairPaths = A;
+    fn pair_paths(&self) -> &Self::PairPaths {
+        &self.paths.pair_paths
     }
     type Candidates = C;
     fn candidates(&self) -> &Self::Candidates {

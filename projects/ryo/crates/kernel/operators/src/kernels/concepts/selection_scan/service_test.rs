@@ -5,6 +5,7 @@ use crate::compare::types::Scalar;
 use crate::compare::types::SourceAlias;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
@@ -33,6 +34,8 @@ use ryo_table::{
 use std::ops::Index;
 use std::thread;
 
+const SORTED: &str = "ryo_operators::kernels::concepts::band_paths::service::sorted";
+const PUSHED: &str = "ryo_operators::kernels::concepts::band_paths::service::pushed";
 const PAIRS: &str = "ryo_operators::kernels::concepts::band::service::run_pair";
 const CURSOR: &str = "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open";
 const COMPILE: &str = "ryo_operators::kernels::concepts::flat_eval::service::compile_projections";
@@ -51,6 +54,7 @@ fn general_and_paired_scans_use_the_selected_observers() {
     check_routes(&super::factory::new(
         Recorder::default(),
         crate::kernels::concepts::band::factory::new(Recorder::default()),
+        crate::kernels::concepts::band_paths::factory::new(Recorder::default()),
         crate::operator_catalog::concepts::candidate_cursor::factory::new(Recorder::default()),
         crate::kernels::concepts::flat_eval::factory::new(Recorder::default()),
     ));
@@ -60,6 +64,7 @@ fn check_routes<B>(policy: &B)
 where
     B: SelectionBindingServicePort<
             Band: BandBindingServicePort<Kit = Recorder>,
+            PairPaths: BandPathBindingServicePort<Kit = Recorder>,
             Candidates: CandidateCursorServicePort<Kit = Recorder>,
             Flat: FlatEvalServicePort<Kit = Recorder>,
         > + ObservationServicePort<Kit = Recorder>,
@@ -150,6 +155,7 @@ fn check_pair<B>(policy: &B)
 where
     B: SelectionBindingServicePort<
             Band: BandBindingServicePort<Kit = Recorder>,
+            PairPaths: BandPathBindingServicePort<Kit = Recorder>,
             Candidates: CandidateCursorServicePort<Kit = Recorder>,
             Flat: FlatEvalServicePort<Kit = Recorder>,
         > + ObservationServicePort<Kit = Recorder>,
@@ -166,7 +172,7 @@ where
     // A second, nonempty source must dispatch to the selected pair worker.
     let partner = TestTable::from_rows(&shape, &[&[5], &[7]]);
     let pair = [table.reader(), partner.reader()];
-    let paired = Selection {
+    let mut paired = Selection {
         values: vec![
             Scalar::Column(0.into(), 0.into(), CellKind::Number),
             Scalar::Column(1.into(), 0.into(), CellKind::Number),
@@ -176,35 +182,59 @@ where
         multiplicity: Multiplicity::All,
         condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
     };
-    let mut joined = TestWriter::new(&test_dispatch::numeric_shape(2));
-    let paths = crate::kernels::concepts::selection_paths::factory::new(
-        &worker,
-        policy,
-        &pair,
-        &mut work.context,
-        &mut joined,
-        SelectScratch::from(&mut *state),
-    );
-    let scan = B::Scan::from((policy, paths));
-    assert_eq!(scan.empty_input(), ScanReadiness::Ready);
-    assert_eq!(
-        scan.scan(SelectSpec {
-            select: &paired,
-            args,
-            bucketed: [None, None],
-            phase: PairPhase::CrossFile,
-            reaches: [KeyReach::EveryPiece; 2],
-        }),
-        Ok(())
-    );
-    assert_eq!(
-        joined.finish().rows_as_words(),
-        [[8, 5], [8, 7], [2, 5], [2, 7], [8, 5], [8, 7]]
-    );
-    assert_eq!(policy.bands().observer(), &Calls(PAIRS, 1));
-    assert_eq!(policy.candidates().observer(), &Calls(CURSOR, 1));
-    assert_eq!(policy.flat().observer(), &Calls(COMPILE, 2));
-    assert_eq!(policy.operation_observer(), &Calls(SCAN, 2));
+    let algorithms = policy.pair_paths().observer();
+    assert_eq!(algorithms, &Calls(SORTED, 0));
+    assert_eq!(algorithms, &Calls(PUSHED, 0));
+    for (multiplicity, calls, answer) in [
+        (
+            Multiplicity::All,
+            1,
+            &[[8, 5], [8, 7], [2, 5], [2, 7], [8, 5], [8, 7]][..],
+        ),
+        (
+            Multiplicity::Distinct,
+            2,
+            &[[8, 5], [8, 7], [2, 5], [2, 7]][..],
+        ),
+    ] {
+        paired.multiplicity = multiplicity;
+        let mut joined = TestWriter::new(&test_dispatch::numeric_shape(2));
+        let paths = crate::kernels::concepts::selection_paths::factory::new(
+            &worker,
+            policy,
+            &pair,
+            &mut work.context,
+            &mut joined,
+            SelectScratch::from(&mut *state),
+        );
+        let scan = B::Scan::from((policy, paths));
+        assert_eq!(scan.empty_input(), ScanReadiness::Ready);
+        assert_eq!(
+            scan.scan(SelectSpec {
+                select: &paired,
+                args,
+                bucketed: [None, None],
+                phase: PairPhase::CrossFile,
+                reaches: [KeyReach::EveryPiece; 2],
+            }),
+            Ok(())
+        );
+        assert_eq!(joined.finish().rows_as_words(), answer);
+        assert_eq!(algorithms, &Calls(SORTED, calls));
+        assert_eq!(algorithms, &Calls(PUSHED, calls));
+        assert_eq!(policy.bands().observer(), &Calls(PAIRS, calls));
+        assert_eq!(policy.candidates().observer(), &Calls(CURSOR, 1));
+        assert_eq!(policy.flat().observer(), &Calls(COMPILE, 1 + calls));
+        assert_eq!(policy.operation_observer(), &Calls(SCAN, 1 + calls));
+    }
+    assert_eq!(policy.operation_observer(), &Calls(SORTED, 0));
+    assert_eq!(policy.operation_observer(), &Calls(PUSHED, 0));
+    assert_eq!(algorithms, &Calls(PAIRS, 0));
+    assert_eq!(algorithms, &Calls(CURSOR, 0));
+    assert_eq!(algorithms, &Calls(COMPILE, 0));
+    assert_eq!(algorithms, &Calls(SCAN, 0));
+    assert_eq!(policy.bands().observer(), &Calls(SORTED, 0));
+    assert_eq!(policy.bands().observer(), &Calls(PUSHED, 0));
     assert_eq!(policy.bands().observer(), &Calls(CURSOR, 0));
     assert_eq!(policy.candidates().observer(), &Calls(COMPILE, 0));
     assert_eq!(policy.flat().observer(), &Calls(PAIRS, 0));
@@ -221,6 +251,7 @@ fn check(
     service: &(
          impl SelectionBindingServicePort<
         Band: BandBindingServicePort<Kit = ScanRecorder>,
+        PairPaths: BandPathBindingServicePort<Kit = ScanRecorder>,
         Candidates: CandidateCursorServicePort<Kit = ScanRecorder>,
         Flat: FlatEvalServicePort<Kit = ScanRecorder>,
     > + ObservationServicePort<Kit = ScanRecorder>
@@ -228,6 +259,7 @@ fn check(
 ) {
     assert_eq!(service.operation_observer().scope, "selection");
     assert_eq!(service.bands().observer().scope, "pairs");
+    assert_eq!(service.pair_paths().observer().scope, "algorithms");
     assert_eq!(service.candidates().observer().scope, "cursor");
     assert_eq!(service.flat().observer().scope, "compiler");
 }
@@ -302,6 +334,10 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
         },
         crate::kernels::concepts::band::factory::new(ScanRecorder {
             scope: "pairs",
+            events: Recorder::default(),
+        }),
+        crate::kernels::concepts::band_paths::factory::new(ScanRecorder {
+            scope: "algorithms",
             events: Recorder::default(),
         }),
         crate::operator_catalog::concepts::candidate_cursor::factory::new(ScanRecorder {

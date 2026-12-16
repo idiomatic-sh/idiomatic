@@ -155,6 +155,12 @@ counts = {}
 
 [[points]]
 operation = "policy.ordered"
+point = "operators.scan.pair_paths"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.ordered"
 point = "operators.scan.empty_input"
 calls = 4
 counts = {}

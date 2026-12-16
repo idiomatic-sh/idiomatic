@@ -2,6 +2,7 @@
 use super::types::FrameIdentity;
 use super::types::NodeTable;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::PrefixSuspendDepth;
 use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
@@ -22,6 +23,8 @@ use std::sync::Arc;
 pub(crate) struct SuspendedFrame<'a, S: Tables, W: FrameAccessServicePort<Store = S>> {
     /// Never restore tables against another worker's store after a swap.
     pub(super) identity: Arc<FrameIdentity>,
+    /// A displaced worker can return with a newer restriction still active.
+    pub(super) depth: PrefixSuspendDepth,
     /// The worker executing the restricted request.
     pub(super) worker: &'a mut W,
     /// Caller-owned bindings restored on exit.

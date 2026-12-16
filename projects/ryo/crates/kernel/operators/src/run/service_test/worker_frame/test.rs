@@ -311,3 +311,104 @@ fn a_swapped_worker_never_receives_another_owners_suspended_tables() {
         NodeTable::Absent
     ));
 }
+
+#[test]
+fn an_older_guard_cannot_restore_over_a_newer_restriction_of_the_same_worker() {
+    let mut first = worker_tests::projections(&[&[11]]);
+    let mut second = worker_tests::projections(&[&[29]]);
+    let NodeTable::Materialized(original) = test_worker::execute(&mut first).unwrap() else {
+        panic!("missing first projection");
+    };
+    assert_eq!(original.rows_as_words(), [[11]]);
+    let NodeTable::Materialized(other) = test_worker::execute(&mut second).unwrap() else {
+        panic!("missing second projection");
+    };
+    assert_eq!(other.rows_as_words(), [[29]]);
+
+    // Move the first worker out, restrict it again, then move it back under
+    // its earlier guard without first ending the newer scope.
+    let mut older = first.worker.restricted_frame();
+    std::mem::swap(&mut *older, &mut second.worker);
+    let mut newer = second.worker.restricted_frame();
+    worker_tests::publisher(&test_worker::evaluator(Off), newer.frame_mut()).install(
+        first.node,
+        Publication(NodeTable::Empty),
+        StepScope::PerFile,
+    );
+    assert_eq!(newer.table(first.node), NodeTable::Empty);
+    std::mem::swap(&mut *older, &mut *newer);
+    drop(older);
+    assert_eq!(first.worker.table(first.node), NodeTable::Empty);
+    drop(newer);
+    assert_eq!(
+        second.worker.table(second.node),
+        NodeTable::Materialized(other)
+    );
+}
+
+#[test]
+fn displacing_the_inner_guard_keeps_the_outer_frame_suspended() {
+    let mut other = worker_tests::projections(&[&[29]]);
+    let mut work = worker_tests::projections(&[&[11]]);
+    assert!(matches!(
+        test_worker::execute(&mut work),
+        Ok(NodeTable::Materialized(_))
+    ));
+    {
+        let mut outer = work.worker.restricted_frame();
+        let mut inner = outer.restricted_frame();
+        worker_tests::publisher(&test_worker::evaluator(Off), inner.frame_mut()).install(
+            work.node,
+            Publication(NodeTable::Empty),
+            StepScope::PerFile,
+        );
+        // The inner guard loses its worker first. Returning that worker
+        // to the outer guard must not revive its suspended frame.
+        std::mem::swap(&mut *inner, &mut other.worker);
+        drop(inner);
+        std::mem::swap(&mut *outer, &mut other.worker);
+    }
+    assert_eq!(work.worker.table(work.node), NodeTable::Empty);
+    {
+        let next = work.worker.restricted_frame();
+        assert!(matches!(next.table(work.node), NodeTable::Absent));
+    }
+    assert_eq!(work.worker.table(work.node), NodeTable::Empty);
+}
+
+#[test]
+fn a_saturated_restriction_depth_cannot_authorize_restoration() {
+    let mut work = worker_tests::projections(&[&[11]]);
+    assert!(matches!(
+        test_worker::execute(&mut work),
+        Ok(NodeTable::Materialized(_))
+    ));
+    work.worker
+        .frame_mut()
+        .scratch
+        .prefix
+        .get_or_insert_default()
+        .suspended_depth
+        .0 = u32::MAX - 1;
+    {
+        let mut older = work.worker.restricted_frame();
+        let mut newer = older.restricted_frame();
+        worker_tests::publisher(&test_worker::evaluator(Off), newer.frame_mut()).install(
+            work.node,
+            Publication(NodeTable::Empty),
+            StepScope::PerFile,
+        );
+    }
+    assert_eq!(work.worker.table(work.node), NodeTable::Empty);
+    assert_eq!(
+        work.worker
+            .frame()
+            .scratch
+            .prefix
+            .as_ref()
+            .unwrap()
+            .suspended_depth
+            .0,
+        u32::MAX
+    );
+}

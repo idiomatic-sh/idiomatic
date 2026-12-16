@@ -180,6 +180,7 @@ fn execution_with_unary(
         ops::kernels::concepts::selection_scan::factory::new(
             kit.clone(),
             ops::kernels::concepts::band::factory::new(kit.clone()),
+            ops::kernels::concepts::band_paths::factory::new(kit.clone()),
             ops::operator_catalog::concepts::candidate_cursor::factory::new(kit.clone()),
             ops::kernels::concepts::flat_eval::factory::new(kit),
         ),
@@ -252,7 +253,8 @@ where
     I: Instruments,
     Fns: ScalarSelectionServicePort + Clone,
 {
-    ops::compare::concepts::evaluation_binding::factory::new(items, globs(kit), kit.clone())
+    let scalar = ops::compare::concepts::scalar_evaluation::factory::new(kit.clone(), items);
+    ops::compare::concepts::evaluation_binding::factory::new(scalar, globs(kit), kit.clone())
 }
 
 /// Compose the native scalar vocabulary and evaluator with the fixture's observer.

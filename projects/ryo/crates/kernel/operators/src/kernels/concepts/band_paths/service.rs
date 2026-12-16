@@ -18,9 +18,11 @@ use crate::kernels::concepts::band::schema::{
     BandBound, BandDomain, BandEq, BandHandled, BandRequest, BandShape, BandSide, PairPhase,
     SplitPair,
 };
+use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
 use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
+
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
@@ -684,33 +686,85 @@ fn compute_bounds(
     }))
 }
 /// A scan binds one reader pair and one publication stream for both algorithms.
-pub(super) struct BandPathsService<'scan, I, R, W> {
+#[derive(Clone)]
+pub(super) struct BandPathsService<I, R, W> {
     /// Recorder for ordered and pushed attempts.
-    kit: &'scan I,
+    kit: I,
     /// Reader and compiler chosen for this scan.
     read: R,
     /// The retained evaluator and publisher.
     write: W,
 }
-impl<'scan, 'cols: 'read, 'read: 'scan, I: Instruments, S, E, F, P>
-    BandPathsService<'scan, I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
+impl<I: Instruments> BandPathsService<I, (), ()> {
+    /// Keep the chosen observer on the worker between scans.
+    pub(super) const fn new(kit: I) -> Self {
+        Self {
+            kit,
+            read: (),
+            write: (),
+        }
+    }
+}
+
+impl<I: Instruments> BandPathBindingServicePort for BandPathsService<I, (), ()> {
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.kit
+    }
+    type Paths<'scan, 'read, 'cols, S, P, E, F>
+        = BandPathsService<&'scan I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
+    where
+        Self: 'scan,
+        'cols: 'read,
+        'read: 'scan,
+        S: TableRead + 'cols,
+        P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
+        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+        F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan;
+}
+
+impl<
+    'inputs,
+    'scan,
+    'cols: 'read,
+    'read: 'scan,
+    B: BandPathBindingServicePort<Kit = I>,
+    I: Instruments,
+    S,
+    E,
+    F,
+    P,
+>
+    From<(
+        &'scan B,
+        &'inputs [&'scan S],
+        PairContext<'read, S::Cursor<'cols>>,
+        &'scan P,
+        E,
+        F,
+    )> for BandPathsService<&'scan I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
 where
     S: TableRead + 'cols,
     P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
-    /// Bind the selected reader pair and behavior once for the entire invocation.
-    pub(super) fn new(
-        kit: &'scan I,
-        inputs: Option<[&'scan S; 2]>,
-        ctx: PairContext<'read, S::Cursor<'cols>>,
-        compiler: &'scan P,
-        eval: E,
-        emit: F,
+    fn from(
+        (policy, sources, ctx, compiler, eval, emit): (
+            &'scan B,
+            &'inputs [&'scan S],
+            PairContext<'read, S::Cursor<'cols>>,
+            &'scan P,
+            E,
+            F,
+        ),
     ) -> Self {
+        let inputs = match sources {
+            [left, right] => Some([*left, *right]),
+            _ => None,
+        };
         Self {
-            kit,
+            kit: policy.observer(),
             read: BandInputs {
                 inputs,
                 ctx,
@@ -2072,7 +2126,7 @@ where
 }
 
 impl<'scan, 'cols: 'read, 'read: 'scan, I: Instruments, S, E, F, P> BandPathsServicePort
-    for BandPathsService<'scan, I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
+    for BandPathsService<&'scan I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
 where
     S: TableRead + 'cols,
     P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,

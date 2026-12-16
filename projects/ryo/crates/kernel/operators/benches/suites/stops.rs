@@ -67,7 +67,10 @@ pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
                 >(
                     ryo_operators::stops::concepts::decision::factory::new(
                         ryo_operators::compare::concepts::evaluation_binding::factory::new(
-                            scalar_selection::factory::new(Off),
+                            ryo_operators::compare::concepts::scalar_evaluation::factory::new(
+                                std::hint::black_box(Off),
+                                scalar_selection::factory::new(Off),
+                            ),
                             crate::builder::globs(&Off),
                             std::hint::black_box(Off),
                         ),

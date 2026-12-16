@@ -56,7 +56,10 @@ pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
         fixtures::repeat(size, || {
             op::compare::factory::new(
                 op::compare::concepts::evaluation_binding::factory::new(
-                    scalar_selection::factory::new(Off),
+                    op::compare::concepts::scalar_evaluation::factory::new(
+                        hint::black_box(Off),
+                        scalar_selection::factory::new(Off),
+                    ),
                     builder::globs(&Off),
                     hint::black_box(Off),
                 ),
@@ -543,7 +546,10 @@ where
     let compiler = glob_matching::factory::new(observer.clone(), patterns.clone());
     let service = op::compare::factory::new(
         op::compare::concepts::evaluation_binding::factory::new(
-            scalar_selection::factory::new(observer.clone()),
+            op::compare::concepts::scalar_evaluation::factory::new(
+                observer.clone(),
+                scalar_selection::factory::new(observer.clone()),
+            ),
             compiler,
             observer.clone(),
         ),

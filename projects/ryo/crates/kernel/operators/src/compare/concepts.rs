@@ -15,3 +15,5 @@ pub(crate) mod scalar_literals;
 pub(crate) mod scalar_values;
 /// Access the current dictionary and file path.
 pub mod scalar_words;
+/// Select the worker that opens scalar file sessions.
+pub mod scalar_worker;

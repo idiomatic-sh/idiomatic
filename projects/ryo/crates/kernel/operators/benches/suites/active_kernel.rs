@@ -97,6 +97,7 @@ fn kernels(
             op::kernels::concepts::selection_scan::factory::new(
                 services.clone(),
                 bands,
+                op::kernels::concepts::band_paths::factory::new(services.clone()),
                 op::operator_catalog::concepts::candidate_cursor::factory::new(services.clone()),
                 op::kernels::concepts::flat_eval::factory::new(services.clone()),
             ),

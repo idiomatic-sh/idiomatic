@@ -28,7 +28,7 @@ Use `cargo metadata --locked --no-deps --format-version 1` from `projects/ryo` t
 | 7 | SDK and CLI | 309 + 203 | 4 |
 | Total | 25 crates | 6,955 | 28 |
 
-Waves 3a and 3b can run concurrently. Recheck previously clean consumers when their dependencies change. The earlier rule-family baseline below is historical.
+Keep parallel edits inside Operators until its public contracts have settled, Tastemaker has zero Operators findings and suppressions, and its crate checks pass. Pin that revision before starting waves 3a and 3b in parallel. Give RyoQL and the language interface separate PRs and verify each against its stack parent. Recheck previously clean consumers when their dependencies change. The earlier rule-family baseline below is historical.
 
 Measure the change with identical TM scopes. Run focused tests, replay audits, allocation checks, Asymptote and Opus review while the integrated scan runs. Verify previously clean crates stay clean after each consumer migration. Track local results, CI, and suppressions separately. When a spec misses a design requirement, fix its rule and scaffold and prove the new check before migrating its instances.
 
@@ -54,6 +54,12 @@ The baseline is the full TM scan of [2eb1cd1f6](https://github.com/idiomatic-sh/
 The 28 suppressed diagnostics are counted separately. Fourteen cover file length, twelve cover trait objects and two cover static interfaces. Fourteen attempted suppressions also trigger a forbidden-suppression finding. Verify the proof behind each reported test gap before attributing it to missing behavior.
 
 ## Enforcement checkpoint
+
+Operators worker isolation on [#1122](https://github.com/idiomatic-sh/idiomatic/pull/1122). A regression reproduced on [62262ecc9](https://github.com/idiomatic-sh/idiomatic/commit/62262ecc9931a1f2112c3fcac66c679d36417a52) when two swaps returned a worker to an older guard with a newer restriction active. The guard restored an obsolete table. It now requires matching owner and suspension depth. Regressions also cover a displaced inner guard and depth saturation. Scalar evaluation and paired selection now borrow the choices injected at the edge. Opus review prompted separate recorder tests, unsupported input checks, guard documentation and four replay assertions for paired selection.
+
+Local focused TM 0.1.9 with [shared rules](https://github.com/idiomatic-sh/idiomatic/commit/ebfe1bd3dacb4258d77d6de310e7cbde8c0feb3f) moved 281 → 297 with zero suppressions. Two nested factory findings and one module finding cleared. There are 18 more unproved contract checks and one more long file. The current split is 265 contract checks, 25 structural findings and seven long files. Next, recover the scalar session proofs and verify both selected scan paths. Keep RyoQL and language interface edits paused and outside this PR.
+
+Local strict Clippy, Asymptote formatting, rustdoc, 1,078 library tests, 23 allocation tests, 39 contracts, six behavioral tests, 48 compile-fail cases with matching diagnostics and 3,980 replay checks passed. The initial replay run mixed the previous executable with updated expectations. All eight missing event checks passed after rebuilding. Remote CI for this revision is pending.
 
 Worker and selection contracts on [#1122](https://github.com/idiomatic-sh/idiomatic/pull/1122). Focused TM 0.1.9 with [shared rules](https://github.com/idiomatic-sh/idiomatic/commit/ebfe1bd3dacb4258d77d6de310e7cbde8c0feb3f) moved 283 → 281, zero suppressions. Verified protect and set_coloring. There are 247 remaining contract checks, 28 structural findings and six long files. The selection test now uses its own configured paths and independently covers the worker-selected binding. Two partner rows expose ordering mistakes. Eighteen ordered set sessions verify results, refusals and recorder attribution. Opus review prompted explicit protection reset assertions and cross-boundary recycling checks. A shared writer checker exercises eight operations through the direct store, frame and worker. In a disposable copy replacing release with drop failed the reserved column assertion. TM still cannot trace the generic mutable store implementation through the selected writer. Preserve that open obligation until the checker proves the same behavior and rejects omissions.
 

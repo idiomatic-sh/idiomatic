@@ -1,4 +1,5 @@
 //! Check value resolution, comparison and cache transitions on a worker dictionary.
+use super::super::CellWorker;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::interface::CompareServicePort as _;
@@ -10,7 +11,6 @@ use crate::compare::types::{
     Membership, Scalar, SymbolSet,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_worker::Context;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -37,13 +37,9 @@ fn scalar_operations_use_the_active_dictionary_and_cache() {
     let compiled = binder
         .bind(Function::StartsWith, b"django/".as_slice().into())
         .expect("valid prefix");
+    let cells = CellWorker::from(&binder);
     check(
-        &mut super::super::super::factory::new(
-            &Off,
-            binder.selected_functions(),
-            &binder,
-            &mut words,
-        ),
+        &mut cells.loan(&mut words),
         &compiled,
         symbol,
         path_id,

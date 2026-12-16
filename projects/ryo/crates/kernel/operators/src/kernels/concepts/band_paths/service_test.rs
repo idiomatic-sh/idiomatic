@@ -7,14 +7,19 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::band::schema::BandSide;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
+use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
+use crate::kernels::concepts::band_path_binding::interface_test as binding;
 use crate::kernels::concepts::flat_eval::service_test as flat_tests;
+
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::operator_catalog::errors::OperatorFault;
+use crate::run::service_test::Calls;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::table::types::{KeyReach, ShapeColumn};
@@ -49,7 +54,7 @@ fn classify_band_extracts_equality_keys_and_inequality_bounds() {
     assert_eq!(shape.rest.len(), 0);
 }
 
-fn check(paths: &mut impl BandPathsServicePort) {
+fn check_paths(paths: &mut impl BandPathsServicePort) {
     let mut select = Selection {
         admission: None,
         candidates: Candidates::All,
@@ -79,6 +84,18 @@ fn check(paths: &mut impl BandPathsServicePort) {
 
 #[test]
 fn both_paths_retry_the_first_failed_publication_and_preserve_pair_order() {
+    let events = Recorder::default();
+    check(&super::factory::new(events.clone()));
+    assert_eq!(events, Calls(SORTED, 3));
+    assert_eq!(events, Calls(PUSHED, 2));
+}
+
+const SORTED: &str = "ryo_operators::kernels::concepts::band_paths::service::sorted";
+const PUSHED: &str = "ryo_operators::kernels::concepts::band_paths::service::pushed";
+
+fn check(policy: &impl BandPathBindingServicePort<Kit = Recorder>) {
+    assert_eq!(policy.observer(), &Calls(SORTED, 0));
+    assert_eq!(policy.observer(), &Calls(PUSHED, 0));
     let flat = crate::kernels::concepts::flat_eval::factory::new(Off);
     let shape: Shape = vec![ShapeColumn {
         name: "n".to_owned().into(),
@@ -98,8 +115,8 @@ fn both_paths_retry_the_first_failed_publication_and_preserve_pair_order() {
         reaches: [KeyReach::EveryPiece; 2],
     };
     let mut emitted = Vec::new();
-    check(&mut super::factory::new(
-        &Off,
+    check_paths(&mut binding::open(
+        policy,
         &readers.each_ref(),
         ctx,
         &flat_tests::open_compiler(&flat, &columns),
@@ -129,6 +146,8 @@ fn both_paths_retry_the_first_failed_publication_and_preserve_pair_order() {
             }
         },
     ));
+    assert_eq!(policy.observer(), &Calls(SORTED, 3));
+    assert_eq!(policy.observer(), &Calls(PUSHED, 2));
     assert_eq!(
         emitted,
         [[0, 0], [0, 0], [0, 1], [1, 0], [1, 1], [0, 0], [0, 0]]
@@ -155,8 +174,9 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
     let compiler = flat_tests::open_compiler(&flat, &columns);
     let mut seen = Vec::new();
     {
-        let mut paths = super::factory::new(
-            &Off,
+        let policy = super::factory::new(Off);
+        let mut paths = binding::open(
+            &policy,
             &[&reader, &reader],
             ctx,
             &compiler,
@@ -253,8 +273,9 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
     let mut attempts = Vec::new();
     let mut published = Vec::new();
     {
-        let mut paths = super::factory::new(
-            &Off,
+        let policy = super::factory::new(Off);
+        let mut paths = binding::open(
+            &policy,
             &readers.each_ref(),
             ctx,
             &compiler,

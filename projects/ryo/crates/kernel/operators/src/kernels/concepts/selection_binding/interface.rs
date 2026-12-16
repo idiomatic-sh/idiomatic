@@ -1,5 +1,6 @@
 //! Configure selection dispatch for a worker.
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use crate::kernels::concepts::band_path_binding::interface::BandPathBindingServicePort;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
@@ -11,6 +12,10 @@ pub trait SelectionBindingServicePort {
     type Band: BandBindingServicePort;
     /// Return the caller's two-source implementation.
     fn bands(&self) -> &Self::Band;
+    /// Pair algorithms used by the selected two-source dispatcher.
+    type PairPaths: BandPathBindingServicePort;
+    /// Borrow the same algorithms for distinct and unrestricted scans.
+    fn pair_paths(&self) -> &Self::PairPaths;
     /// Policy opening validated candidate cursors.
     type Candidates: CandidateCursorServicePort;
     /// Borrow the cursor provider for this scan.
