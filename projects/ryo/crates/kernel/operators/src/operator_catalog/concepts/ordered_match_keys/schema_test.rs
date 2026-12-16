@@ -9,6 +9,7 @@ use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as
 use crate::operator_catalog::concepts::columns::schema::SidedOutput;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
+use crate::test_kernels::PriorTrace;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operands::types::OutputColumn, operands::types::Side};
 use instrumentation::Off;
@@ -111,7 +112,7 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
         ] {
             let mut writer = TestWriter::new(&output_shape);
             let bindings = crate::builder::paired_columns(Off);
-            let _prior = crate::test_kernels::PriorTrace(PORTS.replace(Some(Vec::new())));
+            let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
             {
                 let left_reader = store.read(&left);
                 let right_reader = store.read(&right);
@@ -213,7 +214,7 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
         .expect("valid projection");
         let mut writer = TestWriter::new(&output_shape);
         let bindings = crate::builder::paired_columns(Off);
-        let _prior = crate::test_kernels::PriorTrace(PORTS.replace(Some(Vec::new())));
+        let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
         {
             let left_reader = store.read(&left);
             let right_reader = store.read(&right);
@@ -315,7 +316,7 @@ fn as_of_with_excluded_files_binds_each_column_once() {
     let excluded = [CellWord::from(1)];
     let mut writer = TestWriter::new(&output_shape);
     let bindings = crate::builder::paired_columns(Off);
-    let _prior = crate::test_kernels::PriorTrace(PORTS.replace(Some(Vec::new())));
+    let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
     {
         let left_reader = store.read(&left);
         let right_reader = store.read(&right);
@@ -375,7 +376,7 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
     let excluded = [CellWord::from(1)];
     let mut n_writer = TestWriter::new(&n_out_shape);
     let bindings = crate::builder::paired_columns(Off);
-    let _prior = crate::test_kernels::PriorTrace(PORTS.replace(Some(Vec::new())));
+    let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
     {
         let left_reader = store.read(&n_left);
         let right_reader = store.read(&n_right);

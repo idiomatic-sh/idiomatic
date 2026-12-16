@@ -1,4 +1,5 @@
 //! Exercise both selections through a live kernel invocation and output publication.
+use super::super::CountingOutputs;
 use crate::builder;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
@@ -115,7 +116,7 @@ fn traversal_and_membership_use_their_own_selected_readers() {
         inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
             Off,
             nested,
-            super::super::CountingOutputs {
+            CountingOutputs {
                 inner: crate::run::concepts::writers::factory::new(Off),
                 calls: Arc::clone(&outputs),
             },

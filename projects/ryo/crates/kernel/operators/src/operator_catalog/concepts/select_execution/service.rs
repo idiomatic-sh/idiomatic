@@ -15,6 +15,7 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
 use crate::operator_catalog::concepts::candidate_cursor::schema::BoundScan;
+use crate::operator_catalog::concepts::candidate_cursor::schema::Request;
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -328,16 +329,14 @@ impl<S: TableRead> CandidateInputsServicePort<S> for [S] {
         } else {
             (ProbeMode::Exhaustive, PairDirection::Forward)
         };
-        BoundScan::try_from(
-            crate::operator_catalog::concepts::candidate_cursor::schema::Request {
-                inputs: self,
-                candidates,
-                mode: probe_mode,
-                direction,
-                reaches,
-                phase,
-            },
-        )
+        BoundScan::try_from(Request {
+            inputs: self,
+            candidates,
+            mode: probe_mode,
+            direction,
+            reaches,
+            phase,
+        })
     }
 }
 

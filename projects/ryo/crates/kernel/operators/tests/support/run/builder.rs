@@ -6,6 +6,7 @@ use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ops::operator_catalog::collections::operators::interface::OperatorSelection;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
 use ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
@@ -90,8 +91,7 @@ pub(crate) fn operator_catalog(
 /// Use one matcher for ordered groups and paired readers in this worker.
 pub(crate) fn paired_columns(
     kit: impl Instruments,
-) -> impl ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort + Clone + Send + Sync
-{
+) -> impl PairedBindingServicePort + Clone + Send + Sync {
     let matcher = ops::operator_catalog::concepts::ordered_match_groups::factory::new(kit.clone());
     ops::kernels::concepts::paired_binding::factory::new(
         matcher,

@@ -11,7 +11,7 @@ use crate::prefix::interface::PrefixServicePort as _;
 use crate::prepare::types::StepScope;
 use crate::prepare::types::{Consumers, EmissionMode, PreparedProgram};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
-use crate::run::concepts::evaluate::service::{bound_node, node_lifetime};
+use crate::run::concepts::evaluate::service as evaluate;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::{
@@ -89,7 +89,7 @@ fn release_single_consumers<S>(
     if program.as_ref().emission != EmissionMode::Declared {
         return;
     }
-    let Ok(bound) = bound_node(program, node) else {
+    let Ok(bound) = evaluate::bound_node(program, node) else {
         return;
     };
     let cross_file = matches!(phase, RunPhase::AfterLastFile(_));
@@ -177,8 +177,9 @@ macro_rules! evaluate_demanded {
                 return Ok(());
             }
             evaluated = true;
-            let bound = bound_node($program, $node).map_err(|_err| OperatorFault::NotRun)?;
-            let lifetime = node_lifetime(bound, &$inputs.phase());
+            let bound =
+                evaluate::bound_node($program, $node).map_err(|_err| OperatorFault::NotRun)?;
+            let lifetime = evaluate::node_lifetime(bound, &$inputs.phase());
             if let Some(fault) = &bound.fault {
                 return Err(fault.clone());
             }
@@ -376,7 +377,7 @@ where
         resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault> {
         if !matches!(
-            bound_node(program, node)
+            evaluate::bound_node(program, node)
                 .map_err(|_err| OperatorFault::NotRun)?
                 .call,
             crate::operator_catalog::types::OperatorCall::AsOf(_)

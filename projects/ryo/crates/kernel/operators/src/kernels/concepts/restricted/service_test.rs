@@ -4,6 +4,7 @@ use crate::kernels::concepts::keyed::schema::PendingAnti;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::run::types::FileBuffers;
+use crate::test_kernels::PriorTrace;
 use crate::test_tables::{PORTS, PortCall, Store};
 use crate::{test_kernels, test_operations};
 use instrumentation::Off;
@@ -20,7 +21,7 @@ fn check(
 ) {
     let node = frame.id;
     let address = Arc::as_ptr(frame.left.as_ref()).addr();
-    let _prior = test_kernels::PriorTrace(PORTS.replace(Some(Vec::new())));
+    let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
     assert!(matches!(
         service.unwind_anti_frame(frame),
         Err(OperatorFault::MissingInput)

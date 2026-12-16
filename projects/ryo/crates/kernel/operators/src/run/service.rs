@@ -21,6 +21,7 @@ use crate::run::constants::{
     SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES, SOFT_CAP_LINES,
     SOFT_CAP_NUMBERS, SOFT_CAP_SPELLING_BYTES, SOFT_CAP_TEMPORARIES,
 };
+use crate::run::types::OperatorsPoint;
 use crate::run::types::{
     EmptyRelationMask as RunEmptyRelationMask, FileBuffers, FrameColoring, NodeRows, NodeTable,
     OverflowEpoch as RunOverflowEpoch, RunCounts, TableHandle,
@@ -477,9 +478,7 @@ where
         inputs: &mut impl PlanInputsServicePort<S>,
         resources: &mut impl FileResourcesServicePort,
     ) -> Result<(), OperatorFault> {
-        let start = self
-            .instruments
-            .enter(crate::run::types::OperatorsPoint::WorkerRun.into());
+        let start = self.instruments.enter(OperatorsPoint::WorkerRun.into());
         let (driver, frame) = (&self.driver, &mut self.frame);
         let answer = driver.run(program, node, frame, inputs, resources);
         self.instruments.leave(start, &[]);

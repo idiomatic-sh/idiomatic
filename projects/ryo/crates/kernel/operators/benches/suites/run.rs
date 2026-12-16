@@ -197,17 +197,24 @@ impl<
     }
 }
 
+/// Choose exactly one source of attribution for a historical execution.
+pub(crate) enum WorkerEntry {
+    /// Measure the top-level catalog item.
+    Item,
+    /// Observe one named service call.
+    Point(&'static str),
+    /// Count consecutive calls to a named leaf inside the worker.
+    Batch(&'static str, u64),
+}
+
 /// Typed selection of one kernel call preserved by the historical worker capture.
 pub(crate) trait WorkerCase {
     /// Operation selected by the replay CLI.
-    /// Select this independent operation from the capture.
     const OPERATION: OperationId;
     /// Real registered operator whose arguments must match the historical invocation.
     const KIND: OperatorName;
-    /// Select a named service span when replaying an enclosing worker service.
-    const POINT: Option<&'static str> = None;
-    /// Repeated calls to a single measured leaf within the worker invocation.
-    const BATCH: Option<(&'static str, u64)> = None;
+    /// The measured entry and its call cardinality.
+    const ENTRY: WorkerEntry = WorkerEntry::Item;
 }
 
 /// Inputs read from the pre-instrumentation worker.
@@ -262,7 +269,11 @@ impl<
         kit: (RecordingKit, Words, (Tree, Bind)),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (kit, dictionaries, (file, bind)) = kit;
-        if capture.operation_count(T::OPERATION)? != T::BATCH.map_or(1, |(_, calls)| calls) {
+        let expected_calls = match T::ENTRY {
+            WorkerEntry::Batch(_, calls) => calls,
+            WorkerEntry::Item | WorkerEntry::Point(_) => 1,
+        };
+        if capture.operation_count(T::OPERATION)? != expected_calls {
             return Err(fixtures::err(
                 "unexpected operation count for the captured worker invocation",
             ));
@@ -320,9 +331,10 @@ impl<
         let sources = (0..count)
             .map(|id| PlanInput::Relation(id.into()))
             .collect::<Vec<_>>();
-        let observer = match T::BATCH {
-            Some((point, _)) => kit.at_batch_point(point),
-            None => T::POINT.map_or_else(|| kit.component(), |point| kit.at_point(point)),
+        let observer = match T::ENTRY {
+            WorkerEntry::Batch(point, _) => kit.at_batch_point(point),
+            WorkerEntry::Point(point) => kit.at_point(point),
+            WorkerEntry::Item => kit.component(),
         };
         let services = bind(observer.clone(), &file, dictionaries.clone());
         let file_tree = (file, services);
@@ -399,7 +411,7 @@ macro_rules! worker_case {
         struct $case;
         impl WorkerCase for $case {
             const OPERATION: OperationId = OperationId::new($operation);
-            $(const POINT: Option<&'static str> = Some($point);)?
+            $(const ENTRY: WorkerEntry = WorkerEntry::Point($point);)?
             const KIND: op::operator_catalog::types::OperatorName = op::operator_catalog::types::OperatorName::$kind;
         }
         $suite.run_with::<HistoricalWorkerReplay<$case>,_>(&Capture::manifest(
@@ -513,10 +525,10 @@ struct WorklistFrontierReplay;
 impl WorkerCase for WorklistFrontierReplay {
     const OPERATION: OperationId = OperationId::new("kernel.worklist-frontier");
     const KIND: OperatorName = OperatorName::Worklist;
-    const BATCH: Option<(&'static str, u64)> = Some((
+    const ENTRY: WorkerEntry = WorkerEntry::Batch(
         "ryo_operators::operator_catalog::concepts::worklist_traversal::service::start",
         6,
-    ));
+    );
 }
 
 /// Replay graph traversal and syntax tree operations on their captured inputs.
