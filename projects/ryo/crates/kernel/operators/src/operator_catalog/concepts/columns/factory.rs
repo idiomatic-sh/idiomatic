@@ -1,5 +1,5 @@
 //! Choose the ordered matcher before opening either input.
-use super::service::ColumnsService;
+use super::service::PairedBindingService;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
@@ -14,5 +14,5 @@ where
     G: RowGroupsServicePort + Clone + Send + Sync,
     M: OrderedMatchGroupsServicePort + ObservationServicePort + Clone + Send + Sync,
 {
-    ColumnsService::new(matcher.operation_observer().clone(), matcher, groups)
+    PairedBindingService::new(matcher, groups)
 }

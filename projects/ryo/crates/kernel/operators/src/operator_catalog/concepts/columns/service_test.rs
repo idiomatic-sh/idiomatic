@@ -294,25 +294,34 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
     let mut selected = TestWriter::new(&shape);
 
     let source = left.reader();
-    let binding = super::factory::new(groups, crate::run::concepts::row_groups::factory::new(Off));
-    let mut second = TestWriter::new(&shape);
-    let peer = right.reader();
-    let other = open(&binding, &source, &peer, [], &mut second);
+    let binding = super::factory::new(&groups, crate::run::concepts::row_groups::factory::new(Off));
     check(
         &mut open(&binding, &source, &right.reader(), [], &mut selected),
-        other.matcher(),
+        &groups,
     );
     assert_eq!(selected.finish().rows_as_words(), [[7, 11]]);
 
-    let snapshot = kit.snapshot().expect("paired observer closed");
+    let snapshot = groups
+        .operation_observer()
+        .snapshot()
+        .expect("paired observer closed");
     assert_eq!(
         snapshot.threads[&std::thread::current().id()].points["columns.contract"].calls,
         1
     );
 }
 
-fn check<'a, M>(columns: &mut impl ColumnsServicePort<'a, 0, Matcher = M>, matcher: &'a M) {
-    assert!(std::ptr::eq(columns.matcher(), matcher));
+fn check<'a, 'm: 'a, M>(
+    columns: &mut impl ColumnsServicePort<'a, 0, Matcher = &'m M, Kit = M::Kit>,
+    matcher: &'m M,
+) where
+    M: ObservationServicePort,
+{
+    assert!(std::ptr::eq(*columns.matcher(), matcher));
+    assert!(std::ptr::eq(
+        columns.recorder(),
+        matcher.operation_observer()
+    ));
     let active = columns.active_pair();
     assert_eq!(active.left.column(0.into()).at(0.into()), 13.into());
     assert_eq!(active.right.column(0.into()).at(0.into()), 11.into());

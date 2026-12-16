@@ -8,6 +8,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
@@ -68,14 +69,17 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
     assert_eq!(point.outcomes["Succeeded"], 1);
 }
 
+impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for &M {
+    fn bind<'a, 'scan, S>(&'a self, session: &'a mut S) -> impl OrderedPairServicePort + 'a
+    where
+        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
+    {
+        (*self).bind(session)
+    }
+}
+
 fn check(
-    owner: &(
-         impl OrderedMatchGroupsServicePort
-         + ObservationServicePort<Kit = Recorder>
-         + Clone
-         + Send
-         + Sync
-     ),
+    owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = Recorder> + Sync),
 ) {
     let shape: Shape = ["major", "minor", "order", "id"]
         .map(|name| ShapeColumn {
@@ -123,10 +127,9 @@ fn check(
         column: "id".to_owned().into(),
     });
     let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let binding = crate::operator_catalog::concepts::columns::factory::new(owner, groups);
     let mut matched = TestWriter::new(&crate::test_dispatch::numeric_shape(2));
     {
-        let binding =
-            crate::operator_catalog::concepts::columns::factory::new(owner.clone(), groups.clone());
         let mut session = crate::operator_catalog::concepts::columns::service_test::open(
             &binding,
             &left_reader,
@@ -155,8 +158,6 @@ fn check(
     assert_eq!(spans["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"].calls,1);
     let mut writer = TestWriter::new(&Shape::from(Vec::new()));
     {
-        let binding =
-            crate::operator_catalog::concepts::columns::factory::new(owner.clone(), groups.clone());
         let mut session = crate::operator_catalog::concepts::columns::service_test::open(
             &binding,
             &left_reader,
@@ -210,11 +211,10 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         let left = TestTable::from_rows(&shape, rows);
         let right = TestTable::from_rows(&right_shape, &[&[1, 3]]);
         let groups = crate::run::concepts::row_groups::factory::new(Off);
+        let binding = crate::operator_catalog::concepts::columns::factory::new(&owner, groups);
         let mut writer = TestWriter::new(&Shape::from(Vec::new()));
         let left_reader = left.reader();
         let right_reader = right.reader();
-        let binding =
-            crate::operator_catalog::concepts::columns::factory::new(owner.clone(), groups.clone());
         let mut session = crate::operator_catalog::concepts::columns::service_test::open(
             &binding,
             &left_reader,
@@ -327,12 +327,11 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
     let keys = crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone());
     let owner = super::factory::new(Off, FirstMatch(keys));
     let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let binding = crate::operator_catalog::concepts::columns::factory::new(&owner, groups);
     let mut writer = TestWriter::new(&shape);
     {
         let lhs = left.reader();
         let rhs = right.reader();
-        let binding =
-            crate::operator_catalog::concepts::columns::factory::new(owner.clone(), groups.clone());
         let mut session = crate::operator_catalog::concepts::columns::service_test::open(
             &binding,
             &lhs,
