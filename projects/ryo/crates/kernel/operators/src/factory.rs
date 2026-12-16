@@ -74,11 +74,11 @@ where
     }
 }
 
-impl<Policies: ExecutionPoliciesServicePort, Select, Uniqueness, C, I, Words, Ops, Fns>
-    UnaryBindingServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+impl<Policies: ExecutionPoliciesServicePort, Select, Uniqueness, C, I, Binder, Ops, Fns>
+    UnaryBindingServicePort for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 where
     I: Instruments,
-    Words: BindingServicePort,
+    Binder: BindingServicePort,
     Fns: ScalarSelectionServicePort,
 {
     fn unary<'scan, Source, File, Writer>(

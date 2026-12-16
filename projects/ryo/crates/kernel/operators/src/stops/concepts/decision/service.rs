@@ -19,6 +19,7 @@ use crate::run::types::FileBuffers;
 use crate::run::types::{
     EmptyRelationMask, KnownStop, NodeTable, OverflowEpoch, RunPhase, StopEpoch, WorkerStorage,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
@@ -77,7 +78,7 @@ impl<
     /// Preceding producers form a DAG. Cache per-file stop answers in O(1); any overwrite of a
     /// previously populated slot (`replace_frame` / `replace` / `seed`) advances `known_epoch`.
     fn known(&mut self, program: &PreparedProgram, node: PlanNodeId, file: CellWord) -> StopAnswer {
-        let index = crate::prepare::concepts::demands::service::plan_index(node).0;
+        let index = NodeAddress::from(node).0;
         let bound = Index::index(program.as_ref(), node);
         match crate::run::concepts::inputs::service::stored(&self.buffers.scratch, node) {
             NodeTable::Empty => return StopAnswer::Empty,
@@ -198,7 +199,7 @@ impl<
         node: PlanNodeId,
         decision: StopAnswer,
     ) {
-        let index = crate::prepare::concepts::demands::service::plan_index(node).0;
+        let index = NodeAddress::from(node).0;
         let entry = KnownStop {
             epoch: writable.known_epoch,
             seen_empty_mask: writable.empty_fills_mask,

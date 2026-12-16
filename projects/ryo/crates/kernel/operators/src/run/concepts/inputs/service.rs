@@ -18,6 +18,7 @@ use crate::run::types::{
     FactRows, FileBuffers, FrameColoring, FrameSlot, HeldRows, KnownStop, NativeExtent, NodeTable,
     OverflowEpoch, RunPhase, SlotDirty, StopEpoch, TableHandle, WriterSlot,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::stops::types::StopAnswer;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -45,7 +46,7 @@ pub(crate) fn frame_slot_of(
     protected: &FxHashSet<PlanNodeId>,
     node: PlanNodeId,
 ) -> FrameSlot {
-    let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+    let ordinal = NodeAddress::from(node).0;
     let slot_usize = match coloring {
         FrameColoring::Identity => ordinal,
         FrameColoring::Colored(table) => {
@@ -205,10 +206,7 @@ pub(crate) fn lent_relation<'p, T, P>(
     buffers: &WorkerStorage<T, P>,
     phase: &RunPhase<'_>,
 ) -> Option<FactSource<'p>> {
-    let node = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(id).0)?;
+    let node = program.as_ref().nodes.get(NodeAddress::from(id).0)?;
     if matches!(phase, RunPhase::File(_))
         && matches!(stored(buffers, id), NodeTable::Absent)
         && node.fault.is_none()
@@ -258,12 +256,7 @@ impl<I: Instruments, T: NativeTablesServicePort> InputsServicePort for InputsSer
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::resolve_input)).into(),
             || {
-                let Some(bound) = run
-                    .program
-                    .as_ref()
-                    .nodes
-                    .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-                else {
+                let Some(bound) = run.program.as_ref().nodes.get(NodeAddress::from(owner).0) else {
                     return Err(OperatorFault::NotRun);
                 };
                 let Some(&source) = bound.producers.get(usize::from(ordinal)) else {
@@ -351,12 +344,7 @@ pub(crate) fn open_node_input<'t, D, S, P, R>(
 where
     S: Tables + 't,
 {
-    let Some(bound) = run
-        .program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-    else {
+    let Some(bound) = run.program.as_ref().nodes.get(NodeAddress::from(owner).0) else {
         return Err(OperatorFault::NotRun);
     };
     #[cfg(debug_assertions)]

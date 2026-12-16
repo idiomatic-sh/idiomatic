@@ -5,11 +5,11 @@ use crate::kernels::concepts::keyed::schema::NullKeyPolicy;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::subgraph::service::SHARED_PROBE_MAX_DRIVER_ROWS;
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
+use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::{Instruments as _, MeasurementCount};
@@ -64,7 +64,7 @@ where
         column: target_col,
     })?;
     let nodes = &program.as_ref().nodes;
-    let target_node = nodes.get(demands::plan_index(target_id).0)?;
+    let target_node = nodes.get(NodeAddress::from(target_id).0)?;
     if target_node.consumers == Consumers::Shared
         && usize::from(driver_rows) > SHARED_PROBE_MAX_DRIVER_ROWS
     {
@@ -81,7 +81,7 @@ where
     {
         return None;
     }
-    let entry_node = nodes.get(demands::plan_index(static_entry.entry_id).0)?;
+    let entry_node = nodes.get(NodeAddress::from(static_entry.entry_id).0)?;
     let OperatorCall::Select(entry_args) = &entry_node.call else {
         return None;
     };

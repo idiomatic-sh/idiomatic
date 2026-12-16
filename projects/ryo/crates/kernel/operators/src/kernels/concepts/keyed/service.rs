@@ -25,6 +25,7 @@ use crate::prepare::types::{
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NodeRows, RunPhase, WriterSlot};
+use crate::steps::types::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments as _;
@@ -87,11 +88,7 @@ pub(crate) fn probe_target<'a, S>(
 where
     S: Tables,
 {
-    let Some(parent) = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(owner).0)
-    else {
+    let Some(parent) = program.as_ref().nodes.get(NodeAddress::from(owner).0) else {
         return Err(OperatorFault::MissingInput);
     };
     let (Some(left_name), Some(right_name), Some(Producer::Node(id)), RunPhase::File(_)) = (
@@ -102,11 +99,7 @@ where
     ) else {
         return Ok(None);
     };
-    let Some(producer) = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
-    else {
+    let Some(producer) = program.as_ref().nodes.get(NodeAddress::from(*id).0) else {
         return Err(OperatorFault::MissingInput);
     };
     if producer.consumers != Consumers::Single
@@ -274,11 +267,7 @@ where
     if !matches!(phase, RunPhase::File(_)) {
         return Ok(None);
     }
-    let Some(producer) = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(target_id).0)
-    else {
+    let Some(producer) = program.as_ref().nodes.get(NodeAddress::from(target_id).0) else {
         return Err(OperatorFault::MissingInput);
     };
     let consumer_ok = producer.consumers == Consumers::Single
@@ -337,11 +326,7 @@ where
     if driver_count > SUBGRAPH_MAX_DRIVER_ROWS {
         return Ok(ProbeEligibility::Skip);
     }
-    let Some(node) = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(target_id).0)
-    else {
+    let Some(node) = program.as_ref().nodes.get(NodeAddress::from(target_id).0) else {
         return Err(OperatorFault::MissingInput);
     };
     if node.profile.probe_reachable != ProbeReachability::HeavyPartition

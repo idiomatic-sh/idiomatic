@@ -10,7 +10,6 @@ use crate::operands::types::{Direction, ProbeMark, RowCondition};
 use crate::operator_catalog::concepts::columns::service as columns;
 use crate::operator_catalog::constants::AXIS_ID;
 use crate::operator_catalog::types::{AntijoinArguments, AxisArguments, OperatorCall};
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, Chains, CompiledExpr, RegState,
@@ -27,6 +26,7 @@ use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -220,7 +220,7 @@ fn resolve_axis_edges_rel(graph: &BoundGraph, bound: &BoundNode) -> Option<Relat
             Some(Producer::Relation(rel)),
         ) => Some(*rel),
         (Some(BoundSource::Node(id)), Some(Producer::Node(prod))) if id == prod => {
-            let up = graph.nodes.get(demands::plan_index(*id).0)?;
+            let up = graph.nodes.get(NodeAddress::from(*id).0)?;
             if matches!(up.call, OperatorCall::Base(_))
                 && up.fault.is_none()
                 && up.lifetime == StepScope::PerFile
@@ -265,7 +265,7 @@ fn resolve_universal_axis_domain(
     let Some(Producer::Node(dom_id)) = bound.producers.get(2) else {
         return None;
     };
-    let dom = graph.nodes.get(demands::plan_index(*dom_id).0)?;
+    let dom = graph.nodes.get(NodeAddress::from(*dom_id).0)?;
     if dom.fault.is_some()
         || dom.lifetime != StepScope::PerFile
         || dom.profile.subgraph_may_fault != FaultRisk::Clean
@@ -299,7 +299,7 @@ fn resolve_universal_axis_domain(
                 (*form, *rel, columns)
             }
             (Some(BoundSource::Node(up_id)), Some(Producer::Node(prod))) if up_id == prod => {
-                let up = graph.nodes.get(demands::plan_index(*up_id).0)?;
+                let up = graph.nodes.get(NodeAddress::from(*up_id).0)?;
                 if !matches!(up.call, OperatorCall::Base(_)) || up.fault.is_some() {
                     return None;
                 }

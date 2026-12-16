@@ -17,16 +17,16 @@ use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Select the worker's catalog, scalar implementation, dictionary and projection policies.
-pub fn new<S, C, I, Words, Select, Uniqueness, Ops, Fns, Catalog, Policies>(
+pub fn new<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies>(
     catalog: &Catalog,
     compare: C,
-    binder: Words,
+    binder: Binder,
     instruments: I,
     select: Select,
     uniqueness: Uniqueness,
     policies: Policies,
 ) -> impl KernelsServicePort<S, Selection = Fns>
-+ use<S, C, I, Words, Select, Uniqueness, Ops, Fns, Catalog, Policies>
++ use<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies>
 where
     S: WorkerTablesServicePort,
     Policies: ExecutionPoliciesServicePort,
@@ -35,7 +35,7 @@ where
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + Clone + Send + Sync + ScalarBindingsServicePort<Selection = Fns>,
     I: Instruments,
-    Words: BindingServicePort,
+    Binder: BindingServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {

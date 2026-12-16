@@ -45,6 +45,7 @@ use crate::run::concepts::evaluate::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::steps::types::NodeAddress;
 use instrumentation::MeasurementCount;
 
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -91,7 +92,6 @@ use crate::operator_catalog::types::{
     AntijoinArguments, OperatorCall, OperatorName, SelectArguments, SelectedRecipe,
 };
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{BoundNode, Producer, StepScope};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort;
 use crate::run::concepts::evaluate::service as evaluate;
@@ -125,7 +125,7 @@ use std::cell::OnceCell;
 pub(crate) struct KernelsService<
     C,
     I,
-    Words,
+    Binder,
     Select,
     Uniqueness,
     Policies,
@@ -141,7 +141,7 @@ pub(crate) struct KernelsService<
     /// Scalar evaluation supplied by the composition root.
     compare: C,
     /// Resolve literals for this worker.
-    binder: Words,
+    binder: Binder,
     /// Operator recipes selected with the worker.
     operators: Ops,
     /// Scalar operations bound to the worker's selected instrumentation.
@@ -149,8 +149,8 @@ pub(crate) struct KernelsService<
     /// Scalar selection supplied by the caller for this worker.
     items: Fns,
 }
-impl<Policies: ExecutionPoliciesServicePort, C, I, Words, Select, Uniqueness, Ops, Fns>
-    KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+impl<Policies: ExecutionPoliciesServicePort, C, I, Binder, Select, Uniqueness, Ops, Fns>
+    KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 where
     Ops: Clone,
     Fns: Clone,
@@ -161,7 +161,7 @@ where
     pub(crate) fn new(
         catalog: &impl OperatorSelection<Items = Ops>,
         compare: C,
-        binder: Words,
+        binder: Binder,
         instruments: I,
         select: Select,
         uniqueness: Uniqueness,
@@ -187,11 +187,11 @@ impl<
     Uniqueness,
     C,
     I,
-    Words: BindingServicePort,
+    Binder: BindingServicePort,
     Ops: OperatorBindings<OperatorCall>,
     Fns,
 > OperatorShapeServicePort<OperatorCall>
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
         self.operators.shape_of(call, inputs)
@@ -204,11 +204,11 @@ impl<
     Uniqueness,
     C,
     I,
-    Words: BindingServicePort,
+    Binder: BindingServicePort,
     Ops: OperatorBindings<OperatorCall>,
     Fns,
 > OperatorRecipeServicePort<OperatorCall>
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn bind_item(
         &self,
@@ -253,8 +253,9 @@ impl<
         }
     }
 }
-impl<Policies, Select, Uniqueness, C, I: Instruments, Words, Ops, Fns: ScalarSelectionServicePort>
-    ObservationServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+impl<Policies, Select, Uniqueness, C, I: Instruments, Binder, Ops, Fns: ScalarSelectionServicePort>
+    ObservationServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Kit = I;
     fn operation_observer(&self) -> &I {
@@ -269,32 +270,32 @@ impl<
     Uniqueness: SelectUniquenessServicePort,
     C: CompareServicePort + Clone + Send + Sync,
     I: Instruments,
-    Words: BindingServicePort,
+    Binder: BindingServicePort,
     Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 > KernelsServicePort<Store>
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Selection = <Self as ScalarBindingsServicePort>::Selection;
 }
 
-impl<Policies, Select, Uniqueness, C, I, Ops, Fns, Words: BindingServicePort>
+impl<Policies, Select, Uniqueness, C, I, Ops, Fns, Binder: BindingServicePort>
     BindingWordsServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
-    type Words = Words::Words;
+    type Words = Binder::Words;
     fn literals(&self) -> &Self::Words {
         self.binder.literals()
     }
 }
 
-impl<Policies, Select, Uniqueness, C: CompareServicePort, I, Words: BindingServicePort, Ops, Fns>
+impl<Policies, Select, Uniqueness, C: CompareServicePort, I, Binder: BindingServicePort, Ops, Fns>
     KernelBindingServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Comparison = C;
-    type Resolver = Words;
-    fn select_resolver(&self) -> &Words {
+    type Resolver = Binder;
+    fn select_resolver(&self) -> &Binder {
         &self.binder
     }
     fn comparison(&self) -> &C {
@@ -302,8 +303,8 @@ impl<Policies, Select, Uniqueness, C: CompareServicePort, I, Words: BindingServi
     }
 }
 
-impl<Policies, Select, Uniqueness, C, I, Words, Ops, Fns> ScalarBindingsServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+impl<Policies, Select, Uniqueness, C, I, Binder, Ops, Fns> ScalarBindingsServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     type Selection = Fns;
     fn selected_functions(&self) -> &Fns {
@@ -311,9 +312,9 @@ impl<Policies, Select, Uniqueness, C, I, Words, Ops, Fns> ScalarBindingsServiceP
     }
 }
 
-impl<Policies, Select, Uniqueness, C: CompareServicePort, I, Words, Ops, Fns>
+impl<Policies, Select, Uniqueness, C: CompareServicePort, I, Binder, Ops, Fns>
     ExpressionBindingServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn bind_expression(
         &self,
@@ -335,13 +336,13 @@ impl<
     Policies,
     C,
     I: Instruments,
-    Words,
+    Binder,
     Select: SelectServicePort,
     Uniqueness: SelectUniquenessServicePort,
     Ops,
     Fns: ScalarSelectionServicePort,
 > SelectionCompilerServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn build_selection(
         &self,
@@ -383,8 +384,9 @@ impl<
     }
 }
 
-impl<C, I, Words, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
-    AxisBindingServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    AxisBindingServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn axis<'scan, 'src, 'extra, S, P, W>(
         &'scan self,
@@ -407,9 +409,9 @@ impl<C, I, Words, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Op
     }
 }
 
-impl<C, I, Words, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     ExecutionBindingServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 where
     Self: ObservationServicePort
         + KernelPrepareServicePort
@@ -503,7 +505,7 @@ where
             .program
             .as_ref()
             .nodes
-            .get(demands::plan_index(owner).0)
+            .get(NodeAddress::from(owner).0)
         else {
             return Err(OperatorFault::NotRun);
         };
@@ -1833,7 +1835,7 @@ where
                         .program
                         .as_ref()
                         .nodes
-                        .get(crate::prepare::concepts::demands::service::plan_index(*partner_id).0)
+                        .get(NodeAddress::from(*partner_id).0)
                         .is_some_and(|target| {
                             target.profile.probe_reachable
                                 == crate::prepare::types::ProbeReachability::HeavyPartition

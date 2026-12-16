@@ -1,6 +1,6 @@
 //! Collect physical provider demands from each rule's reachable inputs.
 pub mod factory;
 pub mod interface;
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;

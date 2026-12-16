@@ -12,6 +12,7 @@ use crate::prepare::types::{
     BoundNode, BoundSource, FaultRisk, MultiplicityBlindness, NodeProfile, PreparedProgram,
     ProbeReachability, Producer, RelationDeps, ScanSelectivity, SubgraphWeight, TraversalCost,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
@@ -51,23 +52,19 @@ fn producer_profile(
     ordinal: SourceOrdinal,
 ) -> NodeProfile {
     match node.producers.get(usize::from(ordinal)) {
-        Some(Producer::Node(id)) => program
-            .as_ref()
-            .nodes
-            .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
-            .map_or(
-                NodeProfile {
-                    heavy_traversal: TraversalCost::Light,
-                    subgraph_weight: SubgraphWeight(1),
-                    unfiltered_scan: ScanSelectivity::Selective,
-                    subgraph_may_fault: FaultRisk::MayFault,
-                    file_domain: FileDomain::General,
-                    multiplicity_blind: MultiplicityBlindness::Observing,
-                    relation_deps: RelationDeps::default(),
-                    probe_reachable: ProbeReachability::None,
-                },
-                |up| up.profile,
-            ),
+        Some(Producer::Node(id)) => program.as_ref().nodes.get(NodeAddress::from(*id).0).map_or(
+            NodeProfile {
+                heavy_traversal: TraversalCost::Light,
+                subgraph_weight: SubgraphWeight(1),
+                unfiltered_scan: ScanSelectivity::Selective,
+                subgraph_may_fault: FaultRisk::MayFault,
+                file_domain: FileDomain::General,
+                multiplicity_blind: MultiplicityBlindness::Observing,
+                relation_deps: RelationDeps::default(),
+                probe_reachable: ProbeReachability::None,
+            },
+            |up| up.profile,
+        ),
         Some(Producer::Relation(_)) => NodeProfile {
             heavy_traversal: TraversalCost::Light,
             subgraph_weight: SubgraphWeight(1),
@@ -105,7 +102,7 @@ fn is_tree_producer(
             program
                 .as_ref()
                 .nodes
-                .get(crate::prepare::concepts::demands::service::plan_index(*up_id).0)
+                .get(NodeAddress::from(*up_id).0)
                 .is_some_and(|up| {
                     matches!(up.call, Call::Base(_))
                         && matches!(up.sources.as_slice(), [BoundSource::Tree { .. }])
@@ -148,7 +145,7 @@ fn unfilled_relation_producer(
             program
                 .as_ref()
                 .nodes
-                .get(crate::prepare::concepts::demands::service::plan_index(*up_id).0)
+                .get(NodeAddress::from(*up_id).0)
                 .and_then(|up| {
                     if matches!(up.call, Call::Base(_))
                         && !matches!(up.sources.as_slice(), [BoundSource::Tree { .. }])

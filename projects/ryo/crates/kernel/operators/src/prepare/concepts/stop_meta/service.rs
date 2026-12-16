@@ -4,7 +4,6 @@ use crate::compare::types::{Comparator, Membership, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, CountedRows, FileDomain};
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::constants::{
     STOP_FLAG_BASE_FACT, STOP_FLAG_FACT_WORDS, STOP_FLAG_FILE, STOP_FLAG_KIND,
 };
@@ -12,6 +11,7 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, StopDeps, StopFlags, TreeForm,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::schema::ColumnNumber;
@@ -219,7 +219,7 @@ fn static_tree_source<'a>(
             })
         }
         (Some(BoundSource::Node(base_id)), Some(Producer::Node(prod_id))) if base_id == prod_id => {
-            let base = nodes.get(demands::plan_index(*base_id).0)?;
+            let base = nodes.get(NodeAddress::from(*base_id).0)?;
             if !matches!(base.call, OperatorCall::Base(_))
                 || base.fault.is_some()
                 || base.lifetime != StepScope::PerFile

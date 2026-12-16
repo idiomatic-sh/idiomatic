@@ -20,6 +20,7 @@ use crate::run::types::StopEpoch;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{FileBuffers, FrameColoring, NodeTable, RunPhase, TableHandle, WriterSlot};
 use crate::run::types::{FrameSlot, OperatorsPoint, SlotDirty};
+use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -106,7 +107,7 @@ impl<S: Tables> WorkerRecipeServicePort for S {
         id: PlanNodeId,
         node: &BoundNode,
     ) -> Option<Arc<PreparedStep>> {
-        let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
+        let ordinal = NodeAddress::from(id).0;
         let found = if let Some(shared) = &node.binding
             && shared.as_ref().as_ref().scope == RecipeScope::Graph
         {
@@ -130,7 +131,7 @@ impl<S: Tables> WorkerRecipeServicePort for S {
         node: &BoundNode,
         mut step: PreparedStep,
     ) -> Result<Arc<PreparedStep>, OperatorFault> {
-        let ordinal = crate::prepare::concepts::demands::service::plan_index(id).0;
+        let ordinal = NodeAddress::from(id).0;
         if let BoundOperation::Select(selection) = &mut step.0.data {
             retain(&mut selection.condition, &mut state.answers);
             for value in &mut selection.values {
@@ -171,7 +172,7 @@ impl<S: Tables> FrameAccountingServicePort for S {
         state: &mut WorkerStorage<Self::Table, Self::Prepared>,
         node: PlanNodeId,
     ) {
-        let ordinal = crate::prepare::concepts::demands::service::plan_index(node).0;
+        let ordinal = NodeAddress::from(node).0;
         let first_run = if let Some(made) = state.made.get_mut(ordinal) {
             std::mem::replace(made, Counted) == Unseen
         } else {
@@ -192,10 +193,7 @@ impl<S: Tables> FrameAccountingServicePort for S {
     ) {
         for &node in nodes {
             self.release_frame_slot(state, node);
-            if let Some(known) = state
-                .known
-                .get_mut(crate::prepare::concepts::demands::service::plan_index(node).0)
-            {
+            if let Some(known) = state.known.get_mut(NodeAddress::from(node).0) {
                 known.epoch = StopEpoch(0);
             }
         }

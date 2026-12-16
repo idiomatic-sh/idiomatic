@@ -284,7 +284,7 @@ fn check(service: &impl DemandsServicePort) {
     let mut tests = Vec::new();
     // The same comparison cannot screen rows until its source shape is known.
     service.tests(&select, &[], &condition, &mut dictionary, &mut tests);
-    assert_ne!(tests, expected);
+    assert!(tests.is_empty());
     service.tests(&select, &[&shape], &condition, &mut dictionary, &mut tests);
     assert_eq!(tests, expected);
 

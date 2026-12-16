@@ -28,6 +28,7 @@ use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::OperatorsPoint;
+use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use regex::bytes::Regex;
@@ -77,11 +78,7 @@ fn fork_worker_binding(
     program: &PreparedProgram,
     node: PlanNodeId,
 ) -> Result<Option<BoundOperation>, OperatorFault> {
-    let Some(bound) = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(node).0)
-    else {
+    let Some(bound) = program.as_ref().nodes.get(NodeAddress::from(node).0) else {
         return Err(OperatorFault::NotRun);
     };
     let existing = bound
@@ -278,8 +275,9 @@ impl<
     I: Instruments,
     Ops: OperatorBindings<Call> + Clone + Send + Sync,
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
-    Words: BindingServicePort,
-> KernelPrepareServicePort for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+    Binder: BindingServicePort,
+> KernelPrepareServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
     fn prepare(
         &self,

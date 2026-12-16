@@ -8,6 +8,7 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, ProjectedColumn, Selection,
 };
 use crate::operator_catalog::concepts::select_execution::schema::SeedJoin;
+use crate::steps::types::NodeAddress;
 
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
@@ -54,7 +55,7 @@ where
     let closure_node = program
         .as_ref()
         .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(*closure_id).0)?;
+        .get(NodeAddress::from(*closure_id).0)?;
     if closure_node.consumers != Consumers::Single
         || buffers.scratch.protected.contains(closure_id)
         || !matches!(buffers.rows(*closure_id), NodeRows::Absent)

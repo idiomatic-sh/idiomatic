@@ -179,7 +179,7 @@ pub struct SlotColoring {
 /// Whether a worker frame uses static slot coloring or identity `PlanNodeId` indexing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum FrameColoring {
-    /// Identity indexing (`frame[plan_index(node)]`) for uncolored or non-canonical runs.
+    /// Identity indexing (`frame[NodeAddress::from(node).0]`) for uncolored or non-canonical runs.
     #[default]
     Identity,
     /// Shared static liveness slot coloring for canonical binding order.

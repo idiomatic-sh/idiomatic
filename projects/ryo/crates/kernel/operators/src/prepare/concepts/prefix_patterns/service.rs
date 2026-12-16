@@ -6,7 +6,6 @@ use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
 use crate::prepare::concepts::prefix::schema::Chains;
 use crate::prepare::concepts::prefix::schema::{
@@ -22,6 +21,7 @@ use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint, N
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::types::{BoundGraph, BoundNode, BoundSource, Producer, StepScope, TreeForm};
+use crate::steps::types::NodeAddress;
 use crate::steps::types::{PlanNodeId, RelationInput, SourceOrdinal};
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
@@ -733,7 +733,7 @@ fn fold_unprojected_leaves_to_exists(chain: &mut ChainState) {
 
 /// Whether `src_id` is a clean per-file `OperatorCall::Base` wrapping `TreeForm::Elements | Edges`.
 fn is_base_tree_node(graph: &BoundGraph, src_id: PlanNodeId) -> Presence {
-    let Some(up) = graph.nodes.get(demands::plan_index(src_id).0) else {
+    let Some(up) = graph.nodes.get(NodeAddress::from(src_id).0) else {
         return Presence::Absent;
     };
     let direct = matches!(up.call, OperatorCall::Base(_))
@@ -778,7 +778,7 @@ pub(crate) fn resolve_input_chain(
         }
         (Some(Producer::Node(src_id)), _) => {
             let prev = chains
-                .get(demands::plan_index(*src_id).0)
+                .get(NodeAddress::from(*src_id).0)
                 .and_then(Option::as_ref)?;
             ResolvedInputChain {
                 chain: prev.clone(),

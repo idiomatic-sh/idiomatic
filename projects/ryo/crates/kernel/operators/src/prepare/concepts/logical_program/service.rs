@@ -3,11 +3,11 @@ use crate::prepare::types::{
     BorrowedPlanLists, LogicalCapacity, LogicalNode, LogicalProgram, OwnedLogicalProgram,
     PlanInput, RuleOrdinal, SubjectScope,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 
 use super::interface::LogicalProgramServicePort;
-use crate::prepare::concepts::demands::service as demands_service;
 use crate::prepare::types::{
     DeclaredInput, OwnedDeclaredSource, OwnedLogicalGraph, OwnedPlanInput, PlanInputList,
     RuleOutput, TreeInput,
@@ -62,10 +62,7 @@ impl<I: Instruments> LogicalProgramServicePort for LogicalProgramService<I> {
             .push(RuleOutput { rule, node, column });
     }
     fn subject(&self, program: &mut LogicalProgram<'_>, node: PlanNodeId, scope: SubjectScope) {
-        *IndexMut::index_mut(
-            &mut program.as_mut().subjects,
-            demands_service::plan_index(node).0,
-        ) = scope;
+        *IndexMut::index_mut(&mut program.as_mut().subjects, NodeAddress::from(node).0) = scope;
     }
     fn capture_logical(&self, program: &LogicalProgram<'_>) -> OwnedLogicalProgram {
         self.instruments.measure(

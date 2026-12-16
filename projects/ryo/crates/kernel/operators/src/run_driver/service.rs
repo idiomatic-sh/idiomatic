@@ -21,6 +21,7 @@ use crate::run::concepts::inputs::service::{
 use crate::run::types::Publication;
 use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, TableHandle};
+use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::stops::concepts::decision::interface::DecisionServicePort as _;
 use crate::stops::interface::StopsServicePort;
@@ -97,7 +98,7 @@ fn release_single_consumers<S>(
         if input == node || state.protected.contains(&input) {
             continue;
         }
-        let ordinal = crate::prepare::concepts::demands::service::plan_index(input).0;
+        let ordinal = NodeAddress::from(input).0;
         let Some(producer) = program.as_ref().nodes.get(ordinal) else {
             continue;
         };

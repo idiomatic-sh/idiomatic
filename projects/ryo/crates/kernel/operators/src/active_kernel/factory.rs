@@ -26,8 +26,8 @@ where
     K::bind(kernels, driver, inputs, resources)
 }
 
-impl<Policies, S: Tables, C, I, Words, Select, Uniqueness, Ops, Fns> ActiveKernelFactory<S>
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
+impl<Policies, S: Tables, C, I, Binder, Select, Uniqueness, Ops, Fns> ActiveKernelFactory<S>
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 where
     Self: ExecutionBindingServicePort + ObservationServicePort,
 {

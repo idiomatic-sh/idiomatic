@@ -1,5 +1,4 @@
 //! Bind logical plans to reusable kernel recipes.
-use super::concepts::demands::service as demands_service;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::types::PreparedStep;
@@ -16,6 +15,7 @@ use crate::prepare::types::{
     LogicalProgram, PreparedNode, PreparedOverview, PreparedProgram, Producer, RelationInputs,
     RowFailure, RuleDemands, RuleOrdinal, SelectCall,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
@@ -135,11 +135,9 @@ impl<
             let upstream_fault = nodes.get(index).is_some_and(|node| {
                 node.profile.subgraph_may_fault == FaultRisk::Clean
                     && node.inputs.iter().any(|&up| {
-                        nodes
-                            .get(demands_service::plan_index(up).0)
-                            .is_some_and(|upstream| {
-                                upstream.profile.subgraph_may_fault == FaultRisk::MayFault
-                            })
+                        nodes.get(NodeAddress::from(up).0).is_some_and(|upstream| {
+                            upstream.profile.subgraph_may_fault == FaultRisk::MayFault
+                        })
                     })
             });
             if upstream_fault && let Some(node) = nodes.get_mut(index) {
@@ -202,7 +200,7 @@ fn record_step_result(
     let record = graph
         .0
         .nodes
-        .get_mut(demands_service::plan_index(id).0)
+        .get_mut(NodeAddress::from(id).0)
         .ok_or(OperatorFault::MissingInput)?;
     let refusal = match result {
         Ok(bound) => {
@@ -290,7 +288,7 @@ impl Index<PlanNodeId> for BoundGraph {
     type Output = BoundNode;
 
     fn index(&self, index: PlanNodeId) -> &Self::Output {
-        Index::index(&self.nodes, demands_service::plan_index(index).0)
+        Index::index(&self.nodes, NodeAddress::from(index).0)
     }
 }
 

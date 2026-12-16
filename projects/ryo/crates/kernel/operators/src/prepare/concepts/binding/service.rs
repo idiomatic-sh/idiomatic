@@ -5,7 +5,6 @@ use crate::operands::types::{CountMark, CountedRows, FileDomain, RowCondition};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::concepts::demands::interface::DemandsServicePort;
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::{
     BoundNode, BoundSource, Consumers, EmissionMode, FaultRisk, InternedShapeBucket,
     InternedShapeHash, InternedShapeIndex, InternedShapes, LogicalProgram, MultiplicityBlindness,
@@ -13,6 +12,7 @@ use crate::prepare::types::{
     RelationMask, RelationOverflow, RowFailure, ScanSelectivity, StepScope, StopDeps, StopFlags,
     SubgraphWeight, TraversalCost,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashSet, FxHasher};
@@ -66,7 +66,7 @@ fn source_shape<'a>(
         let bound = graph
             .as_ref()
             .nodes
-            .get(demands::plan_index(node).0)
+            .get(NodeAddress::from(node).0)
             .ok_or(OperatorFault::MissingInput)?;
         return match &bound.fault {
             Some(fault) => Err(fault.clone()),
@@ -93,7 +93,7 @@ fn is_unfiltered_scan(
         PlanInput::Node(id) => graph
             .as_ref()
             .nodes
-            .get(demands::plan_index(id).0)
+            .get(NodeAddress::from(id).0)
             .is_some_and(|up| up.profile.unfiltered_scan == ScanSelectivity::Unfiltered),
         PlanInput::Frontier(_)
         | PlanInput::Hosted(_)
@@ -210,7 +210,7 @@ fn compute_subgraph_cost(
         if graph
             .as_ref()
             .nodes
-            .get(demands::plan_index(*id).0)
+            .get(NodeAddress::from(*id).0)
             .is_some_and(|up| {
                 up.profile.heavy_traversal == TraversalCost::Heavy
             }))
@@ -226,7 +226,7 @@ fn compute_subgraph_cost(
         }
     }
     while let Some(id) = stack.pop() {
-        let Some(up) = graph.as_ref().nodes.get(demands::plan_index(id).0) else {
+        let Some(up) = graph.as_ref().nodes.get(NodeAddress::from(id).0) else {
             continue;
         };
         total_weight = total_weight
@@ -273,7 +273,7 @@ fn compute_relation_deps(inputs: &[PlanInput<'_>], graph: &PreparedProgram) -> R
                 }
             }
             PlanInput::Node(id) => {
-                if let Some(up) = graph.as_ref().nodes.get(demands::plan_index(id).0) {
+                if let Some(up) = graph.as_ref().nodes.get(NodeAddress::from(id).0) {
                     rel_mask |= up.profile.relation_deps.mask.0;
                     if up.profile.relation_deps.overflow == RelationOverflow::Overflow {
                         rel_overflow = RelationOverflow::Overflow;
@@ -312,7 +312,7 @@ fn compute_node_profile(
             PlanInput::Node(id) => graph
                 .as_ref()
                 .nodes
-                .get(demands::plan_index(*id).0)
+                .get(NodeAddress::from(*id).0)
                 .is_none_or(|up| up.profile.subgraph_may_fault == FaultRisk::MayFault),
             PlanInput::Hosted(_) => true,
             PlanInput::Tree(_)
@@ -373,7 +373,7 @@ impl<I, C: CatalogServicePort> BindingService<I, C> {
                 PlanInput::Node(id) => graph
                     .as_ref()
                     .nodes
-                    .get(demands::plan_index(*id).0)
+                    .get(NodeAddress::from(*id).0)
                     .is_some_and(|up| up.profile.file_domain == FileDomain::SingleFileClean),
                 PlanInput::Relation(_)
                 | PlanInput::Frontier(_)
@@ -596,7 +596,7 @@ fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &Logical
     let count = graph.as_ref().nodes.len();
     let mut emitted = vec![NodeEmission::Internal; count];
     for output in &logical.as_ref().emits {
-        if let Some(slot) = emitted.get_mut(demands::plan_index(output.node).0) {
+        if let Some(slot) = emitted.get_mut(NodeAddress::from(output.node).0) {
             *slot = NodeEmission::Emitted;
         }
     }
@@ -608,7 +608,7 @@ fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &Logical
         let consumer = PlanNodeId::from(consumer_u32);
         for (ord, producer) in node.producers.iter().enumerate() {
             if let Producer::Node(up_id) = producer
-                && let Some(list) = edges.get_mut(demands::plan_index(*up_id).0)
+                && let Some(list) = edges.get_mut(NodeAddress::from(*up_id).0)
             {
                 list.push(ConsumerEdge {
                     consumer,
@@ -631,7 +631,7 @@ fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &Logical
         let mut combined = MultiplicityBlindness::BlindDirectDedup;
         for edge in readers {
             let view = nodes
-                .get(demands::plan_index(edge.consumer).0)
+                .get(NodeAddress::from(edge.consumer).0)
                 .map_or(MultiplicityBlindness::Observing, |consumer| {
                     consumer_multiplicity_view(consumer, edge.ordinal)
                 });
@@ -676,7 +676,7 @@ fn count_consumers(
         let node = graph
             .0
             .nodes
-            .get_mut(demands::plan_index(*id).0)
+            .get_mut(NodeAddress::from(*id).0)
             .ok_or(OperatorFault::MissingInput)?;
         node.consumer_count = Count::from(usize::from(node.consumer_count) + 1);
         node.consumers = match node.consumers {
@@ -695,16 +695,15 @@ fn validate_ordinals(logical: &LogicalProgram<'_>) -> Result<(), OperatorFault> 
         .iter()
         .enumerate()
         .any(|(ordinal, node)| {
-            node.inputs
-                .0
-                .iter()
-                .any(|input| matches!(input,PlanInput::Node(id) if demands::plan_index(*id).0 >= ordinal))
+            node.inputs.0.iter().any(
+                |input| matches!(input,PlanInput::Node(id) if NodeAddress::from(*id).0 >= ordinal),
+            )
         })
         || logical
             .as_ref()
             .emits
             .iter()
-            .any(|output| demands::plan_index(output.node).0 >= logical.as_ref().nodes.len())
+            .any(|output| NodeAddress::from(output.node).0 >= logical.as_ref().nodes.len())
     {
         return Err(OperatorFault::WrongOperation);
     }

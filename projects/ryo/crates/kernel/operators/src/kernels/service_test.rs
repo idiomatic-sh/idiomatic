@@ -1,6 +1,9 @@
 //! Run the real dispatch boundary with one swapped operation.
 use super::service::KernelsService;
 use crate::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePort};
+use crate::compare::concepts::binding::interface::BindingServicePort;
+use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::types::FunctionItems;
@@ -28,12 +31,12 @@ use crate::operator_catalog::types::UnionArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
-use crate::prepare::types::LogicalNode;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PlanInputList;
 use crate::prepare::types::PreparedProgram;
 use crate::prepare::types::StepScope;
+use crate::prepare::types::{FaultRisk, InputNumber, InputSet, LogicalNode, RowFailure};
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
@@ -59,7 +62,7 @@ pub(crate) fn worker<I, Words>(
 ) -> KernelsService<
     impl CompareServicePort + ScalarBindingsServicePort<Selection = FunctionItems> + Clone + Send + Sync,
     I,
-    impl crate::compare::concepts::binding::interface::BindingServicePort<Words = Words>,
+    impl BindingServicePort<Words = Words>,
     impl SelectServicePort,
     impl SelectUniquenessServicePort,
     impl ExecutionPoliciesServicePort,
@@ -496,3 +499,93 @@ fn rejected_frame_can_be_prepared_and_reused_for_ordered_output() {
     assert_eq!(dispatch.outcomes["Succeeded"], 1);
 }
 mod shape;
+
+/// A replacement for one binding stage. No change to the catalog, dictionary, or planner.
+#[derive(Clone)]
+struct RejectSelect<W>(W);
+
+impl<W: InternServicePort> BindingWordsServicePort for RejectSelect<W> {
+    type Words = W;
+    fn literals(&self) -> &W {
+        &self.0
+    }
+}
+
+impl<W: InternServicePort> BindingServicePort for RejectSelect<W> {
+    fn bind_select_step(
+        &self,
+        binder: &mut SelectBinder<'_>,
+        reply: BindingReply,
+        shapes: &[&Shape],
+        _symbols: &mut Dictionary,
+    ) -> Result<SelectBindStep, OperatorFault> {
+        assert!(matches!(reply, BindingReply::Start));
+        assert_eq!(binder.as_ref().sources.len(), 1);
+        assert_eq!(shapes.len(), 1);
+        Err(OperatorFault::SourceNotText)
+    }
+}
+
+#[test]
+fn the_selected_binder_controls_preparation_before_a_recipe_is_cached() {
+    let mut work = crate::test_operations::workload(OperatorName::Select, 3, Off).unwrap();
+    let bound = Index::index(work.plan.as_ref(), work.node);
+    let external = PlanInput::Relation(0.into());
+    let mut graph = LogicalProgram::default();
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    builder.input(&mut graph, external, bound.source_shapes[0].clone());
+    let sources = [external];
+    let node = builder.node(
+        &mut graph,
+        LogicalNode {
+            call: &bound.call,
+            inputs: PlanInputList(&sources),
+            scope: StepScope::PerFile,
+        },
+    );
+    let words = ryo_symbols::factory::new(Off);
+    let selected = crate::compare::concepts::binding::factory::new(Off, words.clone());
+    let normal = bind(&graph, selected, work.context.symbols()).unwrap();
+    let ordinary = Index::index(normal.as_ref(), node);
+    assert_eq!(
+        ordinary
+            .binding
+            .as_ref()
+            .map(|step| step.as_ref().as_ref().name),
+        Some(OperatorName::Select)
+    );
+    // A failed binding remains latent until this source actually contributes rows.
+    let deferred = bind(&graph, RejectSelect(words), work.context.symbols()).unwrap();
+    let refused = Index::index(deferred.as_ref(), node);
+    assert!(refused.binding.is_none());
+    assert_eq!(
+        refused.summary.fails,
+        RowFailure::OnRows(InputSet(Box::new([InputNumber::from(0_usize)])))
+    );
+    assert_eq!(refused.profile.subgraph_may_fault, FaultRisk::MayFault);
+}
+
+fn bind(
+    graph: &LogicalProgram<'_>,
+    binder: impl BindingServicePort,
+    symbols: &mut Dictionary,
+) -> Result<PreparedProgram, OperatorFault> {
+    let words = binder.literals().clone();
+    let kernels = super::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
+        &crate::builder::operator_catalog(Off),
+        crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
+        binder,
+        Off,
+        crate::kernels::concepts::select::factory::new(Off),
+        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::builder::execution(Off),
+    );
+    crate::builder::planner(
+        kernels,
+        words.clone(),
+        crate::builder::relation_catalog(Off),
+        crate::builder::prefix_compiler(words, Off),
+        Off,
+    )
+    .prepare(graph, &[], symbols)
+}

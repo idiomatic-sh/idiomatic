@@ -26,13 +26,13 @@ use crate::operator_catalog::types::{
     AxisArguments, OperatorCall as Call, RenderSyntaxArguments, WorklistArguments,
 };
 use crate::plan_inputs::interface::PlanInputsServicePort as _;
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writers::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as _;
 use crate::run::service as execution;
 use crate::run::types::NativeExtent;
 use crate::run::types::RunPhase;
+use crate::steps::types::NodeAddress;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -160,7 +160,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
         let node_id = frame.node;
         let program = frame.program;
         let buffers = &frame.buffers;
-        let index = demands::plan_index(node_id).0;
+        let index = NodeAddress::from(node_id).0;
         let Some(node) = program.as_ref().nodes.get(index) else {
             return Err(OperatorFault::NotRun);
         };

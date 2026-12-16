@@ -4,7 +4,6 @@ use crate::compare::types::{Comparator, LiteralWord, PlanConstant, PlanNumber};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountedRows, OptionalColumn};
 use crate::operator_catalog::types::{ExtendArguments, OperatorCall};
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::schema::BuiltPattern;
 use crate::prepare::concepts::prefix::schema::{
     ChainLink, ChainState, CompiledExpr, KindConstraint, MatcherKey, PredKey, PrefixCompiler,
@@ -24,6 +23,7 @@ use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::types::{BoundNode, FaultRisk};
+use crate::steps::types::NodeAddress;
 use crate::steps::types::{PlanNodeId, RelationInput};
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;
@@ -544,7 +544,7 @@ impl<
         compiler: &mut PrefixCompiler,
     ) -> Lowering<StepResult> {
         let result = (|| {
-            let src_idx = demands::plan_index(src_id).0;
+            let src_idx = NodeAddress::from(src_id).0;
             match &bound.call {
                 OperatorCall::SourceMatches(_) => chains
                     .get(src_idx)

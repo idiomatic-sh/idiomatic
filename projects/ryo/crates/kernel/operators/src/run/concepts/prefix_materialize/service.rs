@@ -6,7 +6,6 @@ use crate::file_resources::types::OpenFileBytes;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState};
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::types::{
     ChildCountSpec, MatcherPlan, PrefixDedup, PrefixMatcher, PrefixMaterializeMode, PrefixOutCol,
     PrefixPhysicalCol,
@@ -26,6 +25,7 @@ use crate::run::types::WorkerStorage;
 use crate::run::types::{
     NativeExtent, NodeTable, PrefixPassInput, SourceSpelling, TextCarriage, WriterSlot,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -328,7 +328,7 @@ impl<
         let prefix = &program.as_ref().prefix;
         let Some(binding) = prefix
             .node_to_binding
-            .get(demands::plan_index(node).0)
+            .get(NodeAddress::from(node).0)
             .and_then(Option::as_ref)
         else {
             return Ok(PrefixResolution::Fallback);

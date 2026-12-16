@@ -41,6 +41,7 @@ use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
@@ -1770,7 +1771,7 @@ fn multihop_unfiltered_direct_elements_text_partner_preserves_invalid_span() {
             .as_ref()
             .prefix
             .node_to_binding
-            .get(crate::prepare::concepts::demands::service::plan_index(with_text).0)
+            .get(NodeAddress::from(with_text).0)
             .and_then(Option::as_ref)
             .is_some(),
         "expected unfiltered direct text partner root to be prefix-bound"
@@ -1890,7 +1891,7 @@ fn multihop_axis_domain_and_antijoin_rhs_under_later_filter_preserve_invalid_spa
                 .as_ref()
                 .prefix
                 .node_to_binding
-                .get(crate::prepare::concepts::demands::service::plan_index(root).0)
+                .get(NodeAddress::from(root).0)
                 .and_then(Option::as_ref)
                 .is_some(),
             "expected filtered axis/antijoin root to be prefix-bound"
@@ -1931,7 +1932,7 @@ fn assert_prefix_bound(program: &PreparedProgram, root: PlanNodeId) {
             .as_ref()
             .prefix
             .node_to_binding
-            .get(crate::prepare::concepts::demands::service::plan_index(root).0)
+            .get(NodeAddress::from(root).0)
             .and_then(Option::as_ref)
             .is_some(),
         "expected regression root to be prefix-bound"

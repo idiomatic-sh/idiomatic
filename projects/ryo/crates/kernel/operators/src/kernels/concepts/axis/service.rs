@@ -18,6 +18,7 @@ use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, TreeForm,
 };
 use crate::run::types::{NativeExtent, RunPhase};
+use crate::steps::types::NodeAddress;
 use crate::steps::types::{RelationInput, SourceOrdinal};
 use instrumentation::Instruments;
 use rustc_hash::FxHasher;
@@ -155,7 +156,7 @@ fn edge_relation_input(
             let up = program
                 .as_ref()
                 .nodes
-                .get(crate::prepare::concepts::demands::service::plan_index(*id).0)
+                .get(NodeAddress::from(*id).0)
                 .ok_or(OperatorFault::NotRun)?;
             matches!(
                 (&up.call, up.sources.first()),
@@ -204,10 +205,7 @@ fn direct_tree_input<'p>(
             })
         }
         (Some(BoundSource::Node(id)), Some(Producer::Node(prod))) if id == prod => {
-            let up = program
-                .as_ref()
-                .nodes
-                .get(crate::prepare::concepts::demands::service::plan_index(*id).0)?;
+            let up = program.as_ref().nodes.get(NodeAddress::from(*id).0)?;
             if !matches!(up.call, Call::Base(_))
                 || up.fault.is_some()
                 || up.lifetime != StepScope::PerFile
@@ -259,11 +257,7 @@ where
     let Some(Producer::Node(dom_id)) = node.producers.get(2) else {
         return TreeDomainCoverage::Filtered;
     };
-    let Some(dom_node) = program
-        .as_ref()
-        .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(*dom_id).0)
-    else {
+    let Some(dom_node) = program.as_ref().nodes.get(NodeAddress::from(*dom_id).0) else {
         return TreeDomainCoverage::Filtered;
     };
     if dom_node.fault.is_some() || dom_node.lifetime != StepScope::PerFile {

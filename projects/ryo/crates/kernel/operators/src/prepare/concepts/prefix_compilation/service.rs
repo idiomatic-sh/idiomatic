@@ -5,7 +5,6 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::operator_catalog::types::OperatorCall;
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::constants::MAX_UNION_BRANCHES;
 use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixCompiler, RegState, StepResult,
@@ -31,6 +30,7 @@ use crate::prepare::concepts::prefix_semijoins::interface::PrefixSemijoinsServic
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
+use crate::steps::types::NodeAddress;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::ColumnNumber;
@@ -242,7 +242,7 @@ fn compile_union(
             }
             Some(slice)
         };
-        let src_idx = demands::plan_index(*src_id).0;
+        let src_idx = NodeAddress::from(*src_id).0;
         if let Some(single) = chains.get(src_idx).and_then(Option::as_ref) {
             if single.output_cols.len() != src_cols.len() {
                 return None;
@@ -360,7 +360,7 @@ impl<
             }
             (Some(Producer::Node(src_id)), _) => {
                 let prev = chains
-                    .get(demands::plan_index(*src_id).0)
+                    .get(NodeAddress::from(*src_id).0)
                     .and_then(Option::as_ref)?;
                 self.compile_select_chain(prev, selection, symbols, compiler)
             }
@@ -423,7 +423,7 @@ impl<
             OperatorCall::Antijoin(args) if clean && bound.producers.len() == 2 => {
                 if let Some(Producer::Node(rhs_id)) = bound.producers.get(1)
                     && let Some(branches) = unions
-                        .get(demands::plan_index(*rhs_id).0)
+                        .get(NodeAddress::from(*rhs_id).0)
                         .and_then(Option::as_ref)
                 {
                     return Option::from(self.semijoins.compile_antijoin_union(
@@ -639,7 +639,7 @@ impl<
             {
                 if let [Producer::Node(src_id)] = bound.producers.as_slice()
                     && let Some(branches) = unions
-                        .get(demands::plan_index(*src_id).0)
+                        .get(NodeAddress::from(*src_id).0)
                         .and_then(Option::as_ref)
                 {
                     // A union deduplicates before projection, so Select(All) cannot cross it.

@@ -73,7 +73,7 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
                     let node = &output.node;
                     let root = graph
                         .nodes
-                        .get(plan_index(*node).0)
+                        .get(NodeAddress::from(*node).0)
                         .ok_or(OperatorFault::MissingInput)?;
                     if let Some(fault) = root.fault.as_ref().or_else(|| admission_faults.get(node))
                     {
@@ -86,7 +86,7 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
                     let wanted = graph.rule_demands.entry(*rule).or_default();
                     pending.push(*node);
                     while let Some(id) = pending.pop() {
-                        let index = plan_index(id).0;
+                        let index = NodeAddress::from(id).0;
                         if visited
                             .get_mut(index)
                             .ok_or(OperatorFault::MissingInput)?
@@ -256,11 +256,6 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
             tests: predicates.into(),
         }
     }
-}
-
-/// Convert a prepared node identifier to its offset in worker and plan storage.
-pub(crate) fn plan_index(node: PlanNodeId) -> NodeAddress {
-    NodeAddress(usize::try_from(u32::from(node)).unwrap_or(usize::MAX))
 }
 
 /// Resolve a named input column when its schema is available.

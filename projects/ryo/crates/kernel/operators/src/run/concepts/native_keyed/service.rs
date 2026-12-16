@@ -15,6 +15,7 @@ use crate::prepare::types::{
 use crate::run::concepts::native_tables::schema::Projection;
 use crate::run::concepts::native_tables::service::{BucketMaterialize, BucketScan, BucketedTable};
 use crate::run::types::{FileBuffers, NativeExtent, NodeTable, RunPhase, WriterSlot};
+use crate::steps::types::NodeAddress;
 use crate::steps::types::{RelationInput, SourceOrdinal};
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
@@ -265,7 +266,7 @@ where
             })
         }
         (Some(BoundSource::Node(base_id)), Some(Producer::Node(prod_id))) if base_id == prod_id => {
-            let base_idx = crate::prepare::concepts::demands::service::plan_index(*base_id).0;
+            let base_idx = NodeAddress::from(*base_id).0;
             if matches!(
                 buffers.scratch.constants.get(base_id),
                 Some(NodeTable::Materialized(_) | NodeTable::Empty)
@@ -501,7 +502,7 @@ where
         .program
         .as_ref()
         .nodes
-        .get(crate::prepare::concepts::demands::service::plan_index(run.node).0)
+        .get(NodeAddress::from(run.node).0)
     else {
         return Err(OperatorFault::NotRun);
     };

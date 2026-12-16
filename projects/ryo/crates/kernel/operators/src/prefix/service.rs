@@ -5,7 +5,6 @@ use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScr
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::prepare::concepts::demands::service as demands;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode, SyntaxPrefixProgram,
 };
@@ -24,6 +23,7 @@ use crate::run::concepts::{prefix_eval, prefix_pattern_eval};
 use crate::run::types::{
     FieldWords, FileBuffers, NativeExtent, NodeTable, PrefixPassInput, RunPhase, WorkerStorage,
 };
+use crate::steps::types::NodeAddress;
 use crate::steps::types::{PlanNodeId, RelationInput};
 use instrumentation::Instruments;
 use ryo_table::table::types::Count;
@@ -128,7 +128,7 @@ fn discover_root_matchers(
         if !scratch.walk_visited.insert(node_id) {
             continue;
         }
-        let idx = demands::plan_index(node_id).0;
+        let idx = NodeAddress::from(node_id).0;
         if let Some(mid) = prefix.node_to_matcher.get(idx).copied().flatten() {
             collect_matcher_deps(prefix, mid, &mut found);
             continue;
@@ -195,7 +195,7 @@ fn active_node_matcher<T, P>(
     }
     let mid = prefix
         .node_to_matcher
-        .get(demands::plan_index(node).0)
+        .get(NodeAddress::from(node).0)
         .copied()??;
     let state = scratch
         .states
@@ -368,7 +368,7 @@ impl<
         for &node in active_nodes {
             if let Some(mid) = prefix
                 .node_to_matcher
-                .get(demands::plan_index(node).0)
+                .get(NodeAddress::from(node).0)
                 .copied()
                 .flatten()
             {
@@ -489,7 +489,7 @@ impl<
         let prefix = &program.as_ref().prefix;
         let Some(binding) = prefix
             .node_to_binding
-            .get(demands::plan_index(node).0)
+            .get(NodeAddress::from(node).0)
             .and_then(Option::as_ref)
         else {
             return Ok(None);

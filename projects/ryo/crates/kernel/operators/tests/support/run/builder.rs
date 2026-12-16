@@ -6,6 +6,11 @@ use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServ
 use ops::operator_catalog::collections::operators::interface::OperatorSelection;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
 use ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
+use ops::prepare::concepts::{binding, demands, stop_meta, subgraph};
+use ops::prepare::concepts::{
+    prefix_anchors, prefix_compilation, prefix_expand, prefix_fields, prefix_joins,
+    prefix_patterns, prefix_predicates, prefix_probes, prefix_semijoins,
+};
 use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
 use ops::run::concepts::{
     prefix_eval, prefix_match, prefix_materialize, prefix_pattern_eval, prefix_pattern_walk,
@@ -694,10 +699,6 @@ where
     I: Instruments,
     W: InternServicePort,
 {
-    use ops::prepare::concepts::{
-        prefix_anchors, prefix_compilation, prefix_expand, prefix_fields, prefix_joins,
-        prefix_patterns, prefix_predicates, prefix_probes, prefix_semijoins,
-    };
     let patterns = prefix_patterns::factory::new(kit.clone(), words.clone());
     let anchors =
         prefix_anchors::factory::new(kit.clone(), prefix_fields::factory::new(kit.clone()));
@@ -717,7 +718,6 @@ pub(crate) fn planner(
     prefixes: impl PrefixCompilationServicePort + Sync,
     kit: impl Instruments,
 ) -> impl PrepareServicePort {
-    use ops::prepare::concepts::{binding, demands, stop_meta, subgraph};
     ops::prepare::factory::new(
         kernels,
         binding::factory::new(catalog, kit.clone()),
