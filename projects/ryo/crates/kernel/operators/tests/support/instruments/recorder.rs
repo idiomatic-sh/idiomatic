@@ -184,6 +184,7 @@ fn original_function_file_points() {
                 "ryo_operators::kernels::concepts::flat_eval::service::compile_projections",
                 "ryo_operators::kernels::concepts::select::service::build_selection",
                 "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity",
+                "ryo_operators::kernels::concepts::selection_paths::service::run_select_pair",
                 "ryo_operators::kernels::concepts::selection_scan::service::scan",
                 "ryo_operators::kernels::service::kernel",
                 "ryo_operators::operator_catalog::collections::operators::select::item::run",
@@ -207,6 +208,10 @@ fn original_function_file_points() {
     let active = &points["ryo_operators::active_kernel::service::kernel"];
     assert_eq!(active.calls, 1);
     assert_eq!(active.outcomes["Succeeded"], 1);
+    let pair =
+        &points["ryo_operators::kernels::concepts::selection_paths::service::run_select_pair"];
+    assert_eq!(pair.calls, 1);
+    assert_eq!(pair.outcomes["Succeeded"], 1);
     let scan = &points["ryo_operators::kernels::concepts::selection_scan::service::scan"];
     assert_eq!(scan.calls, 1);
     assert_eq!(scan.outcomes["Succeeded"], 1);

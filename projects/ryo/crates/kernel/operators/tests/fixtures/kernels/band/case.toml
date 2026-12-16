@@ -87,6 +87,20 @@ counts = {}
 outcomes = { Succeeded = 1 }
 
 [[points]]
+operation = "band"
+point = "ryo_operators::kernels::concepts::selection_paths::service::run_select_pair"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "band"
+point = "ryo_operators::kernels::concepts::band_paths::service::sorted"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
 operation = "item.select"
 point = "ryo_operators::operator_catalog::collections::operators::select::item::run"
 calls = 1
@@ -95,6 +109,20 @@ counts = {}
 [[points]]
 operation = "item.select"
 point = "ryo_operators::kernels::concepts::selection_scan::service::scan"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "item.select"
+point = "ryo_operators::kernels::concepts::selection_paths::service::run_select_pair"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "item.select"
+point = "ryo_operators::kernels::concepts::band_paths::service::sorted"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }

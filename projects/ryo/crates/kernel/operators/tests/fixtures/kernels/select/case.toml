@@ -71,6 +71,27 @@ outcomes = { Succeeded = 2 }
 
 [[points]]
 operation = "select"
+point = "ryo_operators::kernels::concepts::selection_paths::service::run_select_pair"
+calls = 2
+counts = {}
+outcomes = { Succeeded = 2 }
+
+[[points]]
+operation = "select"
+point = "ryo_operators::kernels::concepts::band_paths::service::sorted"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "select"
+point = "ryo_operators::kernels::concepts::band_paths::service::pushed"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "select"
 point = "ryo_operators::active_kernel::service::kernel"
 calls = 2
 counts = {}
