@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the ordered-dfs operator.
+use super::interface::OrderedDfsKernelServicePort;
 use super::schema::{EdgeOrder, EdgeVisit};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
 use crate::kernels::concepts::partitions::schema::{PartitionPrefix, PartitionRow};
 use crate::operator_catalog::collections::operators::ordered_dfs::types::{
     EdgeRange, EdgeRun, VertexHash, Walk,

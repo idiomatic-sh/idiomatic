@@ -166,7 +166,7 @@ where
                         run.node,
                         roots.rows(),
                     )?;
-                    crate::kernels::concepts::ordered_dfs_kernel::factory::new(
+                    crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(
                         worker.paired(roots, edges, [], &mut out),
                         &mut run.buffers.scratch.ordered_walk,
                     )

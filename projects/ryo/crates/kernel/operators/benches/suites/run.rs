@@ -573,7 +573,7 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
             OrderedDfs,
             "ordered-dfs",
             "kernel.write-ordered-dfs",
-            "ryo_operators::kernels::concepts::ordered_dfs_kernel::service::write_ordered_dfs"
+            "ryo_operators::operator_catalog::concepts::ordered_dfs_kernel::service::write_ordered_dfs"
         ),
         (
             WorklistKernelReplay,

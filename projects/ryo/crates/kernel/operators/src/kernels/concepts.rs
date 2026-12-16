@@ -39,7 +39,6 @@ pub(in crate::kernels) mod kernel_inputs;
 pub(in crate::kernels) mod kernel_projection;
 pub(crate) mod keyed;
 pub(crate) mod order_kernel;
-pub(crate) mod ordered_dfs_kernel;
 pub(crate) mod ordered_match_kernel;
 pub mod ordered_sets;
 pub mod ordered_sets_binding;

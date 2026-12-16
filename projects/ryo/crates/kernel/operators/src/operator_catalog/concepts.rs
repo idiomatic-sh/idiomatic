@@ -5,6 +5,7 @@ pub mod columns;
 /// Recorder ownership for measured operations.
 pub mod observation;
 pub(crate) mod ordered_dfs_execution;
+pub(crate) mod ordered_dfs_kernel;
 pub mod ordered_match_groups;
 pub(crate) mod ordered_match_keys;
 pub mod ordered_pair;

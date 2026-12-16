@@ -63,7 +63,8 @@ fn reuses_the_open_pair_after_a_missing_root() {
     );
     let snapshot = kit.snapshot().unwrap();
     let points = &snapshot.threads[&std::thread::current().id()].points;
-    let write = "ryo_operators::kernels::concepts::ordered_dfs_kernel::service::write_ordered_dfs";
+    let write =
+        "ryo_operators::operator_catalog::concepts::ordered_dfs_kernel::service::write_ordered_dfs";
     assert_eq!(points[write].calls, 2);
     assert_eq!(writer.finish().rows_as_words(), [[9, 9, 8, 7, 0]]);
 }
