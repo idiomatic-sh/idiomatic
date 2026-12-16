@@ -14,8 +14,6 @@ use ryo_operators::stops::concepts::sets::interface::SetsServicePort;
 use ryo_operators::stops::interface::StopsServicePort;
 use ryo_operators::stops::types::{FactPredicate, StopAnswer};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 struct Delegating<W>(W);
@@ -100,10 +98,7 @@ fn caller_selected_probes_reach_the_file_decision() {
 
 /// Open a base relation without requesting a provider fill.
 fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
-    let shape = Shape::from(vec![ShapeColumn {
-        name: "id".to_owned().into(),
-        kind: CellKind::Node,
-    }]);
+    let shape = crate::operator_catalog::node_shape("id");
     let mut work = crate::builder::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
