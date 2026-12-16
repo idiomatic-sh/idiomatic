@@ -1,106 +1,27 @@
-// ignore: idiomatic.arch/file-length - scalar expression binder state machine (descend/resume/finish across PlanExpression variants) is one cohesive unit; splitting would drill mutable BindingState across files
 //! Bind source-column references and scalar calls once before scanning rows.
 use super::interface::BindingServicePort;
-#[cfg(test)]
-use super::service_test::PureBinder;
+use super::types::{FoldChain, FoldedPredicate, MembershipList, PredicateChain};
 use crate::compare::collections::functions::interface::FunctionKind;
 use crate::compare::concepts::binding::schema::{
-    BindFrame, BindingReply, BoundColumns, BoundSelect, SelectBindStep, SelectBinder, SelectStage,
+    BindFrame, BindingReply, BoundColumns, BoundSelect, LiteralPatterns, SelectBindStep,
+    SelectBinder, SelectStage,
 };
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
-#[cfg(test)]
-use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
-#[cfg(test)]
-use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
-#[cfg(test)]
-use crate::compare::concepts::glob_pattern::types::GlobText;
-#[cfg(test)]
-use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
-#[cfg(test)]
-use crate::compare::types::BoundPredicate;
 use crate::compare::types::{
-    AnswerScope, BoundComparison, Comparator, ExpressionColumn, Function, FunctionCall,
-    LiteralText, LiteralWord, Membership, PlanConstant, PlanExpression, PlanNumber, Scalar,
-    SourceAlias,
+    AnswerScope, BoundComparison, ExpressionColumn, Function, FunctionCall, Membership,
+    PlanConstant, PlanExpression, PlanNumber, Scalar, SourceAlias,
 };
 use crate::operands::types::{ProbeMark, RowCondition, SelectedColumns};
-use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::{InvalidPatternFault, NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::SelectArguments;
-use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, Count};
+use ryo_table::table::types::CellKind;
 use std::sync::Arc;
-
-/// Extract literal glob patterns from a `glob_any` argument list.
-fn glob_patterns(items: &[PlanExpression]) -> Result<Vec<LiteralText>, OperatorFault> {
-    items
-        .iter()
-        .map(|item| match item {
-            PlanExpression::Literal(PlanConstant::Text(text)) => Ok(text.clone()),
-            PlanExpression::And(_)
-            | PlanExpression::Call(_)
-            | PlanExpression::Column(_)
-            | PlanExpression::Compare(_)
-            | PlanExpression::In(_)
-            | PlanExpression::List(_)
-            | PlanExpression::Literal(_)
-            | PlanExpression::Not(_)
-            | PlanExpression::NotIn(_)
-            | PlanExpression::Number(_)
-            | PlanExpression::Or(_) => Err(OperatorFault::WrongBinding),
-        })
-        .collect()
-}
-
-/// Compile a membership predicate into a `SymbolSet` bitset when all items are homogeneous literals.
-fn build_member(left: Scalar, items: Vec<Scalar>, membership: Membership) -> Scalar {
-    if items.is_empty() {
-        return Scalar::MemberSet(
-            Box::new(left),
-            CellKind::Symbol,
-            std::iter::empty::<LiteralWord>().collect(),
-            membership,
-        );
-    }
-    let homogeneous = match items.first() {
-        Some(Scalar::Value(kind @ (CellKind::Symbol | CellKind::Number), _)) => {
-            let expected = *kind;
-            let mut words = Vec::with_capacity(items.len());
-            let mut all_match = true;
-            for item in &items {
-                if let Scalar::Value(item_kind, word) = item
-                    && *item_kind == expected
-                {
-                    words.push(*word);
-                } else {
-                    all_match = false;
-                    break;
-                }
-            }
-            all_match.then_some((expected, words))
-        }
-        _ => None,
-    };
-    if let Some((kind, words)) = homogeneous {
-        Scalar::MemberSet(
-            Box::new(left),
-            kind,
-            words
-                .into_iter()
-                .map(|word| LiteralWord(u64::from(word)))
-                .collect(),
-            membership,
-        )
-    } else {
-        Scalar::Member(Box::new(left), items, membership)
-    }
-}
 
 /// Transition `binder` to its post-condition columns stage.
 fn start_columns(binder: &mut SelectBinder<'_>, condition: Scalar) {
@@ -280,7 +201,11 @@ fn reduce_scalar(
                     binder.pending = Some(first);
                     return Ok(None);
                 }
-                value = build_member(value, Vec::new(), membership);
+                value = Scalar::from(MembershipList {
+                    subject: value,
+                    items: Vec::new(),
+                    membership,
+                });
             }
             BindFrame::TestTarget(test) => {
                 value = Scalar::Test(test, Box::new(value), AnswerScope::Shared);
@@ -325,7 +250,11 @@ fn reduce_list_frame<'a>(
                 binder.pending = Some(next);
                 Ok(None)
             } else {
-                Ok(Some(build_member(left, bound, membership)))
+                Ok(Some(Scalar::from(MembershipList {
+                    subject: left,
+                    items: bound,
+                    membership,
+                })))
             }
         }
         BindFrame::CallArgs {
@@ -426,195 +355,10 @@ impl<I: Instruments, W: InternServicePort> BindingServicePort for BindingService
     }
 }
 
-/// Column identity key for folding repeated equality or inequality tests into one `MemberSet`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct FoldColumn {
-    /// Bound source ordinal.
-    source: SourceOrdinal,
-    /// Column ordinal within `source`.
-    column: ColumnNumber,
-    /// Homogeneous cell domain (`Symbol` or `Number`).
-    kind: CellKind,
-}
-
-/// Accumulated literal words for one [`FoldColumn`] across a flat `Or` or `And` chain.
-struct FoldBucket {
-    /// Target column identity.
-    key: FoldColumn,
-    /// Number of contributing leaves in the chain.
-    hits: Count,
-    /// Collected literal words from all contributing leaves.
-    words: Vec<LiteralWord>,
-    /// Whether the folded `MemberSet` has already been emitted in place of the first leaf.
-    emitted: FoldEmitState,
-}
-
-/// Extracted column and literal words from a single foldable leaf.
-struct FoldContribution {
-    /// Target column identity.
-    key: FoldColumn,
-    /// Literal words contributed by this leaf.
-    words: Vec<LiteralWord>,
-}
-
-/// Whether a [`FoldBucket`] has already emitted its replacement `MemberSet`.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum FoldEmitState {
-    /// Replacement has not yet been emitted.
-    Pending,
-    /// Replacement was emitted at the first matching leaf's position.
-    Emitted,
-}
-
-/// Extract a foldable [`FoldContribution`] from one leaf of an `Or` or `And` chain.
-fn extract_fold_leaf(
-    leaf: &Scalar,
-    comparator: Comparator,
-    membership: Membership,
-) -> Option<FoldContribution> {
-    match leaf {
-        Scalar::Compare(op, left, right) if *op == comparator => {
-            for (col_side, val_side) in [
-                (left.as_ref(), right.as_ref()),
-                (right.as_ref(), left.as_ref()),
-            ] {
-                if let (Scalar::Column(source, column, col_kind), Scalar::Value(val_kind, word)) =
-                    (col_side, val_side)
-                    && col_kind == val_kind
-                    && matches!(col_kind, CellKind::Symbol | CellKind::Number)
-                    && u64::from(*word) != u64::MAX
-                {
-                    return Some(FoldContribution {
-                        key: FoldColumn {
-                            source: *source,
-                            column: *column,
-                            kind: *col_kind,
-                        },
-                        words: vec![LiteralWord(u64::from(*word))],
-                    });
-                }
-            }
-            None
-        }
-        Scalar::MemberSet(left, val_kind, set, mem) if *mem == membership => {
-            if let Scalar::Column(source, column, col_kind) = left.as_ref()
-                && col_kind == val_kind
-                && matches!(col_kind, CellKind::Symbol | CellKind::Number)
-            {
-                return Some(FoldContribution {
-                    key: FoldColumn {
-                        source: *source,
-                        column: *column,
-                        kind: *col_kind,
-                    },
-                    words: set.words.to_vec(),
-                });
-            }
-            None
-        }
-        Scalar::Column(..)
-        | Scalar::Value(..)
-        | Scalar::Compare(..)
-        | Scalar::And(..)
-        | Scalar::Or(..)
-        | Scalar::Not(_)
-        | Scalar::Member(..)
-        | Scalar::MemberSet(..)
-        | Scalar::Test(..)
-        | Scalar::RejectedPattern(..)
-        | Scalar::Call(..) => None,
+impl From<Scalar> for FoldedPredicate {
+    fn from(expression: Scalar) -> Self {
+        Self(fold_membership(expression))
     }
-}
-
-/// Only the two chains whose comparison and null semantics permit folding.
-#[derive(Clone, Copy)]
-enum FoldChain {
-    /// Any equality suffices.
-    Disjunction,
-    /// Every inequality must hold and the subject must be present.
-    Conjunction,
-}
-
-/// Fold `>= 2` pure `col = lit` leaves in an `Or` chain (or `col != lit` conjuncts in an `And` chain)
-/// targeting the same `(source, column, kind)` into one `Scalar::MemberSet`.
-fn fold_chain(leaves: Vec<Scalar>, chain: FoldChain) -> Scalar {
-    let (comparator, membership) = match chain {
-        FoldChain::Disjunction => (Comparator::Equal, Membership::Inside),
-        FoldChain::Conjunction => (Comparator::NotEqual, Membership::OutsidePresent),
-    };
-
-    let all_pure = leaves
-        .iter()
-        .all(|leaf| Fallibility::from(leaf) == Fallibility::Pure);
-    let mut buckets: Vec<FoldBucket> = Vec::new();
-    let mut leaf_bucket: Vec<Option<Count>> = Vec::new();
-    if all_pure {
-        leaf_bucket.reserve(leaves.len());
-        for leaf in &leaves {
-            if let Some(FoldContribution { key, words }) =
-                extract_fold_leaf(leaf, comparator, membership)
-            {
-                if let Some((idx, bucket)) = buckets
-                    .iter_mut()
-                    .enumerate()
-                    .find(|(_, bucket)| bucket.key == key)
-                {
-                    bucket.hits = Count::from(usize::from(bucket.hits) + 1);
-                    bucket.words.extend(words);
-                    leaf_bucket.push(Some(Count::from(idx)));
-                } else {
-                    let idx = buckets.len();
-                    buckets.push(FoldBucket {
-                        key,
-                        hits: Count::from(1),
-                        words,
-                        emitted: FoldEmitState::Pending,
-                    });
-                    leaf_bucket.push(Some(Count::from(idx)));
-                }
-            } else {
-                leaf_bucket.push(None);
-            }
-        }
-    }
-    let any_folded = buckets.iter().any(|bucket| usize::from(bucket.hits) >= 2);
-    let mut combined: Option<Scalar> = None;
-    let mut push_term = |term: Scalar| {
-        combined = Some(match combined.take() {
-            None => term,
-            Some(acc) => match chain {
-                FoldChain::Disjunction => Scalar::Or(Box::new(acc), Box::new(term)),
-                FoldChain::Conjunction => Scalar::And(Box::new(acc), Box::new(term)),
-            },
-        });
-    };
-    if any_folded {
-        for (leaf, slot) in leaves.into_iter().zip(leaf_bucket) {
-            if let Some(bucket_idx) = slot
-                && let Some(bucket) = buckets.get_mut(usize::from(bucket_idx))
-                && usize::from(bucket.hits) >= 2
-            {
-                if bucket.emitted == FoldEmitState::Pending {
-                    bucket.emitted = FoldEmitState::Emitted;
-                    let key = bucket.key;
-                    let set = bucket.words.iter().copied().collect();
-                    push_term(Scalar::MemberSet(
-                        Box::new(Scalar::Column(key.source, key.column, key.kind)),
-                        key.kind,
-                        set,
-                        membership,
-                    ));
-                }
-            } else {
-                push_term(leaf);
-            }
-        }
-    } else {
-        for leaf in leaves {
-            push_term(leaf);
-        }
-    }
-    combined.unwrap_or_else(|| Scalar::Value(CellKind::Flag, 1.into()))
 }
 
 /// Flatten nested `Or` chains iteratively without deep recursion and fold homogeneous equalities
@@ -642,7 +386,10 @@ fn fold_membership(expr: Scalar) -> Scalar {
                     | Scalar::Call(..)) => leaves.push(fold_membership(other)),
                 }
             }
-            fold_chain(leaves, FoldChain::Disjunction)
+            Scalar::from(PredicateChain {
+                leaves,
+                chain: FoldChain::Disjunction,
+            })
         }
         Scalar::And(left, right) => {
             let mut stack = vec![*right, *left];
@@ -665,7 +412,10 @@ fn fold_membership(expr: Scalar) -> Scalar {
                     | Scalar::Call(..)) => leaves.push(fold_membership(other)),
                 }
             }
-            fold_chain(leaves, FoldChain::Conjunction)
+            Scalar::from(PredicateChain {
+                leaves,
+                chain: FoldChain::Conjunction,
+            })
         }
         Scalar::Not(inner) => Scalar::Not(Box::new(fold_membership(*inner))),
         Scalar::Compare(op, left, right) => Scalar::Compare(
@@ -701,7 +451,7 @@ fn finish_stage_expr(
     binder: &mut SelectBinder<'_>,
     done_expr: Scalar,
 ) -> Result<Option<BoundSelect>, OperatorFault> {
-    let done_expr = fold_membership(done_expr);
+    let FoldedPredicate(done_expr) = FoldedPredicate::from(done_expr);
     match std::mem::replace(&mut binder.stage, SelectStage::Condition) {
         SelectStage::Condition => {
             start_columns(binder, done_expr);
@@ -730,205 +480,6 @@ fn finish_stage_expr(
             }
         }
         SelectStage::Finish { .. } => Err(OperatorFault::WrongBinding),
-    }
-}
-
-#[cfg(test)]
-impl<C: ScalarDispatchServicePort + GlobCompilerServicePort, Words: InternServicePort>
-    PureBinder<C, Words>
-{
-    /// Bind a call expression using pure literal compilation (for unit tests).
-    fn bind_pure_call<'a>(
-        &self,
-        expression: &FunctionCall,
-        shapes: &[&Shape],
-        aliases: &(impl Iterator<Item = &'a SourceAlias> + Clone),
-        symbols: &mut Dictionary,
-        admission: &mut Option<Box<OperatorFault>>,
-    ) -> Result<Scalar, OperatorFault> {
-        let bound = if expression.function == Function::GlobAny
-            && let [left, PlanExpression::List(items)] = &*expression.arguments
-        {
-            let patterns = glob_patterns(items)?;
-            let program = self
-                .functions
-                .glob_compiler()
-                .compile_globs(patterns.iter().map(|pattern| GlobText(pattern.as_ref())));
-            Ok(Scalar::Test(
-                BoundComparison::from(BoundPredicate::Globs(program)),
-                Box::new(self.bind_pure(left, shapes, aliases.clone(), symbols, admission)?),
-                AnswerScope::Shared,
-            ))
-        } else if matches!(
-            FunctionKind::from(expression.function),
-            FunctionKind::Predicate
-        ) && let [left, PlanExpression::Literal(PlanConstant::Text(right))] =
-            &*expression.arguments
-        {
-            self.functions
-                .bind_literal(expression.function, right.as_ref().as_bytes().into())
-                .and_then(|test| {
-                    Ok(Scalar::Test(
-                        test,
-                        Box::new(self.bind_pure(
-                            left,
-                            shapes,
-                            aliases.clone(),
-                            symbols,
-                            admission,
-                        )?),
-                        AnswerScope::Shared,
-                    ))
-                })
-        } else {
-            let mut arguments = Vec::with_capacity(expression.arguments.len());
-            for value in &expression.arguments {
-                arguments.push(self.bind_pure(
-                    value,
-                    shapes,
-                    aliases.clone(),
-                    symbols,
-                    admission,
-                )?);
-            }
-            Ok(Scalar::Call(expression.function, arguments))
-        };
-        match bound {
-            Err(OperatorFault::InvalidPattern(detail))
-                if expression.function == Function::Matches =>
-            {
-                let InvalidPatternFault { pattern, reason } = *detail;
-                let _first = admission.get_or_insert_with(|| {
-                    Box::new(OperatorFault::InvalidPattern(Box::new(
-                        InvalidPatternFault {
-                            pattern: pattern.clone(),
-                            reason: reason.clone(),
-                        },
-                    )))
-                });
-                let mut arguments = Vec::with_capacity(expression.arguments.len());
-                for value in &expression.arguments {
-                    arguments.push(self.bind_pure(
-                        value,
-                        shapes,
-                        aliases.clone(),
-                        symbols,
-                        admission,
-                    )?);
-                }
-                Ok(Scalar::RejectedPattern(
-                    pattern,
-                    Arc::new(reason),
-                    arguments,
-                ))
-            }
-            other => other,
-        }
-    }
-    /// Resolve column aliases and bind literal patterns using pure literal compilation (for unit tests).
-    pub(crate) fn bind_pure<'a>(
-        &self,
-        expr: &PlanExpression,
-        shapes: &[&Shape],
-        aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
-        symbols: &mut Dictionary,
-        admission: &mut Option<Box<OperatorFault>>,
-    ) -> Result<Scalar, OperatorFault> {
-        self.bind_pure_raw(expr, shapes, aliases, symbols, admission)
-            .map(fold_membership)
-    }
-    /// Inner recursive helper for `bind_pure` prior to `fold_membership`.
-    fn bind_pure_raw<'a>(
-        &self,
-        expr: &PlanExpression,
-        shapes: &[&Shape],
-        aliases: impl Iterator<Item = &'a SourceAlias> + Clone,
-        symbols: &mut Dictionary,
-        admission: &mut Option<Box<OperatorFault>>,
-    ) -> Result<Scalar, OperatorFault> {
-        Ok(match expr {
-            PlanExpression::Column(reference) => {
-                return self.column(reference, shapes, aliases, symbols);
-            }
-            PlanExpression::Literal(PlanConstant::Text(text)) => {
-                self.literal(symbols, text.as_ref().as_bytes().into())
-            }
-            PlanExpression::Number(PlanNumber::Whole(number))
-            | PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(number))) => {
-                Scalar::Value(
-                    CellKind::Number,
-                    (i64::from(*number).cast_unsigned()).into(),
-                )
-            }
-            PlanExpression::Compare(cmp) => Scalar::Compare(
-                cmp.comparator,
-                Box::new(self.bind_pure_raw(
-                    &cmp.left,
-                    shapes,
-                    aliases.clone(),
-                    symbols,
-                    admission,
-                )?),
-                Box::new(self.bind_pure_raw(&cmp.right, shapes, aliases, symbols, admission)?),
-            ),
-            PlanExpression::And(pair) => Scalar::And(
-                Box::new(self.bind_pure_raw(
-                    &pair.left,
-                    shapes,
-                    aliases.clone(),
-                    symbols,
-                    admission,
-                )?),
-                Box::new(self.bind_pure_raw(&pair.right, shapes, aliases, symbols, admission)?),
-            ),
-            PlanExpression::Or(pair) => Scalar::Or(
-                Box::new(self.bind_pure_raw(
-                    &pair.left,
-                    shapes,
-                    aliases.clone(),
-                    symbols,
-                    admission,
-                )?),
-                Box::new(self.bind_pure_raw(&pair.right, shapes, aliases, symbols, admission)?),
-            ),
-            PlanExpression::Not(operand) => Scalar::Not(Box::new(
-                self.bind_pure_raw(operand, shapes, aliases, symbols, admission)?,
-            )),
-            PlanExpression::In(pair) | PlanExpression::NotIn(pair) => {
-                let PlanExpression::List(items) = pair.right.as_ref() else {
-                    return Err(OperatorFault::WrongBinding);
-                };
-                let left =
-                    self.bind_pure_raw(&pair.left, shapes, aliases.clone(), symbols, admission)?;
-                let mut bound_items = Vec::with_capacity(items.len());
-                for item in items {
-                    bound_items.push(self.bind_pure_raw(
-                        item,
-                        shapes,
-                        aliases.clone(),
-                        symbols,
-                        admission,
-                    )?);
-                }
-                build_member(
-                    left,
-                    bound_items,
-                    if matches!(expr, PlanExpression::NotIn(_)) {
-                        Membership::Outside
-                    } else {
-                        Membership::Inside
-                    },
-                )
-            }
-            PlanExpression::Call(expression) => {
-                return self.bind_pure_call(expression, shapes, &aliases, symbols, admission);
-            }
-            PlanExpression::List(_)
-            | PlanExpression::Literal(_)
-            | PlanExpression::Number(PlanNumber::Fraction(_)) => {
-                return Err(OperatorFault::WrongBinding);
-            }
-        })
     }
 }
 
@@ -1002,7 +553,7 @@ impl<I: Instruments, W: InternServicePort> BindingService<I, W> {
         if expression.function == Function::GlobAny
             && let [left, PlanExpression::List(items)] = &*expression.arguments
         {
-            let patterns = glob_patterns(items)?;
+            let LiteralPatterns(patterns) = LiteralPatterns::try_from(items.as_slice())?;
             binder.frames.push(BindFrame::AwaitGlobs { target: left });
             return Ok(Some(Err(SelectBindStep::NeedGlobs(patterns))));
         }
@@ -1192,13 +743,5 @@ impl<I: Instruments, W: InternServicePort> BindingService<I, W> {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-impl<I, Words: InternServicePort> BindingWordsServicePort for PureBinder<I, Words> {
-    type Words = Words;
-    fn literals(&self) -> &Words {
-        &self.dictionaries
     }
 }
