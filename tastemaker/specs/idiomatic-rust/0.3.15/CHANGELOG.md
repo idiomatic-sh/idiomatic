@@ -1,3 +1,7 @@
+## 0.3.15
+
+Check shared slice reader constructors alongside exclusive scratch loans.
+
 ## 0.3.14
 
 Check operation inputs for behavior supplied through shared local interfaces. Recognize both `tastemaker-ignore[package/rule]: reason` and legacy ignores when guarding static dispatch and the suppression checks themselves.

@@ -295,7 +295,14 @@ let owners-in-pairs = select l.id as id, l.impl as impl, l.slot as slot, l.pos a
 let buffers = select l.id as id, l.pos as pos, r.ty as ty, r.target as buffer from exclusive as l join paths as r on l.ty = r.owner where glob_any(r.target, "{*Scratch,*WorkerState}");
 let generic-buffers = select l.id as id from buffers as l join arg-lists as r on l.ty = r.ty;
 let plain-buffers = antijoin(left=buffers, right=generic-buffers, left-on=["id"], right-on=["id"]);
-let input-pairs = select l.id as id, l.impl as impl, l.slot as slot, l.worker as worker, l.name as name, r.buffer as buffer from owners-in-pairs as l join plain-buffers as r on l.id = r.id where l.pos < r.pos;
+let slice-references = select l.ty as ty,r.id as element from shared as l join children as r on l.ty=r.parent where r.kind="slice-type";
+let borrowed-columns = select l.id as id,l.pos as pos,r.element as element from shared as l join slice-references as r on l.ty=r.ty;
+let slice-elements = select l.id as id,l.pos as pos,r.target as element from borrowed-columns as l join paths as r on l.element=r.owner;
+let input-slices = replace(from=slice-elements,text="element",pattern="^",replacement="slice:",output="buffer");
+let slice-buffers = select id,pos,buffer from input-slices;
+let buffer-arguments = select id,pos,buffer from plain-buffers;
+let reader-arguments = union(left=buffer-arguments,right=slice-buffers);
+let input-pairs = select l.id as id, l.impl as impl, l.slot as slot, l.worker as worker, l.name as name, r.buffer as buffer from owners-in-pairs as l join reader-arguments as r on l.id = r.id where l.pos < r.pos;
 
 let worker-sites = select worker as ty from input-pairs;
 let reader-sites = select r.ty as ty from input-pairs as l join right-sides as r on l.impl = r.impl;
@@ -306,12 +313,25 @@ let type-pairs = select l.ty as ty, l.arg as kit, l.kind as first-kind, r.arg as
 let extras = select ty from conversion-args where rank > 2;
 let two-types = antijoin(left=type-pairs, right=extras, left-on=["ty"], right-on=["ty"]);
 let owned-pairs = select l.ty as ty, r.target as kit from two-types as l join paths as r on l.kit = r.ty where l.first-kind = "path-type" and l.second-kind = "path-type";
-let worker-inputs = select l.id as id, l.impl as impl, l.slot as slot, l.name as name, l.buffer as buffer, r.kit as kit from input-pairs as l join owned-pairs as r on l.worker = r.ty;
+let worker-unit = select ty,kit,state from two-types where first-kind="path-type" and second-kind="tuple-type";
+let non-unit = select l.ty as ty from worker-unit as l join children as r on l.state=r.parent;
+let units = antijoin(left=worker-unit,right=non-unit,left-on=["ty"],right-on=["ty"]);
+let idle-workers = select l.ty as ty,r.target as kit from units as l join paths as r on l.kit=r.ty;
+let slice-inputs = select l.id as id,l.impl as impl,l.slot as slot,l.name as name,l.buffer as buffer,r.kit as kit from input-pairs as l join idle-workers as r on l.worker=r.ty where starts_with(l.buffer,"slice:");
+let scratch-inputs = select l.id as id, l.impl as impl, l.slot as slot, l.name as name, l.buffer as buffer, r.kit as kit from input-pairs as l join owned-pairs as r on l.worker = r.ty where not glob_any(l.buffer,"slice:*");
+let worker-inputs = union(left=scratch-inputs,right=slice-inputs);
 let bound-types = select l.impl as impl, l.ty as ty, r.kit as kit, r.state as state from right-sides as l join two-types as r on l.ty = r.ty where r.first-kind = "ref-type" and r.second-kind = "ref-type";
 let bound-shared = antijoin(left=bound-types, right=mutable-refs, left-on=["kit"], right-on=["ty"]);
 let bound-exclusive = select l.impl as impl, l.ty as ty, l.kit as kit, l.state as state from bound-shared as l join mutable-refs as r on l.state = r.ty;
 let bound-kits = select l.impl as impl, l.state as state, r.target as kit from bound-exclusive as l join paths as r on l.kit = r.owner;
-let bound-states = select l.impl as impl, l.kit as kit, r.target as buffer from bound-kits as l join paths as r on l.state = r.owner;
+let bound-readonly = antijoin(left=bound-shared,right=mutable-refs,left-on=["state"],right-on=["ty"]);
+let slice-kits = select l.impl as impl,l.state as state,r.target as kit from bound-readonly as l join paths as r on l.kit=r.owner;
+let slice-outputs = select l.impl as impl,l.kit as kit,r.id as element from slice-kits as l join children as r on l.state=r.parent where r.kind="slice-type";
+let output-elements = select l.impl as impl,l.kit as kit,r.target as element from slice-outputs as l join paths as r on l.element=r.owner;
+let output-slices = replace(from=output-elements,text="element",pattern="^",replacement="slice:",output="buffer");
+let bound-slices = select impl,kit,buffer from output-slices;
+let bound-scratch = select l.impl as impl, l.kit as kit, r.target as buffer from bound-kits as l join paths as r on l.state = r.owner;
+let bound-states = union(left=bound-scratch,right=bound-slices);
 let same-types = select l.id as id, l.impl as impl, l.slot as slot, l.name as name from worker-inputs as l join bound-states as r on l.impl = r.impl and l.buffer = r.buffer and l.kit = r.kit;
 let reader-pairs = select l.id as id, l.slot as slot from same-types as l join implemented-types as r on l.impl = r.impl and l.name = r.target;
 
@@ -1589,3 +1609,41 @@ use crate::input::types::Owner;
 fn read(input: &Key) -> u8 { input.value() }
 fn owner_size(input: &Owner) -> usize { std::mem::size_of_val(input) }
 '''
+
+[[scenarios]]
+id = "reader-on-borrowed-slice"
+scenario = "An unbound worker lends its own field to a reader on the selected slice. Replacing the slice, accepting a bound reader, or receiving a port per call still fails."
+given.files.'src/service.rs' = """
+struct LookupService<I, State = ()> { clock: I, rows: State }
+impl<'a, I, C> From<(&'a LookupService<I, ()>, &'a [Vec<C>])> for LookupService<&'a I, &'a [Vec<C>]> {
+    fn from((worker, rows): (&'a LookupService<I, ()>, &'a [Vec<C>])) -> Self {
+        Self { clock: &worker.clock, rows }
+    }
+}
+impl<'a, I> From<(&'a LookupService<I, ()>, &'a [u16])> for LookupService<&'a I, &'a [u16]> {
+    fn from((worker, columns): (&'a LookupService<I, ()>, &'a [u16])) -> Self {
+        Self { clock: &worker.clock, rows: columns }
+    }
+}
+impl<'a, I> From<(&'a LookupService<I, ()>, &'a [u32])> for LookupService<&'a I, &'a [u32]> {
+    fn from((worker, rows): (&'a LookupService<I, ()>, &'a [u32])) -> Self {
+        Self { clock: &worker.clock, rows: &[] }
+    }
+}
+impl<'a, I, C> From<(&'a LookupService<I, &'a [C]>, &'a [C])> for LookupService<&'a I, &'a [C]> {
+    fn from((worker, rows): (&'a LookupService<I, &'a [C]>, &'a [C])) -> Self {
+        Self { clock: &worker.clock, rows }
+    }
+}
+impl<I> LookupService<I> {
+    fn query(&self, sink: impl OutputServicePort) {}
+}
+trait OutputServicePort { fn flush(&mut self); }
+struct BufferedService<I, State = Vec<u8>> { clock: I, rows: State }
+impl<'a, I> From<(&'a BufferedService<I>, &'a [u8])> for BufferedService<&'a I, &'a [u8]> {
+    fn from((worker, rows): (&'a BufferedService<I>, &'a [u8])) -> Self {
+        Self { clock: &worker.clock, rows }
+    }
+}
+"""
+then.findings = [{ path = "src/service.rs", line = 13 }, { path = "src/service.rs", line = 18 }, { path = "src/service.rs", line = 23 }, { path = "src/service.rs", line = 28 }]

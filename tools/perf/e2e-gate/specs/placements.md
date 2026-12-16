@@ -63,7 +63,7 @@ The lock resolves **537 zero-minimum placements and 56 conditional placements**.
 | [domain-structure@0.1.11](../../../../tastemaker/specs/domain-structure/0.1.11/spec.toml) | 0 | 0 | Check domain concepts, service boundaries and collection paths |
 | [entry@0.2.14](../../../../tastemaker/specs/entry/0.2.14/spec.toml) | 5 | 1 | Construction, private implementation and proof for every discovered role |
 | [idiomatic-project@0.4.1](../../../../tastemaker/specs/idiomatic-project/0.4.1/spec.toml) | 0 | 0 | Checks or packaging without independent production construction |
-| [idiomatic-rust@0.3.14](../../../../tastemaker/specs/idiomatic-rust/0.3.14/spec.toml) | 0 | 0 | Checks or packaging without independent production construction |
+| [idiomatic-rust@0.3.15](../../../../tastemaker/specs/idiomatic-rust/0.3.15/spec.toml) | 0 | 0 | Checks or packaging without independent production construction |
 | [item@0.1.9](../../../../tastemaker/specs/item/0.1.9/spec.toml) | 4 | 0 | Construction, private implementation and proof for every discovered role |
 | [nu-hex@0.7.24](../../../../tastemaker/specs/nu-hex/0.7.24/spec.toml) | 12 | 1 | Discover features and require their complete child roles |
 | [pipeline@0.1.0](../../../../tastemaker/specs/pipeline/0.1.0/spec.toml) | 0 | 0 | Checks or packaging without independent production construction |

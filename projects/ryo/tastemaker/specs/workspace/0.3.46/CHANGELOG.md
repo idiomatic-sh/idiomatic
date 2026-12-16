@@ -1,5 +1,7 @@
 ## 0.3.46
 
+Require reader constructors over shared slices to retain the supplied data and borrow the selected worker field.
+
 Place the shared Rust checks for borrowed role implementations and local interface parameters.
 
 Apply the shared construction check for readers borrowing a selected worker’s associated state.
