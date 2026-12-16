@@ -8,6 +8,7 @@ use crate::kernels::concepts::band::schema::{
     BandBound, BandDomain, BandEq, BandHandled, BandRequest, BandShape, BandSide, PairContext,
     PairPhase, SplitPair,
 };
+use crate::kernels::concepts::flat_eval::interface::FlatColumnsServicePort as _;
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service as flat_eval;
 use crate::operands::types::ProbeMark;
@@ -1443,7 +1444,7 @@ where
                     .enumerate()
                     .filter_map(|(idx, &pred)| (idx != usize::from(cand_idx)).then_some(pred))
                     .collect::<Vec<_>>();
-                let checks = flat_eval::compile_checks(&residual, columns);
+                let checks = columns.compile_checks(&residual);
                 if checks.is_empty() {
                     return Ok(initial);
                 }
@@ -1458,7 +1459,7 @@ where
                 return Ok(kept);
             }
         }
-        let checks = flat_eval::compile_checks(preds, columns);
+        let checks = columns.compile_checks(preds);
         if checks.is_empty() {
             return Ok(columns::row_numbers(source.rows())?.collect());
         }
@@ -1853,7 +1854,7 @@ where
         if index.layout.is_empty() {
             return Ok(BandHandled::Handled);
         }
-        let rest_checks = flat_eval::compile_checks(&plan.shape.rest, self.ctx.columns);
+        let rest_checks = self.ctx.columns.compile_checks(&plan.shape.rest);
         self.probe_band_rows(select, &plan, &rest_checks, &index, &kept_rows)?;
         Ok(BandHandled::Handled)
     }
@@ -1899,7 +1900,7 @@ where
                     partner_len: partner_rows,
                     filtered: None,
                 },
-                checks: flat_eval::compile_checks(input.partner_preds, columns),
+                checks: columns.compile_checks(input.partner_preds),
                 key_match: KeyMatchKind::ExactSingle,
             }));
         }
@@ -1908,7 +1909,7 @@ where
             columns,
             Count::from(partner_total),
             None,
-            flat_eval::compile_checks(input.partner_preds, columns),
+            columns.compile_checks(input.partner_preds),
         ) {
             return Ok(Some(scan));
         }
@@ -1952,7 +1953,7 @@ where
                 bitmap: None,
                 mode: table_probe_mode(input.partner_reach),
             },
-            checks: flat_eval::compile_checks(input.partner_preds, columns),
+            checks: columns.compile_checks(input.partner_preds),
             key_match: KeyMatchKind::ExactSingle,
         }))
     }
@@ -2071,7 +2072,7 @@ where
         let driver_checks = if driver_prefiltered.is_some() {
             Vec::new()
         } else {
-            flat_eval::compile_checks(&driver_preds, self.ctx.columns)
+            self.ctx.columns.compile_checks(&driver_preds)
         };
         let partner_reach = match partner_side {
             BandSide::Left => self.ctx.reaches[0],
@@ -2104,7 +2105,7 @@ where
             driving_col,
             driver_checks,
             partner_checks: chosen.checks,
-            cross_checks: flat_eval::compile_checks(&residual_cross, self.ctx.columns),
+            cross_checks: self.ctx.columns.compile_checks(&residual_cross),
             driver_prefiltered,
             probe: chosen.probe,
             stop: sides.stop,
@@ -2541,7 +2542,7 @@ where
         } else {
             split.cross.as_slice()
         };
-        let cross_checks = flat_eval::compile_checks(cross_slice, self.ctx.columns);
+        let cross_checks = self.ctx.columns.compile_checks(cross_slice);
         if stop_on_first == Some(PairDirection::Reversed) {
             for &r_row in &right_rows {
                 for &l_row in &left_rows {

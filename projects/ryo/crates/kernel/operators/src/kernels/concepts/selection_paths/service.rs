@@ -6,6 +6,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
 use crate::kernels::concepts::band_worker::interface::BandWorkerServicePort;
+use crate::kernels::concepts::flat_eval::interface::FlatColumnsServicePort as _;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_eval::service as flat_eval;
@@ -171,7 +172,7 @@ where
         }
         return SelectScanPlan {
             candidates,
-            checks: flat_eval::compile_checks(&[&select.condition], columns),
+            checks: columns.compile_checks(&[&select.condition]),
         };
     }
     let Conjuncts(mut conjuncts) = Conjuncts::from(&select.condition);
@@ -186,7 +187,7 @@ where
     }
     SelectScanPlan {
         candidates,
-        checks: flat_eval::compile_checks(&conjuncts, columns),
+        checks: columns.compile_checks(&conjuncts),
     }
 }
 
