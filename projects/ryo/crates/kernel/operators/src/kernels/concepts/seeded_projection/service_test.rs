@@ -1,0 +1,77 @@
+//! Exercise driver values, both endpoints, residual filtering and a refused partition.
+use super::interface::SeededProjectionServicePort;
+use crate::compare::types::Scalar;
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::test_dispatch::numeric_shape;
+use crate::test_tables::{Store, TestTable};
+use ryo_table::table::types::CellKind;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+
+#[test]
+fn only_reachable_residuals_preserve_the_driving_value() {
+    let shape = numeric_shape(3);
+    let edges = TestTable::from_rows(&shape, &[&[1, 3, 7], &[3, 5, 7]]);
+    let edge = edges.reader();
+    let drivers = TestTable::from_rows(&shape, &[&[1, 5, 91], &[1, 4, 92], &[u64::MAX, 5, 93]]);
+    let driver = drivers.reader();
+    let mut graph = GraphScratch::default();
+    let mut partitioned = GraphScratch::default();
+    let start = "0".to_owned().into();
+    let end = "1".to_owned().into();
+    let endpoints = || Endpoints {
+        start: &start,
+        end: &end,
+    };
+    let columns = edge
+        .index_graph(
+            &mut graph,
+            endpoints(),
+            &[],
+            &shape,
+            Destinations::Reachable,
+        )
+        .unwrap();
+    let keyed = edge
+        .index_graph(
+            &mut partitioned,
+            endpoints(),
+            &["2".to_owned().into()],
+            &shape,
+            Destinations::Reachable,
+        )
+        .unwrap();
+    let mut store = Store::<false>::default();
+    let mut refused = Store::<false>::default();
+    let output = store.write(&shape, 1.into());
+    let other = refused.write(&shape, 1.into());
+    check(
+        super::factory::new(&driver, &columns, &mut graph, &mut store, output),
+        super::factory::new(&driver, &keyed, &mut partitioned, &mut refused, other),
+    );
+}
+
+fn check(
+    service: impl SeededProjectionServicePort<Table = TestTable>,
+    refused: impl SeededProjectionServicePort<Table = TestTable>,
+) {
+    let terms = [(0, 2_u32), (1, 0), (1, 1)]
+        .map(|(source, col)| Scalar::Column(source.into(), col.into(), CellKind::Number));
+    let projection = SeedProjection {
+        key: 0_u32.into(),
+        residual: Some(1_u32.into()),
+        terms: &terms,
+    };
+    assert_eq!(
+        service
+            .project_seed(&projection)
+            .map(|table| table.rows_as_words()),
+        Ok(vec![vec![91, 1, 5]])
+    );
+    assert_eq!(
+        refused.project_seed(&projection).err(),
+        Some(OperatorFault::ShapeMismatch)
+    );
+}

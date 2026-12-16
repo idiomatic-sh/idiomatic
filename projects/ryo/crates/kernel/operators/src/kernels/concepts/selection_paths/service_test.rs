@@ -1,10 +1,5 @@
 //! A declined pair leaves the same writer and projection state ready for a general scan.
 use super::interface::SelectionPathsServicePort;
-use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use crate::kernels::concepts::selection_worker::interface::SelectionPathBindingServicePort;
-use ryo_table::table_read::interface::TableReadServicePort as TableRead;
-
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::{BandHandled, PairPhase};
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
@@ -93,12 +88,11 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
     let table = TestTable::from_rows(&shape, &[&[7], &[2], &[7]]);
     let [mut writer, mut rejected] = [(); 2].map(|()| TestWriter::new(&shape));
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let paths = super::factory::new(&worker);
     let state = &mut work.worker.frame_mut().scratch;
     let other = &mut invalid.worker.frame_mut().scratch;
     check(
-        &mut open(
-            &paths,
+        &mut super::factory::new(
+            &worker,
             &[table.reader()],
             &mut work.context,
             &mut writer,
@@ -107,8 +101,8 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
                 answers: &mut state.answers,
             },
         ),
-        &mut open(
-            &paths,
+        &mut super::factory::new(
+            &worker,
             &[table.reader()],
             &mut invalid.context,
             &mut rejected,
@@ -168,11 +162,10 @@ fn a_rejected_pair_emits_nothing_before_a_valid_cartesian_scan() {
     let right = TestTable::from_rows(&shape, &[&[9]]);
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let paths = super::factory::new(&worker);
     let state = &mut work.worker.frame_mut().scratch;
     check_pair(
-        &mut open(
-            &paths,
+        &mut super::factory::new(
+            &worker,
             &[left.reader(), right.reader()],
             &mut work.context,
             &mut writer,
@@ -184,19 +177,4 @@ fn a_rejected_pair_emits_nothing_before_a_valid_cartesian_scan() {
         args,
     );
     assert_eq!(writer.finish().rows_as_words(), [[7, 9], [2, 9]]);
-}
-pub(crate) fn open<'scan, O, S, W, R>(
-    owner: &'scan O,
-    inputs: &'scan [S],
-    resources: &'scan mut R,
-    writer: &'scan mut W,
-    scratch: SelectScratch<'scan>,
-) -> impl SelectionPathsServicePort + 'scan
-where
-    O: SelectionPathBindingServicePort,
-    S: TableRead,
-    W: ProjectionWriterServicePort,
-    R: FileResourcesServicePort,
-{
-    O::Paths::from((owner, inputs, resources, writer, scratch))
 }

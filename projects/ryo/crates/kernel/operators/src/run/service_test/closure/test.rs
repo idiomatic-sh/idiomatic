@@ -3,10 +3,8 @@
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::recipe::types::BoundOperation;
+use crate::kernels::concepts::seeded_projection::interface::SeededProjectionServicePort as _;
 use crate::kernels::concepts::select::schema::{SeedCandidate, SeededTarget};
-use crate::kernels::concepts::selection_worker::interface::{
-    SeededProjectionServicePort as _, SelectionPathBindingServicePort,
-};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::select_execution::schema::{SeedJoin, SeedProjection};
 use crate::run::service_test::graphs::test;
@@ -65,15 +63,6 @@ fn succeeds() -> Result<(), OperatorFault> {
 /// A seeded walk must return its physical writer on a refusal after opening it.
 #[test]
 fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
-    check_seeded(&crate::kernels::concepts::selection_paths::factory::new(
-        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
-    ))
-}
-
-fn check_seeded<O>(_worker: &O) -> Result<(), OperatorFault>
-where
-    O: SelectionPathBindingServicePort,
-{
     let mut work = test::joined(&[[3, 7, 1]], &[[3, 0, 0]], false, false)?;
     let node = &work.plan.as_ref().nodes[1];
     let OperatorCall::Select(args) = &node.call else {
@@ -133,8 +122,10 @@ where
         )?;
         let writer = store.write(&node.shape, 1.into());
         let _old = PORTS.replace(Some(vec![]));
-        let result = O::Seeded::from((&driver, &columns, &mut graph, &mut store, writer))
-            .project_seed(&target.projection);
+        let result = crate::kernels::concepts::seeded_projection::factory::new(
+            &driver, &columns, &mut graph, &mut store, writer,
+        )
+        .project_seed(&target.projection);
         let trace = PORTS.take().expect("observed store calls");
         if keys.is_empty() {
             let output = result?;

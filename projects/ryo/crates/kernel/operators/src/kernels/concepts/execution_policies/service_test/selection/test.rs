@@ -217,8 +217,8 @@ fn select_rows(
     };
     crate::test_kernels::selection(
         worker.selection(),
-        crate::kernels::concepts::selection_paths::service_test::open(
-            &crate::kernels::concepts::selection_paths::factory::new(&worker),
+        crate::kernels::concepts::selection_paths::factory::new(
+            &worker,
             selected_readers,
             &mut work.context,
             &mut writer,

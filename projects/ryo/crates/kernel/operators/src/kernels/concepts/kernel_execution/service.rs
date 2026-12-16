@@ -57,15 +57,15 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::concepts::restricted::factory as restricted;
 use crate::kernels::concepts::restricted::interface::RestrictedServicePort as _;
+use crate::kernels::concepts::seeded_projection::factory as seeded_projection;
+use crate::kernels::concepts::seeded_projection::interface::SeededProjectionServicePort as _;
 use crate::kernels::concepts::select::schema::{SeedCandidate, SeededTarget};
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use crate::kernels::concepts::selection_paths::factory as selection_paths;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
-use crate::kernels::concepts::selection_worker::interface::SeededProjectionServicePort as _;
-use crate::kernels::concepts::selection_worker::interface::{
-    SelectionPathBindingServicePort, SelectionWorkerServicePort,
-};
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::schema::{Destinations, Endpoints};
 use crate::kernels::types::Evaluation;
@@ -123,10 +123,7 @@ pub(super) struct KernelExecutionService<
     Resolver,
     Native,
     Order,
-    Paths,
 > {
-    /// Projection loans for this invocation.
-    paths: Paths,
     /// Existing recorder shared by every transition.
     kit: &'scope I,
     /// Selected worker capabilities.
@@ -142,8 +139,8 @@ pub(super) struct KernelExecutionService<
     /// The exact frame entered by the driver.
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
 }
-impl<'scope, 'r, I: Instruments, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
-    KernelExecutionService<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
+impl<'scope, 'r, I: Instruments, O, D, Store, P, R, Eval, Resolver, Native, Order>
+    KernelExecutionService<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Store: Tables,
 {
@@ -345,20 +342,16 @@ where
 
     /// Keep the exclusive frame and its selected worker together until publication.
     pub(super) fn new(
-        paths: Paths,
+        kit: &'scope I,
         owner: &'scope O,
         evaluator: &'scope Eval,
         resolver: &'scope Resolver,
         native: &'scope Native,
         order: &'scope Order,
         run: &'scope mut Evaluation<'r, D, Store, P, R>,
-    ) -> Self
-    where
-        O: ObservationServicePort<Kit = I>,
-    {
+    ) -> Self {
         Self {
-            kit: owner.operation_observer(),
-            paths,
+            kit,
             owner,
             evaluator,
             resolver,
@@ -368,15 +361,13 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
-    KernelInputsServicePort<'r, Store, I>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelInputsServicePort<'r, Store, I>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
-    Paths: SelectionPathBindingServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>,
     Store: Tables + 'r,
@@ -490,15 +481,13 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
-    KernelProjectionServicePort<Store>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelProjectionServicePort<Store>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
-    Paths: SelectionPathBindingServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
@@ -592,13 +581,13 @@ where
                 seen: &mut state.projected,
                 answers: &mut state.answers,
             };
-            let paths = Paths::Paths::from((
-                &self.paths,
+            let paths = selection_paths::new(
+                self.owner,
                 next_readers.as_slice(),
                 self.run.resources,
                 &mut out,
                 scratch,
-            ));
+            );
             let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
                 self.owner.selection(),
                 paths,
@@ -661,7 +650,7 @@ where
                 answers: &mut state.answers,
             };
             let paths =
-                Paths::Paths::from((&self.paths, sources, self.run.resources, &mut out, scratch));
+                selection_paths::new(self.owner, sources, self.run.resources, &mut out, scratch);
             let answer = <O::Binding as SelectionBindingServicePort>::Scan::from((
                 self.owner.selection(),
                 paths,
@@ -682,15 +671,13 @@ where
         Ok(KernelProgress::Done)
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
-    PartnerDescentServicePort<'r, Store>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerDescentServicePort<'r, Store>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
-    Paths: SelectionPathBindingServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
@@ -946,13 +933,13 @@ where
             seen: &mut st.projected,
             answers: &mut st.answers,
         };
-        let paths = Paths::Paths::from((
-            &self.paths,
+        let paths = selection_paths::new(
+            self.owner,
             readers.as_slice(),
             self.run.resources,
             &mut out,
             scratch,
-        ));
+        );
         let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
             self.owner.selection(),
             paths,
@@ -1149,15 +1136,13 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
-    PartnerProbeServicePort<'r, Store, I>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerProbeServicePort<'r, Store, I>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
-    Paths: SelectionPathBindingServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
@@ -1240,13 +1225,13 @@ where
                 seen: &mut st.projected,
                 answers: &mut st.answers,
             };
-            let paths = Paths::Paths::from((
-                &self.paths,
+            let paths = selection_paths::new(
+                self.owner,
                 std::slice::from_ref(&filtered_read),
                 self.run.resources,
                 &mut out,
                 scratch,
-            ));
+            );
             let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
                 self.owner.selection(),
                 paths,
@@ -1630,15 +1615,14 @@ where
         }
     }
 }
-impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
     KernelDispatchServicePort<'r, Store, I>
-    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
+    for KernelExecutionService<'_, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
-    Paths: SelectionPathBindingServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
@@ -1766,13 +1750,13 @@ where
             let out = buffers
                 .store
                 .writer(&mut buffers.scratch, owner, driving.rows())?;
-            let table = Paths::Seeded::from((
+            let table = seeded_projection::new(
                 &driving,
                 &destination,
                 &mut buffers.scratch.graph,
                 &mut buffers.store,
                 out,
-            ))
+            )
             .project_seed(&target.projection)?;
             self.run.output = self.run.buffers.store.publish_output(Some(table));
             return Ok(KernelProgress::Done);
@@ -2263,29 +2247,14 @@ where
         self.leave_probe(&mut state);
     }
 }
-impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order, Paths>
+impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
     KernelExecutionServicePort<'scope, 'r>
-    for KernelExecutionService<
-        'scope,
-        'r,
-        I,
-        O,
-        D,
-        Store,
-        P,
-        R,
-        Eval,
-        Resolver,
-        Native,
-        Order,
-        Paths,
-    >
+    for KernelExecutionService<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
 where
     Eval: EvaluateServicePort,
     Resolver: InputsServicePort,
     Native: NativeKeyedServicePort,
     Order: SelectOrderServicePort,
-    Paths: SelectionPathBindingServicePort,
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
