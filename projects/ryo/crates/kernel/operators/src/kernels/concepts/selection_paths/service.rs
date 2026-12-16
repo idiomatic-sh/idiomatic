@@ -12,7 +12,6 @@ use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
 use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
 use crate::kernels::concepts::flat_eval::service as flat_eval;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
@@ -27,7 +26,7 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use instrumentation::Instruments;
 use ryo_table::table::schema::ColumnNumber;
@@ -436,7 +435,7 @@ where
         let groups = self.owner.row_groups();
         let projected = unique
             .as_deref()
-            .map(|keys| ProjectedKeys::<O, _>::from((groups, keys)));
+            .map(|keys| <O::Groups as RowGroupsServicePort>::Keys::from((groups, keys)));
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
             evaluator.evaluate_row(term, &columns, rows, scratch.answers)
         };

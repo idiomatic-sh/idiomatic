@@ -4,8 +4,8 @@ use super::schema::{DistinctRows, Occurrence};
 use crate::compare::service_test::comparators::fixtures::PureComparison;
 use crate::compare::types::Scalar;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::run::concepts::group_keys::factory as projection;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
+use crate::run::concepts::row_groups::service_test::project_keys;
 use crate::test_tables::TestTable;
 use crate::{
     compare::types::Comparator, compare::types::FunctionItems,
@@ -43,7 +43,7 @@ fn posting_rows() {
         &found,
     );
     let cols = [reader.column(0.into())];
-    let hashes = [0, 1, 2].map(|at| projection::new(&groups, &cols).row_hash(at.into()).0);
+    let hashes = [0, 1, 2].map(|at| project_keys(&groups, &cols).row_hash(at.into()).0);
     assert_eq!(hashes[0], hashes[2]);
     crate::cases::check(
         EQUALITY,
@@ -57,7 +57,7 @@ fn posting_rows() {
     let mut scratch = DistinctRows::default();
     for row in 0_u32..4 {
         assert_eq!(
-            projection::new(&groups, &distinct_cols).first(&mut scratch, row.into()),
+            project_keys(&groups, &distinct_cols).first(&mut scratch, row.into()),
             Occurrence::First
         );
     }
@@ -65,7 +65,7 @@ fn posting_rows() {
     assert!(capacity >= 4);
     scratch.clear();
     assert_eq!(
-        projection::new(&groups, &distinct_cols).first(&mut scratch, 0.into()),
+        project_keys(&groups, &distinct_cols).first(&mut scratch, 0.into()),
         Occurrence::First
     );
     crate::cases::check(
@@ -155,16 +155,14 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "mixing_one_into_zero_is_the_standard_fx_hash_of_one",
         &standard.finish(),
-        &projection::new(&groups, &[flag]).row_hash(0.into()).0,
+        &project_keys(&groups, &[flag]).row_hash(0.into()).0,
     );
     let all = view.all_columns()?;
     crate::cases::check(
         KEYS,
         "a_whole_row_hashes_as_all_of_its_columns",
-        &projection::new(&groups, all.as_ref()).row_hash(0.into()).0,
-        &projection::new(&groups, &[number, flag])
-            .row_hash(0.into())
-            .0,
+        &project_keys(&groups, all.as_ref()).row_hash(0.into()).0,
+        &project_keys(&groups, &[number, flag]).row_hash(0.into()).0,
     );
     // A zero-width key has no words. A present all-ones word remains distinct from zero.
     let empty = &all.as_ref()[..0];
@@ -179,7 +177,7 @@ fn word_keys() -> Result<(), OperatorFault> {
         KEYS,
         "an_absent_cell_hashes_as_the_zero_word",
         &0,
-        &projection::new(&groups, empty).row_hash(0.into()).0,
+        &project_keys(&groups, empty).row_hash(0.into()).0,
     );
     Ok(())
 }

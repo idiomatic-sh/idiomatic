@@ -1,9 +1,9 @@
 //! Verify first-row identity and hosted table ownership through actual consumers.
 #![cfg(test)]
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
-use crate::run::concepts::group_keys::factory as projection;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, DistinctSlot, GroupHash};
+use crate::run::concepts::row_groups::service_test::project_keys;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 
 use crate::run::constants::{
@@ -105,7 +105,7 @@ fn stored_side() {
     let mut keys = DistinctRows::default();
     let mut retained = Vec::new();
     let groups = crate::run::concepts::row_groups::factory::new(Off);
-    let projected = projection::new(&groups, &left);
+    let projected = project_keys(&groups, &left);
     let selected = projected.first_rows(&mut keys, (0..4_u32).map(Into::into), &mut retained);
     assert_eq!(selected.len(), 3);
     let answers = (0..4_u32)

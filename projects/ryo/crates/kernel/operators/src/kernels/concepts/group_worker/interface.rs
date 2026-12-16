@@ -8,7 +8,3 @@ pub trait GroupWorkerServicePort {
     /// Borrow the grouping policy selected for this worker.
     fn row_groups(&self) -> &Self::Groups;
 }
-
-/// Open the key projection associated with this worker without selecting a new policy.
-pub(crate) type ProjectedKeys<'a, W, C> =
-    <<W as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys<'a, C>;

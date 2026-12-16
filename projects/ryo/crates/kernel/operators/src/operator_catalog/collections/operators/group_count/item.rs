@@ -1,7 +1,6 @@
 //! Catalog and execution behavior for the group-count operator.
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
-use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{CountedRows, FileDomain, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -14,7 +13,7 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupCountArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
 use instrumentation::Instruments as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -95,8 +94,8 @@ where
                     distinct_keys.push(value);
                 }
                 let mut distinct_count = 0;
-                let projected = ProjectedKeys::<Session::Worker, _>::from((grouping, &hash_keys));
-                let unique = ProjectedKeys::<Session::Worker, _>::from((grouping, &distinct_keys));
+                let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &hash_keys));
+                let unique = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &distinct_keys));
                 for index in RowNumbers::try_from(source.rows())? {
                     if distinct.is_some() {
                         let group = unique.position(&mut distinct_rows, index);

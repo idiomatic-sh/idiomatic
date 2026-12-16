@@ -1,7 +1,6 @@
 //! Verify distinct hashing for one-column projections.
 use super::service::ODD_K_64;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::run::concepts::group_keys::factory as projection;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{
@@ -46,7 +45,7 @@ fn single_column_distinct_bijection_distinguishes_upper_32_bits() {
     let kit = Recorder::default();
     let service = super::factory::new(kit.clone());
     let columns = [col];
-    let kernels = projection::new(&service, &columns);
+    let kernels = project_keys(&service, &columns);
     let mut keys = DistinctRows::default();
     assert_eq!(
         kernels.first(&mut keys, RowNumber::from(0)),
@@ -112,15 +111,12 @@ fn check(service: &impl RowGroupsServicePort) {
         CellWord::from(0_u64),
     ];
     let columns = [SliceColumn(&words)];
-    let projected = projection::new(service, &columns);
+    let projected = project_keys(service, &columns);
     let mut groups = Groups::<usize>::default();
     let zero = RowNumber::from(0);
     let one = RowNumber::from(1);
     let two = RowNumber::from(2);
-    assert_eq!(
-        projection::new(service, &columns).row_hash(zero),
-        GroupHash(0)
-    );
+    assert_eq!(project_keys(service, &columns).row_hash(zero), GroupHash(0));
     assert_eq!(projected.row_hash(one), GroupHash(ODD_K_64.rotate_left(26)));
     assert_eq!(projected.position(&mut groups, zero), GroupIndex(0));
     assert_eq!(projected.position(&mut groups, one), GroupIndex(1));
@@ -334,7 +330,7 @@ fn two_and_three_column_indexes_accept_external_probes_in_projection_order() {
     let fields = [[2_u64, 5], [3, 7], [11, 13]].map(|column| column.map(CellWord::from));
     let columns = fields.each_ref().map(|column| SliceColumn(column));
     for width in [2_usize, 3] {
-        let keys = projection::new(&service, &columns[..width]);
+        let keys = project_keys(&service, &columns[..width]);
         let mut stored = DistinctRows::default();
         let mut emitted = DistinctRows::default();
         let projection = [0.into(), 1.into(), 2.into()];
@@ -373,8 +369,8 @@ fn simultaneous_projections_retain_their_own_column_order_and_width() {
     let fixed = SliceColumn(&common);
     let narrow = [fixed];
     let wide = [fixed, fixed, fixed, SliceColumn(&varying)];
-    let narrow_keys = projection::new(&service, &narrow);
-    let wide_keys = projection::new(&service, &wide);
+    let narrow_keys = project_keys(&service, &narrow);
+    let wide_keys = project_keys(&service, &wide);
     let mut single = DistinctRows::default();
     let mut tuple = DistinctRows::default();
     let mut emitted = DistinctRows::default();
@@ -428,7 +424,7 @@ impl ColumnRead for Parity {
 fn translated_keys_preserve_first_positions_even_when_hashes_collide() {
     let columns = [Parity];
     let worker = super::factory::new(Off);
-    let service = projection::new(&worker, &columns);
+    let service = project_keys(&worker, &columns);
     check_keys(&service);
 }
 
@@ -463,4 +459,13 @@ fn check_keys(service: &impl GroupKeysServicePort) {
         service.first_rows(&mut keys, [one, two, zero].into_iter(), &mut rows),
         [one, two]
     );
+}
+
+/// Open the projection selected by the same worker used in production.
+pub(crate) fn project_keys<'a, G, C>(worker: &'a G, columns: &'a [C]) -> G::Keys<'a, C>
+where
+    G: RowGroupsServicePort,
+    C: ColumnRead,
+{
+    G::Keys::from((worker, columns))
 }

@@ -2,8 +2,7 @@
 use super::types::{Key, SortBytes, SortText};
 use crate::compare::types::NaturalKey;
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
-use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{OrderKind, SortDirection, StepInputs};
@@ -17,7 +16,7 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
 use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextBytes;
@@ -201,7 +200,7 @@ where
                 let rankings = std::iter::repeat_with(Ranking::default)
                     .take(length)
                     .collect::<Vec<_>>();
-                let projected = ProjectedKeys::<Session::Worker, _>::from((grouping, &keys));
+                let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &keys));
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
                 for (row, ranking) in RowNumbers::try_from(source.rows())?.zip(&rankings) {
                     let ordinal = projected.position(&mut partitions, row);

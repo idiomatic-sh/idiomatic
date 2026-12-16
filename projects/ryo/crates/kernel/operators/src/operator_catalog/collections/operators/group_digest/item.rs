@@ -1,8 +1,7 @@
 //! Catalog and execution behavior for the group-digest operator.
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
-use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -15,7 +14,7 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupDigestArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
 use instrumentation::Instruments as _;
 use rustc_hash::{FxHashSet, FxHasher};
@@ -84,7 +83,7 @@ where
                 let at = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.distinct))?;
                 let distinct = source.column(at);
                 let kind = source.kind(at);
-                let projected = ProjectedKeys::<Session::Worker, _>::from((grouping, &keys));
+                let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &keys));
                 let mut groups = Groups::<FxHashSet<ValueDigest>>::default();
                 for index in RowNumbers::try_from(source.rows())? {
                     let word = distinct.at(index);
