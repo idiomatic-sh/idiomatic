@@ -7,18 +7,18 @@ use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingSe
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
+
 use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
-use crate::kernels::concepts::traversal_binding::interface::TraversalBindingServicePort;
+use crate::kernels::concepts::traversal_binding::interface::{
+    OrderedLoanServicePort, QueueLoanServicePort, TraversalBindingServicePort,
+};
+use crate::kernels::concepts::traversal_binding::types::{OrderedLoan, QueueLoan};
 use crate::operator_catalog::collections::operators::interface::{
     OperatorBindings, OperatorSelection,
 };
-use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
-use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort;
 use crate::operator_catalog::types::OperatorCall;
 use instrumentation::Instruments;
@@ -70,36 +70,36 @@ impl<Compare, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServiceP
     TraversalBindingServicePort
     for KernelsService<Compare, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
-    fn ordered<'a, L, R, W>(
-        &'a self,
-        roots: &'a L,
-        edges: &'a R,
-        out: &'a mut W,
-        walk: &'a mut Walk,
-    ) -> impl OrderedDfsExecutionServicePort + 'a
+    type Ordered<'a, C>
+        = OrderedLoan<'a, C>
     where
-        L: TableColumnsServicePort + 'a,
-        R: TableColumnsServicePort + 'a,
-        W: RowWriteServicePort + TableWriteServicePort + 'a,
-    {
-        let columns = Self::Pair::from((self.pair_policy(), roots, edges, [], out));
-        crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(columns, walk)
+        C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a;
+    type Queue<'a, C, K>
+        = QueueLoan<'a, C, K>
+    where
+        C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+        K: TableColumnsServicePort + 'a;
+}
+
+impl<'a, C> OrderedLoanServicePort for OrderedLoan<'a, C>
+where
+    C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+{
+    fn ordered(self) -> impl OrderedDfsExecutionServicePort {
+        crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(self.columns, self.walk)
     }
-    fn work_queue<'a, L, R, K, W>(
-        &'a self,
-        roots: &'a L,
-        edges: &'a R,
-        out: &'a mut W,
-        lattice: &'a K,
-        queue: &'a mut WorkQueue,
-    ) -> impl WorklistExecutionServicePort + 'a
-    where
-        L: TableColumnsServicePort + 'a,
-        R: TableColumnsServicePort + 'a,
-        K: TableColumnsServicePort + 'a,
-        W: RowWriteServicePort + TableWriteServicePort + 'a,
-    {
-        let columns = Self::Pair::from((self.pair_policy(), roots, edges, [], out));
+}
+impl<'a, C, K> QueueLoanServicePort for QueueLoan<'a, C, K>
+where
+    C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+    K: TableColumnsServicePort + 'a,
+{
+    fn work_queue(self) -> impl WorklistExecutionServicePort {
+        let Self {
+            columns,
+            lattice,
+            queue,
+        } = self;
         let kit = columns.recorder();
         let order = crate::operator_catalog::concepts::worklist_lattice::factory::new(
             kit,

@@ -2,38 +2,33 @@
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
-/// Each traversal retains its opened columns and exclusive storage until publication.
+/// The worker selects both kernels before borrowing columns or traversal storage.
 pub(crate) trait TraversalBindingServicePort: PairedBindingServicePort {
-    /// Lend the ordered traversal over the supplied reader pair.
-    fn ordered<'a, L, R, W>(
-        &'a self,
-        roots: &'a L,
-        edges: &'a R,
-        out: &'a mut W,
-        walk: &'a mut Walk,
-    ) -> impl OrderedDfsExecutionServicePort + 'a
+    /// Pair a reader session with this worker's reusable ordered walk.
+    type Ordered<'a, C>: OrderedLoanServicePort + From<(C, &'a mut Walk)> + 'a
     where
-        L: TableColumnsServicePort + 'a,
-        R: TableColumnsServicePort + 'a,
-        W: RowWriteServicePort + TableWriteServicePort + 'a;
-    /// Lend the worklist with the order and frontier chosen for this worker.
-    fn work_queue<'a, L, R, K, W>(
-        &'a self,
-        roots: &'a L,
-        edges: &'a R,
-        out: &'a mut W,
-        lattice: &'a K,
-        queue: &'a mut WorkQueue,
-    ) -> impl WorklistExecutionServicePort + 'a
+        C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a;
+    /// The lattice can have a different physical reader from either column source.
+    type Queue<'a, C, K>: QueueLoanServicePort + From<(C, &'a K, &'a mut WorkQueue)> + 'a
     where
-        L: TableColumnsServicePort + 'a,
-        R: TableColumnsServicePort + 'a,
-        K: TableColumnsServicePort + 'a,
-        W: RowWriteServicePort + TableWriteServicePort + 'a;
+        C: ColumnsServicePort<'a, 0, Writer: TableWriteServicePort> + 'a,
+        K: TableColumnsServicePort + 'a;
+}
+
+/// Retain an ordered loan until the selected depth-first kernel consumes it.
+pub(crate) trait OrderedLoanServicePort {
+    /// Prepare the selected ordered traversal over the borrowed columns.
+    fn ordered(self) -> impl OrderedDfsExecutionServicePort;
+}
+
+/// Bind an independent lattice to this worklist session.
+pub(crate) trait QueueLoanServicePort {
+    /// Open the worker's lattice, frontier and row storage for one traversal.
+    fn work_queue(self) -> impl WorklistExecutionServicePort;
 }

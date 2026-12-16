@@ -11,7 +11,9 @@ use crate::kernels::concepts::storage::schema::{
     VisitMark,
 };
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
-use crate::kernels::concepts::traversal_binding::interface::TraversalBindingServicePort;
+use crate::kernels::concepts::traversal_binding::interface::{
+    OrderedLoanServicePort as _, QueueLoanServicePort as _, TraversalBindingServicePort,
+};
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -167,13 +169,9 @@ where
                         run.node,
                         roots.rows(),
                     )?;
-                    worker
-                        .ordered(
-                            roots,
-                            edges,
-                            &mut out,
-                            &mut run.buffers.scratch.ordered_walk,
-                        )
+                    let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
+                    T::Ordered::from((columns, &mut run.buffers.scratch.ordered_walk))
+                        .ordered()
                         .run_ordered_dfs(
                             arguments,
                             shapes.first().ok_or(OperatorFault::MissingInput)?,
@@ -210,8 +208,9 @@ where
                     .store
                     .writer(&mut run.buffers.scratch, run.node, roots.rows())?;
             let queue = &mut run.buffers.scratch.worklist;
-            worker
-                .work_queue(roots, edges, &mut out, lattice, queue)
+            let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
+            T::Queue::from((columns, lattice, queue))
+                .work_queue()
                 .run_worklist(arguments, shapes, positions)?;
             out.finish()
         };
