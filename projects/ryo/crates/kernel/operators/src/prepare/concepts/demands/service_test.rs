@@ -1,5 +1,6 @@
 //! Verify physical provider demand collection across rules.
 use super::interface::DemandsServicePort;
+use crate::compare::service_test::Calls;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, PlanConstant, PlanExpression,
     RowComparison, SourceAlias,
@@ -16,7 +17,8 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use rustc_hash::FxHashMap;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 
@@ -112,7 +114,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         out[0]
             .literals
             .iter()
-            .map(|id| <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[*id])))
+            .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"function_definition".as_slice()]
     );
@@ -122,7 +124,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         out[1]
             .literals
             .iter()
-            .map(|id| <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[*id])))
+            .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"name".as_slice(), b"body".as_slice()]
     );
@@ -132,7 +134,7 @@ fn extracts_wildcard_free_equal_and_in_tests() {
         out[2]
             .literals
             .iter()
-            .map(|id| <&[u8]>::from(ryo_symbols::lookup::types::TextBytes::from(&symbols[*id])))
+            .map(|id| <&[u8]>::from(TextBytes::from(&symbols[*id])))
             .collect::<Vec<_>>(),
         vec![b"foo".as_slice(), b"bar".as_slice()]
     );
@@ -243,10 +245,44 @@ fn collect_demands_rejects_missing_graph_inputs_and_retains_admission_faults() {
 
 #[test]
 fn demanded_inputs_and_tests_follow_the_declared_operation() {
-    check(&super::factory::new(ryo_symbols::factory::new(Off), Off));
+    let words = ryo_symbols::factory::new(Off);
+    let mut reference = words.layer(&FrozenDictionary::default());
+    let first = words.intern(&mut reference, b"ident".as_slice().into());
+    let mut fresh = words.layer(&FrozenDictionary::default());
+    check(
+        &super::factory::new(words.clone(), Off),
+        &mut fresh,
+        first,
+        None,
+    );
+
+    let mut seeded = words.layer(&FrozenDictionary::default());
+    let prior = words.intern(&mut seeded, b"unrelated".as_slice().into());
+    let ident = words.intern(&mut seeded, b"ident".as_slice().into());
+    assert_ne!(prior, ident);
+    assert_ne!(first, ident);
+    let kit = Recorder::default();
+    check(
+        &super::factory::new(words, kit.clone()),
+        &mut seeded,
+        ident,
+        Some(prior),
+    );
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::demands::service::collect_demands",
+            2
+        )
+    );
 }
 
-fn check(service: &impl DemandsServicePort) {
+fn check(
+    service: &impl DemandsServicePort,
+    dictionary: &mut Dictionary,
+    literal: TextId,
+    prior: Option<TextId>,
+) {
     let mut graph = PreparedProgram::default();
     let mut program = LogicalProgram::default();
     let faults = FxHashMap::default();
@@ -262,9 +298,6 @@ fn check(service: &impl DemandsServicePort) {
     );
 
     let (shape, select) = test_select_fixture();
-    let words = ryo_symbols::factory::new(Off);
-    let mut dictionary = words.layer(&FrozenDictionary::default());
-    let literal = words.intern(&mut dictionary, b"ident".as_slice().into());
     let condition = PlanExpression::Compare(RowComparison {
         comparator: Comparator::Equal,
         left: Box::new(PlanExpression::Column(ExpressionColumn {
@@ -275,18 +308,36 @@ fn check(service: &impl DemandsServicePort) {
             "ident".to_owned().into(),
         ))),
     });
-    let expected = vec![StepTest {
+    let earlier = prior.map(|word| StepTest {
+        input: 0.into(),
+        column: 1.into(),
+        function: Function::StartsWith,
+        literals: Box::new([word]),
+    });
+    let mut available: Vec<_> = earlier.iter().cloned().collect();
+    let appended = StepTest {
         input: 0.into(),
         column: 0.into(),
         function: Function::GlobAny,
         literals: Box::new([literal]),
-    }];
+    };
+    let expected = match earlier {
+        Some(first) => vec![first, appended],
+        None => vec![appended],
+    };
     let mut tests = Vec::new();
     // The same comparison cannot screen rows until its source shape is known.
-    service.tests(&select, &[], &condition, &mut dictionary, &mut tests);
+    service.tests(&select, &[], &condition, dictionary, &mut tests);
     assert_eq!(tests.len(), 0);
-    service.tests(&select, &[&shape], &condition, &mut dictionary, &mut tests);
-    assert_eq!(tests, expected);
+    // Appending a second test must preserve the earlier predicate.
+    assert_ne!(available, expected);
+    service.tests(&select, &[&shape], &condition, dictionary, &mut available);
+    assert_eq!(available, expected);
+    let actual = available.last().expect("appended test").literals[0];
+    assert_eq!(
+        <&[u8]>::from(TextBytes::from(&dictionary[actual])),
+        b"ident"
+    );
 
     let base = OperatorCall::Base(0.into());
     let union = OperatorCall::Union(UnionArguments {
@@ -298,13 +349,7 @@ fn check(service: &impl DemandsServicePort) {
     let alternatives = Gate::AnyOf(InputSet(Box::new([0.into(), 1.into()])));
     assert_eq!(
         service
-            .describe(
-                &base,
-                &[&shape],
-                &shape,
-                StepScope::PerFile,
-                &mut dictionary
-            )
+            .describe(&base, &[&shape], &shape, StepScope::PerFile, dictionary)
             .gate,
         required
     );
@@ -315,7 +360,7 @@ fn check(service: &impl DemandsServicePort) {
                 &[&shape, &shape],
                 &shape,
                 StepScope::PerFile,
-                &mut dictionary
+                dictionary
             )
             .gate,
         alternatives

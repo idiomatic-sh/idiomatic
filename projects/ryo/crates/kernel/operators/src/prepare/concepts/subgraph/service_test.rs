@@ -1,6 +1,7 @@
 //! Verify static closed partition-keyed subgraph precomputation at prepare time.
 use super::interface::SubgraphServicePort;
 use super::service::compute_static_partition_entry;
+use crate::compare::service_test::Calls;
 use crate::operands::types::{
     CountMark, OrderComparison, OrderKind, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     SortDirection,
@@ -210,10 +211,33 @@ fn span_between_is_marked_may_fault_and_excluded_from_partition_subgraph() {
 
 #[test]
 fn antijoin_publishes_its_right_partition_and_reaches_only_heavy_probes() {
-    check(&super::factory::new(Off));
+    check(&super::factory::new(Off), 11, ProbeReachability::None);
+    check(
+        &super::factory::new(Off),
+        12,
+        ProbeReachability::HeavyPartition,
+    );
+    let kit = Recorder::default();
+    check(
+        &super::factory::new(kit.clone()),
+        11,
+        ProbeReachability::None,
+    );
+    check(
+        &super::factory::new(kit.clone()),
+        12,
+        ProbeReachability::HeavyPartition,
+    );
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs",
+            2
+        )
+    );
 }
 
-fn check(subgraphs: &impl SubgraphServicePort) {
+fn check(subgraphs: &impl SubgraphServicePort, count: u32, expected: ProbeReachability) {
     let words = ryo_symbols::factory::new(Off);
     let mut dictionary = words.layer(&FrozenDictionary::default());
     let service = crate::builder::planner(
@@ -225,87 +249,82 @@ fn check(subgraphs: &impl SubgraphServicePort) {
     );
     let select = pass_through_select();
     let (anti, catalog) = antijoin_inputs();
-    for (count, expected) in [
-        (11_u32, ProbeReachability::None),
-        (12, ProbeReachability::HeavyPartition),
-    ] {
-        let builder = crate::prepare::concepts::logical_program::factory::new(Off);
-        let mut logical = LogicalProgram::default();
-        builder.input(
-            &mut logical,
-            catalog,
-            Shape::from(vec![ShapeColumn {
-                name: "id".to_owned().into(),
-                kind: CellKind::Node,
-            }]),
-        );
-        let links: Vec<_> = std::iter::once([catalog])
-            .chain((0..count - 1).map(|id| [PlanInput::Node(id.into())]))
-            .collect();
-        for link in &links {
-            let _node = builder.node(
-                &mut logical,
-                LogicalNode {
-                    call: &select,
-                    inputs: PlanInputList(link),
-                    scope: StepScope::PerFile,
-                },
-            );
-        }
-        let last = (count - 1).into();
-        let inputs = [catalog, PlanInput::Node(last)];
-        let join = builder.node(
+    let builder = crate::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    builder.input(
+        &mut logical,
+        catalog,
+        Shape::from(vec![ShapeColumn {
+            name: "id".to_owned().into(),
+            kind: CellKind::Node,
+        }]),
+    );
+    let links: Vec<_> = std::iter::once([catalog])
+        .chain((0..count - 1).map(|id| [PlanInput::Node(id.into())]))
+        .collect();
+    for link in &links {
+        let _node = builder.node(
             &mut logical,
             LogicalNode {
-                call: &anti,
-                inputs: PlanInputList(&inputs),
+                call: &select,
+                inputs: PlanInputList(link),
                 scope: StepScope::PerFile,
             },
         );
-        builder.emit(&mut logical, 0.into(), join, 0.into());
-        let mut plan = service
-            .prepare(&logical, &[], &mut dictionary)
-            .expect("closed right partition");
-        let partitions = &plan.as_ref().partition_subgraphs;
-        assert_eq!(partitions.len(), 1);
-        let entry = &partitions[&PartitionTarget {
-            node: last,
-            column: 0.into(),
-        }];
-        assert_eq!(entry.entry_id, 0.into());
-        assert_eq!(entry.subgraph_nodes.len(), links.len());
-        verify_snapshot(&plan);
-        assert_eq!(
-            Index::index(plan.as_ref(), last).profile.probe_reachable,
-            expected
-        );
-        assert_eq!(
-            Index::index(plan.as_ref(), join).profile.probe_reachable,
-            expected
-        );
-
-        plan.0.partition_subgraphs.clear();
-        for node in &mut plan.0.nodes {
-            node.profile.probe_reachable = ProbeReachability::None;
-        }
-        let key = PartitionTarget {
-            node: last,
-            column: 0.into(),
-        };
-        subgraphs.precompute_partition_subgraphs(&mut plan);
-        let published = &plan.as_ref().partition_subgraphs;
-        assert_eq!(published.len(), 1);
-        assert_eq!(published[&key].entry_id, 0.into());
-        assert_eq!(published[&key].subgraph_nodes.len(), links.len());
-        assert_eq!(
-            Index::index(plan.as_ref(), last).profile.probe_reachable,
-            expected
-        );
-        assert_eq!(
-            Index::index(plan.as_ref(), join).profile.probe_reachable,
-            expected
-        );
     }
+    let last = (count - 1).into();
+    let inputs = [catalog, PlanInput::Node(last)];
+    let join = builder.node(
+        &mut logical,
+        LogicalNode {
+            call: &anti,
+            inputs: PlanInputList(&inputs),
+            scope: StepScope::PerFile,
+        },
+    );
+    builder.emit(&mut logical, 0.into(), join, 0.into());
+    let mut plan = service
+        .prepare(&logical, &[], &mut dictionary)
+        .expect("closed right partition");
+    let partitions = &plan.as_ref().partition_subgraphs;
+    assert_eq!(partitions.len(), 1);
+    let entry = &partitions[&PartitionTarget {
+        node: last,
+        column: 0.into(),
+    }];
+    assert_eq!(entry.entry_id, 0.into());
+    assert_eq!(entry.subgraph_nodes.len(), links.len());
+    verify_snapshot(&plan);
+    assert_eq!(
+        Index::index(plan.as_ref(), last).profile.probe_reachable,
+        expected
+    );
+    assert_eq!(
+        Index::index(plan.as_ref(), join).profile.probe_reachable,
+        expected
+    );
+
+    plan.0.partition_subgraphs.clear();
+    for node in &mut plan.0.nodes {
+        node.profile.probe_reachable = ProbeReachability::None;
+    }
+    let key = PartitionTarget {
+        node: last,
+        column: 0.into(),
+    };
+    subgraphs.precompute_partition_subgraphs(&mut plan);
+    let published = &plan.as_ref().partition_subgraphs;
+    assert_eq!(published.len(), 1);
+    assert_eq!(published[&key].entry_id, 0.into());
+    assert_eq!(published[&key].subgraph_nodes.len(), links.len());
+    assert_eq!(
+        Index::index(plan.as_ref(), last).profile.probe_reachable,
+        expected
+    );
+    assert_eq!(
+        Index::index(plan.as_ref(), join).profile.probe_reachable,
+        expected
+    );
 }
 
 fn verify_snapshot(plan: &PreparedProgram) {

@@ -1,6 +1,8 @@
 //! Captures own the original inputs independently of the transient plan.
 use super::interface::LogicalProgramServicePort;
+use crate::compare::service_test::Calls;
 use crate::operator_catalog::types::OperatorCall;
+use crate::prepare::types::LogicalCapacity;
 use crate::prepare::types::{
     BorrowedPlanLists, DeclaredInput, LogicalNode, LogicalProgram, OwnedDeclaredSource,
     OwnedLogicalGraph, OwnedLogicalProgram, OwnedPlanInput, PlanInput, PlanInputList, RuleOutput,
@@ -16,6 +18,29 @@ mod reservation;
 #[test]
 fn graph_mutations_and_reconstruction_match_the_declared_records() {
     check(&super::factory::new(Off));
+    let kit = Recorder::default();
+    check(&super::factory::new(kit.clone()));
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::logical_program::service::capture_logical",
+            2
+        )
+    );
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::logical_program::service::build_borrowed_logical",
+            2
+        )
+    );
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::logical_program::service::borrow_owned_lists",
+            2
+        )
+    );
 }
 
 /// Compare graph mutations with records assembled independently of the service.
@@ -23,6 +48,15 @@ fn check(service: &impl LogicalProgramServicePort) {
     let call = OperatorCall::Base(0.into());
     let inputs = [PlanInput::Supplied(5.into())];
     let mut graph = LogicalProgram::default();
+    let capacity = LogicalCapacity {
+        sources: 2_usize.into(),
+        nodes: 4_usize.into(),
+        emits: 3_usize.into(),
+    };
+    let reserved = Reservation(capacity);
+    assert_ne!(graph, reserved);
+    service.reserve_logical(&mut graph, capacity);
+    assert_eq!(graph, reserved);
     let expected = with_input();
     let source = PlanInput::Supplied(5.into());
     assert_ne!(graph, expected);
@@ -175,4 +209,18 @@ fn with_output<'a>(call: &'a OperatorCall, inputs: &'a [PlanInput<'a>]) -> Logic
         column: 2.into(),
     });
     graph
+}
+
+/// Allocation can exceed the requested capacity, but every column must fit.
+#[derive(Debug)]
+struct Reservation(LogicalCapacity);
+
+impl PartialEq<Reservation> for LogicalProgram<'_> {
+    fn eq(&self, other: &Reservation) -> bool {
+        let graph = self.as_ref();
+        graph.sources.capacity() >= usize::from(other.0.sources)
+            && graph.nodes.capacity() >= usize::from(other.0.nodes)
+            && graph.subjects.capacity() >= usize::from(other.0.nodes)
+            && graph.emits.capacity() >= usize::from(other.0.emits)
+    }
 }

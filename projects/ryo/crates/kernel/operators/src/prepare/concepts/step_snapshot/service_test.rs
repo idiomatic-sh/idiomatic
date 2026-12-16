@@ -2,6 +2,7 @@
 use super::interface::StepSnapshotServicePort;
 use super::types::{PoolEncoder, RestoredPools};
 use crate::compare::concepts::glob_pattern::types::{AuthoredGlob, GlobIndex, OwnedGlobText};
+use crate::compare::service_test::Calls;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{
     BoundNode, Consumers, Gate, NodeProfile, RowFailure, StepScope, StepSummary, StopDeps,
@@ -113,6 +114,22 @@ fn restored_pools(first: Shape, second: Shape) -> RestoredPools {
 #[test]
 fn pool_encoder_deduplicates_shapes_and_regexes_and_validates_glob_bounds() {
     check(&super::factory::new(Off));
+    let kit = Recorder::default();
+    check(&super::factory::new(kit.clone()));
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes",
+            2
+        )
+    );
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::step_snapshot::service::restore_nodes",
+            2
+        )
+    );
 }
 
 /// Validate shared references against explicit pool positions and malformed entries.
