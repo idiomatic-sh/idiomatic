@@ -1,5 +1,5 @@
 description = "Every service implementation runs a shared behavioral checker over its ServicePort."
-why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
+why = "Use the service selected by the local factory and a shared checker for each port. A unique implementation of the declared return port can share a file with another worker. Direct local supertraits inherit the checker. Verify a pair of direct reads against two independent expected values, or a command between contrasting assertions on the same observer and arguments or the same mutable output field. Check the declared reader or conversion before accepting a projected result. For a shared associated borrow, require a single local service bound and an infallible value operation on that port. For an explicitly returned external port or an associated type forwarded from a single crate-local provider bound, match the checker to the implementation by full port path. Follow the selected provider member to an external contract and require a matching infallible implementation in the same package. An inherited operation of a foreign port requires its own visible evidence. A bare answer can share the operation name if it is a single earlier immutable binding in the checker. Reject repeated calls and direct or transitive aliases of the subject or result. Trace initializer inputs through receivers and arguments while excluding method names and qualified function names. An active unit test can still use the wrong implementation or assert a constant. Bind the checker to the production trait, exercise each method on its argument and give independent expectations for success and declared Result failures. For a borrowed associated reader, require the named worker argument, its production associated type, a matching From conversion, a declared mutable buffer or a read-only slice of the declared element type and a direct assertion on a unique reader operation. For an owned subject, pass the direct factory result into a checker over the declared port. For a consuming Result, use distinct fresh subjects of the same port from the local factory. Compare a literal or unit success and a named variant of the declared error directly. Independent fixture bindings may prepare the inputs. Check each result against an independent expectation. To prove a command, put it between adjacent observations of the same receiver with the same inputs and target value. For an issued mutable handle, compare an empty publication with a fresh one after a single command. Require identical immutable inputs, the declared consuming method and conversion, and contrasting independent integer expectations. For an issued reader, trace the local associated type to its declared port and require a direct change in the same output. One such transition or one checked observation through a declared nested port establishes the issuing call. This does not establish that the issuer distinguishes all inputs. Test distinct source states at runtime. For nested reads, check the named provider and the final observation against the resolved cursor contract. A converted Result must use the same declared From conversion on its success payload in both assertions. For fallible publication, require a contrasting command on an independent handle with identical inputs and a separate exact refusal. For an iterator, check the declared item, its implementation and an observation mapped over the entire stream. For an opaque Result, observe one declared field through a unique local AsRef view. A consuming selector can instead supply a result service from two fresh factory products. Compare the same operation and field to an independent success and a declared error variant. Rust checks types and executes the comparisons. This structural check does not resolve arbitrary helper bodies or prove the implementation of the conversion itself."
 query = '''
 param roles: set<string>;
 param declarations: set<string>;
@@ -127,7 +127,14 @@ let mut-borrows = select e.parent as id from "syntax-child" as e join tree as t 
 let exclusive-args = select a.owner as owner,a.id as id,a.pos as pos from reference-args as a join mut-borrows as m on a.id=m.id;
 let shared-args = antijoin(left=reference-args,right=mut-borrows,left-on=["id"],right-on=["id"]);
 let state-args = select a.owner as owner,b.id as id from shared-args as a join exclusive-args as b on a.owner=b.owner where a.pos<b.pos;
-let state-kinds = select s.owner as id,t.name as buffer from state-args as s join types as t on s.id=t.owner;
+let mutable-state-kinds = select s.owner as id,t.name as buffer from state-args as s join types as t on s.id=t.owner;
+let shared-state-args = select a.owner as owner,b.id as id from shared-args as a join shared-args as b on a.owner=b.owner where a.pos<b.pos;
+let slice-args = select s.owner as owner,e.id as id from shared-state-args as s join edges as e on s.id=e.parent where e.kind="slice-type";
+let slice-item-targets = select s.owner as id,t.target as element from slice-args as s join types as t on s.id=t.owner;
+let slice-state-values = replace(from=slice-item-targets,text="element",pattern="^",replacement="slice:",output="buffer");
+let slice-state-kinds = select id,buffer from slice-state-values;
+let state-kinds = union(left=mutable-state-kinds,right=slice-state-kinds);
+
 let borrowed-targets = select c.id as id,c.path as path,c.service as service,k.buffer as buffer from conversion-types as c join state-kinds as k on c.id=k.id;
 let from-blocks = select c.id as owner,e.id as body from borrowed-targets as c join edges as e on c.id=e.parent where e.kind="assoc-item-list";
 let from-members = select c.owner as owner,m.id as id from from-blocks as c join methods as m on c.body=m.owner;
@@ -141,7 +148,13 @@ let from-pairs = select f.owner as owner,f.id as id,f.pos as pos from from-items
 let immutable-parts = antijoin(left=from-pairs,right=mut-borrows,left-on=["id"],right-on=["id"]);
 let mutable-parts = select f.owner as owner,f.id as id,f.pos as pos from from-pairs as f join mut-borrows as b on f.id=b.id;
 let from-workers = select f.owner as owner,f.pos as pos,t.name as service from immutable-parts as f join types as t on f.id=t.owner;
-let from-buffers = select f.owner as owner,f.pos as pos,t.name as buffer from mutable-parts as f join types as t on f.id=t.owner;
+let from-mutable-buffers = select f.owner as owner,f.pos as pos,t.name as buffer from mutable-parts as f join types as t on f.id=t.owner;
+let slice-parts = select f.owner as owner,f.pos as pos,e.id as id from immutable-parts as f join edges as e on f.id=e.parent where e.kind="slice-type";
+let from-item-targets = select f.owner as owner,f.pos as pos,t.target as element from slice-parts as f join types as t on f.id=t.owner;
+let from-slice-values = replace(from=from-item-targets,text="element",pattern="^",replacement="slice:",output="buffer");
+let from-slices = select owner,pos,buffer from from-slice-values;
+let from-buffers = union(left=from-mutable-buffers,right=from-slices);
+
 let from-sources = select w.owner as owner,w.service as service,b.buffer as buffer from from-workers as w join from-buffers as b on w.owner=b.owner where w.pos<b.pos;
 let from-states = select c.path as path,c.service as service,c.buffer as buffer from borrowed-targets as c join from-sources as s on c.id=s.owner and c.service=s.service and c.buffer=s.buffer;
 let associated-states = select a.path as path,a.service as service,a.worker as worker,a.member as member,k.buffer as buffer from associated-names as a join state-kinds as k on a.id=k.id;
@@ -700,7 +713,39 @@ let buffer-factories = select b.checker as checker,b.stmt as stmt,e.id as id fro
 let buffer-kinds = select b.checker as checker,b.stmt as stmt,c.target as target from buffer-factories as b join "static-call" as c on b.id=c.occurrence;
 let buffer-labels = select b.checker as checker,b.target as target,s.name as name from buffer-kinds as b join stores as s on b.stmt=s.stmt;
 let unique-buffers = antijoin(left=buffer-labels,right=duplicate-locals,left-on=["checker","name"],right-on=["checker","name"]);
-let bound-buffers = select b.checker as checker,b.file as file,b.port as port,b.site as site,b.name as name from borrowed-buffers as b join unique-buffers as u on b.checker=u.checker and b.name=u.name where u.target=concat(b.buffer,"::default");
+let bound-mutable-buffers = select b.checker as checker,b.file as file,b.port as port,b.site as site,b.name as name from borrowed-buffers as b join unique-buffers as u on b.checker=u.checker and b.name=u.name where u.target=concat(b.buffer,"::default");
+let sites-to-locate = select id from all-groups;
+let site-statements = axis(from=sites-to-locate,relation="syntax-child",direction=nearest-ancestor,domain=statement-ids);
+let site-lines = select s.id as site,l.pos as pos from site-statements as s join lines as l on s.related=l.stmt;
+let slice-components = select site,pos from tuple-values where pos=1 and kind="l-paren" or pos=2 and kind="ident" or pos=3 and kind="comma" or pos=4 and kind="ident" or pos=5 and kind="r-paren";
+let malformed-slices = antijoin(left=tuple-values,right=slice-components,left-on=["site","pos"],right-on=["site","pos"]);
+let slice-tuples = antijoin(left=tuple-values,right=malformed-slices,left-on=["site"],right-on=["site"]);
+let slice-owners = select b.checker as checker,b.file as file,b.port as port,b.site as site from called-readers as b join slice-tuples as t on b.site=t.site and b.subject=t.text where t.pos=2 and matches(b.buffer,"^slice:");
+let slice-readers = select b.checker as checker,b.file as file,b.port as port,b.site as site,t.text as name from slice-owners as b join slice-tuples as t on b.site=t.site where t.pos=4;
+let slice-locals = antijoin(left=direct-bindings,right=mut-borrows,left-on=["id"],right-on=["id"]);
+let slice-borrows = select l.checker as checker,l.stmt as stmt,e.id as id from slice-locals as l join edges as e on l.stmt=e.parent where e.kind="ref-expr";
+let slice-refs = antijoin(left=slice-borrows,right=mut-borrows,left-on=["id"],right-on=["id"]);
+let slice-indexes = select l.checker as checker,l.stmt as stmt,e.id as id from slice-refs as l join edges as e on l.id=e.parent where e.kind="index-expr";
+let slice-arrays = select l.checker as checker,l.stmt as stmt,l.id as id from slice-indexes as l join edges as e on l.id=e.parent where e.kind="array-expr";
+let slice-ranges = select l.checker as checker,l.stmt as stmt,e.id as id from slice-arrays as l join edges as e on l.id=e.parent where e.kind="range-expr";
+let bounded-ranges = select l.id as id from slice-ranges as l join edges as e on l.id=e.parent;
+let whole-slices = antijoin(left=slice-ranges,right=bounded-ranges,left-on=["id"],right-on=["id"]);
+let slice-names = select l.checker as checker,l.stmt as stmt,s.name as name from whole-slices as l join stores as s on l.stmt=s.stmt;
+let unique-slices = antijoin(left=slice-names,right=duplicate-locals,left-on=["checker","name"],right-on=["checker","name"]);
+let slice-fixtures = antijoin(left=unique-slices,right=aliases,left-on=["checker","name"],right-on=["checker","name"]);
+let slice-lines = select s.checker as checker,s.name as name,l.pos as pos from slice-fixtures as s join lines as l on s.checker=l.checker and s.stmt=l.stmt;
+let slice-uses = select b.checker as checker,b.file as file,b.port as port,b.site as site,b.name as name,l.pos as pos from slice-readers as b join slice-lines as l on b.checker=l.checker and b.name=l.name;
+let ordered-slices = select b.checker as checker,b.file as file,b.port as port,b.site as site,b.name as name from slice-uses as b join site-lines as l on b.site=l.site where b.pos<l.pos;
+let slice-operands = select b.checker as checker,b.site as site,t.id as id from ordered-slices as b join tokens as t on b.site=t.site where t.pos=11 and t.kind="token-tree";
+let slice-operands-used = axis(from=slice-operands,relation="syntax-child",direction=descendant,domain=words);
+let slice-operands-named = select b.checker as checker,b.site as site,w.text as name from slice-operands-used as b join words as w on b.related=w.id;
+let slice-receiver-uses = select b.site as site from slice-operands-named as b join checked-receivers as r on b.checker=r.id and b.name=r.subject;
+let slice-derived-uses = select b.site as site from slice-operands-named as b join aliases as a on b.checker=a.checker and b.name=a.name;
+let self-fed-slices = union(left=slice-receiver-uses,right=slice-derived-uses);
+let bound-slices = antijoin(left=ordered-slices,right=self-fed-slices,left-on=["site"],right-on=["site"]);
+
+let bound-buffers = union(left=bound-mutable-buffers,right=bound-slices);
+
 let read-arguments = select b.site as site,t.id as id from bound-buffers as b join tokens as t on b.site=t.site where t.pos=11;
 let input-parts = select a.site as site,e.child as id from read-arguments as a join "syntax-child" as e on a.id=e.parent;
 let with-inputs = select p.site as site from input-parts as p join tree as t on p.id=t.id where not glob_any(t.kind,"{l-paren,r-paren,whitespace,comment,comma}");
@@ -823,9 +868,6 @@ let single-handle-answer = select site from tokens where pos=10 and glob_any(kin
 let whole-probes = select p.site as site,p.reader as reader,p.subject as subject,p.checker as checker,p.answer as answer from probe-answers as p join single-answer as s on p.site=s.site;
 let whole-handles = select h.site as site,h.reader as reader,h.subject as subject,h.checker as checker,h.answer as answer from handle-answers as h join single-handle-answer as s on h.site=s.site;
 let probe-pairs = select p.checker as checker,p.site as probe,h.site as site from whole-probes as p join whole-handles as h on p.checker=h.checker and p.subject=h.subject and p.reader=h.reader and p.answer=h.answer;
-let sites-to-locate = select id from all-groups;
-let site-statements = axis(from=sites-to-locate,relation="syntax-child",direction=nearest-ancestor,domain=statement-ids);
-let site-lines = select s.id as site,l.pos as pos from site-statements as s join lines as l on s.related=l.stmt;
 let positioned-probes = select p.checker as checker,p.probe as probe,p.site as site,l.pos as prior from probe-pairs as p join site-lines as l on p.probe=l.site;
 let ordered-probes = select p.checker as checker,p.probe as probe,p.site as site,p.prior as prior,l.pos as later from positioned-probes as p join site-lines as l on p.site=l.site where p.prior<l.pos;
 let interrupted-probes = select p.site as site,p.probe as probe from ordered-probes as p join lines as l on p.checker=l.checker where p.prior<l.pos and l.pos<p.later;
@@ -1952,7 +1994,7 @@ proofs = { type = "list<table>", description = "Alternative test locations presc
 [diagnostic]
 primary = "path"
 message = "The shared checker does not prove {service} implements {port}::{operation}."
-help = "For grouped tests, use declared child modules, the owning factory and interface, and the exact error path. For consuming checks, pass a fresh factory result for each outcome. In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) or service.method::<Type>(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(), including when reading through a selected sibling port. For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize the buffer locally with its default constructor. Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. If the operation consumes self, pass separate direct factory products of that port to check and assert each outcome on its own product. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
+help = "For grouped tests, use declared child modules, the owning factory and interface, and the exact error path. For consuming checks, pass a fresh factory result for each outcome. In the adjacent test, call check(&super::factory::new(...)) from an active #[test] or, for a single borrowed subject, bind the same factory result once with let service = super::factory::new(...) and call check(&service). In fn check(service: &impl {port}), compare service.method(...) or service.method::<Type>(...) directly with independent expected values using assert_eq!. Call a returned function directly and compare its result. For data, compare one or two direct fields. Collect the full declared iterator with collect::<Vec<_>>(), including when reading through a selected sibling port. For a local mutable output, use assert_ne!(out, expected), service.method(&mut out) and assert_eq!(out, expected) in succession. For a selector returning an opaque service port, supply fresh factory outputs by value and compare one infallible value operation on the returned port directly. For a borrowing associated reader, name the worker type W in check(worker: &W) with a where bound on the local worker port. Initialize a mutable buffer locally with its default constructor. For a read-only slice, bind let rows = &[entry][..] before the assertion and use W::Reader::from((worker, rows)).method(input). Compare W::Reader::from((worker, &mut buffer)).method(input) or a direct field with an independent expectation. For an issued writer, finish an untouched control and assert a declared conversion of its output. Immediately repeat with identical named inputs and one mutable command. Compare both projections against distinct immutable bindings constructed from integer literals. For an issued fallible writer, compare the same two payload fields through map before and after a single command on a fresh handle. Assert the matching error type on a separate publication. For Result, check Ok and Err. If the operation consumes self, pass separate direct factory products of that port to check and assert each outcome on its own product. To compare a converted success value, map the first payload with |value| View::from(&value) in both assertions. Compare an issued reader’s cursor observation directly or surround one write through the reader with contrasting assertions on the same output. For a command writing through an injected observer, pass the same borrowed observer to the factory and check as its second input. Bracket the command with assert_ne! and assert_eq! on the same observer reading and expected literal or binding."
 
 [given]
 files.'src/reader/service.rs' = '''
@@ -3991,6 +4033,167 @@ fn check<W>(worker: &W) where W: super::interface::ReadServicePort {
 }
 """
 then.findings = []
+
+[[scenarios]]
+id = "associated-slice"
+scenario = "A worker chosen by the factory has a borrowing associated reader. Its result is checked directly against independent values through the same selected worker and a local read-only slice."
+given.files.'src/read/service.rs' = """
+struct ReadService<I, S> { clock: I, state: S }
+impl<I> super::interface::ReadServicePort for ReadService<I, Tokens> {
+    type Cursor<'w, 'f> = ReadService<&'w I, &'f [Entry]> where Self: 'w;
+    fn count(&self) -> usize { self.state.len() }
+}
+impl<'w, 'f, I> From<(&'w ReadService<I, Tokens>, &'f [Entry])> for ReadService<&'w I, &'f [Entry]> {
+    fn from((owner, work): (&'w ReadService<I, Tokens>, &'f [Entry])) -> Self {
+        Self { clock: &owner.clock, state: work }
+    }
+}
+impl<I> super::interface::BoundServicePort for ReadService<&I, &[Entry]> {
+    fn decode(self, value: u32) -> Report { self.state.decode(value) }
+}
+"""
+given.files.'src/read/service_test.rs' = """
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+fn check<W>(worker: &W) where W: super::interface::ReadServicePort {
+    let rows = &[Entry(3)][..];
+    assert_eq!(worker.count(), 4);
+    assert_eq!(W::Cursor::from((worker, rows)).decode(3).index, 7);
+}
+"""
+then.findings = []
+
+[[scenarios]]
+id = "associated-slice-substitutions"
+scenario = "Reading an unrelated slice or a different worker, aliasing the fixture as the answer, and checks before the input exists cannot prove a borrowed operation."
+given.files.'src/read/service.rs' = """
+struct ReadService<I, S> { clock: I, state: S }
+impl<I> super::interface::ReadServicePort for ReadService<I, Tokens> {
+    type Cursor<'w, 'f> = ReadService<&'w I, &'f [Entry]> where Self: 'w;
+    fn count(&self) -> usize { self.state.len() }
+}
+impl<'w, 'f, I> From<(&'w ReadService<I, Tokens>, &'f [Entry])> for ReadService<&'w I, &'f [Entry]> {
+    fn from((owner, work): (&'w ReadService<I, Tokens>, &'f [Entry])) -> Self {
+        Self { clock: &owner.clock, state: work }
+    }
+}
+impl<I> super::interface::BoundServicePort for ReadService<&I, &[Entry]> {
+    fn decode(self, value: u32) -> Report { self.state.decode(value) }
+}
+"""
+given.files.'src/read/service_test.rs' = """
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+fn check<W>(worker: &W) where W: super::interface::ReadServicePort {
+    let rows = &[Entry(3)][..];
+    assert_eq!(worker.count(), 4);
+    let other = worker;
+    let wrong = make_input();
+    let derived = rows[0].index;
+    assert_eq!(W::Cursor::from((other, rows)).decode(3).index, 7);
+    assert_eq!(W::Other::from((worker, rows)).decode(3).index, 7);
+    assert_eq!(W::Cursor::from((worker, wrong)).decode(3).index, 7);
+    assert_eq!(W::Cursor::from((worker, rows)).decode(3).index, rows[0].index);
+    assert_eq!(W::Cursor::from((worker, rows)).decode(3).index, derived);
+    assert_eq!(W::Cursor::from((worker, rows, extra)).decode(3).index, 7);
+    assert_eq!(W::Cursor::from((worker, future)).decode(3).index, 7);
+    let future = &[Entry(3)][..];
+}
+"""
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-slice-wrong-product"
+scenario = "The converter must supply the element type used by the associated reader."
+given.files.'src/read/service.rs' = """
+struct ReadService<I, S> { clock: I, state: S }
+impl<I> super::interface::ReadServicePort for ReadService<I, Tokens> {
+    type Cursor<'w, 'f> = ReadService<&'w I, &'f [Entry]> where Self: 'w;
+    fn count(&self) -> usize { self.state.len() }
+}
+impl<'w, 'f, I> From<(&'w ReadService<I, Tokens>, &'f [Entry])> for ReadService<&'w I, &'f [Entry]> {
+    fn from((owner, work): (&'w ReadService<I, Tokens>, &'f [Unrelated])) -> Self {
+        Self { clock: &owner.clock, state: work }
+    }
+}
+impl<I> super::interface::BoundServicePort for ReadService<&I, &[Entry]> {
+    fn decode(self, value: u32) -> Report { self.state.decode(value) }
+}
+"""
+given.files.'src/read/service_test.rs' = """
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+fn check<W>(worker: &W) where W: super::interface::ReadServicePort {
+    let rows = &[Entry(3)][..];
+    assert_eq!(worker.count(), 4);
+    assert_eq!(W::Cursor::from((worker, rows)).decode(3).index, 7);
+}
+"""
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-slice-subject-inputs"
+scenario = "A slice or a probe argument derived from the worker cannot establish the reader contract."
+given.files.'src/read/service.rs' = """
+struct ReadService<I, S> { clock: I, state: S }
+impl<I> super::interface::ReadServicePort for ReadService<I, Tokens> {
+    type Cursor<'w, 'f> = ReadService<&'w I, &'f [Entry]> where Self: 'w;
+    fn count(&self) -> usize { self.state.len() }
+}
+impl<'w, 'f, I> From<(&'w ReadService<I, Tokens>, &'f [Entry])> for ReadService<&'w I, &'f [Entry]> {
+    fn from((owner, work): (&'w ReadService<I, Tokens>, &'f [Entry])) -> Self {
+        Self { clock: &owner.clock, state: work }
+    }
+}
+impl<I> super::interface::BoundServicePort for ReadService<&I, &[Entry]> {
+    fn decode(self, value: u32) -> Report { self.state.decode(value) }
+}
+"""
+given.files.'src/read/service_test.rs' = """
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+fn check<W>(worker: &W) where W: super::interface::ReadServicePort {
+    let rows = &[Entry(3)][..];
+    assert_eq!(worker.count(), 4);
+    let source = worker.count();
+    let copies = &[Entry(source)][..];
+    assert_eq!(W::Cursor::from((worker, copies)).decode(3).index, 7);
+    assert_eq!(W::Cursor::from((worker, rows)).decode(worker.count()).index, 7);
+    assert_eq!(W::Cursor::from((worker, rows)).decode(source).index, 7);
+    assert_eq!(W::Cursor::from((worker, rows)).decode().index, 7);
+}
+"""
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "associated-slice-rebound"
+scenario = "Reassigning a slice, shadowing it or borrowing a mutable array cannot stand in for one immutable fixture."
+given.files.'src/read/service.rs' = """
+struct ReadService<I, S> { clock: I, state: S }
+impl<I> super::interface::ReadServicePort for ReadService<I, Tokens> {
+    type Cursor<'w, 'f> = ReadService<&'w I, &'f [Entry]> where Self: 'w;
+    fn count(&self) -> usize { self.state.len() }
+}
+impl<'w, 'f, I> From<(&'w ReadService<I, Tokens>, &'f [Entry])> for ReadService<&'w I, &'f [Entry]> {
+    fn from((owner, work): (&'w ReadService<I, Tokens>, &'f [Entry])) -> Self {
+        Self { clock: &owner.clock, state: work }
+    }
+}
+impl<I> super::interface::BoundServicePort for ReadService<&I, &[Entry]> {
+    fn decode(self, value: u32) -> Report { self.state.decode(value) }
+}
+"""
+given.files.'src/read/service_test.rs' = """
+#[test] fn succeeds() { check(&super::factory::new(kit)); }
+fn check<W>(worker: &W) where W: super::interface::ReadServicePort {
+    let rows = &[Entry(3)][..];
+    assert_eq!(worker.count(), 4);
+    let mut changed = &[Entry(2)][..];
+    changed = other;
+    let rows = other;
+    let editable = &mut [Entry(3)][..];
+    assert_eq!(W::Cursor::from((worker, changed)).decode(3).index, 7);
+    assert_eq!(W::Cursor::from((worker, rows)).decode(3).index, 7);
+    assert_eq!(W::Cursor::from((worker, editable)).decode(3).index, 7);
+}
+"""
+then.findings = [{ path = "src/read/service.rs" }]
 
 [[scenarios]]
 id = "associated-borrow-substitutions"

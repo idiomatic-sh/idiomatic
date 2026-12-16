@@ -2,6 +2,7 @@
 
 Limit shared checker obligations to production operations. A unit-only extension needs matching test guards on the port and implementation.
 Verify consuming checks in declared child test modules against the unique implementation of the owning factory return port. Reject redirected modules and mismatched factory, port and error paths.
+Recognize an associated reader created from its selected worker and a local read-only slice. Require consistent element types, a prior immutable array fixture and independent probe arguments and answers.
 
 ## 0.1.18
 
