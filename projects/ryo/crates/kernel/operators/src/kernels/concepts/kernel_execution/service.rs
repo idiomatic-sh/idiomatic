@@ -2178,7 +2178,7 @@ where
                     return Ok(KernelProgress::NeedNode(id));
                 }
                 let axis_plan = standard_axis_plan(node, state.axis_plan)?;
-                let primary = self.run.primary_reader.take();
+                let primary = Option::take(&mut self.run.primary_reader);
                 let slots = [const { OnceCell::new() }; 3];
                 let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
                 loop {
