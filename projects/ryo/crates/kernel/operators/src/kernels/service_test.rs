@@ -429,7 +429,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
                     &right.reader(),
                 )
             } else {
-                let OperatorCall::OrderedDfs(args) = &node.call else {
+                let OperatorCall::OrderedDfs(_) = &node.call else {
                     panic!("unexpected paired operation")
                 };
                 crate::kernels::concepts::traversal::factory::new(
@@ -437,7 +437,7 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
                     Some(&left.reader()),
                     [Some(right.reader()), None, None],
                 )
-                .ordered_dfs(node, args)
+                .traverse(node)
             };
             assert_eq!(result, Err(expected));
             assert!(matches!(run.output, NodeTable::Absent));

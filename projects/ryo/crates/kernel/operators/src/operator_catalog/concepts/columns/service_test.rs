@@ -4,7 +4,7 @@ use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as 
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::kernels::concepts::partitions::schema::{GraphColumns, Partitions};
-use crate::kernels::concepts::partitions::schema::{PartitionBucket, PartitionProbe, PartitionRow};
+use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
 use crate::operands::types::{AsOfBound, OutputColumn, Side, StepInputs};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
@@ -451,22 +451,8 @@ fn check_partitions(keys: &[impl ColumnReadServicePort]) {
         Option::<RowNumber>::from(PartitionProbe(&index, keys, &[5.into()])),
         None
     );
-    assert_eq!(
-        {
-            let PartitionBucket { slot, candidate } =
-                PartitionBucket::from(PartitionRow(&mut index, keys, 1.into()));
-            slot.or_insert(candidate).get().first
-        },
-        1.into()
-    );
-    assert_eq!(
-        {
-            let PartitionBucket { slot, candidate } =
-                PartitionBucket::from(PartitionRow(&mut index, keys, 0.into()));
-            slot.or_insert(candidate).get().first
-        },
-        0.into()
-    );
+    assert_eq!(PartitionRow(&mut index, keys, 1.into()).first(), 1.into());
+    assert_eq!(PartitionRow(&mut index, keys, 0.into()).first(), 0.into());
     assert_eq!(
         Option::<RowNumber>::from(PartitionProbe(&index, keys, &[5.into()])),
         Some(0.into())

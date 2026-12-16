@@ -2,15 +2,24 @@
 use super::interface::OrderedDfsKernelServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::recording::Recorder;
-use instrumentation::{Instruments as _, Off};
+use instrumentation::{Instruments, Off};
 use ryo_table::table::schema::Shape;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 
-fn check<'a>(kernel: &mut impl OrderedDfsKernelServicePort<'a>, roots: &Shape, edges: &Shape) {
+fn check<'a, I>(
+    kernel: &mut impl OrderedDfsKernelServicePort<'a, Kit = I>,
+    expected: &I,
+    roots: &Shape,
+    edges: &Shape,
+) where
+    I: Instruments,
+{
+    assert!(std::ptr::eq(kernel.recorder(), expected));
     let args = OrderedDfsArguments {
         from: 0.into(),
         edges: 1.into(),
@@ -31,7 +40,6 @@ fn check<'a>(kernel: &mut impl OrderedDfsKernelServicePort<'a>, roots: &Shape, e
         })))
     );
     assert_eq!(kernel.write_ordered_dfs(&args, roots, edges), Ok(()));
-    kernel.recorder().measure("dfs.contract".into(), || ());
 }
 
 #[test]
@@ -40,24 +48,22 @@ fn reuses_the_open_pair_after_a_missing_root() {
     let edges = crate::test_dispatch::numeric_shape(4);
     let mut writer = TestWriter::new(&crate::test_dispatch::numeric_shape(5));
     let kit = Recorder::default();
+    let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let root_table = TestTable::from_rows(&roots, &[&[9]]);
+    let edge_table = TestTable::from_rows(&edges, &[&[9, 8, 7, 1]]);
+    let left = root_table.reader();
+    let right = edge_table.reader();
+    let pair = worker.paired(&left, &right, [], &mut writer);
+    let selected = pair.recorder();
     check(
-        &mut super::factory::new(
-            crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone()).paired(
-                &TestTable::from_rows(&roots, &[&[9]]).reader(),
-                &TestTable::from_rows(&edges, &[&[9, 8, 7, 1]]).reader(),
-                [],
-                &mut writer,
-            ),
-            &mut Walk::default(),
-        ),
+        &mut super::factory::new(pair, &mut Walk::default()),
+        selected,
         &roots,
         &edges,
     );
     let snapshot = kit.snapshot().unwrap();
-    assert_eq!(snapshot.threads[&std::thread::current().id()].points["ryo_operators::kernels::concepts::ordered_dfs_kernel::service::write_ordered_dfs"].calls,2);
-    assert_eq!(
-        snapshot.threads[&std::thread::current().id()].points["dfs.contract"].calls,
-        1
-    );
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    let write = "ryo_operators::kernels::concepts::ordered_dfs_kernel::service::write_ordered_dfs";
+    assert_eq!(points[write].calls, 2);
     assert_eq!(writer.finish().rows_as_words(), [[9, 9, 8, 7, 0]]);
 }

@@ -479,22 +479,8 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                 };
                 self.ordered_sets().membership(step, left, right, hit)
             }
-            Call::SubtreeClass(args) => {
-                traversal::factory::new(self, primary, extras).subtree_class(node, args)
-            }
-            Call::OrderedDfs(args) => {
-                traversal::factory::new(self, primary, extras).ordered_dfs(node, args)
-            }
-            Call::Worklist(args) => {
-                let roots_pos = WrittenStep::try_from((&args.written_inputs, args.from))?.ordinal;
-                let edges_pos = WrittenStep::try_from((&args.written_inputs, args.edges))?.ordinal;
-                let lattice_pos =
-                    WrittenStep::try_from((&args.written_inputs, args.lattice))?.ordinal;
-                traversal::factory::new(self, primary, extras).worklist(
-                    node,
-                    args,
-                    [roots_pos, edges_pos, lattice_pos],
-                )
+            Call::SubtreeClass(_) | Call::OrderedDfs(_) | Call::Worklist(_) => {
+                traversal::factory::new(self, primary, extras).traverse(node)
             }
             Call::Axis(args) => {
                 let Some(source) = primary else {

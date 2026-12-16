@@ -561,8 +561,20 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
             "kernel.ordered-dfs",
             "ryo_operators::kernels::concepts::traversal::service::ordered_dfs"
         ),
-        (OrderedDfsReplay, OrderedDfs, "ordered-dfs","item.ordered-dfs","ryo_operators::operator_catalog::collections::operators::ordered_dfs::item::run"),
-        (OrderedDfsKernelReplay,OrderedDfs,"ordered-dfs","kernel.write-ordered-dfs","ryo_operators::kernels::concepts::ordered_dfs_kernel::service::write_ordered_dfs"),
+        (
+            OrderedDfsReplay,
+            OrderedDfs,
+            "ordered-dfs",
+            "item.ordered-dfs",
+            "ryo_operators::operator_catalog::collections::operators::ordered_dfs::item::run"
+        ),
+        (
+            OrderedDfsKernelReplay,
+            OrderedDfs,
+            "ordered-dfs",
+            "kernel.write-ordered-dfs",
+            "ryo_operators::kernels::concepts::ordered_dfs_kernel::service::write_ordered_dfs"
+        ),
         (
             WorklistKernelReplay,
             Worklist,

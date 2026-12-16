@@ -1,7 +1,6 @@
 //! Data contracts for graph partitions borrowing key cells from edge rows.
 use crate::kernels::concepts::columns::schema::BoundCursors;
 use hashbrown::HashTable;
-use hashbrown::hash_table::Entry;
 use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::types::CellWord;
@@ -38,7 +37,11 @@ pub(crate) struct GraphColumns<C> {
     pub endpoints: [CellKind; 2],
 }
 
-impl FromIterator<CellWord> for PartitionHash {
+/// Incremental partition hash shared with the DFS index, which appends a vertex.
+#[derive(Clone)]
+pub(crate) struct PartitionPrefix(pub FxHasher);
+
+impl FromIterator<CellWord> for PartitionPrefix {
     fn from_iter<T>(iter: T) -> Self
     where
         T: IntoIterator<Item = CellWord>,
@@ -47,23 +50,29 @@ impl FromIterator<CellWord> for PartitionHash {
         for word in iter {
             hash.write_u64(u64::from(word));
         }
-        Self(hash.finish())
+        Self(hash)
     }
 }
 
-/// A nonempty tuple in a physical source row, with access to its partition index.
-pub(crate) struct PartitionRow<'a, C>(pub &'a mut Partitions, pub &'a [C], pub RowNumber);
-
-/// The matching bucket and its candidate. The caller decides whether to insert.
-pub(crate) struct PartitionBucket<'a> {
-    /// Vacant for the first row with these values.
-    pub slot: Entry<'a, PartitionGroup>,
-    /// New representative if the tuple has not been seen yet.
-    pub candidate: PartitionGroup,
+impl FromIterator<CellWord> for PartitionHash {
+    fn from_iter<T>(iter: T) -> Self
+    where
+        T: IntoIterator<Item = CellWord>,
+    {
+        Self(PartitionPrefix::from_iter(iter).0.finish())
+    }
 }
 
-impl<'a, C: ColumnReadServicePort> From<PartitionRow<'a, C>> for PartitionBucket<'a> {
-    fn from(PartitionRow(index, columns, row): PartitionRow<'a, C>) -> Self {
+/// A tuple in a physical source row, with access to its partition index.
+pub(crate) struct PartitionRow<'a, C>(pub &'a mut Partitions, pub &'a [C], pub RowNumber);
+
+impl<C: ColumnReadServicePort> PartitionRow<'_, C> {
+    /// Enter this row and return the partition representative. The empty key is always row zero.
+    pub(crate) fn first(self) -> RowNumber {
+        let Self(index, columns, row) = self;
+        if columns.is_empty() {
+            return 0.into();
+        }
         let hash = PartitionHash::from_iter(columns.iter().map(|column| column.at(row)));
         let slot = index.groups.entry(
             hash.0,
@@ -75,10 +84,9 @@ impl<'a, C: ColumnReadServicePort> From<PartitionRow<'a, C>> for PartitionBucket
             },
             |entry| entry.hash.0,
         );
-        Self {
-            slot,
-            candidate: PartitionGroup { hash, first: row },
-        }
+        slot.or_insert(PartitionGroup { hash, first: row })
+            .get()
+            .first
     }
 }
 

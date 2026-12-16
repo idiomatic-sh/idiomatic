@@ -2,7 +2,7 @@
 use super::schema::{EdgeOrder, EdgeVisit};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
-use crate::kernels::concepts::partitions::schema::{PartitionBucket, PartitionRow};
+use crate::kernels::concepts::partitions::schema::{PartitionPrefix, PartitionRow};
 use crate::operator_catalog::collections::operators::ordered_dfs::types::{
     EdgeRange, EdgeRun, VertexHash, Walk,
 };
@@ -15,7 +15,6 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use hashbrown::HashTable;
 use instrumentation::Instruments;
-use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
@@ -24,19 +23,10 @@ use ryo_table::table::types::{CellKind, CellWord, RowCount, RowNumber};
 use ryo_table::table_write::interface::TableWriteServicePort as TableWrite;
 use std::hash::Hasher as _;
 
-/// Hash a prefix once so visits to further vertices only need to add their source cell.
-fn hash_prefix(words: impl Iterator<Item = CellWord>) -> FxHasher {
-    let mut hash = FxHasher::default();
-    for word in words {
-        hash.write_u64(u64::from(word));
-    }
-    hash
-}
-
 /// Complete a partition prefix with the vertex whose outgoing edge range is requested.
-fn vertex_hash(mut prefix: FxHasher, source: CellWord) -> VertexHash {
-    prefix.write_u64(u64::from(source));
-    VertexHash(prefix.finish())
+fn vertex_hash(mut prefix: PartitionPrefix, source: CellWord) -> VertexHash {
+    prefix.0.write_u64(u64::from(source));
+    VertexHash(prefix.0.finish())
 }
 
 impl<C: ColumnRead, R: ColumnRead> EdgeOrder<'_, C, R> {
@@ -45,7 +35,7 @@ impl<C: ColumnRead, R: ColumnRead> EdgeOrder<'_, C, R> {
         &self,
         outgoing: &HashTable<EdgeRun>,
         ordered: &[RowNumber],
-        prefix: FxHasher,
+        prefix: PartitionPrefix,
         vertex: CellWord,
         row: RowNumber,
     ) -> EdgeRange {
@@ -79,7 +69,7 @@ impl<C: ColumnRead, R: ColumnRead> EdgeOrder<'_, C, R> {
         }) {
             let Some(&first) = run.first() else { continue };
             let hash = vertex_hash(
-                hash_prefix(columns.iter().map(|column| column.at(first))),
+                PartitionPrefix::from_iter(columns.iter().map(|column| column.at(first))),
                 source.at(first),
             );
             let end = at + run.len();
@@ -289,15 +279,12 @@ where
                 walk.roots_seen.groups.clear();
                 for row in RowNumbers::try_from(roots.rows())? {
                     let origin = root.at(row);
-                    let PartitionBucket { slot, candidate } = PartitionBucket::from(PartitionRow(
-                        &mut walk.roots_seen,
-                        bound_roots.as_ref(),
-                        row,
-                    ));
-                    if slot.or_insert(candidate).get().first != row {
+                    if PartitionRow(&mut walk.roots_seen, bound_roots.as_ref(), row).first() != row
+                    {
                         continue;
                     }
-                    let partition_hash = hash_prefix(root_partitions.iter().map(|key| key.at(row)));
+                    let partition_hash =
+                        PartitionPrefix::from_iter(root_partitions.iter().map(|key| key.at(row)));
                     let ordered = &walk.ordered;
                     let outgoing = &walk.outgoing;
                     let neighbors = |vertex| {

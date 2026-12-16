@@ -1,7 +1,7 @@
 //! Verify graph partition deduplication, lookup, and partitioned row emission.
 use super::schema::{GraphColumns, Partitions};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::kernels::concepts::partitions::schema::{PartitionBucket, PartitionProbe, PartitionRow};
+use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::test_tables::{Store, TestTable};
@@ -28,28 +28,26 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     let mut opened = OpenedColumns::default();
     let keys = reader.bind_columns(&mut opened, &[0.into()]);
     let mut partitions = Partitions::default();
+    let empty = reader.bind_columns(&mut opened, &[]);
     assert_eq!(
-        {
-            let PartitionBucket { slot, candidate } =
-                PartitionBucket::from(PartitionRow(&mut partitions, keys.as_ref(), 0.into()));
-            slot.or_insert(candidate).get().first
-        },
+        PartitionRow(&mut partitions, empty.as_ref(), 2.into()).first(),
         0.into()
     );
     assert_eq!(
-        {
-            let PartitionBucket { slot, candidate } =
-                PartitionBucket::from(PartitionRow(&mut partitions, keys.as_ref(), 1.into()));
-            slot.or_insert(candidate).get().first
-        },
+        Option::<RowNumber>::from(PartitionProbe(&partitions, empty.as_ref(), &[])),
+        Some(0.into())
+    );
+    assert!(partitions.groups.is_empty());
+    assert_eq!(
+        PartitionRow(&mut partitions, keys.as_ref(), 0.into()).first(),
+        0.into()
+    );
+    assert_eq!(
+        PartitionRow(&mut partitions, keys.as_ref(), 1.into()).first(),
         1.into()
     );
     assert_eq!(
-        {
-            let PartitionBucket { slot, candidate } =
-                PartitionBucket::from(PartitionRow(&mut partitions, keys.as_ref(), 2.into()));
-            slot.or_insert(candidate).get().first
-        },
+        PartitionRow(&mut partitions, keys.as_ref(), 2.into()).first(),
         0.into()
     );
     assert_eq!(

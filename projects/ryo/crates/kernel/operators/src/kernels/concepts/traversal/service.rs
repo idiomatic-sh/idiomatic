@@ -7,7 +7,7 @@ use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
 use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
-use crate::kernels::concepts::partitions::schema::{PartitionBucket, PartitionProbe, PartitionRow};
+use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
 use crate::kernels::concepts::storage::schema::{
     Components, DirectedEdge, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit,
     VisitMark,
@@ -20,10 +20,12 @@ use crate::operator_catalog::concepts::column_access::interface::ColumnAccessSer
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort as _, RowWriteServicePort,
 };
+use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::ordered_dfs_execution::interface::OrderedDfsExecutionServicePort as _;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
+use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::operator_catalog::types::SubtreeClassArguments;
 use crate::operator_catalog::types::WorklistArguments;
@@ -31,7 +33,6 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::service as execution;
-use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::types::Count;
@@ -92,9 +93,28 @@ where
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
+    fn traverse(self, node: &BoundNode) -> Result<(), OperatorFault> {
+        if let OperatorCall::OrderedDfs(args) = &node.call {
+            self.ordered_dfs(node, args)
+        } else if let OperatorCall::SubtreeClass(args) = &node.call {
+            self.subtree_class(node, args)
+        } else if let OperatorCall::Worklist(args) = &node.call {
+            self.worklist(node, args)
+        } else {
+            Err(OperatorFault::WrongBinding)
+        }
+    }
+}
+impl<'p, 'r, 'frame, I: Instruments, T, D, S: Tables + 'frame + 'p + 'r, P, R>
+    TraversalService<'_, 'p, 'r, 'frame, I, T, D, S, P, R>
+where
+    T: PairedBindingServicePort,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
     /// Enumerate the live subtrees and their equivalence classes over already-opened readers.
     fn subtree_class(
-        &mut self,
+        self,
         node: &BoundNode,
         arguments: &SubtreeClassArguments,
     ) -> Result<(), OperatorFault> {
@@ -107,7 +127,7 @@ where
             _ => return Err(OperatorFault::MissingInput),
         };
         let worker = self.worker;
-        let run = &mut *self.frame;
+        let run = self.frame;
         let shapes = &node.source_shapes;
         let result = {
             let mut out =
@@ -127,12 +147,12 @@ where
 
     /// Visit the ordered depth-first frontier over already-opened readers.
     fn ordered_dfs(
-        &mut self,
+        self,
         node: &BoundNode,
         arguments: &OrderedDfsArguments,
     ) -> Result<(), OperatorFault> {
         let worker = self.worker;
-        let run = &mut *self.frame;
+        let run = self.frame;
         let (Some(roots), [Some(edges), None, None]) = (self.primary, &self.extras) else {
             return Err(OperatorFault::MissingInput);
         };
@@ -165,14 +185,18 @@ where
 
     /// Propagate changes through the lattice until its work queue is empty.
     fn worklist(
-        &mut self,
+        self,
         node: &BoundNode,
         arguments: &WorklistArguments,
-        positions: [SourceOrdinal; 3],
     ) -> Result<(), OperatorFault> {
         let worker = self.worker;
-        let run = &mut *self.frame;
+        let run = self.frame;
         let shapes = &node.source_shapes;
+        let positions = [
+            WrittenStep::try_from((&arguments.written_inputs, arguments.from))?.ordinal,
+            WrittenStep::try_from((&arguments.written_inputs, arguments.edges))?.ordinal,
+            WrittenStep::try_from((&arguments.written_inputs, arguments.lattice))?.ordinal,
+        ];
         let [Some(edges), Some(lattice), Some(roots)] = &self.extras else {
             return Err(OperatorFault::MissingInput);
         };
@@ -546,15 +570,7 @@ impl<T: TableColumns> GraphIndexServicePort for T {
         }
         if let Some(last) = last {
             for row in (0..=u32::from(last)).map(RowNumber::from) {
-                let group =
-                    if columns.keys.as_ref().is_empty() {
-                        0.into()
-                    } else {
-                        let PartitionBucket { slot, candidate } = PartitionBucket::from(
-                            PartitionRow(&mut edges.groups, columns.keys.as_ref(), row),
-                        );
-                        slot.or_insert(candidate).get().first
-                    };
+                let group = PartitionRow(&mut edges.groups, columns.keys.as_ref(), row).first();
                 let from = Vertex(from.at(row));
                 let key = PartitionedVertex(group, from);
                 if destinations == Destinations::Fixed && from.0 == to.at(row) {

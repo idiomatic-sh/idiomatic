@@ -6,7 +6,7 @@ use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as
 use crate::kernels::concepts::storage::schema::{Components, DirectedEdge, Vertex};
 use crate::kernels::schema::Endpoints;
 use crate::kernels::types::Evaluation;
-use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
@@ -58,10 +58,10 @@ fn runs_traversal_kernels_end_to_end() {
 #[test]
 fn malformed_graph_reports_a_shape_mismatch() {
     assert_eq!(
-        crate::operator_catalog::errors::OperatorFault::from(
+        OperatorFault::from(
             crate::kernels::concepts::storage::schema::GraphFault::ShapeMismatch
         ),
-        crate::operator_catalog::errors::OperatorFault::ShapeMismatch
+        OperatorFault::ShapeMismatch
     );
 }
 
@@ -96,20 +96,12 @@ fn borrowed_edges_preserve_direction_and_publish_only_cyclic_vertices() {
     assert_eq!(reused.finish().rows_as_words(), Vec::<Vec<u64>>::new());
 }
 
-fn check(service: &mut impl TraversalServicePort, node: &BoundNode) {
-    if let OperatorCall::SubtreeClass(args) = &node.call {
-        assert_eq!(service.subtree_class(node, args), Ok(()));
-    } else if let OperatorCall::OrderedDfs(args) = &node.call {
-        assert_eq!(service.ordered_dfs(node, args), Ok(()));
-    } else {
-        let OperatorCall::Worklist(args) = &node.call else {
-            panic!("expected a traversal")
-        };
-        assert_eq!(
-            service.worklist(node, args, [0.into(), 1.into(), 2.into()]),
-            Ok(())
-        );
-    }
+fn check(
+    service: impl TraversalServicePort,
+    node: &BoundNode,
+    expected: &Result<(), OperatorFault>,
+) {
+    assert_eq!(&service.traverse(node), expected);
 }
 
 #[test]
@@ -118,6 +110,7 @@ fn publishes_from_the_bound_physical_readers() {
         (OperatorName::SubtreeClass, vec![0, 0, 0, 0]),
         (OperatorName::OrderedDfs, vec![0, 1, 0, 1]),
         (OperatorName::Worklist, vec![0, 0, 0, 0]),
+        (OperatorName::AsOf, vec![]),
     ] {
         let mut work = test_operations::workload(kind, 4, Off).unwrap();
         let kernels = crate::kernels::service_test::worker(ryo_symbols::factory::new(Off), Off);
@@ -153,9 +146,18 @@ fn publishes_from_the_bound_physical_readers() {
             output: NodeTable::Absent,
         };
         check(
-            &mut super::factory::new(&mut kernels.execution(&mut frame), Some(&primary), extras),
+            super::factory::new(&mut kernels.execution(&mut frame), Some(&primary), extras),
             node,
+            &if kind == OperatorName::AsOf {
+                Err(OperatorFault::WrongBinding)
+            } else {
+                Ok(())
+            },
         );
+        if kind == OperatorName::AsOf {
+            assert!(matches!(frame.output, NodeTable::Absent));
+            continue;
+        }
         let NodeTable::Materialized(TableHandle::Owned(output)) = frame.output else {
             panic!("missing traversal output")
         };
