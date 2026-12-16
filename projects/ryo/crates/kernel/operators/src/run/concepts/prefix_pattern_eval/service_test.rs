@@ -194,6 +194,7 @@ where
     pattern.nodes[1].required_kinds = Box::from([LiteralWord(999)]);
     let missing_program = SyntaxPrefixProgram {
         fingerprint: PrefixFingerprint(101),
+        predicates: program.predicates.clone(),
         matchers: Box::from([missing.clone(), missing]),
         ..SyntaxPrefixProgram::default()
     };

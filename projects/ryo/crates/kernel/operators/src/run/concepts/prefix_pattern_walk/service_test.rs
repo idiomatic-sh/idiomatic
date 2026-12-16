@@ -223,6 +223,7 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
         needs_span: Presence::Absent,
         seed: None,
     };
+    check_leaf_and_single_steps(&traversal, &walker, &domain);
     // Node rows precede token rows in the finished tree.
     let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
     let mut stack = vec![left];
@@ -278,6 +279,45 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
         assert_eq!(partially_read.nth(1), Some(Continue(right)));
     }
     assert_eq!(stack, [left]);
+}
+
+fn check_leaf_and_single_steps(
+    service: &impl PrefixPatternWalkServicePort,
+    frame: &PatternEvalCtx<'_>,
+    domain: &NodeCheck,
+) {
+    let [root, left, right, first, last] = [0_u32, 1, 2, 3, 4].map(Position::from);
+    // The outer node has a child. Popping it while exhausting a leaf would emit that child.
+    for (direction, start, expected) in [
+        (AxisPatternDir::Descendant, last, &[][..]),
+        (AxisPatternDir::Child, last, &[]),
+        (AxisPatternDir::Parent, last, &[right]),
+        (AxisPatternDir::Parent, root, &[]),
+        (AxisPatternDir::Ancestor, first, &[left, root]),
+        (AxisPatternDir::NearestAncestor, first, &[left]),
+        (AxisPatternDir::NextSibling, left, &[right]),
+        (AxisPatternDir::NextSibling, right, &[]),
+        (AxisPatternDir::PreviousSibling, right, &[left]),
+        (AxisPatternDir::PreviousSibling, left, &[]),
+    ] {
+        let mut stack = vec![left];
+        let actual = service
+            .axis(
+                frame,
+                start,
+                direction,
+                domain,
+                ExistsMark::Unmarked,
+                &mut stack,
+            )
+            .collect::<Vec<_>>();
+        assert_eq!(
+            actual,
+            expected.iter().copied().map(Continue).collect::<Vec<_>>(),
+            "{direction:?} from {start:?}"
+        );
+        assert_eq!(stack, [left]);
+    }
 }
 
 /// Write two sibling nodes with one token each.
