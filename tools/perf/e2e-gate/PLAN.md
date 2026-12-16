@@ -55,6 +55,12 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · private reader construction** · 2026-12-16
+
+- [Construction 0.3.12 and Ryo workspace 0.3.46](https://github.com/idiomatic-sh/idiomatic/commit/0468adb11c5ad9a8fbb1aeef4ff3a14135377b1e) recognize a private reader that takes only the selected worker’s associated state. Nineteen generic scenarios exercise the proof. Before the change the good control failed. Early drafts missed wrong input and return types, mismatched lifetimes and recorder substitutions. Opus review led to stronger getter and conversion matching.
+- TM 0.1.8 passed 328 repository definitions and 402 Ryo definitions with 390 Ryo results cached. On the same Operators production files the focused comparison against the preceding assets changed 432 to 427, dropping only the two partition readers, the input reader, the native row reader and the output writer. No suppressions added. The full Ryo check remains required.
+- [Prior CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49755364403) passed Asymptote and Tastemaker. Ryo failed boundary checks and compilation including the language interface's missing Row associated type. Keep those migrations on their owning PRs. Remote checks on this revision are pending.
+
 **Shared TM rules for production method coverage** · 2026-12-16
 
 - Reproduced three scenario failures on the previous rules. They required two unit-only replay entries and one unit-only contract proof while crediting four calls confined to test code. Added a positive static invocation control after Opus review. TM 0.1.8 validated all 328 root and 402 Ryo definitions. No executable release is needed.
