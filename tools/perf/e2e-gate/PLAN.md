@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · recursive execution and projection checks** · 2026-12-16
+
+- The complete workspace scan at [bd61b0daa](https://github.com/idiomatic-sh/idiomatic/commit/bd61b0daa) now shows 6,802 findings and 27 suppressions, versus 6,872 and 27 at cda971e1d. Operators accounts for 1,185, down from 1,254. This scan predates the remaining updates below.
+- Focused Operators at [1dcdd9f17](https://github.com/idiomatic-sh/idiomatic/commit/1dcdd9f17) has 1,073 findings and three file-length suppressions. Relative to 615d27356, 264 findings disappeared and 137 appeared. Dependency parameters dropped from 289 to 154. Shared test findings increased from 312 to 317 and replay method findings from 80 to 93. Private factory visibility and nested worker construction remain open.
+- Removed the recursive execution macro. The session now owns the producer, frame and file ports across demands. Prefix passes bind the extent resolver at construction. Graph traversal consumes its opened inputs, projected groups keep borrowed columns, and antijoins use borrowed composite keys. Local tests cover skewed collisions, two- and three-column external probes, and zero allocations for binding and eight cached requests at 256 and 4,096 rows.
+- Opus identified an existing stale-hit risk. The regression reproduced an old hit after an empty selection, then passed after both early returns were removed. The integrated audit passed all 2,821 checks, including 48 new group checks. Also passed 834 unit, 20 allocation, 33 contract, 6 positive and 39 negative documentation tests with exact diagnostics, strict Clippy and rustdoc, and Asymptote formatting.
+- The [prior remote check](https://github.com/idiomatic-sh/idiomatic/actions/runs/49699839576) had passed root, changes and pull-request while Ryo was still running. CI for the current revision remains unverified. Next address remaining factory and interface findings in Operators, including file execution, prefix lifecycle and kernel dispatch. No caller crates changed.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · file execution, native reads and graph kernels** · 2026-12-16
 
 - Focused Tastemaker fell from 1,200 to 1,103 findings at [bd61b0daa](https://github.com/idiomatic-sh/idiomatic/commit/bd61b0daa). Three suppressions remain. The separate full-workspace scan is running at this revision.
