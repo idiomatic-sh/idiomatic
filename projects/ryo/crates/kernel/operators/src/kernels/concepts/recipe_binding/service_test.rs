@@ -105,5 +105,9 @@ fn worker_records_selection_vocabulary() {
     assert_eq!(step.as_ref().name, OperatorName::Select);
     let snapshot = kit.snapshot().unwrap();
     let points = &snapshot.threads[&std::thread::current().id()].points;
-    assert_eq!(points["operators.prepare.select"].counts["kind_words"], 2);
+    let select = &points["operators.prepare.select"];
+    assert_eq!(select.counts["kind_words"], 2);
+    assert_eq!(select.calls, 1);
+    assert_eq!(select.outcomes["Succeeded"], 1);
+    assert_eq!(select.outcomes.len(), 1);
 }

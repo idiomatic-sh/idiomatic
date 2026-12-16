@@ -1,5 +1,10 @@
 //! Check selected kernel recipes and the planner stages that consume them.
 use crate::builder;
+use divan::Bencher;
+use ops::compare::types::{Comparator, Scalar};
+use ops::operator_catalog::collections::operators::select::types::Candidates as CandidatePlan;
+use ops::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
+use std::hint;
 
 use ryo_operators::operator_catalog::types::ExtendArguments;
 use ryo_operators::operator_catalog::types::{AntijoinArguments, AxisArguments};
@@ -714,4 +719,26 @@ pub(super) fn observed_compiler(
         ),
         counts,
     }
+}
+
+/// Measure the choice of a two-source equality probe independently of worker setup.
+pub(crate) fn plan_candidates(bencher: Bencher<'_, '_>, size: u32) {
+    let planner = ops::operator_catalog::concepts::select_execution::factory::new(Off);
+    let condition = Scalar::Compare(
+        Comparator::Equal,
+        Box::new(Scalar::Column(1.into(), 2.into(), CellKind::Node)),
+        Box::new(Scalar::Column(0.into(), 1.into(), CellKind::Node)),
+    );
+    assert_eq!(
+        planner.plan_candidates(&condition, 2.into()),
+        CandidatePlan::Pair {
+            left: 1.into(),
+            right: 2.into()
+        }
+    );
+    bencher.bench_local(|| {
+        crate::fixtures::repeat(size, || {
+            planner.plan_candidates(hint::black_box(&condition), 2.into())
+        });
+    });
 }

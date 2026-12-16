@@ -462,26 +462,44 @@ where
                 let left_groups = lhs.groups(&left_ids, left_keys.as_ref(), FileScope::All)?;
                 let right_ids = Vec::try_from(DeclaredFieldIndices(right.shape, right.keys))?;
                 let right_keys = rhs.rows.bind_columns(rhs.opened, &right_ids);
-                let mut right_groups = rhs.groups(&right_ids, right_keys.as_ref(), excluded)?;
-                // As-of retains the original evaluator's group visit order and input row order within a group.
-                let matched = left_groups.into_iter().filter_map(|(key, left_rows)| {
-                    right_groups
-                        .remove(&key)
-                        .map(|right_rows| (left_rows, right_rows))
-                });
-                for (left_rows, mut right_rows) in matched {
-                    right_rows.sort_unstable();
-                    for position in left_rows {
-                        projection.extend(nearest(position.order, &right_rows, bound).iter().map(
-                            |peer| OrderedMatchRows {
-                                left: position.row,
-                                right: peer.row,
-                            },
-                        ));
-                    }
+                let right_groups = rhs.groups(&right_ids, right_keys.as_ref(), excluded)?;
+                for (left_rows, right_rows) in matched_groups(left_groups, right_groups) {
+                    projection.extend(nearest_pairs(&left_rows, &right_rows, bound));
                 }
             }
         }
         Ok(())
     }
+}
+
+/// Preserve group order, sorting only the matched right rows.
+fn matched_groups<'a, C>(
+    left: Groups<'a, C>,
+    mut right: Groups<'a, C>,
+) -> impl Iterator<Item = (Vec<OrderedRow>, Vec<OrderedRow>)>
+where
+    C: ColumnReadServicePort,
+{
+    left.into_iter().filter_map(move |(key, rows)| {
+        right.remove(&key).map(|mut matches| {
+            matches.sort_unstable();
+            (rows, matches)
+        })
+    })
+}
+
+/// Yield nearest peers in the original left row order.
+fn nearest_pairs<'a>(
+    left: &'a [OrderedRow],
+    right: &'a [OrderedRow],
+    bound: AsOfBound,
+) -> impl Iterator<Item = OrderedMatchRows> + 'a {
+    left.iter().flat_map(move |position| {
+        nearest(position.order, right, bound)
+            .iter()
+            .map(move |peer| OrderedMatchRows {
+                left: position.row,
+                right: peer.row,
+            })
+    })
 }

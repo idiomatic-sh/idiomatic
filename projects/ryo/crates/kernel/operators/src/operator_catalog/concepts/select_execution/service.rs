@@ -229,6 +229,7 @@ pub(super) struct SelectExecutionService<I> {
 }
 
 impl<I: Instruments> SelectExecutionService<I> {
+    /// Observe planning with the recorder selected by the caller.
     pub(super) fn new(kit: I) -> Self {
         Self { kit }
     }

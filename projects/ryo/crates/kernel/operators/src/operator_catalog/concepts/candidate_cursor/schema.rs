@@ -93,17 +93,7 @@ impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, '_, S>> for BoundScan<'a, 'q,
             reaches,
             phase,
         } = request;
-        let (mode, direction) = if inputs.len() == 2
-            && let ProbeMark::Probed(index) = probe
-        {
-            match usize::from(*index) {
-                0 => (ProbeMode::StopOnFirst, PairDirection::Reversed),
-                1 => (ProbeMode::StopOnFirst, PairDirection::Forward),
-                _ => (ProbeMode::Exhaustive, PairDirection::Forward),
-            }
-        } else {
-            (ProbeMode::Exhaustive, PairDirection::Forward)
-        };
+        let (mode, direction) = probe_order(inputs.len(), probe);
         let path = match candidates {
             Candidates::Literal { column, key } => {
                 let [source] = inputs else {
@@ -191,5 +181,20 @@ impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, '_, S>> for BoundScan<'a, 'q,
             Candidates::All => Path::All(inputs, direction),
         };
         Ok(Self { path, mode })
+    }
+}
+
+/// For a two-source semijoin, drive from the side whose rows are kept.
+fn probe_order(arity: usize, probe: &ProbeMark) -> (ProbeMode, PairDirection) {
+    if arity == 2
+        && let ProbeMark::Probed(index) = probe
+    {
+        match usize::from(*index) {
+            0 => (ProbeMode::StopOnFirst, PairDirection::Reversed),
+            1 => (ProbeMode::StopOnFirst, PairDirection::Forward),
+            _ => (ProbeMode::Exhaustive, PairDirection::Forward),
+        }
+    } else {
+        (ProbeMode::Exhaustive, PairDirection::Forward)
     }
 }

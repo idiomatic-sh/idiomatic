@@ -71,7 +71,7 @@ impl<
 {
     type Selection = E::Selection;
     type File<'a, Prefix, S, P, R>
-        = DecisionService<'a, Prefix, Self, S, P, R>
+        = DecisionService<'a, Prefix, I, E, B, S, P, R>
     where
         Self: 'a,
         Prefix: PrefixServicePort + 'a,
@@ -80,11 +80,13 @@ impl<
         R: FileResourcesServicePort + 'a;
 }
 /// One exclusive frame borrow throughout a recursive stop check.
-pub(super) struct DecisionService<'a, Prefix, W: ObservationServicePort, S: Tables, P, R> {
+pub(super) struct DecisionService<'a, Prefix, I: Instruments, E, B, S: Tables, P, R> {
     /// Recorder selected when binding the worker frame.
-    instruments: &'a W::Kit,
-    /// Worker retaining the selected scalar evaluator and read-only probes.
-    owner: &'a W,
+    instruments: &'a I,
+    /// Selected scalar evaluator.
+    evaluation: &'a E,
+    /// Selected read-only probes.
+    sets: &'a B,
     /// Match lazy file prefixes.
     prefix: &'a Prefix,
     /// Active memo and table storage.
@@ -94,13 +96,18 @@ pub(super) struct DecisionService<'a, Prefix, W: ObservationServicePort, S: Tabl
     /// File path and symbol dictionary.
     resources: &'a mut R,
 }
-impl<'a, Prefix, W: ObservationServicePort, S: Tables, P, R>
-    From<(&'a W, &'a Prefix, &'a mut FileBuffers<S>, &'a P, &'a mut R)>
-    for DecisionService<'a, Prefix, W, S, P, R>
+impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
+    From<(
+        &'a DecisionFactory<I, E, B>,
+        &'a Prefix,
+        &'a mut FileBuffers<S>,
+        &'a P,
+        &'a mut R,
+    )> for DecisionService<'a, Prefix, I, E, B, S, P, R>
 {
     fn from(
         (owner, prefix, buffers, inputs, resources): (
-            &'a W,
+            &'a DecisionFactory<I, E, B>,
             &'a Prefix,
             &'a mut FileBuffers<S>,
             &'a P,
@@ -109,7 +116,8 @@ impl<'a, Prefix, W: ObservationServicePort, S: Tables, P, R>
     ) -> Self {
         Self::new(
             owner.operation_observer(),
-            owner,
+            &owner.evaluation,
+            &owner.sets,
             prefix,
             buffers,
             inputs,
@@ -117,13 +125,14 @@ impl<'a, Prefix, W: ObservationServicePort, S: Tables, P, R>
         )
     }
 }
-impl<'a, Prefix, W: ObservationServicePort, S: Tables, P, R>
-    DecisionService<'a, Prefix, W, S, P, R>
+impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
+    DecisionService<'a, Prefix, I, E, B, S, P, R>
 {
     /// Borrow one worker frame for the selected policies.
     pub(super) fn new(
-        instruments: &'a W::Kit,
-        owner: &'a W,
+        instruments: &'a I,
+        evaluation: &'a E,
+        sets: &'a B,
         prefix: &'a Prefix,
         buffers: &'a mut FileBuffers<S>,
         inputs: &'a P,
@@ -132,7 +141,8 @@ impl<'a, Prefix, W: ObservationServicePort, S: Tables, P, R>
         let start = instruments.enter(crate::stops::constants::BIND.into());
         let file = Self {
             instruments,
-            owner,
+            evaluation,
+            sets,
             prefix,
             buffers,
             inputs,
@@ -150,7 +160,7 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> ProofServicePort for DecisionService<'_, Prefix, DecisionFactory<I, E, B>, S, P, R>
+> ProofServicePort for DecisionService<'_, Prefix, I, E, B, S, P, R>
 {
     /// Stop only when an existing result is logically or physically empty.
     fn stored_stop(&self, node: PlanNodeId) -> StopAnswer {
@@ -274,14 +284,14 @@ impl<
         let fact_mask = StopFlags(STOP_FLAG_BASE_FACT.0 | STOP_FLAG_FACT_WORDS.0);
         let known_empty = (Presence::from(StopMask(flags, STOP_FLAG_KIND)) == Presence::Present
             && select.is_some_and(|test| {
-                B::Probe::from((&self.owner.sets, &*self.buffers, self.inputs))
+                B::Probe::from((self.sets, &*self.buffers, self.inputs))
                     .excludes_kinds(program, bound, test)
                     == StopAnswer::Empty
             }))
             || (Presence::from(StopMask(flags, STOP_FLAG_FILE)) == Presence::Present
                 && select.is_some_and(|test| {
                     matches!(
-                        self.owner.evaluation.evaluation()(self.resources).file_rejection(
+                        self.evaluation.evaluation()(self.resources).file_rejection(
                             test,
                             file,
                             bound.profile.file_domain
@@ -297,7 +307,7 @@ impl<
                     }
                     None => FactPredicate::Base,
                 };
-                B::Probe::from((&self.owner.sets, &*self.buffers, self.inputs))
+                B::Probe::from((self.sets, &*self.buffers, self.inputs))
                     .excludes_facts(program, bound, predicate)
                     == StopAnswer::Empty
             });
@@ -384,7 +394,7 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> DecisionServicePort for DecisionService<'_, Prefix, DecisionFactory<I, E, B>, S, P, R>
+> DecisionServicePort for DecisionService<'_, Prefix, I, E, B, S, P, R>
 {
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
         let instruments = self.instruments;

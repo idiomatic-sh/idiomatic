@@ -76,8 +76,9 @@ where
 }
 
 /// Keep the worker's choice of ordered matcher throughout this loan.
-pub(crate) fn ordered_pair<'a, 'scan: 'a, S>(session: &'a mut S) -> impl OrderedPairServicePort + 'a
+pub(crate) fn ordered_pair<'a, 'scan, S>(session: &'a mut S) -> impl OrderedPairServicePort + 'a
 where
+    'scan: 'a,
     S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
     S::Matcher: OrderedMatchGroupsServicePort,
 {
