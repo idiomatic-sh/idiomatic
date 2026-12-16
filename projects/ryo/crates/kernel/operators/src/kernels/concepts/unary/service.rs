@@ -294,14 +294,16 @@ where
     }
 }
 
-impl<I: Instruments, Worker, Source, File, Writer> GraphTraversalServicePort
-    for UnaryService<'_, I, Worker, Source, File, Writer>
+impl<'scan, I: Instruments, Worker, Source, File, Writer> GraphTraversalServicePort<'scan>
+    for UnaryService<'scan, I, Worker, Source, File, Writer>
 where
-    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
     Source: TableReadServicePort,
-    File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
 {
+    type Kit = I;
+    fn graph_observer(&self) -> &'scan I {
+        self.kit
+    }
     fn reach(
         &mut self,
         endpoints: Endpoints<'_>,

@@ -1,12 +1,10 @@
 //! Catalog and execution behavior for the closure operator.
 use crate::kernels::concepts::closure_kernel::interface::ClosureKernelServicePort;
 use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
-use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operands::types::{EdgeKeys, StepInputs};
 use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::EdgeArguments;
 use instrumentation::Instruments as _;
@@ -36,16 +34,13 @@ item!(ClosureItem, Closure, EdgeArguments);
 
 impl<'scan, Session> ClosureKernelServicePort for Session
 where
-    Session: UnaryServicePort<'scan> + GraphTraversalServicePort,
+    Session: GraphTraversalServicePort<'scan>,
 {
     type Arguments = EdgeArguments;
     /// Emit all reachable endpoints per graph partition.
     fn closure(&mut self, arguments: &EdgeArguments, shape: &Shape) -> Result<(), OperatorFault> {
-        let owner = self.worker();
-
-        owner.operation_observer().measure(
-            concat!(module_path!(), stringify!(::run)).into(),
-            || {
+        self.graph_observer()
+            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
                 let endpoints = Endpoints {
                     start: &arguments.source,
                     end: &arguments.destination,
@@ -55,7 +50,6 @@ where
                     EdgeKeys::Unwritten => &[],
                 };
                 self.reach(endpoints, partitions, shape, Destinations::Reachable)
-            },
-        )
+            })
     }
 }

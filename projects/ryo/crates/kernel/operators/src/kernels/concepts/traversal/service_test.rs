@@ -143,6 +143,7 @@ fn publishes_from_the_bound_physical_readers() {
             rows_in: 0_u64.into(),
             output: NodeTable::Absent,
         };
+        // AsOf is not a traversal. It rejects the binding before reading any inputs.
         if kind != OperatorName::AsOf {
             check(
                 super::factory::new(&mut kernels.execution(&mut frame), None, [None, None, None]),
