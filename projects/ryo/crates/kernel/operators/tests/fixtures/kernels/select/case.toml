@@ -216,6 +216,34 @@ point = "operators.policy.writers"
 calls = 2
 counts = {}
 
+[[points]]
+operation = "select"
+point = "operators.policy.open_node_input"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "select"
+point = "operators.policy.partner"
+calls = 1
+counts = {}
+outcomes = { Declined = 1 }
+
+[[points]]
+operation = "select"
+point = "operators.policy.resolve_input"
+calls = 3
+counts = {}
+outcomes = { Node = 1, Ready = 2 }
+
+[[points]]
+operation = "select"
+point = "operators.policy.select_bucket"
+calls = 4
+counts = {}
+outcomes = { Declined = 4 }
+
 [expected_outputs]
 "kernel.pushed-pair" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.open-candidates" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

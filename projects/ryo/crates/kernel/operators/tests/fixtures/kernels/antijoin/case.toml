@@ -119,6 +119,13 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "antijoin"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Ready = 2 }
+
 [expected_outputs]
 "item.antijoin" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "antijoin" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

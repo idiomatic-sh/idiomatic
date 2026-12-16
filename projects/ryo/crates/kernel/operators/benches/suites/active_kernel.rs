@@ -7,6 +7,9 @@ use crate::tables::Store;
 use crate::tables::TestTable;
 use instrumentation::Instruments;
 use instrumentation::Off;
+use op::compare::concepts::binding::interface::BindingServicePort;
+use op::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
+use op::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use op::compare::types::FunctionItems;
 use op::file_resources::interface::FileResourcesServicePort;
 use op::kernel_prepare::interface::KernelPrepareServicePort;
@@ -28,14 +31,22 @@ use op::operator_catalog::collections::operators::union::types::UnionSource;
 use op::operator_catalog::errors::OperatorFault;
 use op::operator_catalog::types::AntijoinArguments;
 use op::operator_catalog::types::AsOfArguments;
+use op::operator_catalog::types::OperatorItems;
 use op::operator_catalog::types::OperatorName;
 use op::operator_catalog::types::OrderedMatchArguments;
 use op::plan_inputs::interface::PlanInputsServicePort;
 use op::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use op::prepare::types::BoundNode;
 use op::prepare::types::PreparedProgram;
+use op::run::concepts::input_reader::interface::InputReaderServicePort;
+use op::run::concepts::inputs::interface::InputsServicePort;
+use op::run::concepts::inputs::types::ResolvedInput;
+use op::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use op::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
+use op::run::concepts::native_probe::interface::NativeProbeServicePort;
 use op::run::interface::RunServicePort;
 use op::run::types::NodeTable;
+use op::steps::types::PlanNodeId;
 use op::steps::types::{RelationInput, SourceOrdinal};
 use rustc_hash::FxHashSet;
 use ryo_operators as op;
@@ -43,9 +54,12 @@ use ryo_replay::RecordingKit;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_replay::{ComponentKit, Suite};
 use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
+use std::cell::OnceCell;
 use std::marker::PhantomData;
 use std::path::Path;
 
@@ -66,7 +80,11 @@ fn kernels(
 ) -> impl KernelsServicePort<Store, Selection = FunctionItems> {
     let policies = builder::execution(services.clone(), words.clone());
     builder::configured_kernels(
-        words,
+        OperatorItems,
+        Trace {
+            inner: op::compare::concepts::binding::factory::new(services.clone(), words),
+            kit: kit.clone(),
+        },
         services.clone(),
         Trace {
             inner: op::kernels::concepts::select::factory::new(services.clone()),
@@ -87,13 +105,13 @@ impl<P: ExecutionPoliciesServicePort> ExecutionPoliciesServicePort for Trace<P> 
     fn evaluator(&self) -> &Self::Evaluator {
         self.inner.evaluator()
     }
-    type Resolver = P::Resolver;
+    type Resolver = Self;
     fn resolver(&self) -> &Self::Resolver {
-        self.inner.resolver()
+        self
     }
-    type Native = P::Native;
+    type Native = Self;
     fn native(&self) -> &Self::Native {
-        self.inner.native()
+        self
     }
     type Order = Self;
     fn order(&self) -> &Self::Order {
@@ -512,5 +530,162 @@ impl<
         Self::Prepared: 'a,
     {
         fixtures::verify(expected, actual, checks);
+    }
+}
+
+impl<T: BindingWordsServicePort> BindingWordsServicePort for Trace<T> {
+    type Words = T::Words;
+    fn literals(&self) -> &Self::Words {
+        self.inner.literals()
+    }
+}
+impl<T: BindingServicePort> BindingServicePort for Trace<T> {
+    fn bind_select_step(
+        &self,
+        binder: &mut SelectBinder<'_>,
+        reply: BindingReply,
+        shapes: &[&Shape],
+        symbols: &mut Dictionary,
+    ) -> Result<SelectBindStep, OperatorFault> {
+        self.kit
+            .measure_result("operators.policy.bind_select_step".into(), || {
+                self.inner.bind_select_step(binder, reply, shapes, symbols)
+            })
+    }
+}
+
+impl<W: ExecutionPoliciesServicePort> NativeKeyedServicePort for Trace<W> {
+    fn bind<'a, D, S, P, R>(
+        &'a self,
+        run: &'a mut Evaluation<'_, D, S, P, R>,
+    ) -> impl NativeProbeServicePort<S> + 'a
+    where
+        S: Tables,
+        P: PlanInputsServicePort<S>,
+        R: FileResourcesServicePort,
+    {
+        Trace {
+            inner: self.inner.native().bind(run),
+            kit: self.kit.clone(),
+        }
+    }
+}
+impl<S: Tables, T: NativeProbeServicePort<S>> NativeProbeServicePort<S> for Trace<T> {
+    fn select_bucket<'t>(
+        self,
+        ordinal: SourceOrdinal,
+        condition: BoundCondition<'_>,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<BucketedScan<S::Reader<'t>>, OperatorFault>
+    where
+        S: 't,
+    {
+        let point = "operators.policy.select_bucket".into();
+        self.kit.measure(point, || {
+            let result = self.inner.select_bucket(ordinal, condition, slot);
+            let outcome = match &result {
+                Ok(BucketedScan::Matched(_)) => "Matched",
+                Ok(BucketedScan::Empty) => "Empty",
+                Ok(BucketedScan::Declined) => "Declined",
+                Err(_) => "Failed",
+            };
+            self.kit.outcome(point, outcome.into());
+            result
+        })
+    }
+    fn partner<'t>(
+        self,
+        condition: BoundCondition<'_>,
+        partner: SourceOrdinal,
+        driving: &S::Reader<'_>,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<NativePartner<S::Reader<'t>>, OperatorFault>
+    where
+        S: 't,
+    {
+        let point = "operators.policy.partner".into();
+        self.kit.measure(point, || {
+            let result = self.inner.partner(condition, partner, driving, slot);
+            let outcome = match &result {
+                Ok(NativePartner::Matched(_)) => "Matched",
+                Ok(NativePartner::Empty) => "Empty",
+                Ok(NativePartner::Declined) => "Declined",
+                Err(_) => "Failed",
+            };
+            self.kit.outcome(point, outcome.into());
+            result
+        })
+    }
+}
+impl<W: ExecutionPoliciesServicePort> InputsServicePort for Trace<W> {
+    type Kit = <W::Resolver as InputsServicePort>::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.inner.resolver().observer()
+    }
+    type Reader<'a, 'p, D, S, P, R>
+        = Trace<<W::Resolver as InputsServicePort>::Reader<'a, 'p, D, S, P, R>>
+    where
+        Self: 'a,
+        'p: 'a,
+        D: 'p,
+        S: Tables + 'p,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
+}
+impl<
+    'a,
+    'p: 'a,
+    D: 'p,
+    S: Tables + 'p,
+    P: PlanInputsServicePort<S> + 'p,
+    R: FileResourcesServicePort + 'p,
+    W: ExecutionPoliciesServicePort,
+> From<(&'a Trace<W>, &'a mut Evaluation<'p, D, S, P, R>)>
+    for Trace<<W::Resolver as InputsServicePort>::Reader<'a, 'p, D, S, P, R>>
+{
+    fn from((worker, run): (&'a Trace<W>, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
+        Self {
+            inner: (worker.inner.resolver(), run).into(),
+            kit: worker.kit.clone(),
+        }
+    }
+}
+impl<'p, S: Tables, T: InputReaderServicePort<'p, S>> InputReaderServicePort<'p, S> for Trace<T> {
+    fn resolve_input<'t>(
+        &mut self,
+        owner: PlanNodeId,
+        ordinal: SourceOrdinal,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<ResolvedInput<'p, S::Reader<'t>>, OperatorFault>
+    where
+        S: 't,
+    {
+        let point = "operators.policy.resolve_input".into();
+        self.kit.measure(point, || {
+            let result = self.inner.resolve_input(owner, ordinal, slot);
+            let outcome = match &result {
+                Ok(ResolvedInput::Ready(_)) => "Ready",
+                Ok(ResolvedInput::Node(_)) => "Node",
+                Ok(ResolvedInput::Fact(_)) => "Fact",
+                Err(_) => "Failed",
+            };
+            self.kit.outcome(point, outcome.into());
+            result
+        })
+    }
+    fn open_node_input<'t>(
+        &mut self,
+        owner: PlanNodeId,
+        ordinal: SourceOrdinal,
+        producer: PlanNodeId,
+        slot: &'t OnceCell<S::Table>,
+    ) -> Result<S::Reader<'t>, OperatorFault>
+    where
+        S: 't,
+    {
+        self.kit
+            .measure_result("operators.policy.open_node_input".into(), || {
+                self.inner.open_node_input(owner, ordinal, producer, slot)
+            })
     }
 }

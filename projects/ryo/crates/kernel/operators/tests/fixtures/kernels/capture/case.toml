@@ -126,6 +126,13 @@ point = "operators.policy.writers"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "capture"
+point = "operators.policy.resolve_input"
+calls = 1
+counts = {}
+outcomes = { Ready = 1 }
+
 [expected_outputs]
 "item.capture" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]
 "capture" = ["logical-row-count", "ordered-output-names", "ordered-captured-spellings"]

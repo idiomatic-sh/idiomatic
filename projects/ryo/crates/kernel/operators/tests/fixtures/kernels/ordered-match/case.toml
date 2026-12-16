@@ -107,6 +107,13 @@ point = "operators.policy.order_pair_readers"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "policy.ordered-match"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Fact = 2 }
+
 [expected_outputs]
 "policy.ordered-match" = ["ordered-table-and-dictionary"]
 "kernel.merge-keys" = ["ordered-table-and-dictionary"]

@@ -87,6 +87,34 @@ point = "operators.policy.writers"
 calls = 4
 counts = {}
 
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.open_node_input"
+calls = 14
+counts = {}
+outcomes = { Succeeded = 14 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.partner"
+calls = 1
+counts = {}
+outcomes = { Declined = 1 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.resolve_input"
+calls = 16
+counts = {}
+outcomes = { Fact = 2, Node = 14 }
+
+[[points]]
+operation = "policy.ordered"
+point = "operators.policy.select_bucket"
+calls = 5
+counts = {}
+outcomes = { Declined = 5 }
+
 [expected_outputs]
 "policy.ordered" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.partition-probe" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

@@ -46,6 +46,7 @@ stop-bind-project = "src/stops/concepts/decision/service.rs"
 stop-project = "src/stops/concepts/decision/service.rs"
 
 [operations]
+"policy.prepare" = 1
 # Publish the restored union via row and column batches.
 "run.output" = 1
 "run.group-keys" = 1
@@ -423,7 +424,54 @@ calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.bind_item"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.build_graph"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.collect_demands"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.describe"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.populate_stop_metadata"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.prepare"
+point = "operators.plan.precompute_partition_subgraphs"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "union"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Ready = 2 }
+
 [expected_outputs]
+"policy.prepare" = ["ordered-output-names", "global-columns", "rule-columns"]
 "run.output" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.group-keys" = ["bulk-rows", "incremental-rows", "field-rows", "group-counts", "membership"]
 "kernel.active" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

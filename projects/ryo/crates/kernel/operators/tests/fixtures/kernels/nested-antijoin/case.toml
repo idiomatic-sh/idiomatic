@@ -66,6 +66,13 @@ point = "operators.policy.writers"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "policy.nested"
+point = "operators.policy.resolve_input"
+calls = 3
+counts = {}
+outcomes = { Fact = 3 }
+
 [expected_outputs]
 "policy.nested" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.restricted-anti" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

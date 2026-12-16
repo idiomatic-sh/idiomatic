@@ -1,6 +1,7 @@
 //! Program and input construction for executable worker examples.
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
+use ops::compare::concepts::binding::interface::BindingServicePort;
 use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
@@ -9,7 +10,9 @@ use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServ
 use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ops::kernels::concepts::select::interface::SelectServicePort;
 use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
-use ops::operator_catalog::collections::operators::interface::OperatorSelection;
+use ops::operator_catalog::collections::operators::interface::{
+    OperatorBindings, OperatorSelection,
+};
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
 use ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use ops::prepare::concepts::{binding, demands, stop_meta, subgraph};
@@ -176,7 +179,8 @@ where
     Words: InternServicePort,
 {
     configured_kernels(
-        dictionaries.clone(),
+        OperatorItems,
+        ops::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
         ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
@@ -185,17 +189,21 @@ where
 }
 
 /// Compose the native worker and the replay observer around the same policies.
-pub(crate) fn configured_kernels(
-    dictionaries: impl InternServicePort,
+pub(crate) fn configured_kernels<Ops>(
+    items: Ops,
+    binder: impl BindingServicePort,
     kit: impl Instruments,
     select: impl SelectServicePort,
     uniqueness: impl SelectUniquenessServicePort,
     policies: impl ExecutionPoliciesServicePort,
-) -> impl KernelsServicePort<Store, Selection = FunctionItems> {
+) -> impl KernelsServicePort<Store, Selection = FunctionItems>
+where
+    Ops: OperatorBindings<OperatorCall> + Clone + Send + Sync,
+{
     ryo_operators::kernels::factory::new(
-        &operator_catalog(kit.clone()),
+        &ops::operator_catalog::factory::new(items, kit.clone()),
         ryo_operators::compare::factory::new(evaluation(FunctionItems, &kit), kit.clone()),
-        ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries),
+        binder,
         kit,
         select,
         uniqueness,

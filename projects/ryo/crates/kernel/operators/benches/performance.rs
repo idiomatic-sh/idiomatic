@@ -165,31 +165,7 @@ fn replay() -> Result<(), ReplayError> {
             router_kit,
         )
     })?;
-    suite.run_corpus_matrix_with::<PrepareReplay, _>(&run_dir, |kit| {
-        let catalog = builder::relation_catalog(kit.clone());
-        let (kit, words) = fixtures::bind_words(kit);
-        prepare::planner(kit, catalog, words)
-    })?;
-    suite.run_corpus_matrix_with::<CaptureLogicalReplay, _>(&run_dir, |kit| {
-        let catalog = builder::relation_catalog(kit.clone());
-        let (kit, words) = fixtures::bind_words(kit);
-        prepare::planner(
-            kit.at_point(
-                "ryo_operators::prepare::concepts::logical_program::service::capture_logical",
-            ),
-            catalog,
-            words,
-        )
-    })?;
-    suite.run_corpus_matrix_with::<DemandReplay, _>(&run_dir, |kit| {
-        let catalog = builder::relation_catalog(kit.clone());
-        let (kit, words) = fixtures::bind_words(kit);
-        prepare::planner(
-            kit.at_point("ryo_operators::prepare::concepts::demands::service::collect_demands"),
-            catalog,
-            words,
-        )
-    })?;
+    preparation_replays(&mut suite, &run_dir)?;
     suite.run_corpus_matrix_with::<BindingReplay<Graph>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BindingReplay<Project>, _>(&run_dir, bind_scan)?;
     stop_replays(&mut suite, &run_dir)?;
@@ -668,6 +644,37 @@ fn transfer_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayErr
         // Time the complete transfer once. The independent run.finish-lazy case
         // records the production writer span without timing the column handoff.
         (bind_union(kit), writers::factory::new(Off))
+    })?;
+    Ok(())
+}
+
+/// Run planner workflows separately from the production component clocks.
+fn preparation_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
+    suite.run_corpus_matrix_with::<DemandReplay<true>, _>(run_dir, prepare::observed_plan)?;
+    suite.run_corpus_matrix_with::<PrepareReplay, _>(run_dir, |kit| {
+        let catalog = builder::relation_catalog(kit.clone());
+        let (kit, words) = fixtures::bind_words(kit);
+        prepare::planner(kit, catalog, words)
+    })?;
+    suite.run_corpus_matrix_with::<CaptureLogicalReplay, _>(run_dir, |kit| {
+        let catalog = builder::relation_catalog(kit.clone());
+        let (kit, words) = fixtures::bind_words(kit);
+        prepare::planner(
+            kit.at_point(
+                "ryo_operators::prepare::concepts::logical_program::service::capture_logical",
+            ),
+            catalog,
+            words,
+        )
+    })?;
+    suite.run_corpus_matrix_with::<DemandReplay, _>(run_dir, |kit| {
+        let catalog = builder::relation_catalog(kit.clone());
+        let (kit, words) = fixtures::bind_words(kit);
+        prepare::planner(
+            kit.at_point("ryo_operators::prepare::concepts::demands::service::collect_demands"),
+            catalog,
+            words,
+        )
     })?;
     Ok(())
 }

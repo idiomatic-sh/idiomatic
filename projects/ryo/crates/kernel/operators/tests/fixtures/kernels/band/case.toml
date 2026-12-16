@@ -334,6 +334,55 @@ point = "operators.policy.writers"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "policy.band"
+point = "operators.policy.bind_select_step"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.partner"
+calls = 1
+counts = {}
+outcomes = { Declined = 1 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Ready = 2 }
+
+[[points]]
+operation = "policy.band"
+point = "operators.policy.select_bucket"
+calls = 2
+counts = {}
+outcomes = { Declined = 2 }
+
+[[points]]
+operation = "band"
+point = "operators.policy.partner"
+calls = 1
+counts = {}
+outcomes = { Declined = 1 }
+
+[[points]]
+operation = "band"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Ready = 2 }
+
+[[points]]
+operation = "band"
+point = "operators.policy.select_bucket"
+calls = 2
+counts = {}
+outcomes = { Declined = 2 }
+
 [expected_outputs]
 "policy.band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel.sorted-band" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
