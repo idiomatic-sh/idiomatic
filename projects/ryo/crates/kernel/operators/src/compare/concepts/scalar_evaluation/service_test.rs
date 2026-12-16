@@ -9,11 +9,9 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundComparison, Comparator, Scalar,
 };
-use crate::match_binding::interface::MatchBindingServicePort as _;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault::WrongBinding;
-use crate::scalar_match::interface::ScalarMatchServicePort as _;
 use crate::test_tables::TestCursor;
 use crate::test_worker::Context;
 use crate::{
@@ -42,28 +40,14 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let compiled =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off)
-            .bind(Function::StartsWith, b"django/".as_slice().into())
-            .expect("valid prefix");
     let service =
         crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
-    let file = CellKind::File;
-    assert_eq!(
-        service
-            .matcher(&mut words)
-            .matched(file, 1_u64.into(), &compiled),
-        PredicateOutcome::Holds
-    );
-    assert_eq!(
-        service
-            .matcher(&mut words)
-            .matched(CellKind::Number, 1_u64.into(), &compiled),
-        PredicateOutcome::Fails
-    );
+    let compiled = service
+        .bind(Function::StartsWith, b"django/".as_slice().into())
+        .expect("valid prefix");
     let kit = Recorder::default();
     check(
-        &mut super::factory::new(&kit, &FunctionItems, &service, &mut words),
+        &mut super::factory::new(&kit, &Suffix, &service, &mut words),
         &kit,
         &compiled,
     );
@@ -83,7 +67,7 @@ impl PartialEq for FileDecision<'_> {
 fn check(
     service: &mut (
              impl ScalarEvaluationServicePort
-             + ScalarBindingsServicePort<Selection = FunctionItems>
+             + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
              + ObservationServicePort<Kit = Recorder>
          ),
     kit: &Recorder,
@@ -91,7 +75,7 @@ fn check(
 ) {
     assert_eq!(
         service.selected_functions().select(Function::StartsWith),
-        Function::StartsWith
+        Function::EndsWith
     );
     assert!(std::ptr::eq(service.operation_observer(), kit));
     let file = ScalarCell(CellKind::File, 1_u64.into());

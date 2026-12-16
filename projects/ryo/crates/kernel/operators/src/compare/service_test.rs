@@ -24,12 +24,15 @@ use crate::compare::types::{
     PlanExpression, PlanNumber, Scalar, SourceAlias, SymbolSet, WholeNumber,
 };
 use crate::kernels::service::KernelsService;
+use crate::match_binding::interface::MatchBindingServicePort;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
+use crate::scalar_match::interface::ScalarMatchServicePort as _;
+use crate::test_worker::Context;
 use crate::{
     compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
@@ -46,6 +49,7 @@ use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -65,12 +69,27 @@ impl From<&BoundComparison> for Function {
     }
 }
 
+/// Change only the implementation chosen for list predicates.
+#[derive(Clone)]
+struct GlobChoice<'a>(&'a Cell<Function>);
+
+impl ScalarSelectionServicePort for GlobChoice<'_> {
+    fn select(&self, function: Function) -> Function {
+        if function == Function::GlobAny {
+            self.0.get()
+        } else {
+            FunctionItems.select(function)
+        }
+    }
+}
+
 #[test]
-fn the_text_writer_rejects_glob_any_with_valid_text_operands() {
-    check(&super::factory::new(
-        crate::builder::evaluation(FunctionItems, &Off),
-        Off,
-    ));
+fn comparison_checks_the_selected_predicate_and_writer_contracts() {
+    let choice = Cell::new(Function::GlobAny);
+    check(
+        &super::factory::new(crate::builder::evaluation(GlobChoice(&choice), &Off), Off),
+        &choice,
+    );
 }
 
 fn check(
@@ -79,7 +98,11 @@ fn check(
          + ScalarDispatchServicePort
          + GlobCompilerServicePort
          + ExpressionBindingServicePort
+         + EvaluationBindingServicePort
+         + MatchBindingServicePort
+         + ScalarBindingsServicePort<Selection: ScalarSelectionServicePort>
      ),
+    choice: &Cell<Function>,
 ) {
     let inputs = [b"alpha".as_slice().into(), b"a*".as_slice().into()];
     assert_eq!(
@@ -108,9 +131,80 @@ fn check(
         Err(OperatorFault::WrongTest)
     );
     let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
+    assert_eq!(
+        service
+            .bind_globs(&patterns)
+            .map(|value| Function::from(&value)),
+        Ok(Function::GlobAny)
+    );
     let list = service.bind_globs(&patterns).expect("two alternatives");
     assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
     assert_eq!(service.holds(&list, b"delta".as_slice().into()), Fails);
+    check_dispatch(service, inputs, &patterns, &list);
+    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionary = dictionaries.layer(&FrozenDictionary::default());
+    let mut words = Context {
+        dictionaries,
+        dictionary,
+        rendered: BTreeMap::new(),
+        bytes: vec![],
+    };
+    let prefix = service
+        .bind(Function::StartsWith, b"django/".as_slice().into())
+        .unwrap();
+    let file_id = 1_u64.into();
+    assert_eq!(
+        service
+            .matcher(&mut words)
+            .matched(CellKind::File, file_id, &prefix),
+        Holds
+    );
+    assert_eq!(
+        service
+            .matcher(&mut words)
+            .matched(CellKind::Number, file_id, &prefix),
+        Fails
+    );
+    let number = Scalar::Value(CellKind::Number, 42.into());
+    assert_eq!(
+        service
+            .evaluation(&mut words)
+            .evaluate_file(&number, file_id),
+        Ok(ScalarCell(CellKind::Number, 42.into()))
+    );
+    let invalid = Scalar::Call(Function::StartsWith, vec![]);
+    assert_eq!(
+        service
+            .evaluation(&mut words)
+            .evaluate_file(&invalid, file_id),
+        Err(OperatorFault::WrongBinding)
+    );
+
+    choice.set(Function::StartsWith);
+    assert_eq!(
+        service.selected_functions().select(Function::GlobAny),
+        Function::StartsWith
+    );
+    assert_eq!(
+        service.scalar_function(Function::GlobAny),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(
+        service
+            .bind_globs(&patterns)
+            .map(|value| Function::from(&value)),
+        Err(OperatorFault::WrongBinding)
+    );
+    // A new selection cannot change an already compiled program.
+    assert_eq!(service.holds(&list, b"beta".as_slice().into()), Holds);
+}
+
+fn check_dispatch(
+    service: &(impl ScalarDispatchServicePort + GlobCompilerServicePort + ExpressionBindingServicePort),
+    inputs: [TextBytes<'_>; 2],
+    patterns: &[LiteralText],
+    list: &BoundComparison,
+) {
     let compiler = service.glob_compiler();
     let prepared = compiler.compile_globs([GlobText("a*")]);
     assert_eq!(PredicateOutcome::from((&prepared, inputs[0])), Holds);
@@ -126,7 +220,7 @@ fn check(
         service.scalar_function(Function::Concat),
         Ok(Function::Concat)
     );
-    let alternatives = PredicateInput::Alternatives(&patterns);
+    let alternatives = PredicateInput::Alternatives(patterns);
     assert_eq!(
         service
             .prepare_predicate(Function::GlobAny, alternatives)
@@ -135,10 +229,7 @@ fn check(
     );
     assert_eq!(
         service
-            .prepare_predicate(
-                Function::StartsWith,
-                PredicateInput::Alternatives(&patterns)
-            )
+            .prepare_predicate(Function::StartsWith, PredicateInput::Alternatives(patterns))
             .map(|value| Function::from(&value)),
         Err(OperatorFault::WrongBinding)
     );
@@ -167,11 +258,11 @@ fn check(
         Err(OperatorFault::WrongTest)
     );
     assert_eq!(
-        service.evaluate_bound(&list, b"beta".as_slice().into()),
+        service.evaluate_bound(list, b"beta".as_slice().into()),
         Holds
     );
     assert_eq!(
-        service.evaluate_bound(&list, b"delta".as_slice().into()),
+        service.evaluate_bound(list, b"delta".as_slice().into()),
         Fails
     );
 }
@@ -205,32 +296,6 @@ fn rejected_calls_preserve_the_output_buffer_for_the_next_writer() {
         Ok(FunctionResult::Written)
     ));
     assert_eq!(output.0, b"new");
-}
-
-/// Select an ordinary predicate where a list binder is required.
-#[derive(Clone)]
-struct SinglePattern;
-
-impl ScalarSelectionServicePort for SinglePattern {
-    fn select(&self, _: Function) -> Function {
-        Function::StartsWith
-    }
-}
-
-#[test]
-fn a_single_pattern_selection_cannot_bind_a_glob_list() {
-    let service = super::factory::new(crate::builder::evaluation(SinglePattern, &Off), Off);
-    let patterns = ["a*".to_owned().into(), "b*".to_owned().into()];
-    assert_eq!(
-        service.scalar_function(Function::GlobAny),
-        Err(OperatorFault::WrongBinding)
-    );
-    assert_eq!(
-        service
-            .bind_globs(&patterns)
-            .map(|value| Function::from(&value)),
-        Err(OperatorFault::WrongBinding)
-    );
 }
 
 #[test]
