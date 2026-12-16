@@ -1,7 +1,7 @@
 //! Verify keyed antijoin probes and restricted as-of evaluation.
 use super::interface::KeyedServicePort as _;
 use super::schema::ProbeEligibility;
-use super::service::probe_target;
+
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns, SharedItems,
 };
@@ -41,10 +41,24 @@ fn evaluates_antijoin_and_as_of_keyed_paths() {
     let anti =
         test_operations::workload(OperatorName::Antijoin, 3, Off).expect("antijoin workload");
     let bound = Index::index(anti.plan.as_ref(), anti.node);
-    if let OperatorCall::Antijoin(_args) = &bound.call {
-        assert_ne!(std::any::type_name_of_val(&probe_target::<Store>), "");
-        assert!(matches!(RunPhase::File(0.into()), RunPhase::File(_)));
-    }
+    let OperatorCall::Antijoin(args) = &bound.call else {
+        panic!("expected antijoin")
+    };
+    let buffers = FileBuffers::from(Store::<false>::default());
+    let service = super::factory::new(&Off, &buffers);
+    // The fixture's right side is a supplied input, not a private producer.
+    assert!(
+        service
+            .probe_target(
+                &anti.plan,
+                &RunPhase::File(0.into()),
+                anti.node,
+                args,
+                &anti.input.tables[0]
+            )
+            .unwrap()
+            .is_none()
+    );
     for name in [OperatorName::Antijoin, OperatorName::AsOf] {
         let mut work = test_operations::workload(name, 3, Off).expect("keyed workload");
         let output = test_worker::execute(&mut work).expect("keyed path executes");
@@ -274,13 +288,12 @@ fn probed_select_keyed_pushdown_does_not_invent_phantom_row() -> Result<(), Oper
 #[test]
 fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
     let kit = Recorder::default();
-    let service = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let plan = PreparedProgram::default();
     let buffers = FileBuffers::from(Store::<false>::default());
+    let service = super::factory::new(&kit, &buffers);
     let decide = |rows: usize| {
         service.pair_probe_eligibility(
             &plan,
-            &buffers,
             &RunPhase::File(0.into()),
             0.into(),
             0.into(),

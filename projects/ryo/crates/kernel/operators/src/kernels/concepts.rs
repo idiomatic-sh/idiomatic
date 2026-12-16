@@ -54,6 +54,7 @@ pub(crate) mod rank_kernel;
 pub(crate) mod recipe;
 pub(crate) mod render_syntax_kernel;
 pub(crate) mod replace_kernel;
+pub(crate) mod restricted;
 pub(crate) mod rows_kernel;
 /// Caller-selected physical scan services.
 pub mod scan_bindings;

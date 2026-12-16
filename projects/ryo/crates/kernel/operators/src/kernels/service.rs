@@ -66,17 +66,19 @@ use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis::service as axis_kernel;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::keyed::factory as keyed;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
 use crate::kernels::concepts::keyed::schema::{
     Form, NullKeyPolicy, PairProbePhase, PendingPairFrame, ProbeEligibility, ProbeTarget,
     RestrictedTarget, SelectProbe, SelectedKey,
 };
-use crate::kernels::concepts::keyed::service as keyed;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::StepRecipe;
+use crate::kernels::concepts::restricted::factory as restricted;
+use crate::kernels::concepts::restricted::interface::RestrictedServicePort as _;
 use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
@@ -1191,9 +1193,8 @@ where
                 right_shape,
                 right_name,
             )?;
-            (self.owner.pair_probe_eligibility(
+            (keyed::new(self.kit, self.run.buffers).pair_probe_eligibility(
                 self.run.program,
-                self.run.buffers,
                 &self.run.inputs.phase(),
                 *right_id,
                 right_on,
@@ -1274,7 +1275,8 @@ where
                 .buffers
                 .store
                 .count_run(&mut self.run.buffers.scratch, target_id);
-            let empty = keyed::empty_table_of(self.run.buffers, target_id, &target_node.shape)?;
+            let empty = restricted::new(self.kit, self.owner, self.run.buffers, &[])
+                .empty_table_of(target_id, &target_node.shape)?;
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(empty),
             });
@@ -1284,11 +1286,13 @@ where
             target_node.binding.as_ref(),
             target_node.producers.get(usize::from(other_ord)),
         ) && let BoundOperation::Select(inner_sel) = &step.as_ref().as_ref().data
-            && let Some(eq_cols) =
-                keyed::pair_equijoin_columns(inner_sel, other_ord, &target_node.source_shapes)
-            && self.owner.pair_probe_eligibility(
+            && let Some(eq_cols) = keyed::new(self.kit, self.run.buffers).pair_equijoin_columns(
+                inner_sel,
+                other_ord,
+                &target_node.source_shapes,
+            )
+            && keyed::new(self.kit, self.run.buffers).pair_probe_eligibility(
                 self.run.program,
-                self.run.buffers,
                 &self.run.inputs.phase(),
                 *other_id,
                 eq_cols.partner,
@@ -1379,28 +1383,18 @@ where
         let next = if let Some(right_owned) = current {
             let out = {
                 let right_read = self.run.buffers.store.read(&right_owned);
-                self.owner.finish_restricted_anti_elided(
-                    self.run.buffers,
-                    id,
-                    node,
-                    args,
-                    &filtered_left,
-                    &right_read,
-                )
+                restricted::new(self.kit, self.owner, self.run.buffers, &[right_read])
+                    .finish_restricted_anti_elided(id, node, args, &filtered_left)
             };
             self.run.buffers.store.release(right_owned);
             out
         } else {
             let slot = OnceCell::new();
             match self.pull_ready(id, 1.into(), &slot) {
-                Ok(fallback) => self.owner.finish_restricted_anti_elided(
-                    self.run.buffers,
-                    id,
-                    node,
-                    args,
-                    &filtered_left,
-                    &fallback,
-                ),
+                Ok(fallback) => {
+                    restricted::new(self.kit, self.owner, self.run.buffers, &[fallback])
+                        .finish_restricted_anti_elided(id, node, args, &filtered_left)
+                }
                 Err(fault) => Err(fault),
             }
         };
@@ -1764,9 +1758,8 @@ where
                         continue;
                     }
                     let key_rows = RowCount::from(keys.len());
-                    let Some(target) = keyed::pair_probe_target(
+                    let Some(target) = keyed::new(self.kit, self.run.buffers).pair_probe_target(
                         self.run.program,
-                        self.run.buffers,
                         &self.run.inputs.phase(),
                         target_id,
                         target_col,
@@ -1831,7 +1824,10 @@ where
                         NodeTable::Materialized(tbl) => Some(tbl),
                         NodeTable::Empty => {
                             let shape = &evaluate::bound_node(self.run.program, target_id)?.shape;
-                            Some(keyed::empty_table_of(buffers, target_id, shape)?)
+                            Some(
+                                restricted::new(self.kit, self.owner, buffers, &[])
+                                    .empty_table_of(target_id, shape)?,
+                            )
                         }
                         NodeTable::Absent => None,
                     };
@@ -1874,17 +1870,19 @@ where
         if !matches!(self.run.buffers.rows(*partner_id), NodeRows::Absent) {
             return Ok(PairProbeOutcome::Fallback);
         }
-        let Some(eq_cols) = keyed::pair_equijoin_columns(select, partner, &node.source_shapes)
-        else {
+        let Some(eq_cols) = keyed::new(self.kit, self.run.buffers).pair_equijoin_columns(
+            select,
+            partner,
+            &node.source_shapes,
+        ) else {
             return Ok(PairProbeOutcome::Fallback);
         };
         let Some(kept_table) = self.primary_table(node, kept_ord) else {
             return Ok(PairProbeOutcome::Fallback);
         };
         let kept_rows = self.run.buffers.store.read(kept_table).rows();
-        if self.owner.pair_probe_eligibility(
+        if keyed::new(self.kit, self.run.buffers).pair_probe_eligibility(
             self.run.program,
-            self.run.buffers,
             &self.run.inputs.phase(),
             *partner_id,
             eq_cols.partner,
@@ -2228,9 +2226,8 @@ where
             form,
             column,
             keys,
-        }) = keyed::probe_target(
+        }) = keyed::new(self.kit, self.run.buffers).probe_target(
             self.run.program,
-            self.run.buffers,
             &self.run.inputs.phase(),
             cur_owner,
             cur_args,
@@ -2240,70 +2237,66 @@ where
             state.anti_phase = Some(AntiPhase::Unwind { current: None });
             return Ok(None);
         };
-        let next_phase = match form {
-            Form::Union(mapping) => {
-                if let Some(missing) = self.first_missing_node(id, [0.into(), 1.into()])? {
-                    return Ok(Some(missing));
+        let next_phase =
+            match form {
+                Form::Union(mapping) => {
+                    if let Some(missing) = self.first_missing_node(id, [0.into(), 1.into()])? {
+                        return Ok(Some(missing));
+                    }
+                    let (l_slot, r_slot) = (OnceCell::new(), OnceCell::new());
+                    let lhs = self.pull_ready(id, 0.into(), &l_slot)?;
+                    let rhs = self.pull_ready(id, 1.into(), &r_slot)?;
+                    let rt = RestrictedTarget {
+                        id,
+                        node,
+                        column,
+                        keys,
+                    };
+                    restricted::new(self.kit, self.owner, self.run.buffers, &[lhs, rhs])
+                        .apply_union_probe(rt, mapping)?
                 }
-                let (l_slot, r_slot) = (OnceCell::new(), OnceCell::new());
-                let lhs = self.pull_ready(id, 0.into(), &l_slot)?;
-                let rhs = self.pull_ready(id, 1.into(), &r_slot)?;
-                let rt = RestrictedTarget {
-                    id,
-                    node,
-                    column,
-                    keys,
-                };
-                self.owner
-                    .apply_union_probe(self.run.buffers, rt, mapping, &lhs, &rhs)?
-            }
-            Form::Select(selection_key) => {
-                let count = node.producers.len();
-                if let Some(missing) =
-                    self.first_missing_node(id, (0..count).map(SourceOrdinal::from))?
-                {
-                    return Ok(Some(missing));
+                Form::Select(selection_key) => {
+                    let count = node.producers.len();
+                    if let Some(missing) =
+                        self.first_missing_node(id, (0..count).map(SourceOrdinal::from))?
+                    {
+                        return Ok(Some(missing));
+                    }
+                    let handles = std::iter::repeat_with(OnceCell::new)
+                        .take(count)
+                        .collect::<Vec<_>>();
+                    let readers = self.pull_all(id, &handles)?;
+                    let probe = SelectProbe {
+                        id,
+                        node,
+                        selection_key,
+                        keys,
+                    };
+                    let ans = self.finish_restricted_select(probe, &readers, &handles)?;
+                    if ans.is_some() {
+                        self.run
+                            .buffers
+                            .store
+                            .count_run(&mut self.run.buffers.scratch, id);
+                    }
+                    AntiPhase::Unwind { current: ans }
                 }
-                let handles = std::iter::repeat_with(OnceCell::new)
-                    .take(count)
-                    .collect::<Vec<_>>();
-                let readers = self.pull_all(id, &handles)?;
-                let probe = SelectProbe {
-                    id,
-                    node,
-                    selection_key,
-                    keys,
-                };
-                let ans = self.finish_restricted_select(probe, &readers, &handles)?;
-                if ans.is_some() {
-                    self.run
-                        .buffers
-                        .store
-                        .count_run(&mut self.run.buffers.scratch, id);
+                Form::Anti(inner_args) => {
+                    if let Some(missing) = self.missing_node(id, 0.into())? {
+                        return Ok(Some(missing));
+                    }
+                    let whole_slot = OnceCell::new();
+                    let whole = self.pull_ready(id, 0.into(), &whole_slot)?;
+                    let rt = RestrictedTarget {
+                        id,
+                        node,
+                        column,
+                        keys,
+                    };
+                    restricted::new(self.kit, self.owner, self.run.buffers, &[whole])
+                        .apply_anti_probe(rt, inner_args, &mut state.anti_stack)?
                 }
-                AntiPhase::Unwind { current: ans }
-            }
-            Form::Anti(inner_args) => {
-                if let Some(missing) = self.missing_node(id, 0.into())? {
-                    return Ok(Some(missing));
-                }
-                let whole_slot = OnceCell::new();
-                let whole = self.pull_ready(id, 0.into(), &whole_slot)?;
-                let rt = RestrictedTarget {
-                    id,
-                    node,
-                    column,
-                    keys,
-                };
-                keyed::apply_anti_probe(
-                    self.run.buffers,
-                    rt,
-                    inner_args,
-                    &whole,
-                    &mut state.anti_stack,
-                )?
-            }
-        };
+            };
         state.anti_phase = Some(next_phase);
         Ok(None)
     }
@@ -2357,12 +2350,24 @@ where
                         let Some(frame) = state.anti_stack.pop() else {
                             return Err(OperatorFault::NotRun);
                         };
-                        current = Some(self.owner.unwind_anti_frame(
-                            self.run.buffers,
-                            frame,
-                            current,
-                            fallback.as_ref(),
-                        )?);
+                        let result = if let Some(right) = current {
+                            let next = {
+                                let reader = self.run.buffers.store.read(&right);
+                                restricted::new(self.kit, self.owner, self.run.buffers, &[reader])
+                                    .unwind_anti_frame(frame)
+                            };
+                            self.run.buffers.store.release(right);
+                            next
+                        } else {
+                            restricted::new(
+                                self.kit,
+                                self.owner,
+                                self.run.buffers,
+                                fallback.as_slice(),
+                            )
+                            .unwind_anti_frame(frame)
+                        };
+                        current = Some(result?);
                         state.anti_phase = Some(AntiPhase::Unwind { current });
                         continue;
                     }

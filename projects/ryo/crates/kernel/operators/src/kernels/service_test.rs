@@ -536,7 +536,7 @@ impl<W: InternServicePort> BindingServicePort for RejectSelect<W> {
 }
 
 /// Restore the enclosing thread-local trace on normal return or panic.
-struct PriorTrace(Option<Vec<PortCall>>);
+pub(crate) struct PriorTrace(pub(crate) Option<Vec<PortCall>>);
 
 impl Drop for PriorTrace {
     fn drop(&mut self) {

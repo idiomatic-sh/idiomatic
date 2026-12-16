@@ -1,97 +1,49 @@
-//! Operations over keyed antijoin producers.
-use super::schema::{PendingAnti, ProbeEligibility, RestrictedTarget};
-use crate::kernels::concepts::execute::schema::AntiPhase;
+//! Evaluate keyed producer plans on the current file.
+use super::schema::{PairEquijoinColumns, PairTarget, ProbeEligibility, ProbeTarget};
+use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
-use crate::prepare::types::{BoundNode, PreparedProgram};
-use crate::run::types::{FileBuffers, RunPhase};
-use crate::steps::types::PlanNodeId;
-use ryo_table::table::schema::ColumnNumber;
+use crate::prepare::types::PreparedProgram;
+use crate::run::types::RunPhase;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::RowCount;
-use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Evaluate restricted set operations during keyed probing.
-pub(crate) trait KeyedServicePort {
-    /// Decide cheaply whether `(target_id, target_col)` merits keyed pushdown for `driver_rows`.
-    fn pair_probe_eligibility<S>(
+/// Identify restricted producers using the bound worker's table store.
+pub(crate) trait KeyedServicePort<S: Tables> {
+    /// Check whether the right side of an antijoin admits keyed restriction for `left`.
+    fn probe_target<'a>(
         &self,
-        program: &PreparedProgram,
-        buffers: &FileBuffers<S>,
+        program: &'a PreparedProgram,
+        phase: &RunPhase<'_>,
+        owner: PlanNodeId,
+        arguments: &AntijoinArguments,
+        left: &S::Table,
+    ) -> Result<Option<ProbeTarget<'a, S>>, OperatorFault>;
+    /// Extract oriented non-`File` equijoin columns `(kept, partner)` for a two-source `Select`.
+    fn pair_equijoin_columns(
+        &self,
+        selection: &Selection,
+        partner: SourceOrdinal,
+        source_shapes: &[Shape],
+    ) -> Option<PairEquijoinColumns>;
+    /// Check whether derived producer `target_id` supports keyed restriction on `target_col`.
+    fn pair_probe_target<'a>(
+        &self,
+        program: &'a PreparedProgram,
         phase: &RunPhase<'_>,
         target_id: PlanNodeId,
         target_col: ColumnNumber,
         driver_rows: RowCount,
-    ) -> Result<ProbeEligibility, OperatorFault>
-    where
-        S: Tables;
-    /// Restrict both aligned union inputs before combining their retained rows.
-    fn finish_restricted_union<S>(
+    ) -> Result<Option<PairTarget<'a>>, OperatorFault>;
+    /// Decide whether keyed pushdown is eligible for the supplied driver size.
+    fn pair_probe_eligibility(
         &self,
-        buffers: &mut FileBuffers<S>,
-        target: RestrictedTarget<'_, S>,
-        mapping: &[ColumnNumber],
-        lhs: &S::Reader<'_>,
-        rhs: &S::Reader<'_>,
-    ) -> Result<Option<S::Table>, OperatorFault>
-    where
-        S: Tables;
-    /// Complete a nested restricted antijoin once its right reader is available.
-    fn finish_restricted_anti<S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
-        id: PlanNodeId,
-        node: &BoundNode,
-        args: &AntijoinArguments,
-        left: &S::Table,
-        right: &impl TableRead,
-    ) -> Result<S::Table, OperatorFault>
-    where
-        S: Tables;
-    /// Complete a nested restricted antijoin against an owned right table, releasing that right table.
-    fn finish_restricted_anti_owned<S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
-        id: PlanNodeId,
-        node: &BoundNode,
-        args: &AntijoinArguments,
-        left: &S::Table,
-        right: S::Table,
-    ) -> Result<S::Table, OperatorFault>
-    where
-        S: Tables;
-    /// Complete one popped antijoin frame against either an owned restricted right table or a fallback reader,
-    /// releasing the frame's restricted left table and counting the producer node.
-    fn unwind_anti_frame<S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
-        frame: PendingAnti<'_, S>,
-        right_owned: Option<S::Table>,
-        right_fallback: Option<&S::Reader<'_>>,
-    ) -> Result<S::Table, OperatorFault>
-    where
-        S: Tables;
-    /// Complete a restricted union probe and transition into unwind.
-    fn apply_union_probe<'r, S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
-        target: RestrictedTarget<'r, S>,
-        mapping: &[ColumnNumber],
-        lhs: &S::Reader<'_>,
-        rhs: &S::Reader<'_>,
-    ) -> Result<AntiPhase<'r, S>, OperatorFault>
-    where
-        S: Tables;
-    /// Complete a restricted antijoin using `node`'s file-domain elision guarantee.
-    fn finish_restricted_anti_elided<S>(
-        &self,
-        buffers: &mut FileBuffers<S>,
-        id: PlanNodeId,
-        node: &BoundNode,
-        args: &AntijoinArguments,
-        left: &S::Table,
-        right: &impl TableRead,
-    ) -> Result<S::Table, OperatorFault>
-    where
-        S: Tables;
+        program: &PreparedProgram,
+        phase: &RunPhase<'_>,
+        target_id: PlanNodeId,
+        target_col: ColumnNumber,
+        driver_rows: RowCount,
+    ) -> Result<ProbeEligibility, OperatorFault>;
 }
