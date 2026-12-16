@@ -71,3 +71,80 @@ fn schedules_increasing_states_and_deduplicates_transitions() {
         )
     );
 }
+
+/// Two frontiers opened on the same worker keep their own queues and emission sets.
+#[test]
+fn reborrowing_preserves_only_the_selected_frontier() {
+    let events = Recorder::default();
+    check_frontiers(&super::factory::new(ScanRecorder {
+        scope: "traversal",
+        events: events.clone(),
+    }));
+    assert_eq!(
+        events,
+        Calls(
+            "ryo_operators::operator_catalog::concepts::worklist_traversal::service::start",
+            2
+        )
+    );
+}
+
+fn check_frontiers<B>(worker: &B)
+where
+    B: WorklistTraversalServicePort,
+{
+    let policy = worker.traversal_policy();
+    let mut first = Traversal::default();
+    let mut second = Traversal::default();
+    let bottom = StateId(0);
+    let reached = StateId(1);
+    let origin = 10.into();
+    let target = 20.into();
+    let edge = 7.into();
+    B::Session::from((policy, &mut first)).start(2.into(), origin, bottom);
+    assert_eq!(
+        B::Session::from((policy, &mut first)).state(origin),
+        HeldState::Known(bottom)
+    );
+    assert_eq!(
+        B::Session::from((policy, &mut first)).record_transition(edge, target, bottom, reached),
+        Emission::Emit(reached)
+    );
+    B::Session::from((policy, &mut second)).start(9.into(), origin, reached);
+    assert_eq!(
+        B::Session::from((policy, &mut second)).state(target),
+        HeldState::Unvisited
+    );
+    assert_eq!(
+        B::Session::from((policy, &mut first)).state(target),
+        HeldState::Known(reached)
+    );
+    assert_eq!(
+        B::Session::from((policy, &mut first)).record_transition(edge, target, bottom, reached),
+        Emission::Duplicate
+    );
+    assert_eq!(
+        B::Session::from((policy, &mut second)).record_transition(edge, target, bottom, reached),
+        Emission::Emit(reached)
+    );
+    assert_eq!(
+        B::Session::from((policy, &mut second)).next(),
+        Scheduled::Root(9.into())
+    );
+    assert_eq!(
+        B::Session::from((policy, &mut first)).next(),
+        Scheduled::Root(2.into())
+    );
+    assert_eq!(
+        B::Session::from((policy, &mut first)).next(),
+        Scheduled::Target(edge)
+    );
+    assert_eq!(
+        B::Session::from((policy, &mut first)).next(),
+        Scheduled::Complete
+    );
+    assert_eq!(
+        B::Session::from((policy, &mut second)).next(),
+        Scheduled::Target(edge)
+    );
+}

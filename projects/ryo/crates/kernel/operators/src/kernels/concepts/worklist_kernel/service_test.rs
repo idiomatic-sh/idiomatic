@@ -42,6 +42,15 @@ where
     let [roots, edges, bounds] = shapes;
     let missing = Shape::from(Vec::new());
     let args = item_test::declaration();
+    // An invalid input position reaches the selected item observer before any policy runs.
+    assert_eq!(
+        kernel.run_worklist(
+            &args,
+            std::slice::from_ref(roots),
+            [0.into(), 1.into(), 0.into()]
+        ),
+        Err(OperatorFault::ShapeMismatch)
+    );
     assert_eq!(
         kernel.write_worklist(&args, &missing, &missing, &missing),
         Err(OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
@@ -153,7 +162,7 @@ fn schedules_increasing_states_and_emits_transition_row() {
         writer.finish().rows_as_words(),
         vec![vec![7, 10, 10, 20, 1, 0, 1]]
     );
-    check_measurements(kernel, columns, lattice, frontier);
+    check_measurements(&kernel, columns, lattice, frontier);
     let mut alternate = store.write(&prepared, 1.into());
     let schedule = Arc::<Mutex<Vec<Scheduled>>>::default();
     check(
@@ -367,13 +376,16 @@ fn worker_routes_the_entire_worklist_to_the_supplied_frontier() {
 }
 
 /// Each selected policy records only its own work. The missing schema fails before validation.
-fn check_measurements(kernel: Recorder, columns: Recorder, lattice: Recorder, frontier: Recorder) {
+fn check_measurements(kernel: &Recorder, columns: Recorder, lattice: Recorder, frontier: Recorder) {
+    let kernel_snapshot = kernel.snapshot().expect("item and kernel spans closed");
+    let kernel_points = &kernel_snapshot.threads[&std::thread::current().id()].points;
+    let item = "ryo_operators::operator_catalog::collections::operators::worklist::item::run";
+    let write = "ryo_operators::kernels::concepts::worklist_kernel::service::write_worklist";
+    assert_eq!(kernel_points.len(), 2);
+    assert_eq!(kernel_points[item].calls, 1);
+    assert_eq!(kernel_points[write].calls, 2);
+    assert_eq!(kernel_points[write].outcomes["Failed"], 1);
     for (observer, point, calls) in [
-        (
-            kernel,
-            "ryo_operators::kernels::concepts::worklist_kernel::service::write_worklist",
-            2,
-        ),
         (
             columns,
             "ryo_operators::operator_catalog::concepts::worklist_columns::service::bind_worklist",
