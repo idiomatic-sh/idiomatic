@@ -19,7 +19,9 @@ use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::run::concepts::{
     prefix_eval::{self, interface::PrefixEvalServicePort as _},
     prefix_materialize::{self, interface::PrefixMaterializeServicePort as _},
-    prefix_pattern_eval, prefix_union, row_groups,
+    prefix_pattern_eval,
+    prefix_union::{self, interface::PrefixUnionServicePort as _},
+    row_groups,
 };
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
@@ -106,7 +108,12 @@ where
     );
     let unions =
         prefix_union::factory::new(tables.observer().clone(), patterns.clone(), tables.clone());
-    let scan = prefix_eval::factory::new(kit.clone(), pass, patterns.clone(), unions.clone());
+    let scan = prefix_eval::factory::new(
+        unions.observer().clone(),
+        pass,
+        patterns.clone(),
+        unions.clone(),
+    );
     let policy = prefix_policy::new(scan.observer().clone(), scan, patterns, tables, unions);
     fixtures::with_prefix(kit, policy, words)
 }

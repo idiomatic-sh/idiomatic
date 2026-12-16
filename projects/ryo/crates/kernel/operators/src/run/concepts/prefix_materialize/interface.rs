@@ -1,6 +1,8 @@
 //! Operations that publish materialized syntax matches.
 use super::types::{MatchSource, PendingMatcher, WriteSpec};
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::MatcherFileState;
 use crate::prefix::types::PrefixResolution;
@@ -22,7 +24,11 @@ pub trait PrefixMaterializeServicePort {
     fn observer(&self) -> &Self::Kit;
 
     /// Select a writer bound to this file's dictionary and table store.
-    type Writer<'a, S, R>: PrefixWriterServicePort<S> + From<(&'a Self, &'a mut S, &'a mut R)> + 'a
+    type Writer<'a, S, R>: PrefixWriterServicePort<S>
+        + ObservationServicePort<Kit = Self::Kit>
+        + GroupWorkerServicePort
+        + From<(&'a Self, &'a mut S, &'a mut R)>
+        + 'a
     where
         Self: 'a,
         S: Tables + 'a,

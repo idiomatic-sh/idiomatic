@@ -10,7 +10,7 @@ pub fn new<I, P, U>(
     instruments: I,
     patterns: P,
     tables: U,
-) -> impl PrefixUnionServicePort + Clone + Send + Sync
+) -> impl PrefixUnionServicePort<Kit = I> + Clone + Send + Sync
 where
     I: Instruments,
     P: PrefixPatternEvalServicePort + Clone + Send + Sync,

@@ -1,19 +1,17 @@
 //! Single-pass kind-dispatched evaluation over `FileTree` CSR without dictionary interning.
 use super::interface::{ActivePassServicePort, PrefixEvalServicePort};
+use super::schema::KindDispatchView;
 use super::types::{
-    CachedRelationExtent, ExtentScope, KindBucketSlice, KindDispatchView, KindSlice, KindState,
-    SeededMatchers,
+    CachedRelationExtent, ExtentScope, KindBucketSlice, KindSlice, KindState, SeededMatchers,
 };
 use crate::compare::types::LiteralWord;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix::types::{
-    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset,
-    PrefixKindDispatch, PrefixScratch,
+    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHit, PrefixHitOffset, PrefixScratch,
 };
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixMatcherId, SyntaxPrefixProgram,
 };
-use crate::prepare::schema::KindDispatch;
 use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
@@ -31,13 +29,14 @@ use crate::steps::types::RelationInput;
 use MatcherEvalStatus::{EmptyOwn, HitsOwn, MultiOwn};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::types::{CellWord, Count, Position};
+use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
 use ryo_tree::tree_read::types::Element;
 use ryo_tree::tree_read::types::{FileSummary, Presence};
+use std::ops::DerefMut;
 
-impl PrefixEpochServicePort for &mut PrefixScratch {
-    fn bump_file_epoch(self) -> PrefixEpoch {
+impl<File: DerefMut<Target = PrefixScratch>> PrefixEpochServicePort for File {
+    fn bump_file_epoch(mut self) -> PrefixEpoch {
         let next = self.file_epoch.0.wrapping_add(1);
         if next == 0 {
             for state in &mut self.states {
@@ -69,56 +68,6 @@ fn kind_span<'a>(kind: &KindSlice<'a>, pos: Position) -> SpanBytes<'a> {
         SpanBytes::NoSpan
     }
 }
-/// Compare a stored `LiteralWord` slice against runtime `CellWord` slice element-by-element.
-fn words_match(stored: &[LiteralWord], runtime: &[CellWord]) -> Presence {
-    if stored.len() == runtime.len()
-        && stored
-            .iter()
-            .zip(runtime)
-            .all(|(lhs, rhs)| lhs.0 == u64::from(*rhs))
-    {
-        Presence::Present
-    } else {
-        Presence::Absent
-    }
-}
-
-/// Borrow the CSR dispatch table matching `kind_words`, rebuilding worker cache if needed.
-fn resolve_dispatch<'a>(
-    program: &'a SyntaxPrefixProgram,
-    kind_words: &[CellWord],
-    cache: &'a mut PrefixKindDispatch,
-) -> KindDispatchView<'a> {
-    if !program.kind_offsets.is_empty()
-        && words_match(&program.kind_words_snapshot, kind_words) == Presence::Present
-    {
-        return KindDispatchView {
-            offsets: &program.kind_offsets,
-            entries: &program.kind_entries,
-        };
-    }
-    if cache.fingerprint != program.fingerprint
-        || words_match(&cache.kind_words, kind_words) == Presence::Absent
-    {
-        cache.fingerprint = program.fingerprint;
-        cache.kind_words.clear();
-        cache
-            .kind_words
-            .extend(kind_words.iter().map(|word| LiteralWord(u64::from(*word))));
-        let index = KindDispatch {
-            offsets: std::mem::take(&mut cache.kind_offsets),
-            entries: std::mem::take(&mut cache.kind_entries),
-        };
-        let rebuilt = KindDispatch::from((program.matchers.as_ref(), kind_words, index));
-        cache.kind_offsets = rebuilt.offsets;
-        cache.kind_entries = rebuilt.entries;
-    }
-    KindDispatchView {
-        offsets: &cache.kind_offsets,
-        entries: &cache.kind_entries,
-    }
-}
-
 /// Spill any previously recorded direct hits for `mid` into `multi_hits` and pin `state` to `Multi*`.
 fn spill_prior_direct_hits(
     mid: PrefixMatcherId,
@@ -347,7 +296,7 @@ impl<
         self.instruments.measure(
             concat!(module_path!(), stringify!(::run_active_pass)).into(),
             || {
-                let file_epoch = self.file.bump_file_epoch();
+                let file_epoch = (&mut *self.file).bump_file_epoch();
                 self.file.evaluated_fingerprint = program.fingerprint;
                 self.file.hit_positions.clear();
                 self.file.multi_hits.clear();
@@ -367,7 +316,7 @@ impl<
                     return;
                 }
                 let owner = self.owner;
-                let seeded = self.seed_active_states(program, file_epoch);
+                let seeded = self.seed_active_states::<U>(program, file_epoch);
                 let scratch = seeded.scratch;
                 if usize::from(seeded.single_nodes)
                     + usize::from(seeded.patterns)
@@ -407,15 +356,16 @@ impl<
         );
     }
 }
-impl<'a, I, M, P, U: PrefixUnionServicePort, F: FnMut(RelationInput) -> NativeExtent>
-    ActivePassService<'a, I, PrefixEvalService<I, M, P, U>, F>
-{
+impl<'a, I, A, F: FnMut(RelationInput) -> NativeExtent> ActivePassService<'a, I, A, F> {
     /// Initialize per-matcher states for `scratch.active_list`, partitioning single-node and pattern matchers.
-    fn seed_active_states(
+    fn seed_active_states<U>(
         self,
         program: &SyntaxPrefixProgram,
         file_epoch: PrefixEpoch,
-    ) -> SeededMatchers<'a> {
+    ) -> SeededMatchers<'a>
+    where
+        U: PrefixUnionServicePort,
+    {
         let Self {
             file: scratch,
             mut resolve_extent,
@@ -519,7 +469,7 @@ impl<
     ) {
         let mut dispatch_cache = std::mem::take(file.dispatch_cache);
         {
-            let dispatch = resolve_dispatch(program, input.kind_words, &mut dispatch_cache);
+            let dispatch = KindDispatchView::from((program, input.kind_words, &mut dispatch_cache));
             let kind_offsets = dispatch.offsets;
             let kind_entries = dispatch.entries;
 

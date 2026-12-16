@@ -1,7 +1,7 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
-use super::service::PrefixWriterService;
-use super::types::{MatchSource, PendingMatcher, WriteSpec};
+use super::types::{KindPositions, MatchSource, PendingMatcher, WriteSpec};
+use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -39,12 +39,13 @@ use crate::test_worker as builder;
 use crate::test_worker::{Context, Inputs};
 use instrumentation::Off;
 use instrumentation::recording::{Recorder, Snapshot};
+use std::borrow::Cow;
 
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellWord;
+use ryo_table::table::types::{CellWord, Position};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
@@ -367,8 +368,9 @@ fn bound_prefix_writer_retains_the_observer_and_distinct_policy() {
         dictionary: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
         bytes: Vec::new(),
     };
-    let writer = PrefixWriterService::new(&kit, &pass, &patterns, &groups, &mut store, &mut file);
-    check_projection(&writer, &kit);
+    let worker = super::factory::new(kit, pass, patterns, groups);
+    let bound = writer(&worker, &mut store, &mut file);
+    check_projection(&bound, worker.observer());
     assert_eq!(calls.first_rows.load(Ordering::Relaxed), 1);
 }
 fn check_projection(
@@ -387,4 +389,32 @@ fn check_projection(
             &mut output,
         );
     assert_eq!(selected, [0.into(), 1.into()]);
+}
+
+#[test]
+fn all_kind_hits_borrow_a_single_posting_and_merge_interleaved_kinds_in_tree_order() {
+    let mut tree = builder::empty_tree();
+    let sink = tree.writer(4.into());
+    sink.enter_node(0.into(), 0.into(), 0.into());
+    sink.token(1.into(), 0.into(), 0.into(), 1.into());
+    sink.token(2.into(), 0.into(), 1.into(), 2.into());
+    sink.token(1.into(), 0.into(), 2.into(), 3.into());
+    sink.leave_node(3.into());
+    let _done = sink.finished();
+    let columns = HitColumns {
+        tree: tree.as_ref(),
+        kind_words: &[10.into(), 11.into(), 12.into()],
+        text_kinds: &[],
+        field_words: &[],
+    };
+    let kinds = [LiteralWord(11), LiteralWord(12)];
+    let KindPositions(single) = KindPositions::from((&kinds[..1], NativeExtent::Whole, &columns));
+    assert!(matches!(single, Cow::Borrowed(_)));
+    assert_eq!(single.as_ref(), [Position::from(1), Position::from(3)]);
+    let KindPositions(both) =
+        KindPositions::from((kinds.as_slice(), NativeExtent::Whole, &columns));
+    assert_eq!(
+        both.as_ref(),
+        [Position::from(1), Position::from(2), Position::from(3)]
+    );
 }

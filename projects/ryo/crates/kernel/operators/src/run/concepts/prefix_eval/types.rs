@@ -3,9 +3,7 @@ use crate::compare::types::LiteralWord;
 use crate::prefix::types::{
     MatcherFileState, PrefixEpoch, PrefixHit, PrefixKindDispatch, PrefixScratch,
 };
-use crate::prepare::concepts::prefix::types::{
-    PrefixDispatchOffset, PrefixMatcherId, SyntaxPrefixProgram,
-};
+use crate::prepare::concepts::prefix::types::{PrefixMatcherId, SyntaxPrefixProgram};
 use crate::run::types::NativeExtent;
 use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
@@ -55,14 +53,6 @@ pub(super) enum ExtentScope {
     All,
     /// Only `Whole` matchers inspect embedded elements past `own_end`.
     WholeOnly,
-}
-
-/// Borrowed view over a resolved kind-dispatch CSR table.
-pub(super) struct KindDispatchView<'a> {
-    /// CSR offsets indexed by `u16 KindBits`.
-    pub(super) offsets: &'a [PrefixDispatchOffset],
-    /// Flat CSR matcher entries.
-    pub(super) entries: &'a [PrefixMatcherId],
 }
 
 /// Immutable per-kind context shared across matchers during one fused slice scan.

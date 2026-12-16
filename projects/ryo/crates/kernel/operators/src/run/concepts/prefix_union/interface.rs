@@ -10,11 +10,17 @@ use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::prefix_pattern_eval::types::PatternState;
 use crate::run::types::{NativeExtent, NodeTable, PrefixPassInput, WorkerStorage};
 use crate::steps::types::RelationInput;
+use instrumentation::Instruments;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Materialize bound union branches from syntax matches.
 pub trait PrefixUnionServicePort {
+    /// Recorder chosen at construction.
+    type Kit: Instruments;
+    /// Use this recorder for every file-scoped writer.
+    fn observer(&self) -> &Self::Kit;
+
     /// Retain the selected extent provider for the complete scan or probe.
     type Extents<F>: PrefixExtentServicePort + From<F>
     where

@@ -22,6 +22,7 @@ use crate::prepare::types::PlanInput;
 use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::prefix_pattern_eval::types::PatternState;
 use crate::run::interface::RunServicePort as _;
+use crate::run::service_test::Recording;
 use crate::run::types::FieldWords;
 use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
@@ -32,7 +33,7 @@ use crate::run::types::WorkerStorage;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Context;
 use instrumentation::Off;
-use instrumentation::recording::Recorder;
+use instrumentation::recording::{Recorder, Snapshot};
 use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
@@ -64,13 +65,14 @@ fn prescreen_union_settles_empty_and_propagates_fallback() {
         patterns.clone(),
         crate::run::concepts::row_groups::factory::new(Off),
     );
-    check(&super::factory::new(Off, patterns, tables));
+    check(&super::factory::new(Recorder::default(), patterns, tables));
 }
 
 fn check<U>(service: &U)
 where
-    U: PrefixUnionServicePort,
+    U: PrefixUnionServicePort<Kit = Recorder>,
 {
+    assert_eq!(service.observer(), &Recording(Snapshot::default()));
     let program = alternatives();
     let tree = crate::builder::empty_tree();
     let input = PrefixPassInput {

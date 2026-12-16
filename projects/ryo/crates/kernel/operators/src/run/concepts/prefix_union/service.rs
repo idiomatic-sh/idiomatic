@@ -1,6 +1,5 @@
 //! Runtime prescreening, lazy stop checks, and materialization for [`MatcherPlan::Union`].
 use super::types::{ResolvedUnion, UnionMaterialize, UnionState};
-use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixResolution;
@@ -12,7 +11,7 @@ use crate::run::concepts::prefix_materialize::interface::{
     PrefixMaterializeServicePort, PrefixWriterServicePort as _,
 };
 use crate::run::concepts::prefix_materialize::types::{
-    HitColumns, HitLayout, PendingMatcher, VisiblePostings, WriteSpec,
+    HitColumns, HitLayout, KindPositions, PendingMatcher, WriteSpec,
 };
 use crate::run::concepts::prefix_pattern_eval::interface::{
     PatternFileServicePort as _, PrefixPatternEvalServicePort,
@@ -30,49 +29,9 @@ use ryo_table::table::types::{Count, Position};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use ryo_tree::tree_read::types::{FileSummary, KindBits, Presence};
+use ryo_tree::tree_read::types::Presence;
 use std::borrow::Cow;
 use std::ops::Index;
-
-/// Collect visible positions matching any kind in `required_kinds` for an `AllKinds*` union branch.
-fn collect_kind_positions(
-    required_kinds: &[LiteralWord],
-    extent: NativeExtent,
-    inputs: &HitColumns<'_>,
-) -> Vec<Position> {
-    let tree = inputs.tree;
-    let kind_words = inputs.kind_words;
-    let own_end = FileSummary::from(tree).own_end;
-    let has_embedded = if usize::try_from(u32::from(own_end)).unwrap_or(usize::MAX)
-        < usize::from(FileSummary::from(tree).elements)
-    {
-        Presence::Present
-    } else {
-        Presence::Absent
-    };
-    let mut positions: Vec<Position> = Vec::new();
-    let mut non_empty_slices = 0_usize;
-    for (code_idx, &word) in kind_words.iter().enumerate() {
-        if required_kinds
-            .binary_search(&LiteralWord(u64::from(word)))
-            .is_ok()
-            && let Ok(code) = u16::try_from(code_idx)
-        {
-            let slice =
-                VisiblePostings::from((&tree[KindBits::from(code)], extent, own_end, has_embedded))
-                    .0;
-            if !slice.is_empty() {
-                non_empty_slices += 1;
-                positions.extend_from_slice(slice);
-            }
-        }
-    }
-    if non_empty_slices > 1 {
-        positions.sort_unstable();
-        positions.dedup();
-    }
-    positions
-}
 
 /// Build the per-branch [`WriteSpec`] for one union branch.
 fn branch_write_spec<'a>(
@@ -102,7 +61,7 @@ fn branch_positions<'a>(
     state: MatcherFileState,
     extent: NativeExtent,
     hit_positions: &'a [Position],
-    inputs: &HitColumns<'_>,
+    inputs: &HitColumns<'a>,
 ) -> Cow<'a, [Position]> {
     match state.status {
         MatcherEvalStatus::HitsOwn | MatcherEvalStatus::HitsWhole => {
@@ -114,7 +73,7 @@ fn branch_positions<'a>(
             let MatcherPlan::SingleNode { required_kinds, .. } = &sub_matcher.plan else {
                 return Cow::Borrowed(&[]);
             };
-            Cow::Owned(collect_kind_positions(required_kinds, extent, inputs))
+            KindPositions::from((required_kinds.as_ref(), extent, inputs)).0
         }
         MatcherEvalStatus::Unevaluated
         | MatcherEvalStatus::Fallback
@@ -163,8 +122,12 @@ where
 impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServicePort>
     PrefixUnionServicePort for PrefixUnionService<I, P, U>
 {
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.instruments
+    }
     type Extents<F>
-        = PrefixExtentService<F>
+        = F
     where
         F: FnMut(RelationInput) -> NativeExtent;
     /// Settle active `Union` matchers after single-node and pattern prescreening.
@@ -233,7 +196,7 @@ impl<I: Instruments, P: PrefixPatternEvalServicePort, U: PrefixMaterializeServic
     }
 
     type Writer<'a, S, R>
-        = PrefixUnionWriterService<'a, I, U, S, R>
+        = PrefixUnionWriterService<'a, I, Self, S, R>
     where
         Self: 'a,
         S: Tables + 'a,
@@ -357,45 +320,44 @@ impl<I, P: PrefixPatternEvalServicePort, U> PrefixUnionService<I, P, U> {
     }
 }
 
-impl<'a, I: Instruments, P, U, S, R> From<(&'a PrefixUnionService<I, P, U>, &'a mut S, &'a mut R)>
-    for PrefixUnionWriterService<'a, I, U, S, R>
+impl<'a, I: Instruments, A: PrefixUnionServicePort<Kit = I>, S, R>
+    From<(&'a A, &'a mut S, &'a mut R)> for PrefixUnionWriterService<'a, I, A, S, R>
 {
-    fn from(
-        (owner, store, resources): (&'a PrefixUnionService<I, P, U>, &'a mut S, &'a mut R),
-    ) -> Self {
-        Self::new(&owner.instruments, &owner.tables, store, resources)
+    fn from((owner, store, resources): (&'a A, &'a mut S, &'a mut R)) -> Self {
+        Self::new(owner.observer(), owner, store, resources)
     }
 }
 
 /// A worker loan scoped to a single file dictionary and table store.
-pub(super) struct PrefixUnionWriterService<'a, I, U, S, R> {
+pub(super) struct PrefixUnionWriterService<'a, I, A, S, R> {
     /// Observer already selected for the request.
     instruments: &'a I,
-    /// Selected projector for direct branches.
-    tables: &'a U,
+    /// Selected branch evaluation and projection policies.
+    owner: &'a A,
     /// Table store borrowed from the running worker.
     store: &'a mut S,
     /// Open file and its dictionary.
     resources: &'a mut R,
 }
-impl<'a, I: Instruments, U, S, R> PrefixUnionWriterService<'a, I, U, S, R> {
+impl<'a, I: Instruments, A, S, R> PrefixUnionWriterService<'a, I, A, S, R> {
     /// Bind the caller's store without taking any retained allocations.
     pub(super) const fn new(
         instruments: &'a I,
-        tables: &'a U,
+        owner: &'a A,
         store: &'a mut S,
         resources: &'a mut R,
     ) -> Self {
         Self {
             instruments,
-            tables,
+            owner,
             store,
             resources,
         }
     }
 }
-impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResourcesServicePort>
-    PrefixUnionWriterServicePort<S> for PrefixUnionWriterService<'_, I, U, S, R>
+impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResourcesServicePort>
+    PrefixUnionWriterServicePort<S>
+    for PrefixUnionWriterService<'_, I, PrefixUnionService<I, P, U>, S, R>
 {
     /// Resolve and materialize a [`MatcherPlan::Union`] node across all branches with full fault parity.
     fn materialize_union(
@@ -404,10 +366,26 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
         buffers: &mut WorkerStorage<S::Table, S::Prepared>,
         inputs: &HitColumns<'_>,
     ) -> Result<PrefixResolution<NodeTable<S::Table>>, OperatorFault> {
-        let PrefixResolution::Ready(resolved) =
-            self.resolve_union_branches(ctx, buffers, inputs)?
-        else {
-            return Ok(PrefixResolution::Fallback);
+        let resolved = {
+            let prefix = &ctx.program.as_ref().prefix;
+            let mut writer =
+                U::Writer::from((&self.owner.tables, &mut *self.store, &mut *self.resources));
+            let branches = ctx.branches.iter().map(|branch| {
+                let Some((pending, initial)) = pending_branch(prefix, branch, buffers) else {
+                    return Ok(PrefixResolution::Fallback);
+                };
+                let PrefixResolution::Ready(state) =
+                    writer.resolve_pending_state(pending, ctx.extent, initial, buffers, inputs)?
+                else {
+                    return Ok(PrefixResolution::Fallback);
+                };
+                Ok(PrefixResolution::Ready((state, branch.dedup)))
+            });
+            let PrefixResolution::Ready(resolved) = resolve_union_branches(ctx.extent, branches)?
+            else {
+                return Ok(PrefixResolution::Fallback);
+            };
+            resolved
         };
         if usize::from(resolved.non_empty_count) == 0 {
             return Ok(PrefixResolution::Ready(NodeTable::Empty));
@@ -418,8 +396,6 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
             || {
                 let skip_dedup = unique_branch(&resolved);
                 let bound = Index::index(ctx.program.as_ref(), ctx.node);
-                let prefix = &ctx.program.as_ref().prefix;
-
                 let slot = if skip_dedup == Presence::Present {
                     WriterSlot::Output(ctx.node)
                 } else {
@@ -432,60 +408,36 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
                     std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
                         .take(bound.shape.as_ref().len())
                         .collect();
-                let mut rows_emitted = 0_usize;
-                let hit_positions = std::mem::take(
-                    &mut buffers
-                        .prefix
-                        .get_or_insert_default()
-                        .as_mut()
-                        .hit_positions,
-                );
-
+                let mut count = 0_usize;
+                let file = buffers.prefix.get_or_insert_default();
+                let hit_positions = std::mem::take(&mut file.hit_positions);
+                let spelling = &mut buffers.spelling;
                 let written = (|| -> Result<(), OperatorFault> {
-                    let mut writer =
-                        U::Writer::from((self.tables, &mut *self.store, &mut *self.resources));
-                    for (branch, &state) in ctx.branches.iter().zip(&resolved.states) {
-                        let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
-                        let Some(sub_matcher) = prefix.matchers.get(b_mid) else {
-                            continue;
-                        };
-                        let spec = branch_write_spec(ctx, &bound.shape, branch, sub_matcher);
+                    let mut writer = U::Writer::from((
+                        &self.owner.tables,
+                        &mut *self.store,
+                        &mut *self.resources,
+                    ));
+                    let rows = branch_hits(ctx, &bound.shape, &resolved, &hit_positions, inputs);
+                    for (spec, tuples) in rows {
                         let stride = usize::from(spec.stride);
-                        if stride == 0 {
-                            continue;
-                        }
-                        let tuples = branch_positions(
-                            sub_matcher,
-                            state,
-                            ctx.extent,
-                            &hit_positions,
-                            inputs,
-                        );
                         for tuple in tuples.chunks_exact(stride) {
                             writer.validate_hit(&spec, tuple, inputs)?;
                             if fields.is_empty() {
                                 out.row(&[]);
                             } else {
                                 for (field, &col) in fields.iter_mut().zip(spec.output) {
-                                    field.push(writer.project_hit(
-                                        &spec,
-                                        col,
-                                        tuple,
-                                        inputs,
-                                        &mut buffers.spelling,
-                                    )?);
+                                    field.push(
+                                        writer.project_hit(&spec, col, tuple, inputs, spelling)?,
+                                    );
                                 }
                             }
-                            rows_emitted += 1;
+                            count += 1;
                         }
                     }
                     Ok(())
                 })();
-                buffers
-                    .prefix
-                    .get_or_insert_default()
-                    .as_mut()
-                    .hit_positions = hit_positions;
+                file.hit_positions = hit_positions;
                 for mut field in fields {
                     if written.is_err() {
                         field.clear();
@@ -493,169 +445,36 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
                     TableFillServicePort::column(&mut out, field);
                 }
                 let raw_table = out.finish();
-                self.finish_union_table(
-                    ctx,
-                    &bound.shape,
-                    buffers,
-                    raw_table,
-                    written.map(|()| Count::from(rows_emitted)),
-                    skip_dedup,
-                )
-                .map(PrefixResolution::Ready)
+
+                if let Err(fault) = written {
+                    self.store.release(raw_table);
+                    return Err(fault);
+                }
+                if count == 0 {
+                    self.store.release(raw_table);
+                    return Ok(PrefixResolution::Ready(NodeTable::Empty));
+                }
+                if skip_dedup == Presence::Present || count == 1 {
+                    return Ok(PrefixResolution::Ready(NodeTable::Materialized(raw_table)));
+                }
+                let dedup_spec = union_write_spec(ctx, &bound.shape);
+                U::Writer::from((&self.owner.tables, &mut *self.store, &mut *self.resources))
+                    .deduplicate_table(buffers, &dedup_spec, raw_table, count.into())
+                    .map(PrefixResolution::Ready)
             },
         )
     }
 }
-impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResourcesServicePort>
-    PrefixUnionWriterService<'_, I, U, S, R>
-{
-    /// Resolve all pending branch matchers of a union node, preserving both fallback and selection faults.
-    fn resolve_union_branches(
-        &mut self,
-        ctx: &UnionMaterialize<'_>,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
-        inputs: &HitColumns<'_>,
-    ) -> Result<PrefixResolution<ResolvedUnion>, OperatorFault> {
-        let prefix = &ctx.program.as_ref().prefix;
-        let mut states: Vec<MatcherFileState> = Vec::with_capacity(ctx.branches.len());
-        let mut non_empty_count = 0_usize;
-        let mut single_dedup = PrefixDedup::Distinct;
-        let mut writer = U::Writer::from((self.tables, &mut *self.store, &mut *self.resources));
-        for branch in ctx.branches {
-            let b_mid = usize::try_from(branch.matcher.0).unwrap_or(usize::MAX);
-            let initial = {
-                let Some(scratch) = buffers.prefix.as_deref() else {
-                    return Ok(PrefixResolution::Fallback);
-                };
-                let Some(&entry) = scratch.states.get(b_mid) else {
-                    return Ok(PrefixResolution::Fallback);
-                };
-                if entry.epoch != scratch.file_epoch
-                    || scratch.evaluated_fingerprint != prefix.fingerprint
-                {
-                    return Ok(PrefixResolution::Fallback);
-                }
-                entry
-            };
-            let PrefixResolution::Ready(state) = writer.resolve_pending_state(
-                PendingMatcher {
-                    program: &ctx.program.as_ref().prefix,
-                    matcher_id: branch.matcher,
-                },
-                ctx.extent,
-                initial,
-                buffers,
-                inputs,
-            )?
-            else {
-                return Ok(PrefixResolution::Fallback);
-            };
-            match (state.status, ctx.extent) {
-                (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
-                | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole) => {}
-                (
-                    MatcherEvalStatus::HitsOwn | MatcherEvalStatus::AllKindsOwn,
-                    NativeExtent::Own,
-                )
-                | (
-                    MatcherEvalStatus::HitsWhole | MatcherEvalStatus::AllKindsWhole,
-                    NativeExtent::Whole,
-                ) => {
-                    non_empty_count += 1;
-                    single_dedup = branch.dedup;
-                }
-                (
-                    MatcherEvalStatus::Unevaluated
-                    | MatcherEvalStatus::Fallback
-                    | MatcherEvalStatus::EmptyOwn
-                    | MatcherEvalStatus::EmptyWhole
-                    | MatcherEvalStatus::HitsOwn
-                    | MatcherEvalStatus::HitsWhole
-                    | MatcherEvalStatus::MultiOwn
-                    | MatcherEvalStatus::MultiWhole
-                    | MatcherEvalStatus::AllKindsOwn
-                    | MatcherEvalStatus::AllKindsWhole
-                    | MatcherEvalStatus::PendingOwn
-                    | MatcherEvalStatus::PendingWhole,
-                    NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
-                ) => return Ok(PrefixResolution::Fallback),
-            }
-            states.push(state);
-        }
-        Ok(PrefixResolution::Ready(ResolvedUnion {
-            states,
-            non_empty_count: Count::from(non_empty_count),
-            single_dedup,
-        }))
-    }
-
-    /// Finalize a raw union table, releasing on error/empty and deduplicating only when needed.
-    fn finish_union_table(
-        &mut self,
-        ctx: &UnionMaterialize<'_>,
-        shape: &Shape,
-        buffers: &mut WorkerStorage<S::Table, S::Prepared>,
-        raw_table: S::Table,
-        rows_emitted: Result<Count, OperatorFault>,
-        skip_dedup: Presence,
-    ) -> Result<NodeTable<S::Table>, OperatorFault> {
-        let count = match rows_emitted {
-            Ok(count) => usize::from(count),
-            Err(fault) => {
-                self.store.release(raw_table);
-                return Err(fault);
-            }
-        };
-        if count == 0 {
-            self.store.release(raw_table);
-            return Ok(NodeTable::Empty);
-        }
-        if skip_dedup == Presence::Present || count == 1 {
-            return Ok(NodeTable::Materialized(raw_table));
-        }
-        let dedup_spec = WriteSpec {
-            program: &ctx.program.as_ref().prefix,
-            node: ctx.node,
-            shape,
-            output: ctx
-                .branches
-                .first()
-                .map_or(&[][..], |branch| branch.output.as_ref()),
-            child_counts: &[],
-            stride: Count::from(1_usize),
-            dedup: PrefixDedup::Distinct,
-            validate_base_text: Presence::Absent,
-            extent: ctx.extent,
-            file: ctx.file,
-        };
-        U::Writer::from((self.tables, &mut *self.store, &mut *self.resources)).deduplicate_table(
-            buffers,
-            &dedup_spec,
-            raw_table,
-            count.into(),
-        )
-    }
-}
-
-/// A single resolver is used throughout the walk over a union's branches.
-pub(super) struct PrefixExtentService<F> {
-    /// Visibility for each relation in the active file.
-    resolve: F,
-}
-impl<F> From<F> for PrefixExtentService<F> {
-    fn from(resolve: F) -> Self {
-        Self { resolve }
-    }
-}
-impl<F: FnMut(RelationInput) -> NativeExtent> PrefixExtentServicePort for PrefixExtentService<F> {
+/// The supplied resolver owns the active relation set, including any per-pass cache.
+impl<F: FnMut(RelationInput) -> NativeExtent> PrefixExtentServicePort for F {
     fn resolve_matcher_extent(
         &mut self,
         prefix: &SyntaxPrefixProgram,
         matcher: &PrefixMatcher,
     ) -> PrefixResolution<NativeExtent> {
         let mut pair_extent = |source: &PrefixMatcher| {
-            let extent = (self.resolve)(source.relation);
-            let edges = source.edges_relation.map(&mut self.resolve);
+            let extent = self(source.relation);
+            let edges = source.edges_relation.map(&mut *self);
             match (extent, edges) {
                 (NativeExtent::Own, None | Some(NativeExtent::Own)) => {
                     PrefixResolution::Ready(NativeExtent::Own)
@@ -694,5 +513,121 @@ impl<F: FnMut(RelationInput) -> NativeExtent> PrefixExtentServicePort for Prefix
                 agreed
             }
         }
+    }
+}
+
+/// Consume branch results lazily, stopping before a later fault when an earlier branch falls back.
+fn resolve_union_branches(
+    extent: NativeExtent,
+    branches: impl ExactSizeIterator<
+        Item = Result<PrefixResolution<(MatcherFileState, PrefixDedup)>, OperatorFault>,
+    >,
+) -> Result<PrefixResolution<ResolvedUnion>, OperatorFault> {
+    let mut states = Vec::with_capacity(branches.len());
+    let mut non_empty_count = 0_usize;
+    let mut single_dedup = PrefixDedup::Distinct;
+    for branch in branches {
+        let PrefixResolution::Ready((state, dedup)) = branch? else {
+            return Ok(PrefixResolution::Fallback);
+        };
+        match (state.status, extent) {
+            (MatcherEvalStatus::EmptyOwn, NativeExtent::Own)
+            | (MatcherEvalStatus::EmptyWhole, NativeExtent::Whole) => {}
+            (MatcherEvalStatus::HitsOwn | MatcherEvalStatus::AllKindsOwn, NativeExtent::Own)
+            | (
+                MatcherEvalStatus::HitsWhole | MatcherEvalStatus::AllKindsWhole,
+                NativeExtent::Whole,
+            ) => {
+                non_empty_count += 1;
+                single_dedup = dedup;
+            }
+            (
+                MatcherEvalStatus::Unevaluated
+                | MatcherEvalStatus::Fallback
+                | MatcherEvalStatus::EmptyOwn
+                | MatcherEvalStatus::EmptyWhole
+                | MatcherEvalStatus::HitsOwn
+                | MatcherEvalStatus::HitsWhole
+                | MatcherEvalStatus::MultiOwn
+                | MatcherEvalStatus::MultiWhole
+                | MatcherEvalStatus::AllKindsOwn
+                | MatcherEvalStatus::AllKindsWhole
+                | MatcherEvalStatus::PendingOwn
+                | MatcherEvalStatus::PendingWhole,
+                NativeExtent::Filled | NativeExtent::Own | NativeExtent::Whole,
+            ) => return Ok(PrefixResolution::Fallback),
+        }
+        states.push(state);
+    }
+    Ok(PrefixResolution::Ready(ResolvedUnion {
+        states,
+        non_empty_count: Count::from(non_empty_count),
+        single_dedup,
+    }))
+}
+
+/// Select the active branch only if both its file epoch and program agree.
+fn pending_branch<'a, T, P>(
+    prefix: &'a SyntaxPrefixProgram,
+    branch: &UnionBranch,
+    buffers: &WorkerStorage<T, P>,
+) -> Option<(PendingMatcher<'a>, MatcherFileState)> {
+    let file = buffers.prefix.as_deref()?;
+    let entry = *file.states.get(usize::try_from(branch.matcher.0).ok()?)?;
+    if entry.epoch != file.file_epoch || file.evaluated_fingerprint != prefix.fingerprint {
+        return None;
+    }
+    Some((
+        PendingMatcher {
+            program: prefix,
+            matcher_id: branch.matcher,
+        },
+        entry,
+    ))
+}
+
+/// Borrow or collect one branch's positions at a time, skipping unbound or zero-width tuples.
+fn branch_hits<'a>(
+    ctx: &'a UnionMaterialize<'a>,
+    shape: &'a Shape,
+    resolved: &'a ResolvedUnion,
+    positions: &'a [Position],
+    inputs: &'a HitColumns<'a>,
+) -> impl Iterator<Item = (WriteSpec<'a>, Cow<'a, [Position]>)> {
+    let prefix = &ctx.program.as_ref().prefix;
+    ctx.branches
+        .iter()
+        .zip(&resolved.states)
+        .filter_map(move |(branch, &state)| {
+            let matcher = prefix
+                .matchers
+                .get(usize::try_from(branch.matcher.0).ok()?)?;
+            let spec = branch_write_spec(ctx, shape, branch, matcher);
+            if usize::from(spec.stride) == 0 {
+                return None;
+            }
+            Some((
+                spec,
+                branch_positions(matcher, state, ctx.extent, positions, inputs),
+            ))
+        })
+}
+
+/// The projected union rows share the first branch's layout for distinct selection.
+fn union_write_spec<'a>(ctx: &'a UnionMaterialize<'a>, shape: &'a Shape) -> WriteSpec<'a> {
+    WriteSpec {
+        program: &ctx.program.as_ref().prefix,
+        node: ctx.node,
+        shape,
+        output: ctx
+            .branches
+            .first()
+            .map_or(&[][..], |branch| branch.output.as_ref()),
+        child_counts: &[],
+        stride: Count::from(1_usize),
+        dedup: PrefixDedup::Distinct,
+        validate_base_text: Presence::Absent,
+        extent: ctx.extent,
+        file: ctx.file,
     }
 }
