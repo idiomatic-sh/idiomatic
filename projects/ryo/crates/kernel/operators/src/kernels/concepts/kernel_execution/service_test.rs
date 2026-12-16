@@ -6,35 +6,41 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::PlanInput;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::interface::RunServicePort as _;
+use crate::run::interface::RunServicePort;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
-use crate::test_tables::TestTable;
+use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
 use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
+
+fn projection(
+    values: &[&[u64]],
+) -> test_worker::Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>
+{
+    let (shape, project, _) = service_test::unary();
+    test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &project,
+        [PlanInput::Relation(0.into())],
+        std::slice::from_ref(&shape),
+        vec![TestTable::from_rows(&shape, values)],
+        Off,
+    )
+    .unwrap()
+}
 
 #[test]
 fn only_the_prepared_worker_publishes_its_rows() {
-    let (shape, project, _) = service_test::unary();
-    let restore = |values: &[&[u64]]| {
-        test_worker::restore(
-            crate::builder::empty_tree(),
-            ryo_symbols::factory::new(Off),
-            &project,
-            [PlanInput::Relation(0.into())],
-            std::slice::from_ref(&shape),
-            vec![TestTable::from_rows(&shape, values)],
-            Off,
-        )
-        .unwrap()
-    };
-    let mut ready = restore(&[&[3], &[8], &[3]]);
-    let mut missing = restore(&[&[42]]);
+    let mut ready = projection(&[&[3], &[8], &[3]]);
+    let mut missing = projection(&[&[42]]);
     let (driver, buffers) = ready.worker.split_frame();
     let _slot = buffers.store.ensure_output_slot(
         &mut buffers.scratch,
         WriterSlot::Output(ready.node),
-        &shape,
+        &ready.plan.as_ref().nodes[0].shape,
     );
     let mut first = Evaluation {
         driver,
@@ -96,18 +102,7 @@ fn check<'a, 'b, 'r, 's>(
     missing: impl KernelExecutionServicePort<'b, 's>,
 ) {
     // Bind the same operation independently of either execution frame.
-    let (shape, project, _) = service_test::unary();
-    let plan = test_worker::restore(
-        crate::builder::empty_tree(),
-        ryo_symbols::factory::new(Off),
-        &project,
-        [PlanInput::Relation(0.into())],
-        std::slice::from_ref(&shape),
-        vec![TestTable::from_rows(&shape, &[&[9]])],
-        Off,
-    )
-    .unwrap()
-    .plan;
+    let plan = projection(&[&[9]]).plan;
     let step = plan.as_ref().nodes[0].binding.as_ref().unwrap();
     assert_eq!(ready.execute(step), Ok(()));
     assert_eq!(missing.execute(step), Err(OperatorFault::NotRun));
