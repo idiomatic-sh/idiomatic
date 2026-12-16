@@ -11,7 +11,9 @@ pub(crate) struct Expected {
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Reading {
-    // Borrow literal expectations in CASES and own the rows decoded by the reader.
+{% if scaffold | default(false) %}
+    // tastemaker-delete: Borrow literal expectations in CASES and own the rows decoded by the reader.
+{% endif %}
     pub(crate) rows: std::borrow::Cow<'static, [compile_error!("TM: bind a comparable, cloneable decoded row type")]>,
     pub(crate) causes: std::borrow::Cow<'static, [compile_error!("TM: bind a comparable, cloneable cause of incomplete reads")]>,
 }

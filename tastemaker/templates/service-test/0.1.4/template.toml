@@ -13,24 +13,9 @@ content = '''
 {% if scaffold | default(false) %}
 compile_error!("TM: import the production contract as {{ part | pascal }}ServicePort");
 
-// For a direct mapping between fieldless enums, import both types from their
-// defining crate modules. Replace the Result assertions below with two actual
-// decisions. The input variants and the independently expected outputs must differ.
-// assert_eq!(service.{{ part }}(Input::First), Output::Left);
-// assert_eq!(service.{{ part }}(Input::Second), Output::Right);
-// Replay both decisions and verify a constant implementation fails.
-//
-// Compare returned values directly. For a command returning (), inject a sink that
-// updates the probe on success. Pass the service first and the same probe second.
-// use std::cell::Cell;
-// let probe = Cell::new(0);
-// check(&mut super::factory::new(kit, &mut Sink(&probe)), &probe);
-// fn check(service: &mut impl {{ part | pascal }}ServicePort, seen: &Cell<usize>) {
-//     let expected = 3;
-//     assert_ne!(seen.get(), expected);
-//     service.{{ part }}(3);
-//     assert_eq!(seen.get(), expected);
-// }
+// tastemaker-delete: Compare the returned values directly with independent expectations for valid and refused requests.
+// tastemaker-delete: For fieldless enum mappings, import both types and assert two distinct literal input/output pairs. Verify the replays reject a constant implementation.
+// tastemaker-delete: For a command returning (), inject a sink. Pass &mut impl {{ part | pascal }}ServicePort first and the same probe second to check. Assert the change.
 {% endif -%}
 {% if kind == "application" or (scaffold | default(false)) -%}
 fn check(service: &impl {{ part | pascal }}ServicePort) {

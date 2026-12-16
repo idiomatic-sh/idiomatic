@@ -51,7 +51,7 @@ pub(crate) type PartialCause = compile_error!("TM: bind a comparable, cloneable 
 
 #[derive(Debug, PartialEq)]
 pub(crate) struct Reading {
-    // Borrow literal expectations in CASES and own the rows decoded by the reader.
+    // tastemaker-delete: Borrow literal expectations in CASES and own the rows decoded by the reader.
     pub(crate) rows: std::borrow::Cow<'static, [DecodedRow]>,
     pub(crate) causes: std::borrow::Cow<'static, [PartialCause]>,
 }

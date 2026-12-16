@@ -19,7 +19,7 @@ compile_error!("TM: Define the unique Token variants and their vocabulary encodi
 #[strum(serialize_all = "kebab-case")]
 #[repr(u16)]
 pub(crate) enum Token {
-    // Supply the tokens in vocabulary order.
+    // tastemaker-delete: Supply the tokens in vocabulary order.
 }
 {% endif -%}
 '''

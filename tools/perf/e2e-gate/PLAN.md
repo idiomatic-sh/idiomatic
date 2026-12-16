@@ -55,6 +55,8 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**Comment directives · [TM #1127](https://github.com/idiomatic-sh/idiomatic/pull/1127) and [assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126).** New suppressions use `tastemaker-ignore[package/rule]: reason`. Scaffold instructions use `tastemaker-delete: instruction`. TM 0.1.8 still uses the shared Rust asset for these instructions. The candidate binary checks parsed comments directly. In an isolated rollout with the overlapping rule removed, the generated domain had 11 instruction locations and 41 unfinished slots. Removing those instructions cleared only the 11 locations. All 328 root and 402 Ryo asset versions validated. Keep the repository pin until the published binary and the matching asset changes are available.
+
 **[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · removable scaffold guidance** · 2026-12-16
 
 - [Shared template changes](https://github.com/idiomatic-sh/idiomatic/commit/7026e1939) place temporary instructions beside the decisions an author must fill in. Remove each `// tastemaker-delete:` instruction before review. The [ledger](TASTEMAKER.md#asset-updates) records the fresh scaffold and deletion checks. Root validation passed 328 definitions and Ryo passed 402. Opus reviewed the rule. The template guards restrict instructions to scaffolding. The negative scenario explicitly expects zero findings.

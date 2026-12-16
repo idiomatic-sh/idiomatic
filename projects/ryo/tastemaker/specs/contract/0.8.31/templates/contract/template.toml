@@ -588,8 +588,7 @@ where
         })
     }
 
-    // The scaffold has no evidence about the language's manifest support.
-    // Replace NotYetRead only after checking the language reference.
+    // tastemaker-delete: Verify manifest support in the language reference before replacing NotYetRead.
     fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ryo_language::ManifestDiagnostic, (), Worker>> where Worker: ryo_language::Instruments {
         ryo_language::absent(AbsenceCause::NotYetRead)
     }

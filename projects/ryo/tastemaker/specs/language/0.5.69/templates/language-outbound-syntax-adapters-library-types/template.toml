@@ -7,7 +7,7 @@ compile_error!("TM: Define the parser event types private to {{ library }}");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Piece {
     File,
-    // Add the remaining events emitted by this parser.
+    // tastemaker-delete: Add the remaining events emitted by this parser.
 }
 {% endif -%}
 '''

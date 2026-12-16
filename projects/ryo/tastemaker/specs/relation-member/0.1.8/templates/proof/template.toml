@@ -46,14 +46,8 @@ fn succeeds() {
         ryo_language::testing::dictionaries::factory::new(point.storage()),
     );
     check(&reader);
-    // When the item implements KeyedFillItem, use the same reader in each case.
-    // check_keys(&source, |key, position| {
-    //     let slot = ryo_replay::KeySlot::new(position.ordinal, position.count)
-    //         .expect("catalog key slot");
-    //     point.verify_keyed_once(slot, || reader.keyed(source, key))
-    //         .expect("one worker keyed fill")
-    // });
-    // Check every declared column against independently pinned hits and misses.
+    // tastemaker-delete: For KeyedFillItem, use check_keys and KeySlot::new(position.ordinal, position.count). Call reader.keyed(source, key) through point.verify_keyed_once.
+    // tastemaker-delete: Check every declared column against independent expected hits and misses.
     run(CASES, Word::Succeeds, |source| {
         Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))
     });

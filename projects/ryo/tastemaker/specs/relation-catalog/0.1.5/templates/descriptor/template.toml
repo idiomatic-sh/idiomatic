@@ -39,7 +39,7 @@ macro_rules! {{ entry }} {
                 /// An independent fixture row for `{{ entry }}`.
                 {{ entry | pascal }}ExpectedRow
             },
-            // Supply class, scope, notes, form, size, keys and columns here.
+            // tastemaker-delete: Supply class, scope, notes, form, size, keys and columns here.
         }
     };
 }
