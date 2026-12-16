@@ -343,7 +343,7 @@ impl ExpressionBindingServicePort for RejectPrefix {
         comparison: &BoundComparison,
         text: TextBytes<'_>,
     ) -> PredicateOutcome {
-        crate::compare::service::holds(comparison, text)
+        PredicateOutcome::from((comparison, text))
     }
 }
 

@@ -2,7 +2,6 @@
 #![cfg(test)]
 use super::super::worker::test;
 use crate::compare::interface::CompareServicePort as _;
-use crate::compare::service as compare;
 use crate::compare::types::ExpressionColumn;
 use crate::compare::types::Function;
 use crate::compare::types::FunctionCall;
@@ -230,8 +229,8 @@ fn text_glob_polarity_and_regex_family_keep_their_own_meanings() {
         .unwrap();
     let bad = compare.bind(Function::Matches, b"*".as_slice().into());
     assert!(matches!(bad, Err(OperatorFault::InvalidPattern(_))));
-    let positive = compare::holds(&star, "αβ".as_bytes().into());
-    let unicode = compare::holds(&letter, "αβ".as_bytes().into());
+    let positive = PredicateOutcome::from((&star, "αβ".as_bytes().into()));
+    let unicode = PredicateOutcome::from((&letter, "αβ".as_bytes().into()));
     let (words, ids) = test::dictionary(&["αβ"]);
     let text = Shape::from(vec![ShapeColumn {
         name: "text".to_owned().into(),

@@ -1,6 +1,5 @@
 //! Signed build-139 scalar results for the complete migrated numeric operand sets.
 #![cfg(test)]
-use crate::compare::service as compare;
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::Function,
     compare::types::FunctionItems, compare::types::PredicateOutcome,
@@ -17,7 +16,7 @@ fn integer_float_and_wide_mixed_ordering_is_exact() {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
             .is_ok_and(|test| {
-                compare::holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
             })
     };
     let rows = [
@@ -104,7 +103,7 @@ fn a_wider_integer_than_binary64_orders_against_its_extremes() {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
             .is_ok_and(|test| {
-                compare::holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
             })
     };
     let rows = [
@@ -138,7 +137,7 @@ fn nan_never_forms_an_ordered_pair() {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
             .is_ok_and(|test| {
-                compare::holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
             })
     };
     let rows = [
@@ -165,7 +164,7 @@ fn existing_whole_numbers_do_not_round_through_float() {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
             .is_ok_and(|test| {
-                compare::holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
             })
     };
     let rows = [
@@ -195,7 +194,7 @@ fn integer_successor_preserves_sign_and_precision() {
         service
             .bind(Function::IntegerSuccessor, right.as_bytes().into())
             .is_ok_and(|test| {
-                compare::holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
             })
     };
     let rows = [
@@ -243,7 +242,7 @@ fn integer_successor_refuses_floats_and_gaps() {
         service
             .bind(Function::IntegerSuccessor, right.as_bytes().into())
             .is_ok_and(|test| {
-                compare::holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
             })
     };
     let rows = [
@@ -276,7 +275,7 @@ fn malformed_source_spellings_never_read() {
         service
             .bind(Function::NumericGreaterOrEqual, right.as_bytes().into())
             .is_ok_and(|test| {
-                compare::holds(&test, left.as_bytes().into()) == PredicateOutcome::Holds
+                PredicateOutcome::from((&test, left.as_bytes().into())) == PredicateOutcome::Holds
             })
     };
     let rows = [

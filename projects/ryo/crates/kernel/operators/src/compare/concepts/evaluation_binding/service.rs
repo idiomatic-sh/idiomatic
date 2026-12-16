@@ -71,7 +71,7 @@ impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
         comparison: &BoundComparison,
         text: TextBytes<'_>,
     ) -> PredicateOutcome {
-        crate::compare::service::holds(comparison, text)
+        PredicateOutcome::from((comparison, text))
     }
 }
 impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
@@ -81,14 +81,16 @@ impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
         &'a self,
         words: &'a mut impl ScalarWordsServicePort,
     ) -> impl ScalarEvaluationServicePort + 'a {
-        self.instruments
-            .measure_leaf(concat!(module_path!(), "::evaluation").into(), || {
+        self.instruments.measure_leaf(
+            concat!(module_path!(), stringify!(::evaluation)).into(),
+            || {
                 crate::compare::concepts::scalar_evaluation::factory::new(
                     &self.instruments,
                     &self.items,
                     self,
                     words,
                 )
-            })
+            },
+        )
     }
 }

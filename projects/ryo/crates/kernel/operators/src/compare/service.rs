@@ -281,41 +281,41 @@ where
             })
     }
     fn holds(&self, comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome {
-        holds(comparison, text)
+        PredicateOutcome::from((comparison, text))
     }
 }
 
 /// Compare one subject to the pre-bound literal without recompiling a pattern.
-#[must_use = "the verdict determines whether the row is retained"]
-pub(crate) fn holds(comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome {
-    let bytes = <&[u8]>::from(text);
-    let answer = match comparison.as_ref() {
-        BoundPredicate::Prefix(right) => bytes.starts_with(&right.0),
-        BoundPredicate::Suffix(right) => bytes.ends_with(&right.0),
-        BoundPredicate::Regex(regex) => regex.is_match(bytes),
-        BoundPredicate::Globs(program) => {
-            return program.holds(text);
+impl From<(&BoundComparison, TextBytes<'_>)> for PredicateOutcome {
+    fn from((comparison, text): (&BoundComparison, TextBytes<'_>)) -> Self {
+        let bytes = <&[u8]>::from(text);
+        let answer = match comparison.as_ref() {
+            BoundPredicate::Prefix(right) => bytes.starts_with(&right.0),
+            BoundPredicate::Suffix(right) => bytes.ends_with(&right.0),
+            BoundPredicate::Regex(regex) => regex.is_match(bytes),
+            BoundPredicate::Globs(program) => {
+                return program.holds(text);
+            }
+            BoundPredicate::Natural(right) => {
+                NaturalKey(&String::from_utf8_lossy(bytes)) < NaturalKey(right.as_ref())
+            }
+            BoundPredicate::Numeric(right) => {
+                matches!((BoundNumeric::from(text).0, right.0), (Some(left), Some(right)) if left >= right)
+            }
+            BoundPredicate::Finite(right) => {
+                matches!((BoundFinite::from(text).0, right.0), (Some(left), Some(right)) if left >= right)
+            }
+            BoundPredicate::Successor(right) => {
+                matches!((BoundSuccessor::from(text).0.and_then(|number| number.0.checked_add(1)), right.0), (Some(left), Some(next)) if left == next.0)
+            }
+        };
+        if answer {
+            PredicateOutcome::Holds
+        } else {
+            PredicateOutcome::Fails
         }
-        BoundPredicate::Natural(right) => {
-            NaturalKey(&String::from_utf8_lossy(bytes)) < NaturalKey(right.as_ref())
-        }
-        BoundPredicate::Numeric(right) => {
-            matches!((BoundNumeric::from(text).0, right.0), (Some(left), Some(right)) if left >= right)
-        }
-        BoundPredicate::Finite(right) => {
-            matches!((BoundFinite::from(text).0, right.0), (Some(left), Some(right)) if left >= right)
-        }
-        BoundPredicate::Successor(right) => {
-            matches!((BoundSuccessor::from(text).0.and_then(|number| number.0.checked_add(1)), right.0), (Some(left), Some(next)) if left == next.0)
-        }
-    };
-    if answer {
-        PredicateOutcome::Holds
-    } else {
-        PredicateOutcome::Fails
     }
 }
-
 /// Clear a page slab, shrinking outlier allocations so peak file sizes do not pin RSS.
 fn clear_slab(slab: &mut PageSlab) {
     slab.slots.clear();

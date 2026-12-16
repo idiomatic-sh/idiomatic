@@ -4,7 +4,6 @@ use crate::compare::collections::functions::interface::{
 };
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
-use crate::compare::service;
 use crate::compare::service_test::registration::test::{self, ScalarCase};
 use crate::compare::types::MadeText;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -369,7 +368,7 @@ pub(crate) fn check_function<T, C>(
                 ] {
                     for &input in *inputs {
                         assert_eq!(
-                            service::holds(&comparison, input.into()),
+                            PredicateOutcome::from((&comparison, input.into())),
                             expected,
                             "{name:?} on {input:?}"
                         );

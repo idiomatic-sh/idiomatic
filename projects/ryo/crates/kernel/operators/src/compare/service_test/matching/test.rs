@@ -1,6 +1,5 @@
 //! The original text glob and regex acceptance examples exercise real bindings and owned patterns.
 #![cfg(test)]
-use crate::compare::service as compare;
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::Function,
     compare::types::FunctionItems, compare::types::LiteralText, compare::types::PredicateOutcome,
@@ -36,7 +35,8 @@ fn matching_contract_cases() {
             CONTRACT,
             label,
             &expected,
-            &(compare::holds(&bound, subject.as_bytes().into()) == PredicateOutcome::Holds),
+            &(PredicateOutcome::from((&bound, subject.as_bytes().into()))
+                == PredicateOutcome::Holds),
         );
     }
     let nested = format!("{}a{}", "{".repeat(300), "}".repeat(300));
@@ -47,7 +47,7 @@ fn matching_contract_cases() {
         CONTRACT,
         "text_compiler_limit_keeps_semantics",
         &PredicateOutcome::Holds,
-        &compare::holds(&deep, b"a".as_slice().into()),
+        &PredicateOutcome::from((&deep, b"a".as_slice().into())),
     );
     let owned = {
         let authored = vec![String::from("a?c").into()];
@@ -59,7 +59,7 @@ fn matching_contract_cases() {
         CONTRACT,
         "text_interpreter_owns_authored_pattern",
         &PredicateOutcome::Holds,
-        &compare::holds(&owned, "aéc".as_bytes().into()),
+        &PredicateOutcome::from((&owned, "aéc".as_bytes().into())),
     );
 }
 
@@ -105,7 +105,8 @@ fn matching_examples() {
             FEATURE,
             name,
             &answer,
-            &(compare::holds(&compiled, subject.as_bytes().into()) == PredicateOutcome::Holds),
+            &(PredicateOutcome::from((&compiled, subject.as_bytes().into()))
+                == PredicateOutcome::Holds),
         );
     }
     let refused = matches!(
@@ -139,8 +140,8 @@ fn a_set_of_authored_globs_keeps_its_polarity() {
             .map(|entry| LiteralText::from((*entry).to_owned()))
             .collect::<Vec<_>>();
         let compiled = compare.bind_globs(&authored).expect("text globs");
-        let verdict =
-            compare::holds(&compiled, subject.as_bytes().into()) == PredicateOutcome::Holds;
+        let verdict = PredicateOutcome::from((&compiled, subject.as_bytes().into()))
+            == PredicateOutcome::Holds;
         crate::cases::check(GLOB, name, &true, &(verdict != negated));
     }
 }

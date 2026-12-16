@@ -1,6 +1,5 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
 use super::super::interface::{FunctionInput, FunctionsItem as _};
-use crate::compare::service as compare;
 use crate::compare::service_test::registration::test::ScalarCase;
 use crate::compare::types::MadeText;
 use crate::{
@@ -43,7 +42,7 @@ fn domain_comparing_collections_comparisons_affix_item_test_rows() {
         let bound = compare
             .bind(Function::EndsWith, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = compare::holds(&bound, left.as_bytes().into());
+        let actual = PredicateOutcome::from((&bound, left.as_bytes().into()));
         crate::cases::check(
             "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/affix/item_test.rs",
             label,

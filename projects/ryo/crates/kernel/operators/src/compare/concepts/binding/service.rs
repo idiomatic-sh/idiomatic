@@ -383,28 +383,28 @@ fn reduce_list_frame<'a>(
 
 /// Resume an expression traversal with the same dictionary across binding requests.
 #[derive(Clone)]
-pub(super) struct BindingService<I, W> {
+pub(super) struct SelectBindingService<I, W> {
     /// Recorder selected by the worker owner.
     kit: I,
     /// The same dictionary service used by the other preparation steps.
     words: W,
 }
 
-impl<I: Instruments, W: InternServicePort> BindingService<I, W> {
+impl<I: Instruments, W: InternServicePort> SelectBindingService<I, W> {
     /// Retain a single word resolver across resumed binding steps.
     pub(super) const fn new(kit: I, words: W) -> Self {
         Self { kit, words }
     }
 }
 
-impl<I, W: InternServicePort> BindingWordsServicePort for BindingService<I, W> {
+impl<I, W: InternServicePort> BindingWordsServicePort for SelectBindingService<I, W> {
     type Words = W;
     fn literals(&self) -> &W {
         &self.words
     }
 }
 
-impl<I: Instruments, W: InternServicePort> BindingServicePort for BindingService<I, W> {
+impl<I: Instruments, W: InternServicePort> BindingServicePort for SelectBindingService<I, W> {
     fn bind_select_step(
         &self,
         binder: &mut SelectBinder<'_>,

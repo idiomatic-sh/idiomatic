@@ -1,6 +1,6 @@
 //! Bind the selected resolver and its recorder for one expression traversal.
 use super::interface::BindingServicePort;
-use super::service::BindingService;
+use super::service::SelectBindingService;
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
 
@@ -10,5 +10,5 @@ where
     I: Instruments,
     W: InternServicePort,
 {
-    BindingService::new(kit, words)
+    SelectBindingService::new(kit, words)
 }

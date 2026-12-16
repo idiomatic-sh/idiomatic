@@ -1,9 +1,8 @@
 //! Verify interpreted glob matching across wildcards, classes, braces, and escapes.
 use super::interface::GlobPatternServicePort;
-use super::service;
 use super::types::{AuthoredGlob, OwnedGlobText};
 use crate::compare::concepts::glob_pattern::types::{
-    Alternated, GlobIndex, GlobMatch, GlobPiece, GlobText, Negation, Subject,
+    Alternated, ClassClose, ClassOpen, GlobIndex, GlobMatch, GlobPiece, GlobText, Negation, Subject,
 };
 use GlobMatch::{Differs, Matches};
 use instrumentation::recording::Recorder;
@@ -11,26 +10,41 @@ use instrumentation::recording::Recorder;
 #[test]
 fn interprets_wildcards_classes_braces_and_escapes() {
     assert_eq!(
-        GlobText("src/**/lib.rs").matches(Subject("src/lib.rs")),
+        GlobMatch::from((GlobText("src/**/lib.rs"), Subject("src/lib.rs"))),
         Matches
     );
     assert_eq!(
-        GlobText("src/**/lib.rs").matches(Subject("src/a/b/lib.rs")),
+        GlobMatch::from((GlobText("src/**/lib.rs"), Subject("src/a/b/lib.rs"))),
         Matches
     );
-    assert_eq!(GlobText("a[!0-9]c").matches(Subject("abc")), Matches);
-    assert_eq!(GlobText("a[!0-9]c").matches(Subject("a5c")), Differs);
-    assert_eq!(GlobText("pre{,é}post").matches(Subject("prepost")), Matches);
-    assert_eq!(GlobText(r"a\*b").matches(Subject("a*b")), Matches);
-    assert_eq!(GlobText(r"a\*b").matches(Subject("axb")), Differs);
-    let close = service::class_close(
+    assert_eq!(
+        GlobMatch::from((GlobText("a[!0-9]c"), Subject("abc"))),
+        Matches
+    );
+    assert_eq!(
+        GlobMatch::from((GlobText("a[!0-9]c"), Subject("a5c"))),
+        Differs
+    );
+    assert_eq!(
+        GlobMatch::from((GlobText("pre{,é}post"), Subject("prepost"))),
+        Matches
+    );
+    assert_eq!(
+        GlobMatch::from((GlobText(r"a\*b"), Subject("a*b"))),
+        Matches
+    );
+    assert_eq!(
+        GlobMatch::from((GlobText(r"a\*b"), Subject("axb"))),
+        Differs
+    );
+    let close = Option::<ClassClose>::from(ClassOpen(
         Alternated {
             before: GlobPiece("[!a-z]"),
             alternative: GlobPiece::default(),
             after: GlobPiece::default(),
         },
         GlobIndex(0),
-    )
+    ))
     .expect("negated class closes");
     assert_eq!(close.close, GlobIndex(5));
     assert_eq!(close.negation, Negation::Negated);
@@ -87,7 +101,7 @@ fn classes_match_unicode_scalars_in_literals_and_ranges() {
         ("[!é]", "", Differs),
     ] {
         assert_eq!(
-            GlobText(pattern).matches(Subject(subject)),
+            GlobMatch::from((GlobText(pattern), Subject(subject))),
             expected,
             "{pattern:?} against {subject:?}"
         );
@@ -110,7 +124,7 @@ fn star_retries_only_at_character_boundaries_and_respects_escapes() {
         (r"*\?[é]", "中xé", Differs),
     ] {
         assert_eq!(
-            GlobText(pattern).matches(Subject(subject)),
+            GlobMatch::from((GlobText(pattern), Subject(subject))),
             expected,
             "{pattern:?} against {subject:?}"
         );

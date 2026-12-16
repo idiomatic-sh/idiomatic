@@ -1,5 +1,4 @@
 //! Historical scalar inputs retained against the selected build-139 executor.
-use crate::compare::service as compare;
 use crate::compare::service_test::registration::test::ScalarCase;
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::Function,
@@ -31,7 +30,7 @@ fn matching_fixtures_contract_rows() {
         let bound = compare
             .bind(Function::Matches, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = compare::holds(&bound, left.as_bytes().into());
+        let actual = PredicateOutcome::from((&bound, left.as_bytes().into()));
         crate::cases::check(
             "crates/ryo/crates/matching/src/inbound/use_cases/matching/fixtures/contract.rs",
             label,
@@ -51,7 +50,7 @@ fn matching_use_case_test_rows() {
         "crates/ryo/crates/matching/src/inbound/use_cases/matching/use_case_test.rs",
         "regex_match",
         &PredicateOutcome::Holds,
-        &compare::holds(&bound, b"ok".as_slice().into()),
+        &PredicateOutcome::from((&bound, b"ok".as_slice().into())),
     );
 }
 #[test]

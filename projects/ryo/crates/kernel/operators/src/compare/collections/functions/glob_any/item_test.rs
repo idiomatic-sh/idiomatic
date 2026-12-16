@@ -2,7 +2,6 @@
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem as _, PredicateInput};
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
 use crate::compare::concepts::glob_pattern::types::{GlobText, TextGlobProgram};
-use crate::compare::service as compare;
 use crate::compare::service_test::registration::test::ScalarCase;
 use crate::compare::types::LiteralText;
 use crate::{
@@ -101,7 +100,7 @@ fn matching_fixtures_contract_rows() {
         let bound = compare
             .bind(Function::GlobAny, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = compare::holds(&bound, left.as_bytes().into());
+        let actual = PredicateOutcome::from((&bound, left.as_bytes().into()));
         crate::cases::check(
             "crates/ryo/crates/matching/src/inbound/use_cases/matching/fixtures/contract.rs",
             label,
@@ -138,7 +137,7 @@ fn matching_use_case_test_rows() {
         let bound = compare
             .bind(Function::GlobAny, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = compare::holds(&bound, left.as_bytes().into());
+        let actual = PredicateOutcome::from((&bound, left.as_bytes().into()));
         crate::cases::check(
             "crates/ryo/crates/matching/src/inbound/use_cases/matching/use_case_test.rs",
             label,
@@ -234,7 +233,7 @@ fn domain_comparing_collections_comparisons_glob_item_test_rows() {
         let bound = compare
             .bind(Function::GlobAny, right.as_bytes().into())
             .expect("captured literal binds");
-        let actual = compare::holds(&bound, left.as_bytes().into());
+        let actual = PredicateOutcome::from((&bound, left.as_bytes().into()));
         crate::cases::check(
             "crates/ryo/crates/operators/src/domain/comparing/collections/comparisons/glob/item_test.rs",
             label,
@@ -282,7 +281,7 @@ fn bound_glob_reuses_unicode_classes_across_subjects() {
         ("aé\0", PredicateOutcome::Holds),
     ] {
         assert_eq!(
-            compare::holds(&bound, subject.as_bytes().into()),
+            PredicateOutcome::from((&bound, subject.as_bytes().into())),
             expected,
             "{subject:?}"
         );
@@ -321,15 +320,15 @@ fn the_selected_compiler_receives_the_complete_alternative_list() {
         panic!("binding must produce a predicate");
     };
     assert_eq!(
-        compare::holds(&bound, b"substituted".as_slice().into()),
+        PredicateOutcome::from((&bound, b"substituted".as_slice().into())),
         PredicateOutcome::Holds
     );
     assert_eq!(
-        compare::holds(&bound, b"abc".as_slice().into()),
+        PredicateOutcome::from((&bound, b"abc".as_slice().into())),
         PredicateOutcome::Fails
     );
     assert_eq!(
-        compare::holds(&bound, b"lib.rs".as_slice().into()),
+        PredicateOutcome::from((&bound, b"lib.rs".as_slice().into())),
         PredicateOutcome::Fails
     );
 }

@@ -4,6 +4,8 @@ use super::service::ScalarEvaluationService;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+#[cfg(test)]
+use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use instrumentation::Instruments;
@@ -32,6 +34,6 @@ pub(crate) fn values<'a>(
     items: &'a impl ScalarSelectionServicePort,
     binder: &'a impl ExpressionBindingServicePort,
     words: &'a mut impl ScalarWordsServicePort,
-) -> impl crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort + 'a {
+) -> impl ScalarValuesServicePort + 'a {
     ScalarEvaluationService::new(kit, items, binder, words)
 }

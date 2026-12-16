@@ -163,7 +163,8 @@ impl TextGlobProgram {
                 .0
                 .get(glob.required.start.0..glob.required.end.0)
                 .is_some_and(|literal| value.contains(literal))
-                && GlobText(&glob.pattern.0).matches(Subject(&value)) == GlobMatch::Matches
+                && GlobMatch::from((GlobText(&glob.pattern.0), Subject(&value)))
+                    == GlobMatch::Matches
         });
         if matched {
             PredicateOutcome::Holds

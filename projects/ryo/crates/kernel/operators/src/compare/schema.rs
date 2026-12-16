@@ -1,7 +1,7 @@
 //! Data contracts for prepared scalar cells and borrowed spellings.
 use super::types::{BlockIndex, DynamicPatternKey, SymbolSet};
 use crate::compare::concepts::glob_pattern::types::TextGlobProgram;
-use crate::compare::types::{LiteralText, PredicateOutcome};
+use crate::compare::types::{LiteralText, PredicateOutcome, Scalar};
 use crate::operator_catalog::errors::OperatorFault;
 use regex::bytes::Regex;
 use rustc_hash::FxHashMap;
@@ -155,5 +155,5 @@ pub enum FileDecision<'a> {
     /// No file-constant term ruled out the file.
     Proceed,
     /// The first rejecting term, in authored order.
-    Rejected(&'a crate::compare::types::Scalar),
+    Rejected(&'a Scalar),
 }

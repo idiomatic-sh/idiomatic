@@ -30,6 +30,10 @@ pub(crate) enum Negation {
     Negated,
 }
 
+/// A bracket expression beginning at a byte offset in the current alternative.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClassOpen<'a>(pub Alternated<'a>, pub GlobIndex);
+
 /// Where a class closes, and whether it is negated.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct ClassClose {

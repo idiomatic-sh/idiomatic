@@ -1,8 +1,8 @@
 //! Match an authored glob that needs interpretation.
 use super::interface::GlobPatternServicePort;
 use crate::compare::concepts::glob_pattern::types::{
-    Alternated, AuthoredGlob, Byte, ClassBounds, ClassClose, ClassMembership, GlobIndex, GlobMatch,
-    GlobPiece, GlobText, Letter, Negation, OwnedGlobText, Ruling, Subject,
+    Alternated, AuthoredGlob, Byte, ClassBounds, ClassClose, ClassMembership, ClassOpen, GlobIndex,
+    GlobMatch, GlobPiece, GlobText, Letter, Negation, OwnedGlobText, Ruling, Subject,
 };
 use crate::compare::constants::OPTIONAL_DIRECTORY;
 use instrumentation::Instruments;
@@ -57,23 +57,24 @@ fn refused_at_the_ends(pattern: Alternated<'_>, text: Subject<'_>) -> Ruling {
 
 /// Where the class that opens at `open` closes, and whether it is negated (`[!a-z]`); none when it never closes, and then
 /// the `[` is itself. A `]` right after the opening is a member of the class.
-pub(super) fn class_close(pattern: Alternated<'_>, open: GlobIndex) -> Option<ClassClose> {
-    let open = open.0;
-    let negated = matches!(byte_at(pattern, GlobIndex(open + 1)), Byte(b'!' | b'^'))
-        && open + 1 < joined_len(pattern).0;
-    let first = open + 1 + usize::from(negated);
-    (first..joined_len(pattern).0)
-        .find(|index| *index > first && byte_at(pattern, GlobIndex(*index)) == Byte(b']'))
-        .map(|close| ClassClose {
-            close: GlobIndex(close),
-            negation: if negated {
-                Negation::Negated
-            } else {
-                Negation::Plain
-            },
-        })
+impl From<ClassOpen<'_>> for Option<ClassClose> {
+    fn from(ClassOpen(pattern, open): ClassOpen<'_>) -> Self {
+        let open = open.0;
+        let negated = matches!(byte_at(pattern, GlobIndex(open + 1)), Byte(b'!' | b'^'))
+            && open + 1 < joined_len(pattern).0;
+        let first = open + 1 + usize::from(negated);
+        (first..joined_len(pattern).0)
+            .find(|index| *index > first && byte_at(pattern, GlobIndex(*index)) == Byte(b']'))
+            .map(|close| ClassClose {
+                close: GlobIndex(close),
+                negation: if negated {
+                    Negation::Negated
+                } else {
+                    Negation::Plain
+                },
+            })
+    }
 }
-
 /// Each piece is a complete UTF-8 string. Locate the byte offset in at most three pieces,
 /// then decode just the scalar there, without walking the prefix or joining the pieces.
 fn letter_at(pattern: Alternated<'_>, at: GlobIndex) -> Option<Letter> {
@@ -165,7 +166,7 @@ fn matches_plain(pattern: Alternated<'_>, text: Subject<'_>) -> GlobMatch {
         let class = (at < joined_len(pattern).0
             && here < bytes.len()
             && byte_at(pattern, GlobIndex(at)) == Byte(b'['))
-        .then(|| class_close(pattern, GlobIndex(at)))
+        .then(|| Option::<ClassClose>::from(ClassOpen(pattern, GlobIndex(at))))
         .flatten();
         // The character of the text at `here`, none when `here` is past its end or inside a character.
         let character = text.get(here..).and_then(|rest| rest.chars().next());
@@ -324,11 +325,9 @@ fn any_alternative(
     )
 }
 
-impl GlobText<'_> {
-    /// Whether the glob `pattern` matches all of `text`: `{a,b}` is one of its alternatives, and groups may follow one another or nest.
-    #[must_use = "the verdict determines whether the glob selected the subject"]
-    pub(crate) fn matches(self, text: Subject<'_>) -> GlobMatch {
-        let pattern = self;
+/// Interpret a full pattern and its subject, including nested brace alternatives.
+impl From<(GlobText<'_>, Subject<'_>)> for GlobMatch {
+    fn from((pattern, text): (GlobText<'_>, Subject<'_>)) -> Self {
         let Some((open, close)) = brace_open(pattern)
             .and_then(|open| brace_close(pattern, open).map(|close| (open, close)))
         else {
@@ -370,7 +369,7 @@ fn match_alternative(
             text,
         )
     } else {
-        GlobText(&format!("{before}{}{after}", alternative.0)).matches(text)
+        GlobMatch::from((GlobText(&format!("{before}{}{after}", alternative.0)), text))
     }
 }
 
@@ -397,7 +396,7 @@ fn required_literal(pattern: GlobText<'_>) -> Range<GlobIndex> {
             longest = start..end;
         }
         if text.as_bytes().get(end) == Some(&b'[') {
-            let Some(class) = class_close(joined, GlobIndex(end)) else {
+            let Some(class) = Option::<ClassClose>::from(ClassOpen(joined, GlobIndex(end))) else {
                 return GlobIndex(0)..GlobIndex(0);
             };
             start = class.close.0 + 1;

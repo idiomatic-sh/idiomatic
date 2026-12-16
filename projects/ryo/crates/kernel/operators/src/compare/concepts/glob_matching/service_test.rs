@@ -4,7 +4,6 @@ use crate::compare::concepts::glob_pattern::interface::GlobPatternServicePort as
 use crate::compare::concepts::glob_pattern::types::{
     AuthoredGlob, GlobIndex, GlobMatch, GlobText, OwnedGlobText, Subject, TextGlobProgram,
 };
-use crate::compare::service as compare;
 use crate::compare::types::{BoundComparison, LiteralText};
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::FunctionItems,
@@ -193,7 +192,7 @@ fn domain_globbing_service_test_rows() {
     );
     for &(label, left, right, expected) in CASES {
         let bound = functions.compile_globs([GlobText(right)]);
-        let interpreted = GlobText(right).matches(Subject(left)) == GlobMatch::Matches;
+        let interpreted = GlobMatch::from((GlobText(right), Subject(left))) == GlobMatch::Matches;
         let actual = bound.holds(left.as_bytes().into()) == PredicateOutcome::Holds;
         assert_eq!(interpreted, actual, "{label}");
         let actual = if actual {
@@ -246,7 +245,7 @@ fn compile_globs_records_how_alternatives_were_bound_and_keeps_unicode_matches()
             .collect::<Vec<_>>();
         let bound = compare.bind_globs(&patterns).expect("glob set binds");
         let actual = ["if-expr", "aéc", "aééc"].map(|subject| {
-            compare::holds(&bound, subject.as_bytes().into()) == PredicateOutcome::Holds
+            PredicateOutcome::from((&bound, subject.as_bytes().into())) == PredicateOutcome::Holds
         });
         assert_eq!(actual, expected);
     }
