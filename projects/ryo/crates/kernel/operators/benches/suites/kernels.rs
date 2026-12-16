@@ -7,37 +7,24 @@ use crate::{builder, fixtures};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_operators as op;
-use ryo_operators::compare::types::Comparator;
-use ryo_operators::compare::types::FunctionItems;
-use ryo_operators::compare::types::SharedExpression;
-use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::compare::types::{Comparator, FunctionItems, SharedExpression, SourceAlias};
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
-use ryo_operators::operands::types::CaptureSeparator;
-use ryo_operators::operands::types::CountMark;
-use ryo_operators::operands::types::Direction;
-use ryo_operators::operands::types::ExistsMark;
-use ryo_operators::operands::types::ProbeMark;
-use ryo_operators::operands::types::RowCondition;
-use ryo_operators::operands::types::SelectedColumns;
-use ryo_operators::operands::types::SharedItems;
+use ryo_operators::operands::types::{
+    CaptureSeparator, CountMark, Direction, ExistsMark, ProbeMark, RowCondition, SelectedColumns,
+    SharedItems,
+};
 use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::operator_catalog::types::AntijoinArguments;
-use ryo_operators::operator_catalog::types::AxisArguments;
-use ryo_operators::operator_catalog::types::CaptureArguments;
-use ryo_operators::operator_catalog::types::OperatorCall;
-use ryo_operators::operator_catalog::types::OperatorName;
-use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::{
+    AntijoinArguments, AxisArguments, CaptureArguments, OperatorCall, OperatorName, SelectArguments,
+};
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::prepare::interface::PrepareServicePort;
-use ryo_operators::prepare::types::LogicalNode;
-use ryo_operators::prepare::types::LogicalProgram;
-use ryo_operators::prepare::types::PlanInput;
-use ryo_operators::prepare::types::PlanInputList;
-use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::{
+    LogicalNode, LogicalProgram, PlanInput, PlanInputList, StepScope,
+};
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::types::NativeExtent;
-use ryo_operators::run::types::NodeTable;
+use ryo_operators::run::types::{NativeExtent, NodeTable};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
