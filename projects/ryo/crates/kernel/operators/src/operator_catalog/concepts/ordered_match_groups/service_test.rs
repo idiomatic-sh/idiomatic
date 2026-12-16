@@ -197,7 +197,7 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
             kind: CellKind::Number,
         },
     ]);
-    let attempt = |name: &str, kind, rows: &[&[u64]], pairing| {
+    let project = |name: &str, kind, rows: &[&[u64]], pairing, output: &[OutputColumn]| {
         let right_shape = Shape::from(vec![
             ShapeColumn {
                 name: key.clone(),
@@ -232,11 +232,13 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
                 keys: std::slice::from_ref(&key),
                 order: &order,
             },
-            &[],
+            output,
             pairing,
             FileScope::All,
         )
     };
+    let attempt =
+        |name: &str, kind, rows: &[&[u64]], pairing| project(name, kind, rows, pairing, &[]);
     let consume = Pairing::Consume(&dictionary);
     let rows: [&[u64]; 1] = [&[1, 2]];
     assert_eq!(attempt("key", CellKind::Number, &rows, consume), Ok(()));
@@ -261,6 +263,15 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         ),
         Ok(())
     );
+    let missing = OutputColumn {
+        name: "projected".to_owned().into(),
+        side: Side::Right,
+        column: "missing".to_owned().into(),
+    };
+    assert!(matches!(
+        project("key", CellKind::Number, &rows, consume, &[missing]),
+        Err(OperatorFault::NoColumnNamed(_))
+    ));
     check_group_and_pair_recorders(&kit, &pair_kit);
 }
 
@@ -280,11 +291,12 @@ fn check_group_and_pair_recorders(kit: &Recorder, pair_kit: &Recorder) {
     );
     let pair = pair_kit.snapshot().expect("paired scan closed");
     let bindings = &pair.threads[&std::thread::current().id()].points[projection];
-    assert_eq!(bindings.calls, 5);
+    assert_eq!(bindings.calls, 6);
+    assert_eq!(bindings.outcomes["Failed"], 1);
     assert_eq!(bindings.outcomes["Succeeded"], 5);
     assert_eq!(
         pair.threads[&std::thread::current().id()].points["pair.attempt"].calls,
-        5
+        6
     );
     assert!(pair.threads.values().all(|thread| {
         !thread.points.contains_key(

@@ -64,7 +64,8 @@ fn a_hit_after_a_miss_skips_only_the_remaining_partners() {
 #[test]
 fn piece_lookup_restarts_for_the_next_driver_after_a_hit() {
     let shape = test_dispatch::numeric_shape(1);
-    let left = TestTable::from_rows(&shape, &[&[7], &[7]]);
+    // The last driver has no partner. A stale piece cursor must not emit a third row.
+    let left = TestTable::from_rows(&shape, &[&[7], &[7], &[8]]);
     let right = TestTable::from_rows(&shape, &[&[7][..]; 65]);
     let inputs = [left.reader(), right.reader()];
     let pair = Candidates::Pair {
