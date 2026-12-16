@@ -18,6 +18,9 @@ class FakeManifest(Manifest):
     def groups(self, product: str) -> frozenset[str] | None:
         return frozenset(self.declared[product]) if product in self.declared else None
 
+    def tools(self, product: str, group: str) -> tuple[str, ...]:
+        return ("first", "second") if group in self.declared[product] else ()
+
     def has_api_package(self, product: str) -> bool:
         return product in self.api_products
 
@@ -64,9 +67,15 @@ def test_a_product_s_release_rows_filter_undeclared_groups_and_api_without_packa
         api_products={"ryo"},
     )
     rows = UseCase(manifest).rows
-    assert rows("ryo") == RELEASE_ROWS
-    assert [row["group"] for row in RELEASE_ROWS if row not in rows("asymptote")] == ["api", "python-release", "memory", "bench"]
-    assert [row["group"] for row in RELEASE_ROWS if row not in rows("tastemaker")] == ["api", "python-release", "bench"]
+    expected = []
+    for row in RELEASE_ROWS:
+        if row["group"] == "release-tests":
+            expected.extend([dict(row, tool="first"), dict(row, tool="second")])
+        else:
+            expected.append(row)
+    assert list(rows("ryo")) == expected
+    assert [row["group"] for row in expected if row not in rows("asymptote")] == ["api", "python-release", "memory", "bench"]
+    assert [row["group"] for row in expected if row not in rows("tastemaker")] == ["api", "python-release", "bench"]
     assert rows("asymptote")[0] == {"runner": "ubuntu-26.04", "group": "repository", "root": "."}
 
 
