@@ -11,6 +11,7 @@ use crate::stops::types::StopAnswer;
 use crate::test_tables::TestTable;
 use crate::test_worker;
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 
 #[test]
 fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
@@ -26,11 +27,12 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
         Off,
     )
     .unwrap();
+    let decisions = Recorder::default();
     let policy = crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(
             crate::builder::evaluation(FunctionItems, &Off),
             crate::stops::concepts::sets::factory::new(Off),
-            Off,
+            decisions.clone(),
         ),
         crate::builder::prefix(Off, &work.input.tree),
         &Off,
@@ -64,6 +66,14 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
         work.node,
         StopAnswer::Empty,
     );
+    // Only the decision policy received this observer. Reopening the file borrow
+    // must retain it even after the demand publishes an empty table.
+    let snapshot = decisions.snapshot().expect("both stop checks closed");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(points["operators.stop.bind"].calls, 2);
+    assert_eq!(points["operators.stop"].calls, 2);
+    assert_eq!(points["operators.stop"].outcomes["Proceed"], 1);
+    assert_eq!(points["operators.stop"].outcomes["Empty"], 1);
 }
 
 fn check(

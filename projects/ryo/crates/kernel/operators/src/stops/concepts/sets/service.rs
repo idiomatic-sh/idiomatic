@@ -62,30 +62,32 @@ impl<I: Instruments> ObservationServicePort for SetsFactory<I> {
 }
 impl<I: Instruments> SetsBindingServicePort for SetsFactory<I> {
     type Probe<'a, S, P>
-        = SetsService<'a, I, S, P>
+        = SetsService<'a, Self, S, P>
     where
         Self: 'a,
         S: Tables + 'a,
         P: PlanInputsServicePort<S> + 'a;
 }
 impl<'a, W: ObservationServicePort, S: Tables, P: PlanInputsServicePort<S>>
-    From<(&'a W, &'a FileBuffers<S>, &'a P)> for SetsService<'a, W::Kit, S, P>
+    From<(&'a W, &'a FileBuffers<S>, &'a P)> for SetsService<'a, W, S, P>
 {
     fn from((policy, buffers, inputs): (&'a W, &'a FileBuffers<S>, &'a P)) -> Self {
         Self::new(policy.operation_observer(), buffers, inputs)
     }
 }
 /// Read the worker's tree and already-filled relations without taking a mutable borrow.
-pub(super) struct SetsService<'a, I, S: Tables, P> {
+pub(super) struct SetsService<'a, W: ObservationServicePort, S: Tables, P> {
     /// Recorder shared by all decisions for the worker.
-    instruments: &'a I,
+    instruments: &'a W::Kit,
     /// Existing relation fills and tables.
     buffers: &'a FileBuffers<S>,
     /// Syntax and facts for the current file.
     inputs: &'a P,
 }
 
-impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsService<'a, I, S, P> {
+impl<'a, I: Instruments, W: ObservationServicePort<Kit = I>, S: Tables, P: PlanInputsServicePort<S>>
+    SetsService<'a, W, S, P>
+{
     /// Borrow the worker state for a single read-only probe.
     pub(super) const fn new(
         instruments: &'a I,
@@ -597,7 +599,7 @@ impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsService<'a,
     }
 }
 impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
-    for SetsService<'_, I, S, P>
+    for SetsService<'_, SetsFactory<I>, S, P>
 {
     fn excludes_kinds(
         &self,
