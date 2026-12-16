@@ -338,10 +338,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         let mut current = start;
         let mut pending = None;
         let mut done = Presence::Absent;
-        let stack = Descendants {
-            base: desc_stack.len(),
-            desc_stack,
-        };
+        let stack = Descendants::from(desc_stack);
         let mut remaining = match direction {
             AxisPatternDir::Ancestor | AxisPatternDir::NearestAncestor => {
                 usize::from(FileSummary::from(tree).elements).max(1)
@@ -389,7 +386,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
                             }
                             child
                         } else if direction == AxisPatternDir::Descendant
-                            && stack.desc_stack.len() > stack.base
+                            && stack.desc_stack.len() > usize::from(stack.base)
                         {
                             children = Some(self.children(frame, stack.desc_stack.pop()?));
                             continue;
@@ -697,12 +694,20 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<I, M> {
 /// Restore the caller's pending descendants on exhaustion or early return.
 struct Descendants<'a> {
     /// Stack depth on entry to this hop.
-    base: usize,
+    base: Count,
     /// Scratch shared by nested axis traversals.
     desc_stack: &'a mut Vec<Position>,
 }
+impl<'a> From<&'a mut Vec<Position>> for Descendants<'a> {
+    fn from(desc_stack: &'a mut Vec<Position>) -> Self {
+        Self {
+            base: Count::from(desc_stack.len()),
+            desc_stack,
+        }
+    }
+}
 impl Drop for Descendants<'_> {
     fn drop(&mut self) {
-        self.desc_stack.truncate(self.base);
+        self.desc_stack.truncate(usize::from(self.base));
     }
 }

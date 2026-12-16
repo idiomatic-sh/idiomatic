@@ -22,9 +22,10 @@ pub(super) struct CachedRelationExtent {
     pub(super) extent: NativeExtent,
 }
 
-/// Counts of runnable single-node, multi-hop, and union matchers seeded for the current file.
-#[derive(Clone, Copy)]
-pub(super) struct SeededCounts {
+/// Active matcher counts and their initialized file state.
+pub(super) struct SeededMatchers<'a> {
+    /// File state ready for dispatch.
+    pub(super) scratch: &'a mut PrefixScratch,
     /// Active single-node CSR matchers.
     pub(super) single_nodes: Count,
     /// Active multi-hop tree-pattern matchers.

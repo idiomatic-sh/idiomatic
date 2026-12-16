@@ -11,6 +11,7 @@ pub mod native_keyed;
 pub mod native_probe;
 pub mod native_rows;
 pub mod native_tables;
+pub(in crate::run) mod prefix_epoch;
 /// Run an active prefix scan.
 pub mod prefix_eval;
 /// Match tree nodes and choose pattern anchors.

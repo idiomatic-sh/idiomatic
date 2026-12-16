@@ -26,6 +26,7 @@ use crate::run::concepts::prefix_materialize::types::HitColumns;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::interface::RunServicePort as _;
+use crate::run::service_test::Recording;
 use crate::run::types::FileBuffers;
 use crate::run::types::NodeTable;
 use crate::run::types::TextCarriage;
@@ -37,7 +38,8 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use crate::test_worker::{Context, Inputs};
 use instrumentation::Off;
-use instrumentation::recording::Recorder;
+use instrumentation::recording::{Recorder, Snapshot};
+
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextLookup;
@@ -202,7 +204,8 @@ fn scoped_projection_uses_the_active_dictionary_and_releases_duplicate_rows() {
     assert_eq!(calls.first_rows.load(Ordering::Relaxed), 2);
 }
 
-fn check(service: &impl PrefixMaterializeServicePort) {
+fn check(service: &impl PrefixMaterializeServicePort<Kit = Recorder>) {
+    assert_eq!(service.observer(), &Recording(Snapshot::default()));
     let mut work = builder::restore_graph(
         builder::empty_tree(),
         ryo_symbols::factory::new(Off),

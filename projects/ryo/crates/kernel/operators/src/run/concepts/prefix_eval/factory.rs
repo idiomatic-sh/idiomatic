@@ -12,7 +12,7 @@ pub fn new<I, M, P, U>(
     pass: M,
     patterns: P,
     unions: U,
-) -> impl PrefixEvalServicePort + Clone + Send + Sync
+) -> impl PrefixEvalServicePort<Kit = I> + Clone + Send + Sync
 where
     U: PrefixUnionServicePort + Clone + Send + Sync,
     I: Instruments,

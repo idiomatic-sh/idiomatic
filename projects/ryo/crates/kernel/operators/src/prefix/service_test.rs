@@ -1,9 +1,13 @@
 //! Unit proofs for `run::concepts::prefix::service` lifecycle and shrinking.
 #![cfg(test)]
 use super::interface::{PrefixSelectionServicePort as _, PrefixServicePort};
-use super::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset, PrefixSuspendDepth};
+use super::types::{
+    MatcherEvalStatus, MatcherFileState, PrefixEpoch, PrefixHitOffset, PrefixSuspendDepth,
+};
+use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
+use crate::prefix_pass::interface::PrefixPassServicePort as _;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixDedup, PrefixFingerprint, PrefixMatcher, PrefixMatcherId,
     PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
@@ -14,6 +18,7 @@ use crate::run::concepts::{
     prefix_union, row_groups,
 };
 use crate::run::interface::RunServicePort;
+use crate::run::types::PrefixPassInput;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -209,7 +214,10 @@ fn unused_workers_do_not_allocate_prefix_storage_at_file_or_request_boundaries()
     assert!(buffers.scratch.prefix.is_none());
 }
 
-fn check(service: &impl PrefixServicePort) {
+fn check<W>(service: &W)
+where
+    W: PrefixServicePort,
+{
     let empty = PreparedProgram::default();
     let mut active = PreparedProgram::default();
     active.0.prefix.matchers = Box::from([PrefixMatcher {
@@ -234,6 +242,41 @@ fn check(service: &impl PrefixServicePort) {
     );
     assert_eq!(service.compiled_node_count(&empty), Count::from(0_usize));
     assert_eq!(service.compiled_node_count(&active), Count::from(2_usize));
+    let tree = crate::builder::empty_tree();
+    let input = PrefixPassInput {
+        tree: tree.as_ref(),
+        source: OpenFileBytes::from([].as_slice()),
+        kind_words: &[100_u64.into()],
+        field_words: &[],
+        text_kinds: &[TextCarriage::Omitted],
+    };
+    let mut buffers = FileBuffers::from(Store::<false>::default());
+    W::Selection::from((service, &mut buffers.scratch)).activate_root(&empty, 0.into());
+    assert!(buffers.scratch.prefix.is_none());
+    W::Selection::from((service, &mut buffers.scratch))
+        .activate_nodes(&active, &[0.into(), 1.into(), 2.into()]);
+
+    let selected = buffers.scratch.prefix.as_deref().unwrap();
+    assert_eq!(selected.active_list, [PrefixMatcherId(0)]);
+    let mut selection = W::Selection::from((service, &mut buffers.scratch));
+    selection.begin_active_selection();
+    selection.activate_root(&active, 0.into());
+    selection.activate_root(&active, 0.into());
+    crate::prefix_pass::factory::new(selection, |_| NativeExtent::Own)
+        .execute_active_pass(&active, &input);
+    let scanned = buffers.scratch.prefix.as_deref().unwrap();
+    assert_eq!(scanned.active_list, [PrefixMatcherId(0)]);
+    assert_eq!(scanned.states[0].status, MatcherEvalStatus::EmptyOwn);
+    assert_eq!(scanned.states[0].epoch, PrefixEpoch(1));
+    let next_selection = W::Selection::from((service, &mut buffers.scratch));
+    crate::prefix_pass::factory::new(next_selection, |_| {
+        panic!("empty selection resolved a relation")
+    })
+    .run_prefix_pass(&active, &[], &input);
+    let scratch = buffers.scratch.prefix.as_deref().unwrap();
+    assert_eq!(scratch.active_list, Vec::<PrefixMatcherId>::new());
+    assert_eq!(scratch.file_epoch, PrefixEpoch(2));
+    assert_eq!(scratch.states[0].epoch, PrefixEpoch(1));
 }
 
 #[test]

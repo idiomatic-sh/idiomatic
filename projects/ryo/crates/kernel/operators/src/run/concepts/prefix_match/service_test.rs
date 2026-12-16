@@ -16,9 +16,11 @@ use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixPatternBytes, PrefixPredicateId,
 };
 use crate::run::concepts::prefix_match::types::EvalOutcome;
+use crate::run::service_test::Recording;
 use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
 use instrumentation::Off;
+use instrumentation::recording::{Recorder, Snapshot};
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort as _;
@@ -121,10 +123,14 @@ fn checks_the_same_token_through_the_worker_lookup_and_pattern_guards() {
     sink.token(1.into(), 0.into(), 0.into(), 3.into());
     sink.leave_node(3.into());
     let read = sink.finished();
+    let kit = Recorder::default();
     check(
-        &super::factory::new(Off, read.lookup().clone()),
+        &super::factory::new(kit.clone(), read.lookup().clone()),
         read.as_ref(),
     );
+    let recorded = kit.snapshot().unwrap();
+    let point = &recorded.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_match::service::select_rarest_anchor"];
+    assert_eq!(point.calls, 2);
 }
 
 /// Register, posting count and whether candidates come from the kind index.
@@ -140,11 +146,11 @@ impl From<&AnchorChoice<'_>> for AnchorSummary {
     }
 }
 
-fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
-    assert_eq!(
-        service.reader().presence_of(tree, 7.into()),
-        Presence::Absent
-    );
+fn check(service: &impl PrefixMatchServicePort<Kit = Recorder>, tree: &FileColumns) {
+    let empty = Recording(Snapshot::default());
+    assert_eq!(service.operation_observer(), &empty);
+    let reader = service.reader();
+    assert_eq!(reader.presence_of(tree, 7.into()), Presence::Absent);
     let source = OpenFileBytes::from(b"abc".as_slice());
     let short = OpenFileBytes::from(b"ab".as_slice());
     let carriage = [TextCarriage::Omitted, TextCarriage::Carries];

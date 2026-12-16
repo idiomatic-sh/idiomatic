@@ -17,7 +17,7 @@ use crate::prefix::interface::PrefixServicePort;
 use crate::prefix::types::{PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::PrefixFingerprint;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
-use crate::run::concepts::prefix_eval;
+use crate::run::concepts::prefix_epoch::interface::PrefixEpochServicePort as _;
 use crate::run::concepts::request_seed::interface::RequestSeedServicePort;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::constants::{
@@ -622,7 +622,7 @@ where
 
 /// Clear per-file prefix state in O(1) without releasing cross-file caches.
 fn clear_file(scratch: &mut PrefixScratch) {
-    let _epoch = prefix_eval::service::bump_file_epoch(scratch);
+    let _epoch = scratch.bump_file_epoch();
     scratch.hit_positions.clear();
     scratch.multi_hits.clear();
     scratch.active_list.clear();

@@ -1,7 +1,7 @@
-//! Unit proofs for `run::concepts::prefix_eval::service` epoch bumping and direct CSR scanning.
+//! Unit proofs for `run::concepts::prefix_eval::service` direct CSR scanning.
 #![cfg(test)]
+
 use super::interface::{ActivePassServicePort as _, PrefixEvalServicePort};
-use super::service::bump_file_epoch;
 use crate::compare::types::LiteralWord;
 use crate::file_resources::types::OpenFileBytes;
 use crate::prefix::types::{MatcherEvalStatus, PrefixEpoch, PrefixScratch};
@@ -10,29 +10,18 @@ use crate::prepare::concepts::prefix::types::{
     PrefixFingerprint, PrefixMatcher, PrefixMatcherId, PrefixPatternBytes, PrefixPredicateId,
     SyntaxPrefixProgram,
 };
+use crate::run::service_test::Recording;
 use crate::run::types::{NativeExtent, PrefixPassInput, TextCarriage};
-use crate::steps::types::RelationInput;
-use instrumentation::recording::Recorder;
+use instrumentation::recording::{Recorder, Snapshot};
+
 use ryo_table::table::types::{CellWord, Count, Offset, Position};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 
-fn active<'a, A, F>(owner: &'a A, file: &'a mut PrefixScratch, resolve: F) -> A::Active<'a, F>
-where
-    A: PrefixEvalServicePort,
-    F: FnMut(RelationInput) -> NativeExtent + 'a,
-{
-    A::Active::from((owner, file, resolve))
-}
 #[test]
-fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
-    let mut scratch = PrefixScratch {
-        file_epoch: PrefixEpoch(u32::MAX),
-        ..PrefixScratch::default()
-    };
-    assert_eq!(bump_file_epoch(&mut scratch), PrefixEpoch(1));
-
+fn active_pass_records_exact_hits_and_rejects_missing_vocabulary() {
+    let mut scratch = PrefixScratch::default();
     let source = b"match_me other".to_vec();
     let mut tree = crate::builder::empty_tree();
     let sink = tree.writer(Count::from(4_usize));
@@ -79,6 +68,13 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
 
     let kind_words = [CellWord::from(100_u64), CellWord::from(101_u64)];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
+    let input = PrefixPassInput {
+        tree: tree.as_ref(),
+        source: OpenFileBytes::from(source.as_slice()),
+        kind_words: &kind_words,
+        field_words: &[],
+        text_kinds: &text_kinds,
+    };
     let kit = Recorder::default();
     let pass = crate::run::concepts::prefix_match::factory::new(kit.clone(), tree.lookup().clone());
     let walk = crate::run::concepts::prefix_pattern_walk::factory::new(kit.clone(), pass.clone());
@@ -92,36 +88,41 @@ fn epoch_bump_wraps_cleanly_and_active_pass_records_exact_hits() {
     );
     let unions =
         crate::run::concepts::prefix_union::factory::new(kit.clone(), patterns.clone(), tables);
-    let service = super::factory::new(kit.clone(), pass, patterns, unions);
-    active(&service, &mut scratch, |_| NativeExtent::Own).run_active_pass(
+    check(
+        &super::factory::new(kit.clone(), pass, patterns, unions),
         &program,
-        &PrefixPassInput {
-            tree: tree.as_ref(),
-            source: OpenFileBytes::from(source.as_slice()),
-            kind_words: &kind_words,
-            field_words: &[],
-            text_kinds: &text_kinds,
-        },
+        &input,
+        &mut scratch,
     );
+    let recorded = kit.snapshot().unwrap();
+    let point = &recorded.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_eval::service::run_active_pass"];
+    assert_eq!(point.calls, 3);
+}
+
+fn check<W>(
+    service: &W,
+    program: &SyntaxPrefixProgram,
+    input: &PrefixPassInput<'_>,
+    scratch: &mut PrefixScratch,
+) where
+    W: PrefixEvalServicePort<Kit = Recorder>,
+{
+    assert_eq!(service.observer(), &Recording(Snapshot::default()));
+    W::Active::from((service, &mut *scratch, |_| NativeExtent::Own))
+        .run_active_pass(program, input);
     assert_eq!(scratch.states[0].status, MatcherEvalStatus::HitsOwn);
     assert_eq!(scratch.hit_positions, vec![Position::from(1_u32)]);
-    for words in [&kind_words[..1], &kind_words[..0]] {
-        active(&service, &mut scratch, |_| {
+    for words in [&input.kind_words[..1], &input.kind_words[..0]] {
+        W::Active::from((service, &mut *scratch, |_| {
             panic!("missing vocabulary must decline before extent lookup")
-        })
+        }))
         .run_active_pass(
-            &program,
+            program,
             &PrefixPassInput {
-                tree: tree.as_ref(),
-                source: OpenFileBytes::from(source.as_slice()),
                 kind_words: words,
-                field_words: &[],
-                text_kinds: &text_kinds,
+                ..*input
             },
         );
         assert_eq!(scratch.hit_positions, Vec::<Position>::new());
     }
-    let recorded = kit.snapshot().unwrap();
-    let point = &recorded.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_eval::service::run_active_pass"];
-    assert_eq!(point.calls, 3);
 }

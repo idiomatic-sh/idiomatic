@@ -12,7 +12,7 @@ pub fn new<I, M, P, G>(
     pass: M,
     patterns: P,
     groups: G,
-) -> impl PrefixMaterializeServicePort + Clone + Send + Sync
+) -> impl PrefixMaterializeServicePort<Kit = I> + Clone + Send + Sync
 where
     I: Instruments,
     M: PrefixMatchServicePort + Clone + Send + Sync,
