@@ -1,13 +1,24 @@
 //! Assemble a worker from independently chosen kernel policies.
 use super::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use super::concepts::kernel_execution::interface::KernelExecutionServicePort as _;
 use super::interface::KernelsServicePort;
 use super::service::KernelsService;
-use super::types::SelectionPolicies;
+use super::types::{
+    DispatchFrame, Evaluation, KernelLoanService, KernelOutcome, KernelRun, PreparedStep,
+    SelectionPolicies,
+};
+use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::run::types::FileBuffers;
+use crate::run_driver::interface::RunDriverServicePort;
 
 use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
@@ -127,5 +138,78 @@ where
             frontier,
             &mut queue.walk,
         )
+    }
+}
+
+impl<'a, K, D, S, P, R> ActiveKernelServicePort<'a, S> for KernelLoanService<'a, K, D, S, P, R>
+where
+    K: ExecutionBindingServicePort + ObservationServicePort,
+    D: RunDriverServicePort<S>,
+    S: WorkerTablesServicePort + 'a,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    fn kernel(self, step: &PreparedStep) -> KernelOutcome<S::Table> {
+        let worker = self.worker;
+        let loan = self.frame;
+        let run = loan.run;
+        let mut frame = Evaluation {
+            driver: loan.driver,
+            program: run.program,
+            node: run.node,
+            buffers: loan.buffers,
+            inputs: loan.inputs,
+            resources: loan.resources,
+            excluded: run.excluded,
+            frame_slots: run.frame_slots,
+            primary_reader: loan.primary_reader,
+            rows_in: run.rows_in,
+            output: run.output,
+        };
+        crate::active_kernel::factory::new::<S, _, _>(worker.operation_observer(), move |request| {
+            let answer = worker.execution(&mut frame).execute(request);
+            KernelOutcome {
+                answer,
+                rows_in: frame.rows_in,
+                output: frame.output,
+            }
+        })
+        .kernel(step)
+    }
+}
+
+impl<'a, K, D, S: WorkerTablesServicePort + 'a, P, R>
+    From<(
+        &'a K,
+        &'a D,
+        &'a mut P,
+        &'a mut R,
+        &'a mut FileBuffers<S>,
+        Option<S::Reader<'a>>,
+        KernelRun<'a, S>,
+    )> for KernelLoanService<'a, K, D, S, P, R>
+{
+    fn from(
+        (worker, driver, inputs, resources, buffers, primary_reader, run): (
+            &'a K,
+            &'a D,
+            &'a mut P,
+            &'a mut R,
+            &'a mut FileBuffers<S>,
+            Option<S::Reader<'a>>,
+            KernelRun<'a, S>,
+        ),
+    ) -> Self {
+        Self {
+            worker,
+            frame: DispatchFrame {
+                driver,
+                inputs,
+                resources,
+                buffers,
+                primary_reader,
+                run,
+            },
+        }
     }
 }

@@ -16,9 +16,7 @@ use std::io;
 use std::io::{Error as IoError, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
-use suites::active_kernel::{
-    self, ActiveKernelReplay, Lookup, NestedPolicies, OrderedPolicies, PartitionReplay, Vacancy,
-};
+use suites::active_kernel::{self, ActiveKernelReplay, NestedPolicies, OrderedPolicies};
 use suites::compare::CompareReplay;
 use suites::file_run::{
     KindBucketReplay, KindReplay, NativeAxisReplay, ProjectReplay, RowGroupsReplay,
@@ -37,15 +35,17 @@ use suites::prepare::{
     StopMetadata,
 };
 use suites::run::{
-    BoundItemReplay, NestedAnti, OutputReplay, PlacesReplay, Probe, Restrict, UnionReplay,
-    WorkerFrameReplay, WorkerWordsReplay, WorkerWriteReplay,
+    BoundItemReplay, HistoricalWorkerReplay, NestedAnti, OutputReplay, PlacesReplay, Probe,
+    Restrict, UnionReplay, WorkerFrameReplay, WorkerWordsReplay, WorkerWriteReplay,
 };
-use suites::run_driver::DirectKernel;
-use suites::run_driver::RunDriverReplay;
+use suites::run_driver::{
+    AsOfPolicy, DifferencePolicy, DirectKernel, Lookup, OrderedMatchPolicy, PartitionReplay,
+    RunDriverReplay, Vacancy,
+};
 use suites::snapshot::SnapshotReplay;
 use suites::stops::FileGateReplay;
 use suites::stops::{StopBindingReplay, StopsReplay};
-use suites::worker::WorkerReplay;
+use suites::worker::{GatherPolicy, RenderPolicy, WorkerReplay};
 use suites::{compare, kernels, operator_catalog, prepare, run, stops};
 use tables::Store;
 #[path = "../tests/support/run/builder.rs"]
@@ -127,7 +127,7 @@ fn replay() -> Result<(), ReplayError> {
     function_file::register(&mut suite)?;
     let scalar_manifest = Capture::manifest(&manifest_dir.join("tests/fixtures/compare/affix"));
     run::historical_worker_replays(&mut suite, &kernels_dir)?;
-    active_kernel::paired_policies(&mut suite, &kernels_dir)?;
+    paired_policies(&mut suite, &kernels_dir)?;
     let bind_scan = |kit| {
         fixtures::bind_scan(
             builder::empty_tree(),
@@ -700,5 +700,37 @@ fn preparation_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayEr
             words,
         )
     })?;
+    Ok(())
+}
+
+/// Check the unary, set and ordered dispatches against the complete archived worker answers.
+fn paired_policies(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
+    let bind = |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            active_kernel::policy_services,
+        )
+    };
+    suite.run_with::<HistoricalWorkerReplay<RenderPolicy>, _>(
+        &Capture::manifest(&directory.join("render-syntax")),
+        bind,
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<GatherPolicy>, _>(
+        &Capture::manifest(&directory.join("group-min")),
+        bind,
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<DifferencePolicy>, _>(
+        &Capture::manifest(&directory.join("difference")),
+        bind,
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<AsOfPolicy>, _>(
+        &Capture::manifest(&directory.join("as-of")),
+        bind,
+    )?;
+    suite.run_with::<HistoricalWorkerReplay<OrderedMatchPolicy>, _>(
+        &Capture::manifest(&directory.join("ordered-match")),
+        bind,
+    )?;
     Ok(())
 }

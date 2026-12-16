@@ -1,6 +1,5 @@
 //! Derived requests now bind to a typed kernel and borrow the worker's equality postings.
 #![cfg(test)]
-use crate::active_kernel;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalProgram;
@@ -200,16 +199,20 @@ fn mismatched_recipe_preserves_the_output_slot() {
         let run = KernelRun {
             program: &work.plan,
             node: work.node,
-            buffers,
             excluded: None,
             frame_slots: &frame_slots,
-            primary_reader: None,
             rows_in: 7_u64.into(),
             output: NodeTable::Absent,
         };
-        let result =
-            active_kernel::factory::new(&kernels, driver, &mut work.input, &mut work.context)
-                .kernel(binding, run);
+        let result = crate::kernels::service_test::open(
+            &kernels,
+            driver,
+            &mut work.input,
+            &mut work.context,
+            buffers,
+            run,
+        )
+        .kernel(binding);
         cases::check(
             origin,
             label,

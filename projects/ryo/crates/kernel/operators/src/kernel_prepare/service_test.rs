@@ -1,5 +1,4 @@
 //! Preparation and execution must select the same worker.
-use crate::active_kernel;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
@@ -45,6 +44,10 @@ fn replacement_handles_both_binding_and_dispatch() {
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["operators.prepare.project"].calls, 2);
     assert_eq!(
+        points["ryo_operators::active_kernel::service::kernel"].calls,
+        2
+    );
+    assert_eq!(
         points["ryo_operators::kernels::concepts::kernel_execution::service::execute"].calls,
         2
     );
@@ -79,15 +82,20 @@ fn check(service: &impl KernelsServicePort<Store>) {
     let missing = KernelRun {
         program: &work.plan,
         node: u32::MAX.into(),
-        buffers,
         excluded: None,
         frame_slots: &slots,
-        primary_reader: None,
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let refused = active_kernel::factory::new(service, driver, &mut work.input, &mut work.context)
-        .kernel(&step, missing);
+    let refused = crate::kernels::service_test::open(
+        service,
+        driver,
+        &mut work.input,
+        &mut work.context,
+        buffers,
+        missing,
+    )
+    .kernel(&step);
     assert_eq!(refused.answer, Err(OperatorFault::NotRun));
     assert!(matches!(refused.output, NodeTable::Absent));
     let output = &Index::index(work.plan.as_ref(), work.node).shape;
@@ -99,15 +107,20 @@ fn check(service: &impl KernelsServicePort<Store>) {
     let ready = KernelRun {
         program: &work.plan,
         node: work.node,
-        buffers,
         excluded: None,
         frame_slots: &slots,
-        primary_reader: None,
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let result = active_kernel::factory::new(service, driver, &mut work.input, &mut work.context)
-        .kernel(&step, ready);
+    let result = crate::kernels::service_test::open(
+        service,
+        driver,
+        &mut work.input,
+        &mut work.context,
+        buffers,
+        ready,
+    )
+    .kernel(&step);
     assert_eq!(result.answer, Ok(()));
     let NodeTable::Materialized(TableHandle::Owned(rows)) = result.output else {
         panic!("the selected projection must publish its own table")

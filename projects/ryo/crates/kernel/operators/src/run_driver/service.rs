@@ -415,10 +415,8 @@ where
         let run = KernelRun {
             program,
             node,
-            buffers: self.buffers,
             excluded,
             frame_slots: &frame_slots,
-            primary_reader,
             rows_in: 0_u64.into(),
             output: NodeTable::Absent,
         };
@@ -427,8 +425,11 @@ where
             self.driver,
             &mut *self.inputs,
             &mut *self.resources,
+            &mut *self.buffers,
+            primary_reader,
+            run,
         ))
-        .kernel(step.as_ref(), run);
+        .kernel(step.as_ref());
         let publication = Publication(result.output);
         let rows_out = <E::Recipes as WorkerRecipeServicePort>::Session::from((
             self.driver.evaluator.recipes(),

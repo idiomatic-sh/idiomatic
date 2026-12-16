@@ -3,12 +3,13 @@ use super::interface::{KernelPrepareServicePort, OperatorShapeServicePort};
 use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::interface::KernelsServicePort;
-use crate::kernels::types::{KernelOutcome, KernelRun, PreparedStep};
+use crate::kernels::types::{DispatchFrame, KernelOutcome, KernelRun, PreparedStep};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
+use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
@@ -93,7 +94,7 @@ impl<
 {
     type Selection = K::Selection;
     type Active<'a, D, P, R>
-        = RoutedKernelService<'a, K, X, I, D, P, R>
+        = RoutedKernelService<'a, K, X, I, D, P, R, Store>
     where
         Self: 'a,
         Store: 'a,
@@ -103,7 +104,9 @@ impl<
 }
 
 /// Exclusive resources for a single operation.
-pub(super) struct RoutedKernelService<'a, K, X, I, D, P, R> {
+pub(super) struct RoutedKernelService<'a, K, X, I, D, P, R, Store: Tables> {
+    /// Retain one execution frame across the routing decision.
+    frame: DispatchFrame<'a, D, Store, P, R>,
     /// Retain the same routing policy and observer as preparation.
     kit: &'a I,
     /// Default implementation.
@@ -112,28 +115,28 @@ pub(super) struct RoutedKernelService<'a, K, X, I, D, P, R> {
     name: OperatorName,
     /// Selected implementation.
     replacement: &'a X,
-    /// Recursive upstream execution.
-    driver: &'a D,
-    /// File-local providers.
-    inputs: &'a mut P,
-    /// Dictionary and rendering resources.
-    resources: &'a mut R,
 }
 
-impl<'a, K, X, I: Instruments, D, P, R>
+impl<'a, K, X, I: Instruments, D, P, R, Store: Tables + 'a>
     From<(
         &'a KernelPrepareService<K, X, I>,
         &'a D,
         &'a mut P,
         &'a mut R,
-    )> for RoutedKernelService<'a, K, X, I, D, P, R>
+        &'a mut FileBuffers<Store>,
+        Option<Store::Reader<'a>>,
+        KernelRun<'a, Store>,
+    )> for RoutedKernelService<'a, K, X, I, D, P, R, Store>
 {
     fn from(
-        (worker, driver, inputs, resources): (
+        (worker, driver, inputs, resources, buffers, primary_reader, run): (
             &'a KernelPrepareService<K, X, I>,
             &'a D,
             &'a mut P,
             &'a mut R,
+            &'a mut FileBuffers<Store>,
+            Option<Store::Reader<'a>>,
+            KernelRun<'a, Store>,
         ),
     ) -> Self {
         Self::new(
@@ -141,38 +144,41 @@ impl<'a, K, X, I: Instruments, D, P, R>
             &worker.primary,
             worker.name,
             &worker.replacement,
-            driver,
-            inputs,
-            resources,
+            DispatchFrame {
+                driver,
+                inputs,
+                resources,
+                buffers,
+                primary_reader,
+                run,
+            },
         )
     }
 }
 
-impl<'a, K, X, I: Instruments, D, P, R> RoutedKernelService<'a, K, X, I, D, P, R> {
+impl<'a, K, X, I: Instruments, D, P, R, Store: Tables + 'a>
+    RoutedKernelService<'a, K, X, I, D, P, R, Store>
+{
     /// Retain the same observer and both borrowed choices for this step.
     pub(super) const fn new(
         kit: &'a I,
         primary: &'a K,
         name: OperatorName,
         replacement: &'a X,
-        driver: &'a D,
-        inputs: &'a mut P,
-        resources: &'a mut R,
+        frame: DispatchFrame<'a, D, Store, P, R>,
     ) -> Self {
         Self {
+            frame,
             kit,
             primary,
             name,
             replacement,
-            driver,
-            inputs,
-            resources,
         }
     }
 }
 
 impl<'a, S, K, X, I, D, P, R> ActiveKernelServicePort<'a, S>
-    for RoutedKernelService<'a, K, X, I, D, P, R>
+    for RoutedKernelService<'a, K, X, I, D, P, R, S>
 where
     S: Tables + 'a,
     K: KernelsServicePort<S>,
@@ -182,16 +188,40 @@ where
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
-    fn kernel(self, step: &PreparedStep, run: KernelRun<'a, S>) -> KernelOutcome<S::Table> {
+    fn kernel(self, step: &PreparedStep) -> KernelOutcome<S::Table> {
         let point = concat!(module_path!(), stringify!(::kernel)).into();
         let kit = self.kit;
         kit.measure(point, || {
+            let DispatchFrame {
+                driver,
+                inputs,
+                resources,
+                buffers,
+                primary_reader,
+                run,
+            } = self.frame;
             let result = if step.as_ref().name == self.name {
-                X::Active::from((self.replacement, self.driver, self.inputs, self.resources))
-                    .kernel(step, run)
+                X::Active::from((
+                    self.replacement,
+                    driver,
+                    inputs,
+                    resources,
+                    buffers,
+                    primary_reader,
+                    run,
+                ))
+                .kernel(step)
             } else {
-                K::Active::from((self.primary, self.driver, self.inputs, self.resources))
-                    .kernel(step, run)
+                K::Active::from((
+                    self.primary,
+                    driver,
+                    inputs,
+                    resources,
+                    buffers,
+                    primary_reader,
+                    run,
+                ))
+                .kernel(step)
             };
             let outcome = if result.as_ref().is_ok() {
                 stringify!(Succeeded)

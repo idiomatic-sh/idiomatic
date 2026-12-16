@@ -1,8 +1,8 @@
 //! Replay active kernel entry and the policy loans used to dispatch captured operations.
-use super::run::{HistoricalWorkerReplay, PartitionCase, WorkerCase};
 use super::run_driver::DirectKernel;
+use super::run_driver::PartitionCase;
 use super::stops;
-use super::worker::{self, GatherPolicy, RenderPolicy, Scan};
+use super::worker::{self, Scan};
 use crate::builder;
 use crate::builder::Work;
 use crate::fixtures::{self, Oracle, PartitionGraph, Services};
@@ -42,7 +42,6 @@ use op::operator_catalog::errors::OperatorFault;
 use op::operator_catalog::types::AntijoinArguments;
 use op::operator_catalog::types::AsOfArguments;
 use op::operator_catalog::types::OperatorItems;
-use op::operator_catalog::types::OperatorName;
 use op::operator_catalog::types::OrderedMatchArguments;
 use op::plan_inputs::interface::PlanInputsServicePort;
 use op::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
@@ -61,9 +60,9 @@ use op::steps::types::PlanNodeId;
 use op::steps::types::{RelationInput, SourceOrdinal};
 use rustc_hash::FxHashSet;
 use ryo_operators as op;
+use ryo_replay::ComponentKit;
 use ryo_replay::RecordingKit;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_replay::{ComponentKit, Suite};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::ColumnNumber;
@@ -73,9 +72,6 @@ use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
-use std::marker::PhantomData;
-use std::num::NonZeroU64;
-use std::path::Path;
 
 /// Record dispatches across the policy boundary. The isolated suite disables
 /// inner spans. In a workflow these timings include the nested production work.
@@ -553,139 +549,6 @@ impl PartitionCase for NestedPolicies {
     }
     const GRAPH: PartitionGraph = PartitionGraph::Nested;
 }
-/// Eligibility and descent each consult the partition boundary.
-pub(crate) struct Lookup;
-impl PartitionCase for Lookup {
-    const OPERATION: OperationId = OperationId::new("kernel.partition-lookup");
-    const CALLS: NonZeroU64 = NonZeroU64::new(2).expect("partition checks");
-    type Observer = ComponentKit;
-    fn observer(kit: RecordingKit) -> ComponentKit {
-        kit.at_batch_point("ryo_operators::kernels::concepts::partition_binding::service::lookup")
-    }
-    const GRAPH: PartitionGraph = PartitionGraph::Ordered;
-}
-/// Check both lookups and the final vacancy before the restricted descent.
-pub(crate) struct Vacancy;
-impl PartitionCase for Vacancy {
-    const OPERATION: OperationId = OperationId::new("kernel.partition-slots");
-    const CALLS: NonZeroU64 = NonZeroU64::new(3).expect("partition checks");
-    type Observer = ComponentKit;
-    fn observer(kit: RecordingKit) -> ComponentKit {
-        kit.at_batch_point("ryo_operators::kernels::concepts::partition_binding::service::slots")
-    }
-    const GRAPH: PartitionGraph = PartitionGraph::Ordered;
-}
-/// Rebuild the selected graph outside the measured call.
-pub(crate) struct PartitionReplay<P>(PhantomData<P>);
-impl<
-    Bind: FnOnce(P::Observer, &Tree, Words) -> Services<K, D, G>,
-    K: KernelPrepareServicePort + 'static,
-    G: LogicalProgramServicePort + 'static,
-    D: RunServicePort<Store> + 'static,
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-    P: PartitionCase,
-> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for PartitionReplay<P>
-{
-    const OPERATION: OperationId = P::OPERATION;
-    type Prepared = Work<Tree, Words, D>;
-    type Expected = Oracle;
-    type Output<'a> = Result<NodeTable<TestTable>, OperatorFault>;
-    fn prepare(
-        capture: &Capture,
-        kit: (RecordingKit, Words, (Tree, Bind)),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let (kit, dictionaries, (file, bind)) = kit;
-        if capture.operation_count(P::OPERATION)? != P::CALLS.get() {
-            return Err(fixtures::err(
-                "unexpected call count for the partition execution",
-            ));
-        }
-        let input =
-            serde_json::from_slice(capture.file("input.capture")?).map_err(fixtures::err)?;
-        let expected = fixtures::validate_oracle(
-            serde_json::from_slice(capture.file("expected.capture")?).map_err(fixtures::err)?,
-        )?;
-        let observer = P::observer(kit);
-        let services = bind(observer.clone(), &file, dictionaries.clone());
-        let file_tree = (file, services);
-        let prepared =
-            fixtures::partition_work(file_tree, dictionaries.clone(), input, P::GRAPH, observer)?;
-        Ok(Preparation { prepared, expected })
-    }
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        builder::execute(state)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        fixtures::verify(expected, actual, checks);
-    }
-}
-
-/// Verify the ordered policy chosen on the archived as-of rows.
-struct AsOfPolicy;
-impl WorkerCase for AsOfPolicy {
-    const KIND: OperatorName = OperatorName::AsOf;
-    const OPERATION: OperationId = OperationId::new("policy.as-of");
-    type Observer = RecordingKit;
-    fn observer(kit: RecordingKit) -> RecordingKit {
-        kit
-    }
-}
-/// Verify the ordered policy chosen on the archived matching pairs.
-struct OrderedMatchPolicy;
-impl WorkerCase for OrderedMatchPolicy {
-    const KIND: OperatorName = OperatorName::OrderedMatch;
-    const OPERATION: OperationId = OperationId::new("policy.ordered-match");
-    type Observer = RecordingKit;
-    fn observer(kit: RecordingKit) -> RecordingKit {
-        kit
-    }
-}
-/// Check membership projection against the archived set difference.
-struct DifferencePolicy;
-impl WorkerCase for DifferencePolicy {
-    const KIND: OperatorName = OperatorName::Difference;
-    const OPERATION: OperationId = OperationId::new("policy.difference");
-    type Observer = RecordingKit;
-    fn observer(kit: RecordingKit) -> RecordingKit {
-        kit
-    }
-}
-/// Check the unary, set and ordered dispatches against the complete archived worker answers.
-pub(crate) fn paired_policies(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError> {
-    let bind = |kit| {
-        fixtures::bind_scan(
-            builder::empty_tree(),
-            fixtures::bind_words(kit),
-            policy_services,
-        )
-    };
-    suite.run_with::<HistoricalWorkerReplay<RenderPolicy>, _>(
-        &Capture::manifest(&directory.join("render-syntax")),
-        bind,
-    )?;
-    suite.run_with::<HistoricalWorkerReplay<GatherPolicy>, _>(
-        &Capture::manifest(&directory.join("group-min")),
-        bind,
-    )?;
-    suite.run_with::<HistoricalWorkerReplay<DifferencePolicy>, _>(
-        &Capture::manifest(&directory.join("difference")),
-        bind,
-    )?;
-    suite.run_with::<HistoricalWorkerReplay<AsOfPolicy>, _>(
-        &Capture::manifest(&directory.join("as-of")),
-        bind,
-    )?;
-    suite.run_with::<HistoricalWorkerReplay<OrderedMatchPolicy>, _>(
-        &Capture::manifest(&directory.join("ordered-match")),
-        bind,
-    )?;
-    Ok(())
-}
-
 /// Restore the captured input, worker and independent row oracle for this service.
 pub(crate) struct ActiveKernelReplay;
 impl<

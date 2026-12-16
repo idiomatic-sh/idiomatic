@@ -1,19 +1,51 @@
 //! A kernel worker binds recipes and constructs the corresponding execution.
+use super::types::KernelRun;
 use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// A complete worker must support both preparation and execution for the same store.
+///
+/// A second activation cannot reuse either mutable file port while the first is live.
+///
+/// ```compile_fail,E0499
+/// # use ryo_operators::{
+/// #     file_resources::interface::FileResourcesServicePort,
+/// #     kernels::{interface::KernelsServicePort, types::KernelRun},
+/// #     plan_inputs::interface::PlanInputsServicePort,
+/// #     run::types::FileBuffers,
+/// #     run_driver::interface::RunDriverServicePort,
+/// # };
+/// # use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// # fn activate<'a, S, K, D, P, R>(
+/// #     worker: &'a K, driver: &'a D, inputs: &'a mut P, resources: &'a mut R,
+/// #     left: &'a mut FileBuffers<S>, right: &'a mut FileBuffers<S>,
+/// #     a: KernelRun<'a, S>, b: KernelRun<'a, S>,
+/// # ) where S: WorkerTablesServicePort, K: KernelsServicePort<S>, D: RunDriverServicePort<S>,
+/// #     P: PlanInputsServicePort<S>, R: FileResourcesServicePort {
+/// let first = K::Active::from((worker, driver, &mut *inputs, &mut *resources, left, None, a));
+/// let second = K::Active::from((worker, driver, &mut *inputs, &mut *resources, right, None, b));
+/// drop((first, second));
+/// # }
+/// ```
 pub trait KernelsServicePort<S: WorkerTablesServicePort>: KernelPrepareServicePort {
     /// Scalar vocabulary selected for this worker.
     type Selection;
     /// Bind the worker's execution policy to one exclusive set of file resources.
     type Active<'a, D, P, R>: ActiveKernelServicePort<'a, S>
-        + From<(&'a Self, &'a D, &'a mut P, &'a mut R)>
-        + 'a
+        + From<(
+            &'a Self,
+            &'a D,
+            &'a mut P,
+            &'a mut R,
+            &'a mut FileBuffers<S>,
+            Option<S::Reader<'a>>,
+            KernelRun<'a, S>,
+        )> + 'a
     where
         Self: 'a,
         S: 'a,

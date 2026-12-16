@@ -1,6 +1,5 @@
 //! A kernel invocation publishes through the result slot of the same borrowed worker.
 use super::types::{KernelOutcome, KernelRun};
-use crate::active_kernel;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
@@ -20,14 +19,11 @@ fn kernel_run_roundtrip_preserves_driver_and_selected_result() {
     let step = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let original = std::ptr::from_ref(driver).cast::<()>();
-    let service = active_kernel::factory::new(&kernels, driver, &mut work.input, &mut work.context);
     let mut run = KernelRun {
         program: &work.plan,
         node: u32::MAX.into(),
-        buffers,
         excluded: Some(&[]),
         frame_slots: &frame_slots,
-        primary_reader: None,
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
@@ -35,7 +31,15 @@ fn kernel_run_roundtrip_preserves_driver_and_selected_result() {
     assert_eq!(run.excluded, Some([].as_slice()));
     run.rows_in = 2_u64.into();
     run.output = NodeTable::Empty;
-    let outcome = service.kernel(step, run);
+    let outcome = crate::kernels::service_test::open(
+        &kernels,
+        driver,
+        &mut work.input,
+        &mut work.context,
+        buffers,
+        run,
+    )
+    .kernel(step);
     assert_eq!(outcome.answer, Err(OperatorFault::NotRun));
     let TestFrame {
         driver: returned, ..

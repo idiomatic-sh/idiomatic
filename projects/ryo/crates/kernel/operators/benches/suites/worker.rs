@@ -4,7 +4,7 @@
 
 use super::operator_catalog::PrefixInput;
 use super::prefix;
-use super::run::WorkerCase;
+use super::run_driver::WorkerCase;
 use crate::fixtures::Oracle;
 use crate::tables::TestTable;
 use instrumentation::Instruments;

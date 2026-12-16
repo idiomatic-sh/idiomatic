@@ -49,14 +49,10 @@ pub struct KernelRun<'r, S: Tables> {
     pub(crate) program: &'r PreparedProgram,
     /// Currently executing node.
     pub(crate) node: PlanNodeId,
-    /// Worker state and store used by this invocation.
-    pub(crate) buffers: &'r mut FileBuffers<S>,
     /// Explicitly scoped cells omitted by restricted as-of execution.
     pub(crate) excluded: Option<&'r [CellWord]>,
     /// Stable handles for a gated source and the partner of a paired read.
     pub(crate) frame_slots: &'r [OnceCell<S::Table>; 2],
-    /// Reader retained when the frame already opened that input to decide emptiness.
-    pub(crate) primary_reader: Option<S::Reader<'r>>,
     /// Input rows observed by the kernel.
     pub(crate) rows_in: CountAmount,
     /// Result awaiting publication in the worker frame.
@@ -154,4 +150,27 @@ impl<D, S: Tables, P, R> From<&Evaluation<'_, D, S, P, R>> for PlanNodeId {
     fn from(run: &Evaluation<'_, D, S, P, R>) -> Self {
         run.node
     }
+}
+
+/// File ports and plan bound to a single operation.
+pub(crate) struct DispatchFrame<'a, D, S: Tables, P, R> {
+    /// Recursive execution of earlier steps.
+    pub(crate) driver: &'a D,
+    /// File-local inputs.
+    pub(crate) inputs: &'a mut P,
+    /// File-local rendering and symbol resources.
+    pub(crate) resources: &'a mut R,
+    /// Reusable storage for the worker.
+    pub(crate) buffers: &'a mut FileBuffers<S>,
+    /// A source reader already opened by the driver to check emptiness.
+    pub(crate) primary_reader: Option<S::Reader<'a>>,
+    /// Plan and publication state retained through execution.
+    pub(crate) run: KernelRun<'a, S>,
+}
+/// Native execution policy bound to one dispatch.
+pub(super) struct KernelLoanService<'a, K, D, S: Tables, P, R> {
+    /// Selected worker.
+    pub(super) worker: &'a K,
+    /// Exclusive execution state.
+    pub(super) frame: DispatchFrame<'a, D, S, P, R>,
 }

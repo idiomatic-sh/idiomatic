@@ -47,12 +47,12 @@ use crate::prepare::types::StepScope;
 use crate::prepare::types::{FaultRisk, InputNumber, InputSet, LogicalNode, RowFailure};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
-use crate::run::types::NodeTable;
 use crate::run::types::TestFrame;
+use crate::run::types::{FileBuffers, NodeTable};
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
-use crate::test_tables::{PORTS, PortCall, Store, TestTable};
+use crate::test_tables::{PORTS, PortCall, Store, TestReader, TestTable};
 use crate::test_worker;
 use crate::test_worker::Inputs;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -156,13 +156,33 @@ impl KernelsServicePort<Store> for ProjectOverride {
         P: PlanInputsServicePort<Store> + 'a,
         R: FileResourcesServicePort + 'a;
 }
-impl<'a, D, P, R> From<(&'a Self, &'a D, &'a mut P, &'a mut R)> for ProjectOverride {
-    fn from((selected, _, _, _): (&'a Self, &'a D, &'a mut P, &'a mut R)) -> Self {
+impl<'a, D, P, R>
+    From<(
+        &'a Self,
+        &'a D,
+        &'a mut P,
+        &'a mut R,
+        &'a mut FileBuffers<Store>,
+        Option<TestReader<'a>>,
+        KernelRun<'a, Store>,
+    )> for ProjectOverride
+{
+    fn from(
+        (selected, _, _, _, _, _, _): (
+            &'a Self,
+            &'a D,
+            &'a mut P,
+            &'a mut R,
+            &'a mut FileBuffers<Store>,
+            Option<TestReader<'a>>,
+            KernelRun<'a, Store>,
+        ),
+    ) -> Self {
         selected.clone()
     }
 }
-impl<'a> ActiveKernelServicePort<'a, Store> for ProjectOverride {
-    fn kernel(self, step: &PreparedStep, _run: KernelRun<'a, Store>) -> KernelOutcome<TestTable> {
+impl ActiveKernelServicePort<'_, Store> for ProjectOverride {
+    fn kernel(self, step: &PreparedStep) -> KernelOutcome<TestTable> {
         assert_eq!(step.as_ref().name, OperatorName::Project);
         match self {
             Self::Refuse => OperatorFault::WrongBinding.into(),
@@ -733,4 +753,21 @@ where
     P: SelectionPathsServicePort + 'a,
 {
     B::Scan::from((binding, paths))
+}
+/// Assemble the worker-selected loan exactly as the driver does.
+pub(crate) fn open<'a, K, D, P, R>(
+    worker: &'a K,
+    driver: &'a D,
+    inputs: &'a mut P,
+    resources: &'a mut R,
+    buffers: &'a mut FileBuffers<Store>,
+    run: KernelRun<'a, Store>,
+) -> K::Active<'a, D, P, R>
+where
+    K: KernelsServicePort<Store>,
+    D: RunDriverServicePort<Store>,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    K::Active::from((worker, driver, inputs, resources, buffers, None, run))
 }

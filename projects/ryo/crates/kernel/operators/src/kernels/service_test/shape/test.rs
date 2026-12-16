@@ -1,5 +1,4 @@
 //! Projection resolves columns from the provided input schema.
-use crate::active_kernel;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::compare::types::FunctionItems;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
@@ -123,15 +122,20 @@ fn check(service: &(impl KernelsServicePort<Store> + OperatorShapeServicePort<Op
     let run = KernelRun {
         program: &work.plan,
         node: work.node,
-        buffers,
         excluded: None,
         frame_slots: &[const { OnceCell::new() }; 2],
-        primary_reader: None,
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let outcome = active_kernel::factory::new(service, driver, &mut work.input, &mut work.context)
-        .kernel(&step, run);
+    let outcome = crate::kernels::service_test::open(
+        service,
+        driver,
+        &mut work.input,
+        &mut work.context,
+        buffers,
+        run,
+    )
+    .kernel(&step);
     assert_eq!(outcome.answer, Ok(()));
     assert_eq!(outcome.rows_in, 3_u64.into());
     let NodeTable::Materialized(TableHandle::Owned(output)) = outcome.output else {

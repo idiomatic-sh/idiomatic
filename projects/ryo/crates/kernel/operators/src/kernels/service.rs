@@ -1,7 +1,7 @@
 //! Bind a worker to its catalog, selection and execution policies.
 use super::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use super::interface::KernelsServicePort;
-use crate::active_kernel::service::ActiveKernelService;
+use super::types::KernelLoanService;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::{
@@ -234,7 +234,7 @@ impl<
 {
     type Selection = <Self as ScalarBindingsServicePort>::Selection;
     type Active<'a, D, P, R>
-        = ActiveKernelService<'a, I, Self, D, P, R>
+        = KernelLoanService<'a, Self, D, Store, P, R>
     where
         Self: 'a,
         Store: 'a,

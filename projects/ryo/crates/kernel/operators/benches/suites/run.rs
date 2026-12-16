@@ -1,4 +1,5 @@
 //! Construct a worker driver with its installed kernel and stop services.
+use super::run_driver::{PartitionCase, WorkerCase};
 use crate::builder::Work;
 use crate::fixtures::{CapturedTable, Invocation, Oracle};
 use crate::fixtures::{PartitionGraph, Services};
@@ -227,22 +228,6 @@ impl<
     {
         fixtures::verify(expected, actual, checks);
     }
-}
-
-/// Typed selection of one kernel call preserved by the historical worker capture.
-pub(crate) trait WorkerCase {
-    /// Operation selected by the replay CLI.
-    const OPERATION: OperationId;
-    /// Real registered operator whose arguments must match the historical invocation.
-    const KIND: OperatorName;
-    /// The measured entry and its call cardinality.
-    const CALLS: NonZeroU64 = NonZeroU64::MIN;
-    /// Whether to visit the captured closure in driver order via its single consumer.
-    const SEED_CLOSURE: bool = false;
-    /// Recorder matching the selected operation.
-    type Observer: Instruments;
-    /// Choose the recorder before constructing the worker.
-    fn observer(kit: RecordingKit) -> Self::Observer;
 }
 
 /// Inputs read from the pre-instrumentation worker.
@@ -1170,19 +1155,6 @@ impl<
     }
 }
 
-/// Select an exact production point and the graph that exercises it.
-pub(crate) trait PartitionCase {
-    /// Number of independent measured calls in this file execution.
-    const CALLS: NonZeroU64 = NonZeroU64::MIN;
-    /// Select this independent operation from the capture.
-    const OPERATION: OperationId;
-    /// Select a production component or the ordinary policy workflow.
-    type Observer: Instruments;
-    /// Select the recorder at the replay boundary.
-    fn observer(kit: RecordingKit) -> Self::Observer;
-    /// Reconstruct the plan matching the expected rows.
-    const GRAPH: PartitionGraph;
-}
 /// Check the decision to push keys into a partner.
 pub(crate) struct Probe;
 impl PartitionCase for Probe {
