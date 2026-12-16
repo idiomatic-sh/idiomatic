@@ -392,6 +392,8 @@ pub(crate) enum OperatorsPoint {
     Shape,
     /// One external request, including its recursive producers.
     WorkerRun,
+    /// Suspend the caller's file-local tables for a restricted evaluation.
+    WorkerRestrict,
     /// Installing an external request table in the worker frame.
     WorkerFrame,
     /// Publishing a dictionary into a previously unbound slot.

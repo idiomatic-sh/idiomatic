@@ -2,8 +2,8 @@
 use super::interface::RunServicePort;
 use super::schema::SuspendedFrame;
 use super::types::FrameIdentity;
-use super::types::WordBindingSlot;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
+use super::types::{OperatorsPoint, WordBindingSlot};
 use crate::compare::constants::{
     SOFT_CAP_DYNAMIC_LOCAL, SOFT_CAP_PAGE_EXCEPTIONS, SOFT_CAP_PAGE_SLOTS, SOFT_CAP_TESTED_PAGES,
 };
@@ -579,7 +579,12 @@ impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, I: Instruments> WorkerFr
     where
         S: 'a,
     {
-        SuspendedFrame::from(self)
+        let start = self
+            .instruments
+            .enter(OperatorsPoint::WorkerRestrict.into());
+        let loan = SuspendedFrame::from(self);
+        loan.instruments.leave(start, &[]);
+        loan
     }
     fn word_slot<'a>(
         &'a mut self,

@@ -26,6 +26,7 @@ roles = ["expected"]
 sha256 = "53df7db74c8392e1a6e2e96370e8a3a569f23a55140247f10d01011c9877cdab"
 
 [components]
+"run.restricted" = "src/run/service.rs"
 "worker.frame" = "src/frame_owner/service.rs"
 "worker.words" = "src/frame_owner/service.rs"
 "kernel.active" = "src/active_kernel/service.rs"
@@ -49,6 +50,8 @@ stop-bind-project = "src/stops/concepts/decision/service.rs"
 stop-project = "src/stops/concepts/decision/service.rs"
 
 [operations]
+# Open a restricted frame over the captured union, then verify the restored caller.
+"run.restricted" = 1
 "policy.prepare" = 1
 # Publish the restored union via row and column batches.
 "run.output" = 1
@@ -405,6 +408,12 @@ calls = 1
 counts = { rows_in = 116 }
 
 [[points]]
+operation = "run.restricted"
+point = "operators.worker.restrict"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "worker.frame"
 point = "operators.worker.frame"
 calls = 1
@@ -495,6 +504,7 @@ outcomes = { Ready = 2 }
 "kernel.active" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel_prepare.shape" = ["ordered-output-names"]
 "worker.words" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
+"run.restricted" = ["isolated-frame", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "worker.frame" = ["frame-lifetime", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "worker.pack" = ["packed-column-words", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.driver" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

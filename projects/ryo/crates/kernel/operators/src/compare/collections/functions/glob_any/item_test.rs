@@ -246,7 +246,7 @@ fn function_contract() {
     crate::cases::check_function(
         &super::factory::new(
             kit.clone(),
-            crate::compare::concepts::glob_matching::factory::new(
+            &crate::compare::concepts::glob_matching::factory::new(
                 kit.clone(),
                 crate::compare::concepts::glob_pattern::factory::new(kit.clone()),
             ),
@@ -305,7 +305,7 @@ fn the_selected_compiler_receives_the_complete_alternative_list() {
             }
         }
     }
-    let item = super::factory::new(Recorder::default(), Replacement);
+    let item = super::factory::new(Recorder::default(), &Replacement);
     let alternatives = ["a?c", "*.rs"].map(|text| LiteralText::from(String::from(text)));
     let FunctionResult::Bound(bound) = item
         .apply(FunctionInput::Bind(PredicateInput::Alternatives(

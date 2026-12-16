@@ -1248,7 +1248,7 @@ impl<Owner: ?Sized> Counterexample<Owner> for PackedAnswer {
 
 /// Restore the original union before measuring its worker's packing loan.
 pub(crate) fn restore_union<Words>(
-    kit: RecordingKit,
+    kit: impl Instruments,
     dictionaries: Words,
     data: Invocation,
 ) -> Result<
@@ -1272,6 +1272,78 @@ where
         kit,
     )?;
     Ok((work, data.oracle))
+}
+
+/// Measure opening one restricted frame on a populated caller. The outer replay
+/// also includes the isolated lookup and teardown, but not the original union.
+pub(crate) struct RestrictedRunReplay;
+
+impl<
+    Bind: FnOnce(ComponentKit, &Tree, Words) -> Services<K, D, G>,
+    K: KernelPrepareServicePort + 'static,
+    G: LogicalProgramServicePort + 'static,
+    D: RunServicePort<Store> + 'static,
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+> ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))> for RestrictedRunReplay
+{
+    const OPERATION: OperationId = OperationId::new("run.restricted");
+    type Prepared = Work<Tree, Words, D>;
+    type Expected = Oracle;
+    type Output<'a>
+        = (NodeTable<TestTable>, &'a Self::Prepared)
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        (kit, words, (tree, bind)): (RecordingKit, Words, (Tree, Bind)),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let recorder = kit.at_point("operators.worker.restrict");
+        let services = bind(recorder.clone(), &tree, words.clone());
+        let mut case = fixtures::prepare(
+            (tree, services),
+            words,
+            capture,
+            recorder,
+            false,
+            <Self as ReplayCase<RecordingKit, (RecordingKit, Words, (Tree, Bind))>>::OPERATION,
+        )?;
+        // Prime a real caller slot. An empty caller cannot expose failed restoration.
+        if !matches!(
+            builder::execute(&mut case.prepared).map_err(fixtures::err)?,
+            NodeTable::Materialized(_)
+        ) {
+            return Err(fixtures::err(
+                "expected a populated caller before restriction",
+            ));
+        }
+        Ok(case)
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        let isolated = state.worker.restricted_frame().table(state.node);
+        (isolated, state)
+    }
+
+    fn verify<'a>(
+        expected: &Self::Expected,
+        (isolated, caller): Self::Output<'a>,
+        checks: &mut OracleChecks,
+    ) where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "isolated-frame",
+            match isolated {
+                NodeTable::Absent => Ok(()),
+                NodeTable::Empty | NodeTable::Materialized(_) => Err(fixtures::err(
+                    "the restricted frame exposed its caller's output",
+                )),
+            },
+        );
+        fixtures::verify(expected, Ok(caller.worker.table(caller.node)), checks);
+    }
 }
 
 /// Derived identity transport of each corpus's recorded union. This measures

@@ -8,14 +8,14 @@ use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 
 /// The scalar implementation registered for this function.
-pub(super) struct GlobAnyItem<Owner, Compiler> {
+pub(super) struct GlobAnyItem<'a, Owner, Compiler> {
     /// The observer that records the selected item.
     pub(super) owner: Owner,
     /// Compiler selected alongside this item.
-    pub(super) compiler: Compiler,
+    pub(super) compiler: &'a Compiler,
 }
 impl<Owner: ObservationServicePort, Compiler: GlobMatchingServicePort> FunctionsItem
-    for GlobAnyItem<Owner, Compiler>
+    for GlobAnyItem<'_, Owner, Compiler>
 {
     const NAME: Function = Function::GlobAny;
     fn apply(&self, input: FunctionInput<'_>) -> Result<FunctionResult, OperatorFault> {

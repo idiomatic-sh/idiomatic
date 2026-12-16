@@ -38,7 +38,7 @@ use suites::prepare::{
 };
 use suites::run::{
     BoundItemReplay, HistoricalWorkerReplay, NestedAnti, OutputReplay, PlacesReplay, Probe,
-    Restrict, UnionReplay, WorkerWriteReplay,
+    Restrict, RestrictedRunReplay, UnionReplay, WorkerWriteReplay,
 };
 use suites::run_driver::{
     AsOfPolicy, DifferencePolicy, DirectKernel, Lookup, OrderedMatchPolicy, PartitionReplay,
@@ -147,6 +147,7 @@ fn replay() -> Result<(), ReplayError> {
             fixtures::services::<RecordingKit, _, _>,
         )
     };
+    suite.run_corpus_matrix_with::<RestrictedRunReplay, _>(&run_dir, bind_scan)?;
     syntax_replays(&mut suite, &kernels_dir)?;
     let native_kind = Capture::manifest(&kernels_dir.join("native-kind"));
     bucket_replay(&mut suite, &native_kind)?;
@@ -672,7 +673,13 @@ fn transfer_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayErr
         let (kit, words) = fixtures::bind_words(kit);
         (kit, words, run::restore_union::<_>)
     };
-    suite.run_corpus_matrix_with::<WorkerFrameReplay, _>(directory, bind_union)?;
+    suite.run_corpus_matrix_with::<WorkerFrameReplay, _>(directory, |kit| {
+        let (kit, words) = fixtures::bind_words(kit);
+        // Exclude the isolation probe from the publication measurement.
+        (kit, words, |frame: RecordingKit, dictionaries, data| {
+            run::restore_union(frame.at_point("operators.worker.frame"), dictionaries, data)
+        })
+    })?;
     suite.run_corpus_matrix_with::<WorkerWordsReplay, _>(directory, |kit| {
         (
             bind_union(kit),
