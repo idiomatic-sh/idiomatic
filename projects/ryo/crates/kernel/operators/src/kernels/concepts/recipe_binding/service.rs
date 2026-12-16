@@ -19,7 +19,7 @@ use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::OperatorsPoint;
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
 use regex::bytes::Regex;

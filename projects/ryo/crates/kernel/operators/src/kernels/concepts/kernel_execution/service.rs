@@ -37,7 +37,7 @@ use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
 use crate::run_driver::interface::RunDriverServicePort;
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;

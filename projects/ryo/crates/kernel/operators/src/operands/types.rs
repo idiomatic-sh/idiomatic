@@ -256,12 +256,6 @@ impl AsRef<[SelectItem]> for SharedItems {
     }
 }
 
-impl From<Vec<SelectItem>> for SharedItems {
-    fn from(items: Vec<SelectItem>) -> Self {
-        Self(items.into())
-    }
-}
-
 impl From<Arc<[SelectItem]>> for SharedItems {
     fn from(items: Arc<[SelectItem]>) -> Self {
         Self(items)

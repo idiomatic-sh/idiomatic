@@ -12,7 +12,7 @@ use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort;
 use crate::run::concepts::recipe_session::schema::{RecipeHandle, RecipeLookup};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::{FileBuffers, NodeTable, Publication, WriterSlot};
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;

@@ -3,7 +3,7 @@ use crate::prepare::types::{
     BorrowedPlanLists, LogicalCapacity, LogicalNode, LogicalProgram, OwnedLogicalProgram,
     PlanInput, RuleOrdinal, SubjectScope,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 

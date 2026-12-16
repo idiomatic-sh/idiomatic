@@ -44,7 +44,7 @@ use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};

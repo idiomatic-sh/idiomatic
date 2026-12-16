@@ -30,7 +30,7 @@ use crate::prepare::concepts::prefix_patterns::schema::{
 use crate::prepare::types::{
     BoundGraph, BoundNode, BoundSource, FaultRisk, Producer, StepScope, TreeForm,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
 use ryo_table::table::schema::{ColumnNumber, Shape};

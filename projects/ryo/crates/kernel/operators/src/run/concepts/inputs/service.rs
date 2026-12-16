@@ -23,7 +23,8 @@ use crate::run::types::{
     FactRows, FrameColoring, HeldRows, NativeExtent, NodeTable, OverflowEpoch, RunPhase,
     WorkerStorage, WriterSlot,
 };
-use crate::steps::types::{NodeAddress, PlanNodeId, SourceOrdinal};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;
 use instrumentation::MeasurementCount;

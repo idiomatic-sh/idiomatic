@@ -10,6 +10,8 @@ pub mod errors;
 mod errors_test;
 pub mod factory;
 pub mod interface;
+#[cfg(test)]
+mod schema_test;
 mod service;
 #[cfg(test)]
 mod service_test;

@@ -24,7 +24,7 @@ use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, TreeForm,
 };
 use crate::run::types::{NativeExtent, RunPhase};
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::{RelationInput, SourceOrdinal};
 use instrumentation::Instruments;
 use rustc_hash::FxHasher;

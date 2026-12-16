@@ -16,7 +16,8 @@ use crate::prepare::types::{
     LogicalProgram, PreparedProgram, Producer, RowFailure, RuleFault, StepScope, StepSummary,
     StepTest,
 };
-use crate::steps::types::{NodeAddress, PlanNodeId};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_symbols::intern::interface::InternServicePort;

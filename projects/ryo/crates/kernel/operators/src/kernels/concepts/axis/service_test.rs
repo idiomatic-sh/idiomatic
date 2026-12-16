@@ -14,7 +14,7 @@ use crate::prepare::types::{BoundNode, BoundSource, PreparedProgram};
 use crate::prepare::types::{PlanInput, TreeForm, TreeInput};
 use crate::run::interface::RunServicePort;
 use crate::run::service_test::ScanRecorder;
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::test_streams;
 use crate::test_tables::TestTable;
 use crate::test_tables::{Store, TestReader, TestWriter};

@@ -2,7 +2,6 @@
 use crate::kernels::concepts::columns::schema::BoundCursors;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName};
-mod conversions;
 
 /// Reuse worker storage for partition ordinals and kinds across graph scans.
 #[derive(Debug)]

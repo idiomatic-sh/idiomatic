@@ -6,7 +6,7 @@ use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::concepts::select_execution::schema::Conjuncts;
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{

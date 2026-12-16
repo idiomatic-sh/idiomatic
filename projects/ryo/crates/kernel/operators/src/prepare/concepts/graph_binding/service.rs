@@ -12,7 +12,7 @@ use crate::prepare::types::{
     RelationMask, RelationOverflow, RowFailure, ScanSelectivity, StepScope, StopDeps, StopFlags,
     SubgraphWeight, TraversalCost,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashSet, FxHasher};

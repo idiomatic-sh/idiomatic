@@ -30,7 +30,7 @@ use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::concepts::writers::interface::WritersServicePort as Writers;
 use crate::run::types::RunPhase;
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;

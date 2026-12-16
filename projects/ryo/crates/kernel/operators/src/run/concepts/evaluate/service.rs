@@ -12,7 +12,7 @@ use crate::run::types::StopEpoch;
 use crate::run::types::WorkerStorage;
 use crate::run::types::{FileBuffers, FrameColoring, NodeTable, TableHandle};
 use crate::run::types::{FrameSlot, OperatorsPoint, SlotDirty};
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;

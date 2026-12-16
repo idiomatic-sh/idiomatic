@@ -5,7 +5,7 @@ use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::types::Publication;
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::test_operations;
 use crate::test_tables::{Store, TestTable};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;

@@ -12,7 +12,7 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, StopDeps, StopFlags, TreeForm,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::table::schema::ColumnNumber;

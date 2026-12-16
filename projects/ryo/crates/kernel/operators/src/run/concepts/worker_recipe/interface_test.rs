@@ -5,7 +5,7 @@ use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
 use crate::run::concepts::recipe_session::schema::RecipeLookup;
 use crate::run::types::FileBuffers;
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::test_tables::Store;
 use crate::{test_kernels, test_operations};
 use instrumentation::Off;

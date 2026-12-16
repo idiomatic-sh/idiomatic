@@ -32,7 +32,7 @@ use crate::run::concepts::prefix_union::types::UnionMaterialize;
 use crate::run::types::{
     FieldWords, FileBuffers, NativeExtent, NodeTable, PrefixPassInput, RunPhase, WorkerStorage,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
 use instrumentation::Instruments;

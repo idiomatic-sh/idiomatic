@@ -24,7 +24,7 @@ use crate::prepare::types::{
     BoundNode, Consumers, FaultRisk, PreparedProgram, ProbeReachability, Producer, StepScope,
 };
 use crate::run::types::{FileBuffers, NodeRows, RunPhase};
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Instruments;

@@ -32,7 +32,7 @@ use crate::run::types::OperatorsPoint;
 use crate::run::types::Publication;
 use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, TableHandle};
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::stop_file::interface::StopFileServicePort;
 use crate::stops::concepts::decision::interface::DecisionServicePort as _;

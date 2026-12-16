@@ -7,7 +7,8 @@ use crate::run::types::{
     FrameColoring, FrameSlot, FrameSlotEntry, NodeTable, RunPhase, SlotDirty, TableHandle,
     WorkerStorage,
 };
-use crate::steps::types::{NodeAddress, PlanNodeId};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::PlanNodeId;
 use instrumentation::CountAmount;
 use rustc_hash::FxHashSet;
 use ryo_table::table::types::RowCount;

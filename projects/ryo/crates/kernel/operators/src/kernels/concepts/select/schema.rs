@@ -4,7 +4,8 @@ use crate::operands::types::EdgeKeys;
 use crate::operator_catalog::concepts::select_execution::schema::{SeedJoin, SeedProjection};
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::prepare::types::{BoundNode, Consumers, PreparedProgram, Producer};
-use crate::steps::types::{NodeAddress, PlanNodeId};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::Shape;
 
 /// The plan facts required to recognize a closure join before consulting live file state.

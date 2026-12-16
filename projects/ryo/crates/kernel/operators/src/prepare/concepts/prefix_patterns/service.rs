@@ -24,7 +24,7 @@ use crate::prepare::concepts::prefix::types::{FieldCondition, NodeCheck};
 use crate::prepare::concepts::prefix_fields::interface::PrefixFieldsServicePort;
 use crate::prepare::concepts::prefix_predicates::interface::PrefixPredicatesServicePort;
 use crate::prepare::types::{BoundGraph, BoundNode, BoundSource, Producer, StepScope, TreeForm};
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;

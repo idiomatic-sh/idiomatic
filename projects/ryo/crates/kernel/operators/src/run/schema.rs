@@ -5,7 +5,7 @@ use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
 use crate::run::types::{
     FrameColoring, FrameProtection, FrameSlot, FrameSlotEntry, KnownStop, RunPhase, StopEpoch,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 #[cfg(debug_assertions)]
 use crate::steps::types::PlanNodeId;
 #[cfg(debug_assertions)]

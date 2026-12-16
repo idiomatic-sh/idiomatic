@@ -22,7 +22,7 @@ use crate::run::concepts::native_tables::schema::{BucketBudget, NativeProjection
 use crate::run::concepts::native_tables::schema::{BucketMaterialize, BucketScan, BucketedTable};
 use crate::run::types::FrameSlot;
 use crate::run::types::{NativeExtent, NodeTable, RunPhase, WorkerStorage, WriterSlot};
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;

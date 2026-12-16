@@ -15,7 +15,7 @@ use crate::prepare::types::{
     InputSet, LogicalProgram, PreparedNode, PreparedOverview, PreparedProgram, Producer,
     RelationInputs, RowFailure, RuleDemands, RuleOrdinal, SelectCall,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;

@@ -12,7 +12,7 @@ use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::FrameSlot;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::{Instruments, MeasurementCount};

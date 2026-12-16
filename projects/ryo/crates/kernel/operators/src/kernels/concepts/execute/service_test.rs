@@ -16,7 +16,7 @@ use crate::run::types::TestFrame;
 use crate::run::types::WriterSlot;
 use crate::run::types::{NodeTable, TableHandle};
 use crate::run_driver::interface::RunDriverServicePort;
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{run::types::FileBuffers, test_operations};

@@ -15,7 +15,7 @@ use crate::prepare::types::{
     BoundNode, Consumers, EmissionMode, FaultRisk, PartitionTarget, PreparedProgram,
     ProbeReachability, Producer, StaticPartitionEntry, StepScope,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
