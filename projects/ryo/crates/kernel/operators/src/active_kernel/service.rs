@@ -1,6 +1,7 @@
 //! Measure the selected operation for the lifetime of one exclusive file loan.
 use super::interface::ActiveKernelServicePort;
-use crate::kernels::types::{KernelOutcome, PreparedStep};
+use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::types::KernelOutcome;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 

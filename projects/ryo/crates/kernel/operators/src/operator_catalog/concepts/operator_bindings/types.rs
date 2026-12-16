@@ -1,5 +1,5 @@
 //! A binding result can carry a prepared step or literals awaiting interning.
-use crate::kernels::types::PreparedStep;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::operator_catalog::types::SharedRows;
 
 /// The selected recipe before assigning worker-specific literal IDs.

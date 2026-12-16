@@ -3,8 +3,10 @@ use crate::compare::types::{
     Comparator, ExpressionColumn, PlanExpression, RowComparison, Scalar, SourceAlias,
 };
 use crate::kernels::concepts::band::schema::PairPhase;
-use crate::kernels::concepts::execute::schema::KernelProgress;
-use crate::kernels::concepts::execute::schema::PairProbeState;
+use crate::kernels::concepts::execute::schema::{
+    KernelProgress, PairDescent, PairPartner, PairProbeOutcome, PairProbeState,
+    RestrictedSelectFrame,
+};
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::keyed::schema::PendingPairFrame;
@@ -13,7 +15,6 @@ use crate::kernels::concepts::partner_descent::interface::PartnerDescentServiceP
 use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
-use crate::kernels::schema::{PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame};
 use crate::kernels::service_test;
 use crate::operands::types::NullKeyPolicy;
 use crate::operands::types::{

@@ -1,12 +1,12 @@
 //! Small antijoin inputs fall back to an unrestricted unwind.
-use crate::kernels::concepts::execute::schema::{AntiPhase, PairProbeState};
+use crate::kernels::concepts::execute::schema::{
+    AntiPhase, PairDescent, PairProbeOutcome, PairProbeState,
+};
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingPairFrame};
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
 use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
-use crate::kernels::schema::PairDescent;
-use crate::kernels::schema::PairProbeOutcome;
 use crate::kernels::service_test;
 use crate::operands::types::NullKeyPolicy;
 use crate::operator_catalog::errors::OperatorFault;

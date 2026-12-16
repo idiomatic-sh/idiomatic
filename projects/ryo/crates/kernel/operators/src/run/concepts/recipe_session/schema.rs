@@ -1,5 +1,5 @@
 //! A prepared step remains valid when the worker replaces its cache entry.
-use crate::kernels::types::PreparedStep;
+use crate::kernel_prepare::types::PreparedStep;
 use std::sync::Arc;
 
 /// A share of one immutable prepared operation.

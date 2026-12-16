@@ -1,5 +1,5 @@
 //! Bind a node to a reusable worker recipe.
-use crate::kernels::types::PreparedStep;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::PreparedProgram;
 use crate::steps::types::PlanNodeId;

@@ -2,7 +2,7 @@
 use super::interface::WorkerRecipeServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
-use crate::kernels::types::PreparedStep;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::BoundNode;

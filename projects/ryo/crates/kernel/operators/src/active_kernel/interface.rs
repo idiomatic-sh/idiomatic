@@ -1,5 +1,6 @@
 //! Select a scoped implementation once, then pass only request data to it.
-use crate::kernels::types::{KernelOutcome, PreparedStep};
+use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::types::KernelOutcome;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Execute one prepared step while borrowing this worker's collaborators.

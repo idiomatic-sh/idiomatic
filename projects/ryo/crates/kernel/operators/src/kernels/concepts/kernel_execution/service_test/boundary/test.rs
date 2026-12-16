@@ -1,5 +1,5 @@
 //! Small boundary inputs skip restriction and remain available for ordinary selection.
-use crate::kernels::concepts::execute::schema::{KernelProgress, PairProbeState};
+use crate::kernels::concepts::execute::schema::{KernelProgress, PairProbeState, SubgraphDescent};
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
 use crate::kernels::concepts::keyed::schema::{PairProbePhase, SelectProbe, SelectedKey};
@@ -8,7 +8,6 @@ use crate::operator_catalog::collections::operators::select::types::ProjectedCol
 
 use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::kernels::schema::SubgraphDescent;
 use crate::kernels::service_test;
 use crate::operands::types::NullKeyPolicy;
 

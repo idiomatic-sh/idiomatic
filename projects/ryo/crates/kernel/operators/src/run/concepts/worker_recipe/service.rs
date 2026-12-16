@@ -3,9 +3,8 @@ use super::interface::WorkerRecipeServicePort;
 use crate::compare::types::{
     AnswerBank, AnswerPages, AnswerScope, AnswerSlot, BoundPredicate, Scalar,
 };
-use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::kernels::concepts::recipe::types::RecipeScope;
-use crate::kernels::types::PreparedStep;
+use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort;

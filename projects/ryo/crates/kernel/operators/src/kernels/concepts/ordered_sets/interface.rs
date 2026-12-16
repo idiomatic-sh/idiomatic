@@ -1,6 +1,6 @@
 //! Ordered-pair and set operations over materialized inputs.
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
-use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;

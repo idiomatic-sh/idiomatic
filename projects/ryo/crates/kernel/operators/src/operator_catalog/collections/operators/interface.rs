@@ -14,7 +14,7 @@ use ryo_table::table::schema::Shape;
 /// ```compile_fail,E0046
 /// # use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 /// # use ryo_operators::kernels::interface::KernelsServicePort;
-/// # use ryo_operators::{operator_catalog::errors::OperatorFault, steps::types::PlanNodeId, prepare::types::PreparedProgram, kernels::types::PreparedStep};
+/// # use ryo_operators::{operator_catalog::errors::OperatorFault, steps::types::PlanNodeId, prepare::types::PreparedProgram, kernel_prepare::types::PreparedStep};
 /// # #[derive(Clone)]
 /// # struct MissingKernel<K>(K);
 /// # impl<K: KernelPrepareServicePort> ryo_operators::kernel_prepare::interface::OperatorShapeServicePort<ryo_operators::operator_catalog::types::OperatorCall> for MissingKernel<K> {

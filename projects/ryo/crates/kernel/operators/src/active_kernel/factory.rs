@@ -1,7 +1,8 @@
 //! Bind a selected operation and its observer for one step.
 use super::interface::ActiveKernelServicePort;
 use super::service::ActiveKernelService;
-use crate::kernels::types::{KernelOutcome, PreparedStep};
+use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::types::KernelOutcome;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 

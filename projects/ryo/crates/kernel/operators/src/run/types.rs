@@ -1,8 +1,8 @@
 //! Input refusal and rendering details returned by the worker.
 use crate::compare::types::{AnswerBank, Function};
 use crate::file_resources::types::OpenFileBytes;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::schema::GraphScratch;
-use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::operator_catalog::errors::{OperatorFault, WithheldInput};

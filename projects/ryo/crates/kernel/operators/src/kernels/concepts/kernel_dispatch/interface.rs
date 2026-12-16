@@ -1,8 +1,7 @@
 //! Advance the selected operation and roll back unfinished work.
-use crate::kernels::concepts::execute::schema::KernelProgress;
-use crate::kernels::concepts::execute::schema::KernelState;
+use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::concepts::execute::schema::{KernelProgress, KernelState};
 use crate::kernels::concepts::recipe::types::StepRecipe;
-use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;

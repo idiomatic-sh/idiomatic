@@ -1,10 +1,10 @@
 //! A wrong recipe cannot publish rows or interfere with the next file loan.
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
-use crate::kernels::types::PreparedStep;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};

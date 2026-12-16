@@ -1,59 +1,12 @@
-//! Kernel publication, execution state and reusable file-local graph storage.
+//! Graph storage and selection scratch reused during file execution.
 use crate::compare::types::AnswerBank;
-use crate::kernels::concepts::execute::schema::KernelProgress;
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::concepts::storage::schema::{Components, NodeSlot, PartitionedVertex, Vertex};
-use crate::kernels::types::{Evaluation, KernelOutcome};
-use crate::operands::types::NullKeyPolicy;
-use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::SelectArguments;
-use crate::prepare::types::BoundNode;
 use crate::run::concepts::row_groups::schema::DistinctRows;
-use crate::run::types::{NodeTable, TableHandle};
-use crate::steps::types::{PlanNodeId, SourceOrdinal};
-use instrumentation::CountAmount;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, ColumnName, RowCount, RowNumber};
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Range;
-
-impl<D, S: Tables, P, R> Debug for Evaluation<'_, D, S, P, R> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(Evaluation))
-            .field(stringify!(node), &self.node)
-            .finish_non_exhaustive()
-    }
-}
-
-/// Transfer a replacement kernel's table to the driver. An absent result cannot be published.
-impl<T> From<(CountAmount, NodeTable<T>)> for KernelOutcome<T> {
-    fn from((rows_in, result): (CountAmount, NodeTable<T>)) -> Self {
-        let (answer, output) = match result {
-            NodeTable::Absent => (Err(OperatorFault::NotRun), NodeTable::Absent),
-            NodeTable::Empty => (Ok(()), NodeTable::Empty),
-            NodeTable::Materialized(table) => {
-                (Ok(()), NodeTable::Materialized(TableHandle::Owned(table)))
-            }
-        };
-        Self {
-            answer,
-            rows_in,
-            output,
-        }
-    }
-}
-
-impl<T> From<OperatorFault> for KernelOutcome<T> {
-    fn from(fault: OperatorFault) -> Self {
-        Self {
-            answer: Err(fault),
-            rows_in: 0_u64.into(),
-            output: NodeTable::Absent,
-        }
-    }
-}
 
 /// Source and destination spellings within the same input shape.
 #[derive(Clone, Copy, Debug)]
@@ -126,76 +79,4 @@ pub(crate) struct SelectScratch<'a> {
     pub seen: &'a mut DistinctRows,
     /// Lock-free 2-bit answer pages owned by the worker.
     pub answers: &'a mut AnswerBank,
-}
-
-/// Result of advancing a two-source `Select` keyed partner pushdown state machine.
-#[cfg_attr(test, derive(Debug, PartialEq))]
-pub(super) enum PairProbeOutcome<T> {
-    /// Suspended awaiting upstream node execution.
-    NeedNode(PlanNodeId),
-    /// Completed with a restricted owned partner table.
-    Restricted(T),
-    /// Partner could not be restricted; fall back to standard pull.
-    Fallback,
-}
-
-/// Outcome of resolving a two-source `Select` partner reader.
-pub(super) enum PairPartner<'r, Store>
-where
-    Store: Tables + 'r,
-{
-    /// Partner reader is ready with an optional pre-bucketed column.
-    Ready {
-        /// Opened partner reader.
-        reader: Store::Reader<'r>,
-        /// Optional bucketed column ordinal on the partner reader.
-        bucket: Option<ColumnNumber>,
-    },
-    /// Evaluation must suspend or finish immediately.
-    Suspend(KernelProgress),
-}
-
-/// Descent inputs shared by `descend_pair_anti` and `descend_pair_select`.
-pub(super) struct PairDescent<'r, S>
-where
-    S: Tables,
-{
-    /// Target derived node ID.
-    pub(super) target_id: PlanNodeId,
-    /// Bound target node metadata.
-    pub(super) target_node: &'r BoundNode,
-    /// Output column on `target_node` restricted to `keys`.
-    pub(super) target_col: ColumnNumber,
-    /// Store-owned distinct key iterator driving restriction.
-    pub(super) keys: S::DistinctKeys,
-    /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
-    pub(super) policy: NullKeyPolicy,
-}
-
-/// Descent inputs for `descend_partition_subgraph`.
-pub(super) struct SubgraphDescent<S>
-where
-    S: Tables,
-{
-    /// Output node ID of the closed partition-keyed subgraph.
-    pub(super) target_id: PlanNodeId,
-    /// Output column on `target_id` restricted to `keys`.
-    pub(super) target_col: ColumnNumber,
-    /// Store-owned distinct key iterator driving restriction.
-    pub(super) keys: S::DistinctKeys,
-    /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
-    pub(super) policy: NullKeyPolicy,
-}
-
-/// Metadata identifying one unwinding restricted two-source select frame.
-#[derive(Clone, Copy)]
-pub(super) struct RestrictedSelectFrame<'r> {
-    /// Plan node ID of this derived select.
-    pub(super) id: PlanNodeId,
-    /// Bound node of this derived select.
-    pub(super) node: &'r BoundNode,
-    /// Authored arguments of this derived select.
-    pub(super) args: &'r SelectArguments,
-    /// Companion input ordinal to resolve next.
-    pub(super) other_source: SourceOrdinal,
 }

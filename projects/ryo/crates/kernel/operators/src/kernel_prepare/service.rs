@@ -1,9 +1,10 @@
 //! Route each operation to its selected binder and executor.
 use super::interface::{KernelPrepareServicePort, OperatorShapeServicePort};
+use super::types::PreparedStep;
 use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::interface::KernelsServicePort;
-use crate::kernels::types::{DispatchFrame, KernelOutcome, KernelRun, PreparedStep};
+use crate::kernels::types::{DispatchFrame, KernelOutcome, KernelRun};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
 use crate::plan_inputs::interface::PlanInputsServicePort;

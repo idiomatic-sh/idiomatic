@@ -7,7 +7,9 @@ use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
-    AntiPhase, KernelDispatch, KernelProgress, KernelState, PairProbeState, PrimaryCount, PullKind,
+    AntiPhase, KernelDispatch, KernelProgress, KernelState, PairDescent, PairPartner,
+    PairProbeOutcome, PairProbeState, PrimaryCount, PullKind, RestrictedSelectFrame,
+    SubgraphDescent,
 };
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
@@ -21,9 +23,6 @@ use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
-use crate::kernels::schema::{
-    PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame, SubgraphDescent,
-};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
@@ -40,6 +39,7 @@ use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::schema::NodeAddress;
 
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
@@ -59,8 +59,7 @@ use crate::kernels::concepts::partition_binding::schema::{
 };
 use crate::kernels::concepts::partition_filter::interface::PartitionFilterServicePort;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
-use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::kernels::concepts::recipe::types::StepRecipe;
+use crate::kernels::concepts::recipe::types::{BoundOperation, StepRecipe};
 use crate::kernels::concepts::restricted::factory as restricted;
 use crate::kernels::concepts::restricted::interface::RestrictedServicePort as _;
 use crate::kernels::concepts::seeded_projection::factory as seeded_projection;
@@ -75,7 +74,6 @@ use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServic
 use crate::kernels::schema::Destinations;
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::types::Evaluation;
-use crate::kernels::types::PreparedStep;
 use crate::operands::types::NullKeyPolicy;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};

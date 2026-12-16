@@ -1,5 +1,6 @@
 //! Execute ordered-pair and set-algebra kernels over already-opened input readers.
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -12,7 +13,7 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::rows_kernel::interface::RowsKernelServicePort as _;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
-use crate::kernels::types::{Evaluation, PreparedStep};
+use crate::kernels::types::Evaluation;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;

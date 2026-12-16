@@ -1,7 +1,7 @@
 //! Bind logical plans to reusable kernel recipes.
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
 use crate::operator_catalog::types::{OperatorCall as Call, OperatorCall};
 use crate::prepare::concepts::demands::interface::DemandsServicePort as _;

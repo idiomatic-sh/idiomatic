@@ -2,11 +2,11 @@
 use super::interface::ExecuteServicePort;
 use super::schema::{PullKind, PullRequest};
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::types::Evaluation;
-use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::types::{BoundNode, StepScope};

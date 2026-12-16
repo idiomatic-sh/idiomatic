@@ -1,6 +1,5 @@
-//! Prepared ordinals and the live loans for evaluating one operator.
+//! Selected policies and live loans for evaluating one operator.
 use crate::compare::types::Scalar;
-use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::{FileBuffers, NodeTable, TableHandle};
@@ -17,30 +16,6 @@ pub struct SelectionPolicies<Planner, Access> {
     pub planner: Planner,
     /// Select a scan or probe given that candidate and the admission status.
     pub access: Access,
-}
-
-/// Immutable operator-specific record shared through the prepared graph.
-///
-/// The recipe's constructor belongs to the kernel that prepared it.
-///
-/// ```compile_fail,E0423
-/// use ryo_operators::kernels::types::PreparedStep;
-/// fn forged() -> PreparedStep { PreparedStep(todo!()) }
-/// ```
-///
-/// Owning the step does not grant mutable access to its internal recipe.
-///
-/// ```compile_fail,E0599
-/// use ryo_operators::kernels::types::PreparedStep;
-/// fn edit(step: &mut PreparedStep) { let _ = step.as_mut(); }
-/// ```
-#[derive(Debug)]
-pub struct PreparedStep(pub(crate) StepRecipe);
-
-impl AsRef<StepRecipe> for PreparedStep {
-    fn as_ref(&self) -> &StepRecipe {
-        &self.0
-    }
 }
 
 /// One operation's plan, data loans, and output state.

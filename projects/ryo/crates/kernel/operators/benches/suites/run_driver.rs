@@ -8,13 +8,14 @@ use ryo_operators::active_kernel::interface::ActiveKernelServicePort;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernel_prepare::interface::OperatorShapeServicePort;
+use ryo_operators::kernel_prepare::types::PreparedStep;
 use ryo_operators::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ryo_operators::kernels::concepts::traversal_binding::types::QueueLoan;
 use ryo_operators::kernels::concepts::worklist_kernel::interface::{
     WorklistKernelServicePort, WorklistKernelSessionServicePort as _,
 };
 use ryo_operators::kernels::interface::KernelsServicePort;
-use ryo_operators::kernels::types::{KernelOutcome, KernelRun, PreparedStep};
+use ryo_operators::kernels::types::{KernelOutcome, KernelRun};
 use ryo_operators::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::WorklistArguments;

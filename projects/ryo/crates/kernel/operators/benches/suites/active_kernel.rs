@@ -15,6 +15,7 @@ use op::compare::concepts::binding::schema::{BindingReply, SelectBindStep, Selec
 use op::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use op::file_resources::interface::FileResourcesServicePort;
 use op::kernel_prepare::interface::KernelPrepareServicePort;
+use op::kernel_prepare::types::PreparedStep;
 use op::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use op::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use op::kernels::concepts::ordered_sets::types::RightAccess;
@@ -34,7 +35,6 @@ use op::kernels::concepts::selection_access::types::{
     AccessPath, CandidateSource, PredicateAdmission,
 };
 use op::kernels::interface::KernelsServicePort;
-use op::kernels::types::PreparedStep;
 use op::kernels::types::{BoundCondition, Evaluation};
 use op::operands::types::NullKeyPolicy;
 use op::operands::types::ProbeMark;
