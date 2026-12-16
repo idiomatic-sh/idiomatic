@@ -62,23 +62,23 @@ impl<
     for ExecutionPoliciesService<I, Evaluator, Resolver, Native, Order, Scans, Writers>
 {
     type Evaluator = Evaluator;
-    fn evaluator(&self) -> &Evaluator {
+    fn evaluator(&self) -> &Self::Evaluator {
         &self.evaluator
     }
     type Resolver = Resolver;
-    fn resolver(&self) -> &Resolver {
+    fn resolver(&self) -> &Self::Resolver {
         &self.resolver
     }
     type Native = Native;
-    fn native(&self) -> &Native {
+    fn native(&self) -> &Self::Native {
         &self.native
     }
     type Order = Order;
-    fn order(&self) -> &Order {
+    fn order(&self) -> &Self::Order {
         &self.order
     }
     type Scans = Scans;
-    fn scans(&self) -> &Scans {
+    fn scans(&self) -> &Self::Scans {
         &self.scans
     }
     type Writers = Writers;

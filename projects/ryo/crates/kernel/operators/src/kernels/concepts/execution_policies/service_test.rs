@@ -10,9 +10,11 @@ use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::select_order::interface::SelectOrderServicePort as _;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
+use crate::operands::types::ProbeMark;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
@@ -29,6 +31,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellKind;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
+use std::ptr;
 
 use crate::compare::types::FunctionItems;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
@@ -589,4 +592,50 @@ fn counted_outputs_preserve_the_writer_contract_and_count_every_loan() {
     crate::run::concepts::writers::service_test::check(&writers);
     // Empty, row, gather, append, projection, partial failure, unopened failure.
     assert_eq!(writers.calls.load(Ordering::Relaxed), 7);
+}
+
+#[test]
+fn selected_order_obeys_both_explicit_probe_sides() {
+    let scans = builder::execution(Off, ryo_symbols::factory::new(Off));
+    check(&super::factory::new(
+        Off,
+        crate::run::concepts::evaluate::factory::new(Off),
+        crate::run::concepts::inputs::factory::new(
+            Off,
+            crate::run::concepts::native_tables::factory::new(Off),
+        ),
+        EmptyNative(Arc::new(AtomicUsize::new(0))),
+        crate::kernels::concepts::select_order::factory::new(Off),
+        scans.scans().clone(),
+        crate::run::concepts::writers::factory::new(Off),
+    ));
+}
+
+fn check(service: &impl ExecutionPoliciesServicePort) {
+    assert_eq!(
+        service
+            .order()
+            .partner_ordinal(&ProbeMark::Probed(0.into())),
+        SourceOrdinal::from(0)
+    );
+    assert_eq!(
+        service
+            .order()
+            .partner_ordinal(&ProbeMark::Probed(1.into())),
+        SourceOrdinal::from(1)
+    );
+    assert_eq!(
+        service
+            .order()
+            .order_pair_readers(0.into(), "left", "right"),
+        ["right", "left"]
+    );
+    assert_eq!(
+        service
+            .order()
+            .order_pair_readers(1.into(), "left", "right"),
+        ["left", "right"]
+    );
+    let retained = service.native();
+    assert!(ptr::eq(retained, service.native()));
 }

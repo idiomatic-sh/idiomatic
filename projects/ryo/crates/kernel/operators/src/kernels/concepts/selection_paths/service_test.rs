@@ -16,10 +16,11 @@ use instrumentation::Off;
 use ryo_table::table::types::{CellKind, KeyReach};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::ops::Index;
+mod pair;
 
 fn check(
-    mut paths: impl SelectionPathsServicePort,
-    mut rejected: impl SelectionPathsServicePort,
+    paths: &mut impl SelectionPathsServicePort,
+    rejected: &mut impl SelectionPathsServicePort,
     args: &SelectArguments,
 ) {
     let mut recipe = Selection {
@@ -38,18 +39,42 @@ fn check(
     };
     assert_eq!(paths.empty_input(), ScanInputs::Ready);
     assert_eq!(paths.run_select_pair(spec), Ok(BandHandled::Fallback));
-    assert_eq!(paths.run_select_general(spec), Ok(()));
     recipe.values[0] = Scalar::Column(1.into(), 0.into(), CellKind::Number);
+    let invalid = SelectSpec {
+        select: &recipe,
+        args,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
     assert_eq!(
-        rejected.run_select_general(SelectSpec {
-            select: &recipe,
-            args,
-            bucketed: [None, None],
-            phase: PairPhase::CrossFile,
-            reaches: [KeyReach::EveryPiece; 2],
-        }),
+        rejected.run_select_general(invalid),
         Err(OperatorFault::MissingInput)
     );
+    // A single-source distinct projection must resolve to source columns before opening its writer.
+    recipe.multiplicity = Multiplicity::Distinct;
+    recipe.values[0] = Scalar::Value(CellKind::Number, 7.into());
+    let unresolved = SelectSpec {
+        select: &recipe,
+        args,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
+    assert_eq!(
+        paths.run_select_general(unresolved),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    recipe.multiplicity = Multiplicity::All;
+    recipe.values[0] = Scalar::Column(0.into(), 0.into(), CellKind::Number);
+    let valid = SelectSpec {
+        select: &recipe,
+        args,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
+    assert_eq!(paths.run_select_general(valid), Ok(()));
 }
 
 #[test]
@@ -67,7 +92,7 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
     let state = &mut work.worker.frame_mut().scratch;
     let other = &mut invalid.worker.frame_mut().scratch;
     check(
-        super::factory::new(
+        &mut super::factory::new(
             &Off,
             &worker,
             &[table.reader()],
@@ -78,7 +103,7 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
                 answers: &mut state.answers,
             },
         ),
-        super::factory::new(
+        &mut super::factory::new(
             &Off,
             &worker,
             &[table.reader()],

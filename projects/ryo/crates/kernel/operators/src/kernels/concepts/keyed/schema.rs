@@ -98,7 +98,7 @@ pub(crate) enum NullKeyPolicy {
 }
 
 /// Oriented equijoin column pair `(kept, partner)` extracted from a two-source `Select`.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PairEquijoinColumns {
     /// Join key column on the driving (`kept`) input.
     pub kept: ColumnNumber,

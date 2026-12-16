@@ -1,6 +1,10 @@
 //! Verify keyed antijoin probes and restricted as-of evaluation.
 use super::interface::KeyedServicePort;
-use super::schema::ProbeEligibility;
+use super::schema::{PairEquijoinColumns, ProbeEligibility};
+use crate::compare::types::Scalar;
+use crate::operator_catalog::collections::operators::select::types::{
+    Candidates, Multiplicity, Selection,
+};
 
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns, SharedItems,
@@ -302,6 +306,38 @@ fn pair_probe_eligibility_reports_missing_nodes_and_skips_oversized_drivers() {
 }
 
 fn check(service: &impl KeyedServicePort<Store>) {
+    let numeric = [
+        crate::test_dispatch::numeric_shape(2),
+        crate::test_dispatch::numeric_shape(1),
+    ];
+    let selection = Selection {
+        admission: None,
+        candidates: Candidates::Pair {
+            left: 1.into(),
+            right: 0.into(),
+        },
+        multiplicity: Multiplicity::All,
+        condition: Scalar::Value(CellKind::Flag, 1_u64.into()),
+        values: Vec::new(),
+    };
+    assert_eq!(
+        service.pair_equijoin_columns(&selection, 0.into(), &numeric),
+        Some(PairEquijoinColumns {
+            kept: 0.into(),
+            partner: 1.into()
+        })
+    );
+    assert_eq!(
+        service.pair_equijoin_columns(&selection, 1.into(), &numeric),
+        Some(PairEquijoinColumns {
+            kept: 1.into(),
+            partner: 0.into()
+        })
+    );
+    assert_eq!(
+        service.pair_equijoin_columns(&selection, 1.into(), &numeric[..1]),
+        None
+    );
     let plan = PreparedProgram::default();
     let file = RunPhase::File(0.into());
     let after = RunPhase::AfterLastFile(AdmittedSubjects(&[]));

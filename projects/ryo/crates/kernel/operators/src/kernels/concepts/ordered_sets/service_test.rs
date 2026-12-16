@@ -587,7 +587,7 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
     let mark = frame.buffers.scratch.temporaries.len();
     let literal = &frame.program.as_ref()[frame.node];
     check(
-        &mut worker.execution(&mut frame).ordered_sets(),
+        &mut super::factory::new(&worker, &worker, worker.writers(), &mut frame),
         literal,
         &step,
     );
