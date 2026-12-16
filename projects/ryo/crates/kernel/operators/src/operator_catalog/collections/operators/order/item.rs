@@ -7,8 +7,10 @@ use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{OrderKind, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::schema::{
+    ExtendedFields, FieldIndex, FieldIndices,
+};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -19,6 +21,7 @@ use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, RowNumber, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
@@ -33,16 +36,19 @@ fn inputs(arguments: &OrderArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &OrderArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(<&Shape>::try_from(InputShapes(shapes))?.with_columns([
-        ShapeColumn {
-            name: arguments.rank.clone(),
-            kind: CellKind::Number,
-        },
-        ShapeColumn {
-            name: arguments.step.clone(),
-            kind: CellKind::Number,
-        },
-    ]))
+    Ok(Shape::from(ExtendedFields(
+        <&Shape>::try_from(InputShapes(shapes))?,
+        [
+            ShapeColumn {
+                name: arguments.rank.clone(),
+                kind: CellKind::Number,
+            },
+            ShapeColumn {
+                name: arguments.step.clone(),
+                kind: CellKind::Number,
+            },
+        ],
+    )))
 }
 
 /// Compare the same character and decimal runs as a bound natural comparison.
@@ -159,11 +165,14 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let keys = source.cursors(&shape.ordinals(&arguments.keys)?);
-                let position = source.column(shape.ordinal(&arguments.position)?);
+                let keys = source.cursors(&Vec::try_from(FieldIndices(shape, &arguments.keys))?);
+                let position = source.column(ColumnNumber::try_from(FieldIndex(
+                    shape,
+                    &arguments.position,
+                ))?);
                 let mut comparisons = Vec::with_capacity(arguments.by.len());
                 for comparison in &arguments.by {
-                    let id = shape.ordinal(&comparison.column)?;
+                    let id = ColumnNumber::try_from(FieldIndex(shape, &comparison.column))?;
                     comparisons.push((
                         source.column(id),
                         source.kind(id),

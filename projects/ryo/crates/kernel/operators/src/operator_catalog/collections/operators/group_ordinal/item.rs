@@ -4,8 +4,10 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::{
+    ExtendedFields, FieldIndex, FieldIndices,
+};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -15,6 +17,7 @@ use crate::run::concepts::row_groups::schema::Groups;
 use instrumentation::Instruments as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
@@ -26,12 +29,13 @@ fn inputs(arguments: &GroupOrdinalArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupOrdinalArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(
-        <&Shape>::try_from(InputShapes(shapes))?.with_columns([ShapeColumn {
+    Ok(Shape::from(ExtendedFields(
+        <&Shape>::try_from(InputShapes(shapes))?,
+        [ShapeColumn {
             name: arguments.output.clone(),
             kind: CellKind::Number,
-        }]),
-    )
+        }],
+    )))
 }
 
 impl<'scan, Session> GroupOrdinalKernelServicePort for Session
@@ -53,8 +57,9 @@ where
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 let whole = source.all_columns()?;
-                let key = source.cursors(&shape.ordinals(&arguments.keys)?);
-                let order = source.column(shape.ordinal(&arguments.order)?);
+                let key = source.cursors(&Vec::try_from(FieldIndices(shape, &arguments.keys))?);
+                let order =
+                    source.column(ColumnNumber::try_from(FieldIndex(shape, &arguments.order))?);
                 let mut distinct = Groups::<()>::default();
                 let mut groups = Groups::<Vec<i64>>::default();
                 let mut emitted = Vec::new();

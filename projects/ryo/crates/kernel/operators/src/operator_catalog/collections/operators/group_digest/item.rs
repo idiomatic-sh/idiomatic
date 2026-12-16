@@ -5,8 +5,10 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::{
+    FieldIndex, FieldIndices, NamedField, SelectedFields,
+};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -19,6 +21,7 @@ use ryo_relations::row_writer::types::ReportText;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
@@ -32,8 +35,8 @@ fn inputs(arguments: &GroupDigestArguments) -> StepInputs {
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = <&Shape>::try_from(InputShapes(shapes))?;
-    let mut output = source.pick(&arguments.keys)?;
-    let _distinct_column = source.named(&arguments.distinct)?;
+    let mut output = Vec::try_from(SelectedFields(source, &arguments.keys))?;
+    let _distinct_column = <&ShapeColumn>::try_from(NamedField(source, &arguments.distinct))?;
     output.extend([
         ShapeColumn {
             name: arguments.digest.clone(),
@@ -74,9 +77,9 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let columns = shape.ordinals(&arguments.keys)?;
+                let columns = Vec::try_from(FieldIndices(shape, &arguments.keys))?;
                 let keys = source.cursors(&columns);
-                let at = shape.ordinal(&arguments.distinct)?;
+                let at = ColumnNumber::try_from(FieldIndex(shape, &arguments.distinct))?;
                 let distinct = source.column(at);
                 let kind = source.kind(at);
                 let mut groups = Groups::<FxHashSet<ValueDigest>>::default();

@@ -8,12 +8,12 @@ use crate::kernels::concepts::partitions::schema::{
     GraphColumns, PartitionGroup, PartitionHash, Partitions,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort;
+
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::partition_keys::interface::PartitionKeysServicePort;
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort;
-use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
+use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::AggregateCount;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
@@ -21,51 +21,10 @@ use core::ops::Index;
 use instrumentation::Instruments;
 use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{
-    CellKind, CellWord, ColumnName, Count, NameText, RowCount, RowHit, RowNumber, ShapeColumn,
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowHit, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 use std::hash::Hasher as _;
-
-impl ColumnResolutionServicePort for Shape {
-    fn named(&self, name: &ColumnName) -> Result<&ShapeColumn, OperatorFault> {
-        self.as_ref()
-            .iter()
-            .find(|column| &column.name == name)
-            .ok_or_else(|| {
-                OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
-                    name: name.clone(),
-                    shape: self.clone(),
-                }))
-            })
-    }
-    fn pick(&self, names: &[ColumnName]) -> Result<Vec<ShapeColumn>, OperatorFault> {
-        names.iter().map(|name| self.named(name).cloned()).collect()
-    }
-    fn with_columns(&self, extra: impl IntoIterator<Item = ShapeColumn>) -> Shape {
-        self.as_ref()
-            .iter()
-            .cloned()
-            .chain(extra)
-            .collect::<Vec<_>>()
-            .into()
-    }
-    fn ordinal(&self, name: &ColumnName) -> Result<ColumnNumber, OperatorFault> {
-        self.borrowed_ordinal(name.as_ref().into())
-    }
-    fn borrowed_ordinal(&self, name: NameText<'_>) -> Result<ColumnNumber, OperatorFault> {
-        ColumnNumber::try_from((self, name)).map_err(|_cause| {
-            OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
-                name: <&str>::from(name).to_owned().into(),
-                shape: self.clone(),
-            }))
-        })
-    }
-    fn ordinals(&self, names: &[ColumnName]) -> Result<Vec<ColumnNumber>, OperatorFault> {
-        names.iter().map(|name| self.ordinal(name)).collect()
-    }
-}
 
 /// Reject any physical column that could not be addressed by a `ColumnNumber`.
 fn check_width(width: Count) -> Result<(), OperatorFault> {

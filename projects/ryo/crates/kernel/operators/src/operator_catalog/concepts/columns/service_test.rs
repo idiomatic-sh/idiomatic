@@ -9,7 +9,9 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort;
+use crate::operator_catalog::concepts::columns::schema::{
+    BorrowedIndex, ExtendedFields, FieldIndex, FieldIndices, NamedField, SelectedFields,
+};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, SidedOutput};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
@@ -63,17 +65,24 @@ fn resolves_named_picked_and_sided_columns() {
         Ok(&right)
     );
     assert_eq!(
-        left.named(&String::from("a").into()).expect("named").kind,
+        <&ShapeColumn>::try_from(NamedField(&left, &String::from("a").into()))
+            .expect("named")
+            .kind,
         CellKind::Node
     );
     assert_eq!(
-        left.pick(&[String::from("a").into()]).expect("pick").len(),
+        Vec::try_from(SelectedFields(&left, &[String::from("a").into()]))
+            .expect("pick")
+            .len(),
         1
     );
-    let combined = left.with_columns([ShapeColumn {
-        name: String::from("c").into(),
-        kind: CellKind::Flag,
-    }]);
+    let combined = Shape::from(ExtendedFields(
+        &left,
+        [ShapeColumn {
+            name: String::from("c").into(),
+            kind: CellKind::Flag,
+        }],
+    ));
     assert_eq!(combined.as_ref().len(), 2);
     let out = Shape::try_from(SidedOutput {
         inputs: &[&left, &right],
@@ -387,41 +396,64 @@ fn resolution_keeps_the_first_duplicate_and_reports_the_original_missing_name() 
         kind: CellKind::Number,
     };
     let shape = Shape::from(vec![first.clone(), second]);
-    check_resolution(&shape, &first, &shape);
+    check_resolution(&first, &shape);
 }
 
-fn check_resolution(
-    service: &impl ColumnResolutionServicePort,
-    first: &ShapeColumn,
-    source: &Shape,
-) {
+fn check_resolution(first: &ShapeColumn, source: &Shape) {
     let missing = ColumnName::from("missing".to_owned());
     let fault = OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
         name: missing.clone(),
         shape: source.clone(),
     }));
-    assert_eq!(service.named(&first.name), Ok(first));
-    assert_eq!(service.named(&missing), Err(fault.clone()));
-    assert_eq!(service.ordinal(&first.name), Ok(0.into()));
-    assert_eq!(service.ordinal(&missing), Err(fault.clone()));
-    assert_eq!(service.borrowed_ordinal("id".into()), Ok(0.into()));
     assert_eq!(
-        service.borrowed_ordinal("missing".into()),
+        <&ShapeColumn>::try_from(NamedField(source, &first.name)),
+        Ok(first)
+    );
+    assert_eq!(
+        <&ShapeColumn>::try_from(NamedField(source, &missing)),
+        Err(fault.clone())
+    );
+    assert_eq!(
+        ColumnNumber::try_from(FieldIndex(source, &first.name)),
+        Ok(0.into())
+    );
+    assert_eq!(
+        ColumnNumber::try_from(FieldIndex(source, &missing)),
+        Err(fault.clone())
+    );
+    assert_eq!(
+        ColumnNumber::try_from(BorrowedIndex(source, "id".into())),
+        Ok(0.into())
+    );
+    assert_eq!(
+        ColumnNumber::try_from(BorrowedIndex(source, "missing".into())),
         Err(fault.clone())
     );
     let names = [first.name.clone(), first.name.clone()];
-    assert_eq!(service.ordinals(&names), Ok(vec![0.into(), 0.into()]));
-    assert_eq!(service.pick(&names), Ok(vec![first.clone(), first.clone()]));
+    assert_eq!(
+        Vec::try_from(FieldIndices(source, &names)),
+        Ok(vec![0.into(), 0.into()])
+    );
+    assert_eq!(
+        Vec::try_from(SelectedFields(source, &names)),
+        Ok(vec![first.clone(), first.clone()])
+    );
     let bad = [first.name.clone(), missing];
-    assert_eq!(service.ordinals(&bad), Err(fault.clone()));
-    assert_eq!(service.pick(&bad), Err(fault));
+    assert_eq!(
+        Vec::try_from(FieldIndices(source, &bad)),
+        Err(fault.clone())
+    );
+    assert_eq!(Vec::try_from(SelectedFields(source, &bad)), Err(fault));
     let extra = ShapeColumn {
         name: "more".to_owned().into(),
         kind: CellKind::Flag,
     };
     let mut expected = source.as_ref().to_vec();
     expected.push(extra.clone());
-    assert_eq!(service.with_columns([extra]), Shape::from(expected));
+    assert_eq!(
+        Shape::from(ExtendedFields(source, [extra])),
+        Shape::from(expected)
+    );
 }
 
 fn check_partitions(service: &impl PartitionKeysServicePort) {

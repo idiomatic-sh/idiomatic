@@ -8,10 +8,10 @@ use crate::kernels::concepts::band::schema::PairPhase;
 use crate::operands::types::{FileDomain, StepInputs};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinShapes;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, RowWriteServicePort,
 };
+use crate::operator_catalog::concepts::columns::schema::FieldIndices;
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -347,8 +347,8 @@ where
                 if arguments.left_on.len() != arguments.right_on.len() {
                     return Err(OperatorFault::ShapeMismatch);
                 }
-                let left_ords = shapes.left.ordinals(&arguments.left_on)?;
-                let right_ords = shapes.right.ordinals(&arguments.right_on)?;
+                let left_ords = Vec::try_from(FieldIndices(shapes.left, &arguments.left_on))?;
+                let right_ords = Vec::try_from(FieldIndices(shapes.right, &arguments.right_on))?;
                 if usize::from(left.rows()) == 0 {
                     return Ok(());
                 }

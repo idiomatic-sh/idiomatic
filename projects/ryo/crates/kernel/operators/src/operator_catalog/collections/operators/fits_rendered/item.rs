@@ -4,8 +4,8 @@ use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKerne
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::{FieldIndex, FieldIndices};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -14,6 +14,7 @@ use instrumentation::Instruments as _;
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use std::num::NonZeroUsize;
@@ -106,8 +107,9 @@ where
                     return Err(OperatorFault::ShapeMismatch);
                 }
                 let output_columns = input.all_columns()?;
-                let texts = input.cursors(&shape.ordinals(&arguments.texts)?);
-                let span = input.column(shape.ordinal(&arguments.span)?);
+                let texts = input.cursors(&Vec::try_from(FieldIndices(shape, &arguments.texts))?);
+                let span =
+                    input.column(ColumnNumber::try_from(FieldIndex(shape, &arguments.span))?);
                 let mut rendered = String::new();
                 for at in RowNumbers::try_from(input.rows())? {
                     rendered.clear();

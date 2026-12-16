@@ -8,8 +8,8 @@ use crate::compare::types::Scalar;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{Direction, ExistsMark, ProbeMark, RowCondition};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::schema::BorrowedIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
@@ -252,7 +252,7 @@ where
     let Some(dom_shape) = node.source_shapes.get(2) else {
         return TreeDomainCoverage::Filtered;
     };
-    if dom_shape.borrowed_ordinal(AXIS_ID).is_err() {
+    if ColumnNumber::try_from(BorrowedIndex(dom_shape, AXIS_ID)).is_err() {
         return TreeDomainCoverage::Filtered;
     }
     let Some(Producer::Node(dom_id)) = node.producers.get(2) else {
@@ -280,7 +280,7 @@ where
     let BoundOperation::Select(selection) = &step.as_ref().data else {
         return TreeDomainCoverage::Filtered;
     };
-    let Ok(id_pos) = dom_node.shape.borrowed_ordinal(AXIS_ID) else {
+    let Ok(id_pos) = ColumnNumber::try_from(BorrowedIndex(&dom_node.shape, AXIS_ID)) else {
         return TreeDomainCoverage::Filtered;
     };
     let Some(Scalar::Column(src, logical_col, CellKind::Node)) = selection
@@ -365,8 +365,8 @@ where
 fn row_links<'t, P, R>(source: R, shape: &Shape) -> Result<Links<'t, P, R>, OperatorFault> {
     Ok(Links::Rows {
         source,
-        parent: shape.borrowed_ordinal(<&str>::from(NameRef::PARENT).into())?,
-        child: shape.borrowed_ordinal(AXIS_CHILD)?,
+        parent: ColumnNumber::try_from(BorrowedIndex(shape, <&str>::from(NameRef::PARENT).into()))?,
+        child: ColumnNumber::try_from(BorrowedIndex(shape, AXIS_CHILD))?,
     })
 }
 
@@ -574,7 +574,7 @@ where
         R: TableRead,
     {
         let domain = self.domain.ok_or(OperatorFault::MissingInput)?;
-        let domain_id = domain_shape.borrowed_ordinal(AXIS_ID)?;
+        let domain_id = ColumnNumber::try_from(BorrowedIndex(domain_shape, AXIS_ID))?;
         let domain_rows = usize::from(domain.rows());
         if domain_rows <= SMALL_DOMAIN_SCAN_LIMIT {
             let cursor = domain.column(domain_id);
@@ -624,7 +624,7 @@ where
     {
         let input = self.input;
         let writer = self.writer;
-        let src = input.column(shape.borrowed_ordinal(AXIS_ID)?);
+        let src = input.column(ColumnNumber::try_from(BorrowedIndex(shape, AXIS_ID))?);
         let output_columns = input.all_columns()?;
         let mut seen = VisitedNodes::default();
         let mut stack = Vec::new();

@@ -4,8 +4,8 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::{FieldIndex, FieldIndices};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -61,7 +61,7 @@ where
     ) -> Result<(), OperatorFault> {
         let grouping = self.worker().row_groups();
         let UnaryIo { source, writer, .. } = self.active_io();
-        let key_ords = shape.ordinals(&arguments.keys)?;
+        let key_ords = Vec::try_from(FieldIndices(shape, &arguments.keys))?;
         let shape_cols = shape.as_ref();
         let non_file: Vec<ColumnNumber> =
             if file_domain == FileDomain::SingleFileClean && key_ords.len() >= 2 {
@@ -90,7 +90,7 @@ where
                     .map_err(|_overflow| OperatorFault::ShapeMismatch)
             })
             .collect::<Result<Vec<_>, _>>()?;
-        let order = source.column(shape.ordinal(&arguments.order)?);
+        let order = source.column(ColumnNumber::try_from(FieldIndex(shape, &arguments.order))?);
         let mut groups = Groups::<Option<i64>>::default();
         let mut selected = Vec::new();
         for number in RowNumbers::try_from(source.rows())? {

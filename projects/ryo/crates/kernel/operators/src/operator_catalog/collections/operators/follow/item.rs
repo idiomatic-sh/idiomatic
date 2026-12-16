@@ -4,13 +4,14 @@ use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServiceP
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operands::types::{EdgeKeys, StepInputs};
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::InputShapes;
+use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::EdgeArguments;
 use instrumentation::Instruments as _;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ShapeColumn;
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &EdgeArguments) -> StepInputs {
@@ -22,11 +23,11 @@ fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, Operator
     let source = <&Shape>::try_from(InputShapes(shapes))?;
     let mut output = match &arguments.keys {
         EdgeKeys::Unwritten => Vec::new(),
-        EdgeKeys::Written(keys) => source.pick(keys)?,
+        EdgeKeys::Written(keys) => Vec::try_from(SelectedFields(source, keys))?,
     };
     output.extend([
-        source.named(&arguments.source)?.clone(),
-        source.named(&arguments.destination)?.clone(),
+        <&ShapeColumn>::try_from(NamedField(source, &arguments.source))?.clone(),
+        <&ShapeColumn>::try_from(NamedField(source, &arguments.destination))?.clone(),
     ]);
     Ok(output.into())
 }

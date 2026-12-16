@@ -1,12 +1,12 @@
 //! Resolve the authored source order and derive the checked alignment of both input schemas.
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{OutputColumn, Side, StepInputs};
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
-use crate::operator_catalog::errors::OperatorFault;
+
+use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::SetArguments;
 use crate::steps::types::{SourceOrdinal, StepNumber};
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellWord, RowCount, RowNumber, ShapeColumn};
+use ryo_table::table::types::{CellWord, ColumnName, NameText, RowCount, RowNumber, ShapeColumn};
 use std::iter::Take;
 use std::ops::RangeInclusive;
 
@@ -74,7 +74,7 @@ impl TryFrom<(&SetArguments, &[&Shape])> for SetAlignment {
         let right_fields = right.as_ref();
         let order = left_fields
             .iter()
-            .map(|field| right.ordinal(&field.name))
+            .map(|field| ColumnNumber::try_from(FieldIndex(right, &field.name)))
             .collect::<Result<Vec<_>, _>>()?;
         if order.len() != right_fields.len()
             || left_fields.iter().zip(&order).any(|(field, &index)| {
@@ -125,7 +125,7 @@ impl TryFrom<SidedOutput<'_>> for Shape {
                 };
                 Ok(ShapeColumn {
                     name: item.name.clone(),
-                    kind: shape.named(&item.column)?.kind,
+                    kind: <&ShapeColumn>::try_from(NamedField(shape, &item.column))?.kind,
                 })
             })
             .collect::<Result<Vec<_>, _>>()
@@ -165,5 +165,84 @@ impl Iterator for RowNumbers {
     }
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
         self.0.nth(n).map(RowNumber::from)
+    }
+}
+
+/// A field requested by its declared name, borrowing the original declaration.
+pub(crate) struct NamedField<'a, 'n>(pub &'a Shape, pub &'n ColumnName);
+impl<'a> TryFrom<NamedField<'a, '_>> for &'a ShapeColumn {
+    type Error = OperatorFault;
+    fn try_from(NamedField(shape, name): NamedField<'a, '_>) -> Result<Self, Self::Error> {
+        shape
+            .as_ref()
+            .iter()
+            .find(|column| &column.name == name)
+            .ok_or_else(|| {
+                OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                    name: name.clone(),
+                    shape: shape.clone(),
+                }))
+            })
+    }
+}
+
+/// A field position requested by a borrowed spelling.
+pub(crate) struct BorrowedIndex<'a>(pub &'a Shape, pub NameText<'a>);
+impl TryFrom<BorrowedIndex<'_>> for ColumnNumber {
+    type Error = OperatorFault;
+    fn try_from(BorrowedIndex(shape, name): BorrowedIndex<'_>) -> Result<Self, Self::Error> {
+        Self::try_from((shape, name)).map_err(|_cause| {
+            OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+                name: <&str>::from(name).to_owned().into(),
+                shape: shape.clone(),
+            }))
+        })
+    }
+}
+
+/// The ordinal of the first field with this name.
+pub(crate) struct FieldIndex<'a>(pub &'a Shape, pub &'a ColumnName);
+impl TryFrom<FieldIndex<'_>> for ColumnNumber {
+    type Error = OperatorFault;
+    fn try_from(FieldIndex(shape, name): FieldIndex<'_>) -> Result<Self, Self::Error> {
+        Self::try_from(BorrowedIndex(shape, name.as_ref().into()))
+    }
+}
+
+/// Input ordinals in the authored order.
+pub(crate) struct FieldIndices<'a>(pub &'a Shape, pub &'a [ColumnName]);
+impl TryFrom<FieldIndices<'_>> for Vec<ColumnNumber> {
+    type Error = OperatorFault;
+    fn try_from(FieldIndices(shape, names): FieldIndices<'_>) -> Result<Self, Self::Error> {
+        names
+            .iter()
+            .map(|name| ColumnNumber::try_from(FieldIndex(shape, name)))
+            .collect()
+    }
+}
+
+/// Projection preserving duplicate fields.
+pub(crate) struct SelectedFields<'a>(pub &'a Shape, pub &'a [ColumnName]);
+impl TryFrom<SelectedFields<'_>> for Vec<ShapeColumn> {
+    type Error = OperatorFault;
+    fn try_from(SelectedFields(shape, names): SelectedFields<'_>) -> Result<Self, Self::Error> {
+        names
+            .iter()
+            .map(|name| <&ShapeColumn>::try_from(NamedField(shape, name)).cloned())
+            .collect()
+    }
+}
+
+/// Existing fields followed by computed fields.
+pub(crate) struct ExtendedFields<'a, T>(pub &'a Shape, pub T);
+impl<T: IntoIterator<Item = ShapeColumn>> From<ExtendedFields<'_, T>> for Shape {
+    fn from(ExtendedFields(shape, extra): ExtendedFields<'_, T>) -> Self {
+        shape
+            .as_ref()
+            .iter()
+            .cloned()
+            .chain(extra)
+            .collect::<Vec<_>>()
+            .into()
     }
 }

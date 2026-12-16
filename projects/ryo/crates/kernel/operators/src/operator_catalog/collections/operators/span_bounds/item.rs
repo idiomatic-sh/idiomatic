@@ -3,7 +3,7 @@ use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelSer
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::{ExtendedFields, FieldIndex};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -22,16 +22,19 @@ fn inputs(arguments: &SpanBoundsArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SpanBoundsArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(<&Shape>::try_from(InputShapes(shapes))?.with_columns([
-        ShapeColumn {
-            name: arguments.start_output.clone(),
-            kind: CellKind::Number,
-        },
-        ShapeColumn {
-            name: arguments.end_output.clone(),
-            kind: CellKind::Number,
-        },
-    ]))
+    Ok(Shape::from(ExtendedFields(
+        <&Shape>::try_from(InputShapes(shapes))?,
+        [
+            ShapeColumn {
+                name: arguments.start_output.clone(),
+                kind: CellKind::Number,
+            },
+            ShapeColumn {
+                name: arguments.end_output.clone(),
+                kind: CellKind::Number,
+            },
+        ],
+    )))
 }
 
 impl<'scan, Session> SpanBoundsKernelServicePort for Session
@@ -53,11 +56,16 @@ where
             ..
         } = self.active_io();
 
-        owner
-            .operation_observer()
-            .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                write(input, shape.ordinal(&arguments.span)?, writer)
-            })
+        owner.operation_observer().measure(
+            concat!(module_path!(), stringify!(::run)).into(),
+            || {
+                write(
+                    input,
+                    ColumnNumber::try_from(FieldIndex(shape, &arguments.span))?,
+                    writer,
+                )
+            },
+        )
     }
 }
 

@@ -5,8 +5,8 @@ use crate::kernels::concepts::capture_kernel::interface::CaptureKernelServicePor
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{CaptureSeparator, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::{ExtendedFields, FieldIndex};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -17,6 +17,7 @@ use rustc_hash::FxHashMap;
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, Count, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
@@ -29,14 +30,13 @@ fn inputs(arguments: &CaptureArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &CaptureArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(
-        <&Shape>::try_from(InputShapes(shapes))?.with_columns(arguments.captures.iter().map(
-            |name| ShapeColumn {
-                name: name.clone(),
-                kind: CellKind::Symbol,
-            },
-        )),
-    )
+    Ok(Shape::from(ExtendedFields(
+        <&Shape>::try_from(InputShapes(shapes))?,
+        arguments.captures.iter().map(|name| ShapeColumn {
+            name: name.clone(),
+            kind: CellKind::Symbol,
+        }),
+    )))
 }
 
 /// Enumerate all valid nonempty UTF-8 slot splits in source order.
@@ -208,7 +208,7 @@ where
                     CaptureSeparator::Written(separator) => PathFragment(separator.as_ref()),
                 };
                 let project = matches!(phase, RunPhase::AfterLastFile(_));
-                let path_column = shape.ordinal(&arguments.path)?;
+                let path_column = ColumnNumber::try_from(FieldIndex(shape, &arguments.path))?;
                 let file = source.kind(path_column) == CellKind::File;
                 let path = source.column(path_column);
                 let output_columns = source.all_columns()?;

@@ -3,10 +3,9 @@ use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePor
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::schema::{FieldIndex, SelectedFields};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -23,9 +22,11 @@ fn inputs(arguments: &ProjectArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ProjectArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(<&Shape>::try_from(InputShapes(shapes))?
-        .pick(&arguments.columns)?
-        .into())
+    Ok(Vec::try_from(SelectedFields(
+        <&Shape>::try_from(InputShapes(shapes))?,
+        &arguments.columns,
+    ))?
+    .into())
 }
 
 item!(ProjectItem, Project, ProjectArguments, bind_recipe);
@@ -43,7 +44,7 @@ fn bind_recipe(
             arguments
                 .columns
                 .iter()
-                .map(|name| input.ordinal(name))
+                .map(|name| ColumnNumber::try_from(FieldIndex(input, name)))
                 .collect::<Result<_, _>>()?,
         )
     })

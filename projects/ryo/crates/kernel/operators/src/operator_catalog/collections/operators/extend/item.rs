@@ -5,7 +5,7 @@ use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::ExtendedFields;
 use crate::operator_catalog::concepts::columns::schema::InputShapes;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -24,23 +24,20 @@ fn inputs(arguments: &ExtendArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &ExtendArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(
-        <&Shape>::try_from(InputShapes(shapes))?.with_columns(arguments.values.iter().map(
-            |value| ShapeColumn {
-                name: value.name.clone(),
-                kind: match &value.value {
-                    PlanConstant::Number(_) => CellKind::Number,
-                    PlanConstant::Text(text) if text.as_ref().parse::<bool>().is_ok() => {
-                        CellKind::Flag
-                    }
-                    PlanConstant::Text(_)
-                    | PlanConstant::List(_)
-                    | PlanConstant::Map(_)
-                    | PlanConstant::Absent => CellKind::Symbol,
-                },
+    Ok(Shape::from(ExtendedFields(
+        <&Shape>::try_from(InputShapes(shapes))?,
+        arguments.values.iter().map(|value| ShapeColumn {
+            name: value.name.clone(),
+            kind: match &value.value {
+                PlanConstant::Number(_) => CellKind::Number,
+                PlanConstant::Text(text) if text.as_ref().parse::<bool>().is_ok() => CellKind::Flag,
+                PlanConstant::Text(_)
+                | PlanConstant::List(_)
+                | PlanConstant::Map(_)
+                | PlanConstant::Absent => CellKind::Symbol,
             },
-        )),
-    )
+        }),
+    )))
 }
 
 impl<'scan, Session> ExtendKernelServicePort for Session

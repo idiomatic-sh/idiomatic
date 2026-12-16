@@ -1,13 +1,14 @@
 //! Verify deduplicated column opening, span validation, and row projection helpers.
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::schema::FieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_tables::{Store, TestTable, TestWriter};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -28,7 +29,7 @@ fn opens_columns_once_and_projects_selected_row() {
     let table = TestTable::from_rows(&shape, &[&[4, 9], &[7, 12]]);
     let reader = table.reader();
     assert_eq!(
-        shape.ordinal(&String::from("b").into()).expect("b ordinal"),
+        ColumnNumber::try_from(FieldIndex(&shape, &String::from("b").into())).expect("b ordinal"),
         1.into()
     );
     assert_eq!(

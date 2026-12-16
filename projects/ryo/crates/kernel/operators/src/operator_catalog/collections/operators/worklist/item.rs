@@ -4,8 +4,8 @@ use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
+use crate::operator_catalog::concepts::columns::schema::{FieldIndex, NamedField, SelectedFields};
 use crate::operator_catalog::concepts::columns::schema::{RowNumbers, StepShape};
 use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePort as _;
 use crate::operator_catalog::concepts::worklist_lattice::schema::{
@@ -46,14 +46,14 @@ fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, Oper
     if arguments.root_keys.len() != arguments.edge_keys.len() {
         return Err(OperatorFault::ShapeMismatch);
     }
-    let mut output = source.pick(&arguments.root_keys)?;
+    let mut output = Vec::try_from(SelectedFields(source, &arguments.root_keys))?;
     for (key, other) in output.iter().zip(&arguments.edge_keys) {
-        if key.kind != edges.named(other)?.kind {
+        if key.kind != <&ShapeColumn>::try_from(NamedField(edges, other))?.kind {
             return Err(OperatorFault::ShapeMismatch);
         }
     }
-    let root = source.named(&arguments.root)?.kind;
-    let state = source.named(&arguments.state)?.kind;
+    let root = <&ShapeColumn>::try_from(NamedField(source, &arguments.root))?.kind;
+    let state = <&ShapeColumn>::try_from(NamedField(source, &arguments.state))?.kind;
     for (shape, column, kind) in [
         (edges, &arguments.source, root),
         (edges, &arguments.destination, root),
@@ -63,7 +63,7 @@ fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, Oper
         (lattice, &arguments.lower, state),
         (lattice, &arguments.upper, state),
     ] {
-        if shape.named(column)?.kind != kind {
+        if <&ShapeColumn>::try_from(NamedField(shape, column))?.kind != kind {
             return Err(OperatorFault::ShapeMismatch);
         }
     }
@@ -406,7 +406,7 @@ fn select_keys(
 ) -> Result<(), OperatorFault> {
     target.clear();
     for name in names {
-        target.push(shape.ordinal(name)?);
+        target.push(ColumnNumber::try_from(FieldIndex(shape, name))?);
     }
     Ok(())
 }
@@ -461,11 +461,26 @@ where
     C: ColumnReadServicePort,
 {
     let edge_part = |row| edge_keys.iter().map(move |cursor| cursor.at(row));
-    let source = edges.open_column(opened, edge_shape.ordinal(&arguments.source)?);
-    let target = edges.open_column(opened, edge_shape.ordinal(&arguments.destination)?);
-    let before = edges.open_column(opened, edge_shape.ordinal(&arguments.before)?);
-    let after = edges.open_column(opened, edge_shape.ordinal(&arguments.after)?);
-    let rank = edges.open_column(opened, edge_shape.ordinal(&arguments.order)?);
+    let source = edges.open_column(
+        opened,
+        ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.source))?,
+    );
+    let target = edges.open_column(
+        opened,
+        ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.destination))?,
+    );
+    let before = edges.open_column(
+        opened,
+        ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.before))?,
+    );
+    let after = edges.open_column(
+        opened,
+        ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.after))?,
+    );
+    let rank = edges.open_column(
+        opened,
+        ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.order))?,
+    );
     order_edges(
         ordered,
         edges.rows(),
@@ -524,8 +539,8 @@ where
                 let Some(lattice) = read_lattice(
                     &mut scratch.lattice,
                     order,
-                    lattice_shape.ordinal(&arguments.lower)?,
-                    lattice_shape.ordinal(&arguments.upper)?,
+                    ColumnNumber::try_from(FieldIndex(lattice_shape, &arguments.lower))?,
+                    ColumnNumber::try_from(FieldIndex(lattice_shape, &arguments.upper))?,
                 )?
                 else {
                     return empty_lattice(roots.rows(), edges.rows());
@@ -543,8 +558,9 @@ where
                 let (root_keys, edge_keys) = (root_fields.as_ref(), edge_fields.as_ref());
                 let root_part = |row| root_keys.iter().map(move |cursor| cursor.at(row));
                 let edge_part = |row| edge_keys.iter().map(move |cursor| cursor.at(row));
-                let root_column = root_shape.ordinal(&arguments.root)?;
-                let state_column = root_shape.ordinal(&arguments.state)?;
+                let root_column = ColumnNumber::try_from(FieldIndex(root_shape, &arguments.root))?;
+                let state_column =
+                    ColumnNumber::try_from(FieldIndex(root_shape, &arguments.state))?;
                 let [entity, initial] =
                     [root_column, state_column].map(|col| roots.open_column(&mut root_opened, col));
                 let output_kinds = [root_column, state_column].map(|column| roots.kind(column));

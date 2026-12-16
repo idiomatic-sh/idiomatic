@@ -4,8 +4,10 @@ use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{CountedRows, FileDomain, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::columns::schema::{
+    FieldIndex, FieldIndices, SelectedFields,
+};
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
@@ -25,7 +27,10 @@ fn inputs(arguments: &GroupCountArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupCountArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    let mut output = <&Shape>::try_from(InputShapes(shapes))?.pick(&arguments.keys)?;
+    let mut output = Vec::try_from(SelectedFields(
+        <&Shape>::try_from(InputShapes(shapes))?,
+        &arguments.keys,
+    ))?;
     output.push(ShapeColumn {
         name: arguments.count.clone(),
         kind: CellKind::Number,
@@ -52,7 +57,7 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let columns = shape.ordinals(&arguments.keys)?;
+                let columns = Vec::try_from(FieldIndices(shape, &arguments.keys))?;
                 let keys = source.cursors(&columns);
                 let shape_cols = shape.as_ref();
                 let non_file_columns: Vec<ColumnNumber> =
@@ -77,7 +82,9 @@ where
                     };
                 let distinct = match &arguments.distinct {
                     CountedRows::Every => None,
-                    CountedRows::Distinct(name) => Some(source.column(shape.ordinal(name)?)),
+                    CountedRows::Distinct(name) => {
+                        Some(source.column(ColumnNumber::try_from(FieldIndex(shape, name))?))
+                    }
                 };
                 let mut groups = Groups::<usize>::default();
                 let mut distinct_rows = Groups::<()>::default();

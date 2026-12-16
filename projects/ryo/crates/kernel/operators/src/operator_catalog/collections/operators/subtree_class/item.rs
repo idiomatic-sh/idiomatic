@@ -2,9 +2,11 @@
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{
     ColumnsServicePort, PairIo, RowWriteServicePort,
+};
+use crate::operator_catalog::concepts::columns::schema::{
+    ExtendedFields, FieldIndex, FieldIndices,
 };
 use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::errors::OperatorFault;
@@ -35,12 +37,13 @@ fn inputs(arguments: &SubtreeClassArguments) -> StepInputs {
 
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &SubtreeClassArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
-    Ok(
-        <&Shape>::try_from(InputShapes(shapes))?.with_columns([ShapeColumn {
+    Ok(Shape::from(ExtendedFields(
+        <&Shape>::try_from(InputShapes(shapes))?,
+        [ShapeColumn {
             name: arguments.output.clone(),
             kind: CellKind::Number,
-        }]),
-    )
+        }],
+    )))
 }
 
 /// Labels and edges remain stored in their original columns until a reachable node needs them.
@@ -259,14 +262,25 @@ where
                 let [source_shape, edges_shape, nodes_shape, leaves_shape, ..] = shapes else {
                     return Err(OperatorFault::MissingInput);
                 };
-                let id = input.column(source_shape.ordinal(&arguments.id)?);
-                let parent = edges_shape.ordinal(&arguments.parent)?;
-                let child = edges.column(edges_shape.ordinal(&arguments.child)?);
-                let steps = edges.cursors(&edges_shape.ordinals(&arguments.step)?);
-                let node_id = nodes_shape.ordinal(&arguments.id)?;
-                let node_labels = nodes.cursors(&nodes_shape.ordinals(&arguments.label)?);
-                let leaf_id = leaves_shape.ordinal(&arguments.id)?;
-                let leaf_labels = leaves.cursors(&leaves_shape.ordinals(&arguments.leaf_label)?);
+                let id = input.column(ColumnNumber::try_from(FieldIndex(
+                    source_shape,
+                    &arguments.id,
+                ))?);
+                let parent = ColumnNumber::try_from(FieldIndex(edges_shape, &arguments.parent))?;
+                let child = edges.column(ColumnNumber::try_from(FieldIndex(
+                    edges_shape,
+                    &arguments.child,
+                ))?);
+                let steps =
+                    edges.cursors(&Vec::try_from(FieldIndices(edges_shape, &arguments.step))?);
+                let node_id = ColumnNumber::try_from(FieldIndex(nodes_shape, &arguments.id))?;
+                let node_labels =
+                    nodes.cursors(&Vec::try_from(FieldIndices(nodes_shape, &arguments.label))?);
+                let leaf_id = ColumnNumber::try_from(FieldIndex(leaves_shape, &arguments.id))?;
+                let leaf_labels = leaves.cursors(&Vec::try_from(FieldIndices(
+                    leaves_shape,
+                    &arguments.leaf_label,
+                ))?);
                 let mut frontier = Vec::new();
                 for at in RowNumbers::try_from(input.rows())? {
                     frontier.push(NodeId::from(u64::from(id.at(at))));

@@ -3,8 +3,8 @@ use super::types::{UnionColumns, UnionSource};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_resolution::interface::ColumnResolutionServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::schema::FieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -86,7 +86,7 @@ fn bind_recipe(
     let mut mappings = Vec::with_capacity(rest.len().saturating_mul(left_cols.len()));
     for &other in rest {
         for col in left_cols {
-            mappings.push(other.ordinal(&col.name)?);
+            mappings.push(ColumnNumber::try_from(FieldIndex(other, &col.name))?);
         }
     }
     Ok(BoundOperation::Columns(mappings.into()))
