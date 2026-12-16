@@ -11,6 +11,7 @@ use crate::run::service_test::Calls;
 use crate::run::types::FileBuffers;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::test_tables::TestTable;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::Comparator,
     operator_catalog::types::OperatorCall,
@@ -121,6 +122,7 @@ fn check(policy: &impl SetsBindingServicePort<Policy = Recorder>) {
         StopAnswer::Proceed
     );
     assert_eq!(policy.probe_policy(), &Calls(point, 5));
+    check_fill_boundaries(policy);
 }
 
 fn kind(word: u64) -> Scalar {
@@ -191,4 +193,50 @@ where
     P: PlanInputsServicePort<S>,
 {
     B::Probe::from((policy.probe_policy(), buffers, inputs))
+}
+
+/// A provider's table may only establish absence during the file in which
+/// the worker filled it. Opening a probe must never initiate that fill.
+fn check_fill_boundaries(policy: &impl SetsBindingServicePort) {
+    let shape = crate::test_dispatch::numeric_shape(1);
+    let empty = TestTable::from_rows(&shape, &[]);
+    let present = TestTable::from_rows(&shape, &[&[73]]);
+    let mut work = crate::test_worker::restore(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &OperatorCall::Base(0.into()),
+        [PlanInput::Relation(0.into())],
+        &[shape],
+        vec![empty.clone()],
+        Off,
+    )
+    .expect("base fact source");
+    for (table, expected) in [
+        (empty.clone(), StopAnswer::Empty),
+        (present, StopAnswer::Proceed),
+        (empty, StopAnswer::Empty),
+    ] {
+        work.input.tables[0] = table;
+        work.input.fail_next_fill = true;
+        assert_eq!(
+            probe(policy, work.worker.frame(), &work.input).excludes_facts(
+                &work.plan,
+                Index::index(work.plan.as_ref(), work.node),
+                FactPredicate::Base,
+            ),
+            StopAnswer::Proceed
+        );
+        assert!(work.input.fail_next_fill);
+        work.input.fail_next_fill = false;
+        let _published = crate::test_worker::execute(&mut work).expect("demanded relation");
+        assert_eq!(
+            probe(policy, work.worker.frame(), &work.input).excludes_facts(
+                &work.plan,
+                Index::index(work.plan.as_ref(), work.node),
+                FactPredicate::Base,
+            ),
+            expected
+        );
+        work.worker.ended();
+    }
 }
