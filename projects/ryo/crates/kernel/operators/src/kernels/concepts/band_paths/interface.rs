@@ -1,15 +1,17 @@
-//! Dispatch for two-source selections.
+//! The `band_paths` contract.
+
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest};
 use crate::operator_catalog::errors::OperatorFault;
 
-/// Pair operations borrow the same readers, evaluator and sink.
+/// Evaluate and publish pairs through the same exclusive worker loans.
 pub trait BandPathsServicePort {
-    /// Attempt the ordered band path. An unsupported band leaves the sink untouched.
+    /// Try the ordered band path. An unsupported band leaves the sink untouched.
     ///
     /// # Errors
     /// Returns the first evaluation or publication error.
     fn sorted(&mut self, request: BandRequest<'_>) -> Result<BandHandled, OperatorFault>;
-    /// Run the pushed equijoin or product on an available pair.
+
+    /// Run the pushed equijoin or product when both readers are available.
     ///
     /// # Errors
     /// Returns the first evaluation or publication error.

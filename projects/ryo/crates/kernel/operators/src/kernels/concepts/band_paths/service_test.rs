@@ -1,4 +1,5 @@
-//! Physical pair path checks.
+//! The `band_paths` service's behavior through its contract.
+
 use super::interface::BandPathsServicePort;
 use super::service;
 use crate::compare::schema::ScalarCell;
@@ -128,4 +129,72 @@ fn both_paths_retry_the_first_failed_publication_and_preserve_pair_order() {
         emitted,
         [[0, 0], [0, 0], [0, 1], [1, 0], [1, 1], [0, 0], [0, 0]]
     );
+}
+
+#[test]
+fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
+    let shape: Shape = vec![ShapeColumn {
+        name: "key".to_owned().into(),
+        kind: CellKind::Number,
+    }]
+    .into();
+    let table = TestTable::from_rows(&shape, &[&[1]]);
+    let reader = table.reader();
+    let columns = [vec![reader.column(0.into())], vec![reader.column(0.into())]];
+    let ctx = PairContext {
+        columns: &columns,
+        bucketed: [None, None],
+        phase: PairPhase::CrossFile,
+        reaches: [KeyReach::EveryPiece; 2],
+    };
+    let compiler = crate::kernels::concepts::flat_eval::factory::new(&Off, &columns);
+    let mut seen = Vec::new();
+    {
+        let mut paths = super::factory::new(
+            &Off,
+            Some([&reader, &reader]),
+            ctx,
+            &compiler,
+            |term, _| {
+                let Scalar::Value(CellKind::Flag, word) = term else {
+                    panic!("unexpected pair evaluation")
+                };
+                seen.push(u64::from(*word));
+                if u64::from(*word) == 1 {
+                    return Err(OperatorFault::NotRun);
+                }
+                Ok(ScalarCell(CellKind::Flag, *word))
+            },
+            |_, _| panic!("a rejected constant must prevent publication"),
+        );
+        for (first, expected) in [
+            (0_u64, Ok(BandHandled::Handled)),
+            (1, Err(OperatorFault::NotRun)),
+        ] {
+            let select = Selection {
+                admission: None,
+                candidates: Candidates::All,
+                multiplicity: Multiplicity::All,
+                condition: Scalar::And(
+                    Box::new(Scalar::Value(CellKind::Flag, first.into())),
+                    Box::new(Scalar::And(
+                        Box::new(Scalar::Value(CellKind::Flag, 1_u64.into())),
+                        Box::new(Scalar::Compare(
+                            Comparator::Less,
+                            Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Number)),
+                            Box::new(Scalar::Column(1.into(), 0.into(), CellKind::Number)),
+                        )),
+                    )),
+                ),
+                values: Vec::new(),
+            };
+            let request = BandRequest {
+                select: &select,
+                probe: &ProbeMark::Probed(1.into()),
+            };
+            assert_eq!(paths.sorted(request), expected);
+            assert_eq!(paths.pushed(request), expected);
+        }
+    }
+    assert_eq!(seen, [0, 0, 1, 1]);
 }

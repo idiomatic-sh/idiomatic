@@ -1,4 +1,4 @@
-//! Bind the recorder, both readers and their projection callbacks for one scan.
+//! Bind caller-selected dependencies behind the component contract.
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::PairContext;
