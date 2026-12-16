@@ -5,7 +5,7 @@ use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServ
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort;
 use crate::run::types::{WorkerStorage, WriterSlot};
-use crate::test_dispatch::numeric_shape;
+use crate::test_dispatch;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::{operator_catalog::errors::OperatorFault, run::types::FileBuffers};
 use instrumentation::Off;
@@ -87,7 +87,7 @@ fn deduplicates_prepared_shapes_across_many_plan_nodes_and_sources() {
 fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
     let kit = Recorder::default();
     let mut store = Store::<true>::default();
-    let shape = numeric_shape(1);
+    let shape = test_dispatch::numeric_shape(1);
     for written in [false, true] {
         for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
             check(
@@ -108,7 +108,7 @@ fn finish_lazy_discards_only_partial_tables_and_preserves_the_write_fault() {
 #[test]
 fn projection_batches_share_the_same_lazy_output() {
     let mut store = Store::<false>::default();
-    let shape = numeric_shape(2);
+    let shape = test_dispatch::numeric_shape(2);
     let unopened = super::factory::new(&Off, &mut store, &shape, 2.into());
     assert!(unopened.finish_lazy(Ok(())).unwrap().is_none());
     let mut writer = super::factory::new(&Off, &mut store, &shape, 2.into());
@@ -154,7 +154,7 @@ fn check(
 #[test]
 fn materialized_outputs_open_empty_tables_only_on_success() {
     let mut store = Store::<true>::default();
-    let shape = numeric_shape(1);
+    let shape = test_dispatch::numeric_shape(1);
     for written in [false, true] {
         for outcome in [Ok(()), Err(OperatorFault::DuplicateOrder)] {
             let mut writer = super::factory::new(&Off, &mut store, &shape, 1.into());
@@ -168,7 +168,7 @@ fn materialized_outputs_open_empty_tables_only_on_success() {
             let _prior = PORTS.replace(Some(Vec::new()));
             let result = writer.finish_lazy_table(outcome.clone());
             let trace = PORTS.take().expect("release trace");
-            if written && outcome.is_err() {
+            if written && outcome == Err(OperatorFault::DuplicateOrder) {
                 assert!(matches!(trace.as_slice(), [PortCall::Release(_)]));
             } else {
                 assert_eq!(trace, Vec::<PortCall>::new());
@@ -205,7 +205,7 @@ fn check_store(
     store: &mut impl WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
     scratch: &mut WorkerStorage<TestTable, Shape>,
 ) {
-    let shape = numeric_shape(1);
+    let shape = test_dispatch::numeric_shape(1);
     let node = 2.into();
     assert!(matches!(
         store.writer(scratch, node, 1.into()),

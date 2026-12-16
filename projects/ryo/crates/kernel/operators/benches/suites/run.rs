@@ -11,6 +11,7 @@ use ryo_operators as op;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::types::{FrameColoring, FrameSlot, SlotColoring};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
@@ -43,6 +44,7 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 use std::path::Path;
+use std::sync::Arc;
 
 /// Construct the complete file worker driver.
 pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
@@ -909,6 +911,108 @@ where
         Off,
     )?;
     Ok((work, data.oracle))
+}
+
+/// Transfer a completed union between a colored file frame and a request seed.
+pub(crate) struct WorkerFrameReplay;
+
+impl<
+    Words: InternServicePort,
+    Tree: TreeReadServicePort,
+    D: RunServicePort<Store> + 'static,
+    Bind: FnOnce(Words, Invocation) -> Result<(Work<Tree, Words, D>, Oracle), OperatorFault>,
+> ReplayCase<RecordingKit, (RecordingKit, Words, Bind)> for WorkerFrameReplay
+{
+    const OPERATION: OperationId = OperationId::new("worker.frame");
+    type Prepared = (Work<Tree, Words, D>, RecordingKit, MeasurementCount);
+    type Expected = Oracle;
+    type Output<'a>
+        = Result<TestTable, ReplayError>
+    where
+        Self::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        (kit, dictionaries, bind): (RecordingKit, Words, Bind),
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = fixtures::invocation(capture, false, OperationId::new("union"))?;
+        let (mut work, expected) = bind(dictionaries, data).map_err(fixtures::err)?;
+        work.worker
+            .set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
+                node_to_slot: Box::new([FrameSlot(0)]),
+                slot_count: 1_usize.into(),
+                ..SlotColoring::default()
+            })));
+        let NodeTable::Materialized(output) = builder::execute(&mut work).map_err(fixtures::err)?
+        else {
+            return Err(fixtures::err("recorded union produced no file table"));
+        };
+        let input = MeasurementCount {
+            name: "rows_in".into(),
+            value: u64::try_from(usize::from(output.rows()))
+                .map_err(fixtures::err)?
+                .into(),
+        };
+        Ok(Preparation {
+            prepared: (work, kit, input),
+            expected,
+        })
+    }
+
+    fn run((work, kit, input): &mut Self::Prepared) -> Self::Output<'_> {
+        kit.measure_with_counts(
+            "operators.worker.frame".into(),
+            std::slice::from_ref(input),
+            || {
+                let node = work.node;
+                let worker = &mut work.worker;
+                let before = worker.counts();
+                worker.protect(&[node]);
+                worker.release_frame_nodes(&[node]);
+                let isolated = worker.with_restricted_frame(|frame| frame.table(node));
+                if !matches!(isolated, NodeTable::Absent) {
+                    return Err(fixtures::err("restricted frame exposed file output"));
+                }
+                let NodeTable::Materialized(carried) = worker.table(node) else {
+                    return Err(fixtures::err("protected output was lost"));
+                };
+                worker.clear_file_memo();
+                let after = worker.counts();
+                if after.step_runs != before.step_runs
+                    || after.nodes_made != before.nodes_made
+                    || !matches!(worker.table(node), NodeTable::Absent)
+                {
+                    return Err(fixtures::err(
+                        "file cleanup retained output or reset counters",
+                    ));
+                }
+                worker.set_coloring(FrameColoring::Identity);
+                worker.seed(node, carried);
+                worker.ended();
+                let NodeTable::Materialized(output) = worker.table(node) else {
+                    return Err(fixtures::err("request seed did not survive file end"));
+                };
+                worker.request_ended();
+                if !matches!(worker.table(node), NodeTable::Absent) {
+                    return Err(fixtures::err("request seed outlived request"));
+                }
+                Ok(output)
+            },
+        )
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        match actual {
+            Ok(table) => {
+                checks.check("frame-lifetime", Ok(()));
+                fixtures::verify(expected, Ok(NodeTable::Materialized(table)), checks);
+            }
+            Err(fault) => checks.check("frame-lifetime", Err(fault)),
+        }
+    }
 }
 
 /// Derived identity transport of each corpus's recorded union. This measures

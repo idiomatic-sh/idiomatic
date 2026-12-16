@@ -32,7 +32,8 @@ use suites::prepare::{
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
 };
 use suites::run::{
-    BoundItemReplay, KindReplay, PartitionReplay, PlacesReplay, UnionReplay, WorkerWriteReplay,
+    BoundItemReplay, KindReplay, PartitionReplay, PlacesReplay, UnionReplay, WorkerFrameReplay,
+    WorkerWriteReplay,
 };
 use suites::run_driver::RunDriverReplay;
 use suites::snapshot::SnapshotReplay;
@@ -174,10 +175,12 @@ fn replay() -> Result<(), ReplayError> {
         &run_dir, bind_scan,
     )?;
     suite.run_corpus_matrix_with::<UnionReplay, _>(&run_dir, bind_worker)?;
-    suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(&run_dir, |kit| {
+    let bind_union = |kit| {
         let (kit, words) = fixtures::bind_words(kit);
         (kit, words, run::restore_union::<_>)
-    })?;
+    };
+    suite.run_corpus_matrix_with::<WorkerFrameReplay, _>(&run_dir, bind_union)?;
+    suite.run_corpus_matrix_with::<WorkerWriteReplay, _>(&run_dir, bind_union)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<true>, _>(&run_dir, bind_scan)?;
     suite.run_corpus_matrix_with::<BoundItemReplay<false>, _>(&run_dir, bind_scan)?;
     selection_replays(&mut suite, &kernels_dir)?;

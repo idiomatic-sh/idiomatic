@@ -50,6 +50,8 @@ stop-project = "src/stops/concepts/decision/service.rs"
 # Derived workload. Prepare the recorded union first, then time one identity pack.
 # Only the original union cells and schema are the reference answer.
 "worker.pack" = 1
+# Protect the materialized union, then carry it as a request seed.
+"worker.frame" = 1
 "run.driver" = 1
 "run.install" = 1
 "prepare.capture-logical" = 1
@@ -375,6 +377,12 @@ calls = 1
 counts = { rows_in = 22 }
 
 [[points]]
+operation = "worker.frame"
+point = "operators.worker.frame"
+calls = 1
+counts = { rows_in = 22 }
+
+[[points]]
 operation = "kernel_prepare.shape"
 point = "ryo_operators::kernel_prepare::service::shape_of"
 calls = 1
@@ -384,6 +392,7 @@ outcomes = { Succeeded = 1 }
 [expected_outputs]
 "kernel.active" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "kernel_prepare.shape" = ["ordered-output-names"]
+"worker.frame" = ["frame-lifetime", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "worker.pack" = ["packed-column-words", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.driver" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.install" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
