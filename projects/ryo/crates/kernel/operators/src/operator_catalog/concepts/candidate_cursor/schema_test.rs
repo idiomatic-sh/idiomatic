@@ -156,8 +156,8 @@ fn cartesian_scan_rejects_an_unrepresentable_last_row_before_yielding() {
     let limit = 1_usize << u32::BITS;
     let largest = zero_width(limit);
     let too_large = zero_width(limit + 1);
-    let sources = [largest.reader()];
-    let bound = BoundScan::try_from(request(&sources, &Candidates::All)).unwrap();
+    let maximum_input = [largest.reader()];
+    let bound = BoundScan::try_from(request(&maximum_input, &Candidates::All)).unwrap();
     assert!(matches!(bound.path, Path::All(_, PairDirection::Forward)));
     assert!(matches!(
         BoundScan::try_from(request(
