@@ -16,14 +16,16 @@ pub trait StopsServicePort<S: WorkerTablesServicePort>: Send + Sync {
     /// Borrow the configured syntax worker.
     fn prefix(&self) -> &Self::Prefix;
     /// Borrow one worker frame and its file inputs for the duration of a stop check.
-    type Decision<'a, P, R>: StopDecisionServicePort
-        + From<(&'a Self, &'a mut FileBuffers<S>, &'a P, &'a mut R)>
-        + 'a
+    fn bind<'a, P, R>(
+        policy: &'a Self,
+        buffers: &'a mut FileBuffers<S>,
+        inputs: &'a P,
+        resources: &'a mut R,
+    ) -> impl StopDecisionServicePort + 'a
     where
-        Self: 'a,
         S: 'a,
-        P: PlanInputsServicePort<S> + 'a,
-        R: FileResourcesServicePort + 'a;
+        P: PlanInputsServicePort<S>,
+        R: FileResourcesServicePort;
 }
 
 /// Query an open file without exposing the recursion or memoization strategy.

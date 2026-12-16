@@ -244,30 +244,17 @@ impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
     fn prefix(&self) -> &Self::Prefix {
         &self.0
     }
-    type Decision<'a, P, R>
-        = &'a Self
+    fn bind<'a, P, R>(
+        policy: &'a Self,
+        _buffers: &'a mut FileBuffers<S>,
+        _inputs: &'a P,
+        _resources: &'a mut R,
+    ) -> impl StopDecisionServicePort + 'a
     where
-        Self: 'a,
         S: 'a,
-        P: PlanInputsServicePort<S> + 'a,
-        R: FileResourcesServicePort + 'a;
-}
-impl<'a, Prefix, S: WorkerTablesServicePort, P, R>
-    From<(
-        &'a Proceed<Prefix>,
-        &'a mut FileBuffers<S>,
-        &'a P,
-        &'a mut R,
-    )> for &'a Proceed<Prefix>
-{
-    fn from(
-        (policy, _, _, _): (
-            &'a Proceed<Prefix>,
-            &'a mut FileBuffers<S>,
-            &'a P,
-            &'a mut R,
-        ),
-    ) -> Self {
+        P: PlanInputsServicePort<S>,
+        R: FileResourcesServicePort,
+    {
         policy
     }
 }

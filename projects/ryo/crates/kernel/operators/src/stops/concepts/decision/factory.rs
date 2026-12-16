@@ -18,5 +18,5 @@ where
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
-    W::Decision::from((owner, buffers, inputs, resources))
+    W::bind(owner, buffers, inputs, resources)
 }
