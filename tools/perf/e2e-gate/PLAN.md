@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · paired row streams, worker selection and stop binding** · 2026-12-16
+
+- [7e6cc3e62](https://github.com/idiomatic-sh/idiomatic/commit/7e6cc3e62) reduced focused Operators findings from 936 to 888 with 83 removals and 35 additions. Two file-length suppressions remain. A separate full scan is running against that commit. The focused scan cannot establish workspace totals.
+- Rebuilt column access, row writes and paired projections from the subconcept scaffold. The opened cursors retain their schema. Exact-width row streams reject inconsistent projections before writing. The constructor now receives the matcher and recorder independently. Tests exercise separate recorders and malformed projections.
+- Injected stop decisions and probes. Four corpus checks caught a binding point attributed to the old worker. The new policy replay measures worker construction and checks the nonempty source afterward. The file binding replay checks that a seeded empty projection wins. The combined function-file replay rejected the new setup event until its expected production count was set to one. No recording filters or oracle checks were relaxed.
+- Added five selectable kernel policy workflows. Shared graph construction and traced forwarded dispatches address Opus review. PointName borrows static strings. Local checks passed 3,073 replay judgments including wrong answers, 860 unit, 20 allocation, 35 contract, 6 positive and 39 negative doc tests with exact diagnostics, strict Clippy and rustdoc and Asymptote formatting.
+- Still open are 302 focused service contract findings, including 30 methods on borrowed executions and 19 internal kernel worker methods hidden by opaque factory returns. Production exercise alone does not prove the shared contract. Next address factory ownership and contract proofs. No caller crate changed. Remote verification pending.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · borrowed column projections and prefix replay coverage** · 2026-12-16
 
 - Focused Operators at [e566f2549](https://github.com/idiomatic-sh/idiomatic/commit/e566f2549) went from 1,025 to 936 with the same table interface present. 114 findings cleared and 25 appeared. Two existing suppressions remain. This is a reduced scan. The last workspace count remains 6,684 at 12d1f1dab.
