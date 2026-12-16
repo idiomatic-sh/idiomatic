@@ -54,8 +54,9 @@ pub trait PrefixSelectionServicePort: Sized {
     fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId);
     /// Supply just the active node list for this pass.
     fn activate_nodes(&mut self, program: &PreparedProgram, active_nodes: &[PlanNodeId]);
-    /// The pass owns its resolver until the scan finishes.
-    type Pass<F>: PrefixPassServicePort + From<(Self, F)>
+    /// The pass holds both the worker loan and its resolver until the scan finishes.
+    type Pass<'pass, F>: PrefixPassServicePort + From<(Self, F)> + 'pass
     where
-        F: FnMut(RelationInput) -> NativeExtent;
+        Self: 'pass,
+        F: FnMut(RelationInput) -> NativeExtent + 'pass;
 }

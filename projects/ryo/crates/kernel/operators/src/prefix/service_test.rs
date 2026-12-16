@@ -8,6 +8,8 @@ use crate::file_resources::types::OpenFileBytes;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
+use crate::prefix::types::PrefixResolution;
+use crate::prefix_file::interface::PrefixFileServicePort as _;
 use crate::prefix_pass::interface::PrefixPassServicePort as _;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixCondition, PrefixDedup, PrefixFingerprint, PrefixMatcher, PrefixMatcherId,
@@ -235,6 +237,13 @@ fn check(service: &(impl PrefixServicePort + ObservationServicePort<Kit = Record
     }]);
     prepared::edit_graph(&mut active).prefix.node_to_matcher =
         Box::from([Some(PrefixMatcherId(0)), None, Some(PrefixMatcherId(0))]);
+    prepared::edit_graph(&mut active).prefix.node_to_binding =
+        Box::from([Some(PrefixNodeBinding {
+            matcher: PrefixMatcherId(0),
+            output: Box::from([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]),
+            dedup: PrefixDedup::None,
+            mode: PrefixMaterializeMode::Direct,
+        })]);
     assert_eq!(service.has_matchers(&empty), Presence::Absent);
     assert_eq!(service.has_matchers(&active), Presence::Present);
     assert_eq!(service.compiled_matcher_count(&empty), Count::from(0_usize));
@@ -253,7 +262,7 @@ fn check(service: &(impl PrefixServicePort + ObservationServicePort<Kit = Record
         text_kinds: &[TextCarriage::Omitted],
     };
     check_active_selection(service, &active, &empty, &input);
-    assert_eq!(service.operation_observer(), &Calls(activate, 5));
+    assert_eq!(service.operation_observer(), &Calls(activate, 6));
 }
 
 fn check_active_selection<W>(
@@ -266,6 +275,19 @@ fn check_active_selection<W>(
 {
     check_selection_epochs(service, active, input);
     check_pass_resolvers(service, active, input);
+    let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[(
+            &OperatorCall::Base(0.into()),
+            &[PlanInput::Relation(0.into())],
+        )],
+        &[crate::test_dispatch::numeric_shape(1)],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    work.input.extent = NativeExtent::Own;
     let mut buffers = FileBuffers::from(Store::<false>::default());
     W::Selection::from((service, &mut buffers.scratch)).activate_root(empty, 0.into());
     assert!(buffers.scratch.prefix.is_none());
@@ -291,6 +313,25 @@ fn check_active_selection<W>(
     assert_eq!(scanned.active_list, [PrefixMatcherId(0)]);
     assert_eq!(scanned.states[0].status, MatcherEvalStatus::EmptyOwn);
     assert_eq!(scanned.states[0].epoch, PrefixEpoch(1));
+    {
+        let mut file = W::File::from((service, &mut buffers, &work.input, &mut work.context));
+        assert_eq!(
+            file.probe_active_matcher(active, 0.into()),
+            Presence::Present
+        );
+        assert_eq!(
+            file.probe_active_matcher(active, 1.into()),
+            Presence::Absent
+        );
+        assert!(matches!(
+            file.materialize_active_matcher(active, 0.into()),
+            Ok(PrefixResolution::Ready(NodeTable::Empty))
+        ));
+        assert!(matches!(
+            file.materialize_active_matcher(active, 1.into()),
+            Ok(PrefixResolution::Fallback)
+        ));
+    }
     // A warm worker can switch to a matcher-free program even when
     // execution is driven by roots rather than an explicit node list.
     let mut none = W::Selection::from((service, &mut buffers.scratch));
@@ -302,6 +343,17 @@ fn check_active_selection<W>(
     assert_eq!(retired.active_list, Vec::<PrefixMatcherId>::new());
     assert_eq!(retired.file_epoch, PrefixEpoch(2));
     assert_eq!(retired.states[0].epoch, PrefixEpoch(1));
+    {
+        let mut file = W::File::from((service, &mut buffers, &work.input, &mut work.context));
+        assert_eq!(
+            file.probe_active_matcher(active, 0.into()),
+            Presence::Absent
+        );
+        assert!(matches!(
+            file.materialize_active_matcher(active, 0.into()),
+            Ok(PrefixResolution::Fallback)
+        ));
+    }
     let next_selection = W::Selection::from((service, &mut buffers.scratch));
     crate::file_loans::prefix_pass(next_selection, |_| {
         panic!("empty selection resolved a relation")
@@ -322,6 +374,7 @@ where
     for (epoch, extent, expected) in [
         (1, NativeExtent::Whole, MatcherEvalStatus::EmptyWhole),
         (2, NativeExtent::Own, MatcherEvalStatus::EmptyOwn),
+        (3, NativeExtent::Whole, MatcherEvalStatus::EmptyWhole),
     ] {
         let mut relations = Vec::new();
         let selection = W::Selection::from((service, &mut buffers.scratch));
@@ -391,6 +444,10 @@ fn shared_prefix_contract_distinguishes_matchers_from_bound_nodes() {
     );
     assert_eq!(
         points["ryo_operators::prefix::service::activate_nodes"].calls,
-        5
+        6
+    );
+    assert_eq!(
+        points["ryo_operators::prefix::service::execute_active_pass"].calls,
+        7
     );
 }

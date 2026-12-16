@@ -8,10 +8,10 @@ use ryo_operators::stops::interface::StopsServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// Bind the fixture's extent source to the scan selected by its worker.
-pub(crate) fn prefix_pass<W, F>(selection: W, resolve: F) -> W::Pass<F>
+pub(crate) fn prefix_pass<'pass, W, F>(selection: W, resolve: F) -> W::Pass<'pass, F>
 where
-    W: PrefixSelectionServicePort,
-    F: FnMut(RelationInput) -> NativeExtent,
+    W: PrefixSelectionServicePort + 'pass,
+    F: FnMut(RelationInput) -> NativeExtent + 'pass,
 {
     W::Pass::from((selection, resolve))
 }
