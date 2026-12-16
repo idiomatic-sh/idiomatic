@@ -55,6 +55,12 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · fresh file controls and worker attribution** · 2026-12-16
+
+- Local dafbd3efa passed 1,000 library tests, strict Clippy and Asymptote formatting. Focused TM stayed at 408 with zero suppressions. The full scan in progress uses db7584327, before the final test-only changes. The graph and file replay results below still describe the same production code.
+- Opus review led to independent file controls and tests for both directions of observer leakage. Fresh inputs prove that excluding file 0 removes nodes 0 and 2, while excluding file 1 removes only node 1. The first control expected a sorted output across hash groups. After checking the AsOf contract and its existing tests, the new assertions compare complete sorted pairs with duplicates preserved. Original required checks remain intact.
+- The previous [remote Ryo job](https://github.com/idiomatic-sh/idiomatic/actions/runs/49782463987/job/153369041459) reported 468 language-interface compilation errors including the missing Row associated type. Its callers remain assigned to the owning crate PRs. [CI on 48847109b](https://github.com/idiomatic-sh/idiomatic/actions/runs/49788094493) is running. Queue this checkpoint on the same PR after that run. Active-kernel changes remain separate from all counts above.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · independent graph recording and file demand** · 2026-12-16
 
 - The full workspace scan at 4991f4238 completed with 6,067 findings and 24 suppressions. Operators contributed 446 findings and zero suppressions. This is the workspace baseline before these changes. The separately published [TM rule update](https://github.com/idiomatic-sh/idiomatic/commit/b6b6785b1) is excluded from the comparisons here.
