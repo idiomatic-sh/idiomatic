@@ -1,5 +1,6 @@
 //! Check the selected recorder and worker scratch on retries.
 use super::interface::OrderedDfsKernelServicePort;
+use super::schema::EdgeVisit;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
@@ -9,6 +10,8 @@ use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 fn check<'a, I>(
@@ -67,4 +70,41 @@ fn reuses_the_open_pair_after_a_missing_root() {
         "ryo_operators::operator_catalog::concepts::ordered_dfs_kernel::service::write_ordered_dfs";
     assert_eq!(points[write].calls, 2);
     assert_eq!(writer.finish().rows_as_words(), [[9, 9, 8, 7, 0]]);
+}
+
+#[test]
+fn visit_width_preserves_root_and_edge_fields_despite_short_or_long_kind_lists() {
+    let roots = TestTable::from_rows(&crate::test_dispatch::numeric_shape(2), &[&[7, 9]]);
+    let reader = roots.reader();
+    let visit = EdgeVisit {
+        row: 0.into(),
+        roots: &[reader.column(0.into()), reader.column(1.into())],
+        source: 9.into(),
+        destination: 8.into(),
+        edge: 4.into(),
+        sequence: 3.into(),
+    };
+    let short = visit.projection(&[CellKind::File, CellKind::Node]);
+    assert_eq!(short.kinds.len(), short.values.len());
+    assert_eq!(
+        short.kinds.collect::<Vec<_>>(),
+        [
+            CellKind::File,
+            CellKind::Node,
+            CellKind::Number,
+            CellKind::Number,
+            CellKind::Number,
+            CellKind::Number
+        ]
+    );
+    assert_eq!(
+        short.values.map(u64::from).collect::<Vec<_>>(),
+        [7, 9, 9, 8, 4, 3]
+    );
+    let long = visit.projection(&[CellKind::Node; 7]);
+    assert_eq!(long.kinds.collect::<Vec<_>>(), [CellKind::Node; 6]);
+    assert_eq!(
+        long.values.map(u64::from).collect::<Vec<_>>(),
+        [7, 9, 9, 8, 4, 3]
+    );
 }

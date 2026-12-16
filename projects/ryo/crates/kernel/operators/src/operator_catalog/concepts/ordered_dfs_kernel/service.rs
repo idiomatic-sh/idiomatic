@@ -12,7 +12,6 @@ use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, 
 use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OrderedDfsArguments;
 use hashbrown::HashTable;
@@ -163,21 +162,6 @@ fn edge_fields(
         ColumnNumber::try_from(DeclaredFieldIndex(edge_shape, &arguments.edge))?,
     ])
 }
-impl<C: ColumnRead> EdgeVisit<'_, C> {
-    /// Resolve an output ordinal without copying the root tuple.
-    fn cell(&self, column: ColumnNumber) -> CellWord {
-        let index = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        if let Some(cursor) = self.roots.get(index) {
-            return cursor.at(self.row);
-        }
-        match index - self.roots.len() {
-            0 => self.source,
-            1 => self.destination,
-            2 => self.edge,
-            _ => self.sequence,
-        }
-    }
-}
 /// Skip exhausted ranges and resume the parent frame in place.
 fn next_edge(
     stack: &mut Vec<EdgeRange>,
@@ -305,11 +289,7 @@ where
                             edge: edge.at(current),
                             sequence: CellWord::from(sequence),
                         };
-                        out.project_row(ProjectedRow {
-                            kinds: kinds.iter().copied(),
-                            values: (0..visit.roots.len() + 4)
-                                .map(|i| visit.cell(u32::try_from(i).unwrap_or(u32::MAX).into())),
-                        });
+                        out.project_row(visit.projection(kinds));
                         sequence += 1;
                         if walk.visited.insert(next) {
                             walk.stack.push(neighbors(next));
