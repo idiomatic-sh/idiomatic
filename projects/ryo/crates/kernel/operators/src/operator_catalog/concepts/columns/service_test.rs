@@ -164,6 +164,7 @@ fn copy_matching_rejects_unaddressable_rows_before_filtering() {
 }
 
 /// A substituted policy selecting the earlier peer while retaining the original grouping behavior.
+#[derive(Clone)]
 struct Earlier<M>(M);
 impl<M: ObservationServicePort> ObservationServicePort for Earlier<M> {
     type Kit = M::Kit;
@@ -240,9 +241,11 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     assert_eq!(later.finish().rows_as_words(), [vec![8]]);
     let mut earlier = TestWriter::new(&output);
     assert_eq!(
-        Earlier(worker)
-            .paired(&left.reader(), &right.reader(), [], &mut earlier)
-            .write_as_of(&args, &shape, &shape, None),
+        super::factory::new(Earlier(
+            crate::operator_catalog::concepts::ordered_match_groups::factory::new(kit.clone())
+        ))
+        .paired(&left.reader(), &right.reader(), [], &mut earlier)
+        .write_as_of(&args, &shape, &shape, None),
         Ok(())
     );
     assert_eq!(earlier.finish().rows_as_words(), [vec![2]]);

@@ -1,5 +1,5 @@
 //! Ordered-pair and set operations over materialized inputs.
-use crate::kernels::concepts::recipe::types::StepRecipe;
+use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -9,15 +9,21 @@ use crate::prepare::types::BoundNode;
 use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Run set operators against the current row store.
-pub(crate) trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
+pub trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
     /// Combine two or more non-empty inputs with aligned column names in a single deduplicating pass.
+    ///
+    /// # Errors
+    /// Returns a fault if the recipe or prepared output does not match the union.
     fn union_many(
         &mut self,
         node: &BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         sources: &[UnionSource<S::Reader<'_>>],
     ) -> Result<(), OperatorFault>;
     /// Finish an antijoin once both left and right readers are available.
+    ///
+    /// # Errors
+    /// Returns a fault if the input keys or schemas are incompatible.
     fn finish_antijoin(
         &mut self,
         node: &BoundNode,
@@ -27,14 +33,20 @@ pub(crate) trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
         right_table: Option<&S::Table>,
     ) -> Result<(), OperatorFault>;
     /// Test left rows for whole-row membership on the right.
+    ///
+    /// # Errors
+    /// Returns a fault if the projected columns do not match the two input layouts.
     fn membership(
         &mut self,
-        step: &StepRecipe,
+        step: &PreparedStep,
         left: &S::Reader<'_>,
         right: &S::Reader<'_>,
         expected: RowHit,
     ) -> Result<(), OperatorFault>;
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
+    ///
+    /// # Errors
+    /// Returns a fault if the operator or ordered inputs cannot be paired.
     fn run_paired<'a>(
         &mut self,
         node: &BoundNode,
@@ -42,6 +54,9 @@ pub(crate) trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
         right: &S::Reader<'a>,
     ) -> Result<(), OperatorFault>;
     /// Pair rows at their nearest eligible positions.
+    ///
+    /// # Errors
+    /// Returns a fault if the ordered keys or input layouts disagree.
     fn as_of<'a>(
         &mut self,
         node: &BoundNode,
@@ -50,6 +65,9 @@ pub(crate) trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
         right: &S::Reader<'a>,
     ) -> Result<(), OperatorFault>;
     /// Publish consumed pairs of ordered input rows.
+    ///
+    /// # Errors
+    /// Returns a fault if the ordering is ambiguous or the input layouts disagree.
     fn ordered_match<'a>(
         &mut self,
         node: &BoundNode,
@@ -58,8 +76,14 @@ pub(crate) trait OrderedSetsServicePort<'scope, 'frame, S: Tables> {
         right: &S::Reader<'a>,
     ) -> Result<(), OperatorFault>;
     /// Write the rows encoded in the shared literal recipe.
-    fn rows(&mut self, step: &StepRecipe) -> Result<(), OperatorFault>;
+    ///
+    /// # Errors
+    /// Returns a fault if the recipe contains no literal rows or the output slot is unavailable.
+    fn rows(&mut self, step: &PreparedStep) -> Result<(), OperatorFault>;
     /// Finish an antijoin against an owned restricted right table, always releasing `owned`.
+    ///
+    /// # Errors
+    /// Returns a fault if the restricted keys or schemas are incompatible.
     fn finish_anti_owned(
         &mut self,
         node: &BoundNode,

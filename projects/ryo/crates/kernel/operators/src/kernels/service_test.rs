@@ -14,7 +14,6 @@ use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServ
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::kernels::concepts::select::interface::SelectServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;

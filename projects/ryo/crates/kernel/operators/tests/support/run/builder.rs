@@ -84,19 +84,33 @@ pub(crate) fn operator_catalog(
     ops::operator_catalog::factory::new(OperatorItems, kit)
 }
 
+/// Use one matcher for ordered groups and paired readers in this worker.
+pub(crate) fn paired_columns(
+    kit: impl Instruments,
+) -> impl ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort + Clone + Send + Sync
+{
+    let matcher = ops::operator_catalog::concepts::ordered_match_groups::factory::new(kit);
+    ops::operator_catalog::concepts::columns::factory::new(matcher)
+}
+
 /// Select each execution collaborator before binding the worker.
 pub(crate) fn execution(
     kit: impl Instruments,
     words: impl InternServicePort,
 ) -> impl ExecutionPoliciesServicePort {
     let tables = ops::run::concepts::native_tables::factory::new(kit.clone());
+    let paired = paired_columns(kit.clone());
     ops::kernels::concepts::execution_policies::factory::new(
         ops::run::concepts::evaluate::factory::new(kit.clone()),
         ops::run::concepts::inputs::factory::new(kit.clone(), tables),
         ops::run::concepts::native_keyed::factory::new(kit.clone()),
         ops::kernels::concepts::select_order::factory::new(kit.clone()),
-        ops::kernels::concepts::axis::factory::new(kit.clone()),
-        ops::kernels::concepts::unary_binding::factory::new(kit, words),
+        ops::kernels::concepts::scan_bindings::factory::new(
+            ops::kernels::concepts::axis::factory::new(kit.clone()),
+            ops::kernels::concepts::unary_binding::factory::new(kit.clone(), words),
+            paired.clone(),
+            ops::kernels::concepts::ordered_sets::factory::new(kit, paired),
+        ),
     )
 }
 

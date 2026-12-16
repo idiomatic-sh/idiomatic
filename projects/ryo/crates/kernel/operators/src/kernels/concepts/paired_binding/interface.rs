@@ -6,7 +6,7 @@ use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedM
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Select the column operations once per step, including its statically sized auxiliary readers.
-pub(crate) trait PairedBindingServicePort {
+pub trait PairedBindingServicePort {
     /// Bind the actual reader types, including restricted probes, until publication.
     fn paired<'scan, L, R, W, const N: usize>(
         &'scan self,

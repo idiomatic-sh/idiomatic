@@ -2,7 +2,6 @@
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestTable};
@@ -47,9 +46,9 @@ fn check<'scope, 'frame>(
     let OperatorCall::Antijoin(args) = &anti.call else {
         panic!("missing anti arguments")
     };
-    let union = node.binding.as_deref().unwrap().as_ref();
-    let membership = member.binding.as_deref().unwrap().as_ref();
-    let invalid = foreign.binding.as_deref().unwrap().as_ref();
+    let union = node.binding.as_deref().unwrap();
+    let membership = member.binding.as_deref().unwrap();
+    let invalid = foreign.binding.as_deref().unwrap();
     let sources = [0_usize, 1].map(|index| UnionSource {
         input: index.into(),
         reader: tables[index].reader(),

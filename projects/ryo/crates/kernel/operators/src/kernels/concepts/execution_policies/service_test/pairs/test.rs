@@ -1,0 +1,196 @@
+//! Exercise both selections through a live kernel invocation and output publication.
+use crate::builder;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::types::Evaluation;
+use crate::operands::types::OutputColumn;
+use crate::operator_catalog::collections::operators::ordered_match::types::{Input, Pairing};
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnsServicePort, RowWriteServicePort,
+};
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::OperatorName;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::run::types::NodeTable;
+use crate::test_tables::TestTable;
+use instrumentation::Off;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::types::{CellWord, RowNumber};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Track reader sessions through the installed implementation.
+#[derive(Clone)]
+struct TracePairs<B> {
+    /// Factory selected independently of frame binding.
+    inner: B,
+    /// Number of pairs opened by this path.
+    calls: Arc<AtomicUsize>,
+}
+impl<B: PairedBindingServicePort> PairedBindingServicePort for TracePairs<B> {
+    fn paired<'scan, L, R, W, const N: usize>(
+        &'scan self,
+        left: &'scan L,
+        right: &'scan R,
+        related: [&'scan R; N],
+        writer: &'scan mut W,
+    ) -> impl ColumnsServicePort<
+        'scan,
+        N,
+        Left = L,
+        Right = R,
+        Writer = W,
+        Matcher: OrderedMatchGroupsServicePort,
+    > + 'scan
+    where
+        L: TableColumnsServicePort,
+        R: TableColumnsServicePort,
+        W: RowWriteServicePort,
+    {
+        assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
+        self.inner.paired(left, right, related, writer)
+    }
+}
+
+/// Track frame bindings independently of the implementation selected for columns.
+#[derive(Clone)]
+struct TraceSets<B> {
+    /// Actual worker used to publish the result.
+    inner: B,
+    /// Number of borrowed frames.
+    calls: Arc<AtomicUsize>,
+}
+impl<B: OrderedSetsBindingServicePort> OrderedSetsBindingServicePort for TraceSets<B> {
+    fn bind_sets<'scan, 'frame, D, S, P, R>(
+        &'scan self,
+        frame: &'scan mut Evaluation<'frame, D, S, P, R>,
+    ) -> impl OrderedSetsServicePort<'scan, 'frame, S> + 'scan
+    where
+        S: Tables + 'frame,
+        P: PlanInputsServicePort<S>,
+        R: FileResourcesServicePort,
+    {
+        assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
+        self.inner.bind_sets(frame)
+    }
+}
+
+fn run(
+    kind: OperatorName,
+    paired: impl PairedBindingServicePort + Clone + Send + Sync,
+    sets: impl OrderedSetsBindingServicePort + Clone + Send + Sync,
+) -> Result<NodeTable<TestTable>, OperatorFault> {
+    super::super::execute_with_bindings(
+        kind,
+        4,
+        crate::run::concepts::native_keyed::factory::new(Off),
+        crate::kernels::concepts::axis::factory::new(Off),
+        paired,
+        sets,
+    )
+}
+
+#[test]
+fn traversal_and_membership_use_their_own_selected_readers() {
+    let traversal = Arc::new(AtomicUsize::default());
+    let membership = Arc::new(AtomicUsize::default());
+    let frames = Arc::new(AtomicUsize::default());
+    let direct = TracePairs {
+        inner: builder::paired_columns(Off),
+        calls: Arc::clone(&traversal),
+    };
+    let nested = TracePairs {
+        inner: builder::paired_columns(Off),
+        calls: Arc::clone(&membership),
+    };
+    let sets = TraceSets {
+        inner: crate::kernels::concepts::ordered_sets::factory::new(Off, nested),
+        calls: Arc::clone(&frames),
+    };
+    let walked = run(OperatorName::OrderedDfs, direct.clone(), sets.clone()).unwrap();
+    assert!(matches!(walked, NodeTable::Materialized(_)));
+    assert_eq!(traversal.load(Ordering::Relaxed), 1);
+    assert_eq!(membership.load(Ordering::Relaxed), 0);
+    assert_eq!(frames.load(Ordering::Relaxed), 0);
+
+    let NodeTable::Materialized(common) = run(OperatorName::Intersection, direct, sets).unwrap()
+    else {
+        panic!("expected shared rows")
+    };
+    assert_eq!(common.rows_as_words().len(), 4);
+    assert_eq!(traversal.load(Ordering::Relaxed), 1);
+    assert_eq!(membership.load(Ordering::Relaxed), 1);
+    assert_eq!(frames.load(Ordering::Relaxed), 1);
+}
+
+/// A caller can refuse ordered comparisons without changing either source reader.
+#[derive(Clone)]
+struct RefuseGroups(Off);
+
+impl ObservationServicePort for RefuseGroups {
+    type Kit = Off;
+    fn operation_observer(&self) -> &Off {
+        &self.0
+    }
+}
+
+impl OrderedMatchGroupsServicePort for RefuseGroups {
+    fn pair_rows<Rows>(
+        &self,
+        _left: &Input<'_, Rows>,
+        _right: &Input<'_, Rows>,
+        _output: &[OutputColumn],
+        pairing: Pairing<'_>,
+        _excluded: Option<&[CellWord]>,
+        _writer: &mut impl RowWriteServicePort,
+    ) -> Result<(), OperatorFault>
+    where
+        Rows: TableColumnsServicePort,
+    {
+        assert!(matches!(pairing, Pairing::Nearest(_)));
+        Err(OperatorFault::WrongBinding)
+    }
+    fn consume_inputs<'a, Rows>(
+        &self,
+        _left: &Input<'a, Rows>,
+        _right: &Input<'a, Rows>,
+        _left_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+        _right_opened: &mut OpenedColumns<Rows::Cursor<'a>>,
+        _dictionary: &Dictionary,
+        _emit: impl FnMut(RowNumber, RowNumber),
+    ) -> Result<(), OperatorFault>
+    where
+        Rows: TableColumnsServicePort,
+    {
+        panic!("nearest matching attempted to consume rows")
+    }
+}
+
+#[test]
+fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
+    let direct = builder::paired_columns(Off);
+    let normal = crate::kernels::concepts::ordered_sets::factory::new(Off, direct.clone());
+    let NodeTable::Materialized(rows) = run(OperatorName::AsOf, direct.clone(), normal).unwrap()
+    else {
+        panic!("expected paired output")
+    };
+    assert_eq!(rows.rows_as_words(), [[0, 0], [2, 2], [1, 1], [3, 3]]);
+    let rejected = crate::operator_catalog::concepts::columns::factory::new(RefuseGroups(Off));
+    let calls = Arc::new(AtomicUsize::default());
+    let replacement = TraceSets {
+        inner: crate::kernels::concepts::ordered_sets::factory::new(Off, rejected),
+        calls: Arc::clone(&calls),
+    };
+    assert!(matches!(
+        run(OperatorName::AsOf, direct, replacement),
+        Err(OperatorFault::WrongBinding)
+    ));
+    assert_eq!(calls.load(Ordering::Relaxed), 1);
+}

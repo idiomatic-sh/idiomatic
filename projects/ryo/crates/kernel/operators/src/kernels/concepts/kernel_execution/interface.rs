@@ -1,6 +1,8 @@
 //! A single execution retains exclusive access to the worker up to publication or rollback.
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::types::Evaluation;
@@ -25,6 +27,7 @@ pub(crate) trait KernelExecutionServicePort<'scope, 'frame> {
     type Worker: ObservationServicePort
         + AxisBindingServicePort
         + UnaryBindingServicePort
+        + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + 'scope;
     /// Hold the selected worker independently of a mutable frame reborrow.
@@ -33,6 +36,16 @@ pub(crate) trait KernelExecutionServicePort<'scope, 'frame> {
     fn frame(
         &mut self,
     ) -> &mut Evaluation<'frame, Self::Driver, Self::Store, Self::Inputs, Self::File>;
+    /// Bind the worker-selected set operations to this frame without replacing its state.
+    fn ordered_sets<'active>(
+        &'active mut self,
+    ) -> impl OrderedSetsServicePort<'active, 'frame, Self::Store>
+    where
+        'scope: 'active,
+        'frame: 'active,
+    {
+        self.worker().bind_sets(self.frame())
+    }
     /// Resolve the prepared step and balance any outstanding probes on failure.
     fn execute(self, step: &PreparedStep) -> Result<(), OperatorFault>;
 }

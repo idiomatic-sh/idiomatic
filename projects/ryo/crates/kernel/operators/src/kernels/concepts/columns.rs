@@ -1,6 +1,6 @@
 //! Deduplicated physical column bindings and row projection adapters.
 pub(crate) mod interface;
-pub(crate) mod schema;
+pub mod schema;
 #[cfg(test)]
 mod schema_test;
 pub(crate) mod service;

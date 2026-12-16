@@ -11,28 +11,18 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::PairContext;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
-use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
-use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::schema::SelectScratch;
-use crate::operator_catalog::concepts::columns::interface::{
-    ColumnsServicePort, RowWriteServicePort,
-};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::interface::PrefixServicePort;
 use crate::snapshot::interface::SnapshotServicePort;
 use crate::worker::interface::WorkerServicePort;
 use instrumentation::Instruments;
 use ryo_table::table::types::RowNumber;
-use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Forward both lazy constructors. The worker passes its recorder to the selected constructor.
 ///
@@ -66,33 +56,6 @@ where
             self,
             words,
         )
-    }
-}
-
-impl<Owner> PairedBindingServicePort for Owner
-where
-    Owner: OrderedMatchGroupsServicePort + ObservationServicePort,
-{
-    fn paired<'scan, L, R, W, const N: usize>(
-        &'scan self,
-        left: &'scan L,
-        right: &'scan R,
-        related: [&'scan R; N],
-        writer: &'scan mut W,
-    ) -> impl ColumnsServicePort<
-        'scan,
-        N,
-        Left = L,
-        Right = R,
-        Writer = W,
-        Matcher: OrderedMatchGroupsServicePort,
-    > + 'scan
-    where
-        L: TableColumnsServicePort,
-        R: TableColumnsServicePort,
-        W: RowWriteServicePort,
-    {
-        crate::operator_catalog::concepts::columns::factory::new(self, left, right, related, writer)
     }
 }
 
@@ -138,15 +101,5 @@ impl<Owner: ObservationServicePort + EvaluationBindingServicePort> SelectionBind
         crate::kernels::concepts::selection_scan::factory::new(
             self, inputs, resources, writer, scratch,
         )
-    }
-}
-
-impl<'scope, 'frame, S, T> OrderedSetsBindingServicePort<'scope, 'frame, S> for T
-where
-    S: Tables + 'frame,
-    T: KernelExecutionServicePort<'scope, 'frame, Store = S>,
-{
-    fn ordered_sets(&mut self) -> impl OrderedSetsServicePort<'scope, 'frame, S> {
-        crate::kernels::concepts::ordered_sets::factory::new(self)
     }
 }

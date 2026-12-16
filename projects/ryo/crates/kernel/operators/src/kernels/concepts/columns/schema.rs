@@ -9,7 +9,7 @@ pub(crate) const INLINE_COLUMNS: usize = 4;
 pub(crate) const INLINE_OPEN: usize = 8;
 
 /// One physical column cursor cached for the current operator invocation.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct OpenedColumn<C> {
     /// Physical ordinal of the opened column.
     pub column: ColumnNumber,
@@ -18,13 +18,14 @@ pub(crate) struct OpenedColumn<C> {
 }
 
 /// Deduplicate physical column bindings within one input table without allocating for common widths.
-pub(crate) struct OpenedColumns<C> {
+#[derive(Debug)]
+pub struct OpenedColumns<C> {
     /// Stack-resident entries for up to `INLINE_OPEN` distinct columns.
-    pub inline: [Option<OpenedColumn<C>>; INLINE_OPEN],
+    pub(crate) inline: [Option<OpenedColumn<C>>; INLINE_OPEN],
     /// Number of populated inline slots.
-    pub len: Count,
+    pub(crate) len: Count,
     /// Additional columns beyond the inline prefix.
-    pub overflow: Vec<OpenedColumn<C>>,
+    pub(crate) overflow: Vec<OpenedColumn<C>>,
 }
 
 impl<C> Default for OpenedColumns<C> {

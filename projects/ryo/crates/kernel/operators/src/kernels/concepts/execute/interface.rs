@@ -38,7 +38,7 @@ pub(crate) trait ExecuteServicePort<'scope, 'frame, S: Tables> {
     fn run_standard<'r>(
         &mut self,
         node: &BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         primary: Option<&S::Reader<'_>>,
         extras: [Option<S::Reader<'r>>; 3],
     ) -> Result<(), OperatorFault>

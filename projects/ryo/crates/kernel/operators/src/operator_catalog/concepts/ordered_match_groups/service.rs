@@ -1,10 +1,7 @@
 //! Group spellings by their interned identities and read fixed-width numeric keys once.
 use super::interface::OrderedMatchGroupsServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::kernels::concepts::columns::interface::ColumnsServicePort as _;
 use crate::kernels::concepts::columns::schema::{OpenedColumns, Pick};
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
-use crate::kernels::service::KernelsService;
 use crate::operands::types::{AsOfBound, OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     Input, Matches, NumericKey, OrderedKey, OrderedRow, Pairing, Part,
@@ -12,7 +9,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::columns::service as columns;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_keys::schema::{Key, SemanticKey};
 use crate::operator_catalog::concepts::ordered_match_keys::service as ordered_match_keys;
@@ -321,18 +318,25 @@ fn key_kinds(shape: &Shape, keys: &[ColumnName]) -> Result<Vec<CellKind>, Operat
         .collect()
 }
 
-impl<
-    Policies: ExecutionPoliciesServicePort,
-    Select,
-    Uniqueness,
-    C,
-    I: Instruments,
-    Words,
-    Ops,
-    Fns: ScalarSelectionServicePort,
-> OrderedMatchGroupsServicePort
-    for KernelsService<C, I, Words, Select, Uniqueness, Policies, Ops, Fns>
-{
+/// Group ordered rows with the observer selected by the caller.
+#[derive(Clone)]
+pub(super) struct OrderedMatchGroupsService<I> {
+    /// Shared across all matches in this worker.
+    instruments: I,
+}
+impl<I> OrderedMatchGroupsService<I> {
+    /// Install the caller's instruments.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+impl<I: Instruments> ObservationServicePort for OrderedMatchGroupsService<I> {
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.instruments
+    }
+}
+impl<I: Instruments> OrderedMatchGroupsServicePort for OrderedMatchGroupsService<I> {
     fn consume_inputs<'a, Rows>(
         &self,
         left: &Input<'a, Rows>,

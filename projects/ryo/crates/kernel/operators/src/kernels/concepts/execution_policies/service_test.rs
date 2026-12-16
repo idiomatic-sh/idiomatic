@@ -3,6 +3,8 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::axis::interface::AxisServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::types::BoundCondition;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
@@ -25,6 +27,7 @@ use crate::run::types::NodeTable;
 use crate::test_tables::{Store, TestTable};
 use crate::{builder, test_operations};
 use instrumentation::Off;
+mod pairs;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -165,6 +168,44 @@ pub(crate) fn configured(
     + Send
     + Sync,
 ) -> Result<NodeTable<TestTable>, OperatorFault> {
+    let paired = builder::paired_columns(Off);
+    run_configured(
+        kind,
+        size,
+        native,
+        crate::kernels::concepts::scan_bindings::factory::new(
+            hierarchy,
+            unary,
+            paired.clone(),
+            crate::kernels::concepts::ordered_sets::factory::new(Off, paired),
+        ),
+    )
+}
+
+fn execute_with_bindings(
+    kind: OperatorName,
+    size: u32,
+    native: impl NativeKeyedServicePort + Clone + Send + Sync,
+    hierarchy: impl AxisBindingServicePort + Clone + Send + Sync,
+    paired: impl PairedBindingServicePort + Clone + Send + Sync,
+    sets: impl OrderedSetsBindingServicePort + Clone + Send + Sync,
+) -> Result<NodeTable<TestTable>, OperatorFault> {
+    let unary =
+        crate::kernels::concepts::unary_binding::factory::new(Off, ryo_symbols::factory::new(Off));
+    run_configured(
+        kind,
+        size,
+        native,
+        crate::kernels::concepts::scan_bindings::factory::new(hierarchy, unary, paired, sets),
+    )
+}
+
+fn run_configured(
+    kind: OperatorName,
+    size: u32,
+    native: impl NativeKeyedServicePort + Clone + Send + Sync,
+    scans: impl crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort,
+) -> Result<NodeTable<TestTable>, OperatorFault> {
     let mut work = test_operations::workload(kind, size, Off)?;
     if kind == OperatorName::RenderSyntax {
         let previous = work.context.rendered.insert(
@@ -181,8 +222,7 @@ pub(crate) fn configured(
         ),
         native,
         crate::kernels::concepts::select_order::factory::new(Off),
-        hierarchy,
-        unary,
+        scans,
     );
     let kernels = crate::kernels::factory::new(
         &builder::operator_catalog(Off),

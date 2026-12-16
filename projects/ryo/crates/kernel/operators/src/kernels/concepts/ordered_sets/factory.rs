@@ -1,18 +1,50 @@
-//! Bind the live execution and its observer for one ordered operation.
+//! Keep the selected paired-column operations and recorder across live frame bindings.
 use super::interface::OrderedSetsServicePort;
 use super::service::OrderedSetsService;
-use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::types::Evaluation;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::plan_inputs::interface::PlanInputsServicePort;
+use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// The execution already owns both the selected worker and its exclusive output frame.
-pub(crate) fn new<'scope, 'frame, S, T>(
-    execution: &mut T,
-) -> impl OrderedSetsServicePort<'scope, 'frame, S>
+/// Bind ordered operations to the caller's column implementation and observer.
+pub fn new<I, B>(kit: I, paired: B) -> impl OrderedSetsBindingServicePort + Clone + Send + Sync
 where
-    S: Tables + 'frame,
-    T: KernelExecutionServicePort<'scope, 'frame, Store = S>,
+    I: Instruments,
+    B: PairedBindingServicePort + Clone + Send + Sync,
 {
-    let kit = execution.worker().operation_observer();
-    OrderedSetsService::new(kit, execution)
+    OrderedSetsFactory { kit, paired }
+}
+
+/// Share one observer between set membership, projection and publication.
+#[derive(Clone)]
+struct OrderedSetsFactory<I, B> {
+    /// Instrument the complete operation.
+    kit: I,
+    /// Select columns for this factory's reader pairs.
+    paired: B,
+}
+impl<I: Instruments, B> ObservationServicePort for OrderedSetsFactory<I, B> {
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.kit
+    }
+}
+impl<I: Instruments, B: PairedBindingServicePort> OrderedSetsBindingServicePort
+    for OrderedSetsFactory<I, B>
+{
+    fn bind_sets<'scan, 'frame, D, S, P, R>(
+        &'scan self,
+        frame: &'scan mut Evaluation<'frame, D, S, P, R>,
+    ) -> impl OrderedSetsServicePort<'scan, 'frame, S> + 'scan
+    where
+        S: Tables + 'frame,
+        P: PlanInputsServicePort<S>,
+        R: FileResourcesServicePort,
+    {
+        OrderedSetsService::new(self, &self.paired, frame)
+    }
 }

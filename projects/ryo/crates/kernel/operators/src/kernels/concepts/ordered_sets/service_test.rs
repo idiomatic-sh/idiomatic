@@ -4,9 +4,8 @@ use crate::compare::types::FunctionItems;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
-use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::types::Evaluation;
+use crate::kernels::types::PreparedStep;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
@@ -234,7 +233,7 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         worker
             .execution(&mut frame)
             .ordered_sets()
-            .union_many(node, step.as_ref(), &sources),
+            .union_many(node, step, &sources),
         Err(OperatorFault::NotRun)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
@@ -248,7 +247,7 @@ fn bound_union_keeps_the_first_occurrence_from_two_sources() {
         worker
             .execution(&mut frame)
             .ordered_sets()
-            .union_many(node, step.as_ref(), &sources),
+            .union_many(node, step, &sources),
         Ok(())
     );
     let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
@@ -343,7 +342,7 @@ fn ordered_operations_require_their_output_slot() {
         check_output_slot(
             &mut worker.execution(&mut frame),
             node,
-            step.as_ref(),
+            &step,
             &tables,
             &Err(OperatorFault::NotRun),
         );
@@ -356,7 +355,7 @@ fn ordered_operations_require_their_output_slot() {
         check_output_slot(
             &mut worker.execution(&mut frame),
             node,
-            step.as_ref(),
+            &step,
             &tables,
             &Ok(()),
         );
@@ -368,7 +367,7 @@ fn ordered_operations_require_their_output_slot() {
 fn check_output_slot<'scope, 'frame>(
     execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
     node: &BoundNode,
-    step: &StepRecipe,
+    step: &PreparedStep,
     tables: &[TestTable],
     expected: &Result<(), OperatorFault>,
 ) {
@@ -494,7 +493,7 @@ fn rows_recover_after_an_unrelated_recipe_is_rejected() {
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = prepared_frame(&mut work, &slots);
     let mark = frame.buffers.scratch.temporaries.len();
-    check_publication(&mut worker.execution(&mut frame), step.as_ref());
+    check_publication(&mut worker.execution(&mut frame), &step);
     let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
         panic!("missing recovered rows")
     };
@@ -504,11 +503,11 @@ fn rows_recover_after_an_unrelated_recipe_is_rejected() {
 
 fn check_publication<'scope, 'frame>(
     execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
-    step: &StepRecipe,
+    step: &PreparedStep,
 ) {
     let unrelated = test_operations::workload(OperatorName::Union, 4, Off).unwrap();
     let node = Index::index(unrelated.plan.as_ref(), unrelated.node);
-    let foreign = node.binding.as_deref().unwrap().as_ref();
+    let foreign = node.binding.as_deref().unwrap();
     let mark = execution.frame().buffers.scratch.temporaries.len();
     assert_eq!(
         execution.ordered_sets().rows(foreign),
@@ -580,9 +579,9 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
     let mark = frame.buffers.scratch.temporaries.len();
     let literal = &frame.program.as_ref()[frame.node];
     check(
-        &mut super::factory::new(&mut worker.execution(&mut frame)),
+        &mut worker.execution(&mut frame).ordered_sets(),
         literal,
-        step.as_ref(),
+        &step,
     );
     let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
         panic!("missing literal output")
@@ -594,7 +593,7 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
 fn check<'scope, 'frame>(
     service: &mut impl OrderedSetsServicePort<'scope, 'frame, Store>,
     literal: &BoundNode,
-    rows: &StepRecipe,
+    rows: &PreparedStep,
 ) {
     let shape = &literal.shape;
     let union = text_binding(OperatorName::Union, shape);
@@ -617,8 +616,8 @@ fn check<'scope, 'frame>(
     let OperatorCall::OrderedMatch(ordered) = &pair.call else {
         panic!("ordered arguments")
     };
-    let merged = combined.binding.as_deref().unwrap().as_ref();
-    let membership = common.binding.as_deref().unwrap().as_ref();
+    let merged = combined.binding.as_deref().unwrap();
+    let membership = common.binding.as_deref().unwrap();
     let text = TestTable::from_rows(shape, &[]);
     let fields = TestTable::from_rows(&test_operations::schema(), &[]);
     let reader = text.reader();

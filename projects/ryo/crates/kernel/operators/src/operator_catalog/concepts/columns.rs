@@ -1,5 +1,5 @@
 //! Resolve authored column names and output schemas for catalog items.
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
 #[cfg(test)]
 mod interface_test;

@@ -8,7 +8,8 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
 /// Disjoint column and sink reborrows from the same paired step.
-pub(crate) struct PairIo<
+#[derive(Debug)]
+pub struct PairIo<
     'a,
     'write,
     L: TableColumnsServicePort,
@@ -17,17 +18,17 @@ pub(crate) struct PairIo<
     const N: usize,
 > {
     /// Left reader in encounter order.
-    pub(crate) left: &'a L,
+    pub left: &'a L,
     /// Right reader, which may provide an index.
-    pub(crate) right: &'a R,
+    pub right: &'a R,
     /// Additional traversal sources in role order.
-    pub(crate) related: [&'a R; N],
+    pub related: [&'a R; N],
     /// Sink owned by this step.
-    pub(crate) writer: &'write mut W,
+    pub writer: &'write mut W,
 }
 
 /// Inspect the bound columns, match ordered groups or emit distinct membership results.
-pub(crate) trait ColumnsServicePort<'scan, const N: usize> {
+pub trait ColumnsServicePort<'scan, const N: usize> {
     /// Selected instruments.
     type Kit: Instruments + 'scan;
     /// Selected ordered pairing strategy.
@@ -45,6 +46,9 @@ pub(crate) trait ColumnsServicePort<'scan, const N: usize> {
     /// Lend disjoint access to the inputs and sink as a unit.
     fn active_pair(&mut self) -> PairIo<'scan, '_, Self::Left, Self::Right, Self::Writer, N>;
     /// Keep the first left row with the expected membership in the aligned right columns.
+    ///
+    /// # Errors
+    /// Returns a fault if a column or row cannot be aligned across the two readers.
     fn copy_matching(
         &mut self,
         order: &[ColumnNumber],

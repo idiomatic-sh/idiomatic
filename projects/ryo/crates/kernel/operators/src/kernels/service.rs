@@ -33,6 +33,7 @@ use crate::kernels::concepts::execute::schema::{
 };
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::select::types::{AccessPath, Admission};
 use crate::kernels::concepts::select_uniqueness::{
     schema::BoundProjectionFacts, types::RowDelivery,
@@ -59,8 +60,8 @@ use crate::kernels::concepts::keyed::schema::{
     RestrictedTarget, SelectProbe, SelectedKey,
 };
 use crate::kernels::concepts::keyed::service as keyed;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
+use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::recipe::types::StepRecipe;
@@ -86,9 +87,12 @@ use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
-use crate::operator_catalog::concepts::columns::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::columns::interface::{
+    ColumnsServicePort, RowWriteServicePort,
+};
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorItems;
 use crate::operator_catalog::types::{
@@ -120,6 +124,7 @@ use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{KeyReach, RowCount};
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
@@ -405,6 +410,7 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
         Writer: RowWriteServicePort,
     {
         self.policies
+            .scans()
             .single_source()
             .unary(source, file, writer, scratch)
     }
@@ -430,11 +436,57 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
         W: RowWriteServicePort,
     {
         self.policies
+            .scans()
             .hierarchy()
             .axis::<S, _, _>(input, domain, edges, inputs, writer)
     }
 }
 
+impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    PairedBindingServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+{
+    fn paired<'scan, L, R, W, const N: usize>(
+        &'scan self,
+        left: &'scan L,
+        right: &'scan R,
+        related: [&'scan R; N],
+        writer: &'scan mut W,
+    ) -> impl ColumnsServicePort<
+        'scan,
+        N,
+        Left = L,
+        Right = R,
+        Writer = W,
+        Matcher: OrderedMatchGroupsServicePort,
+    > + 'scan
+    where
+        L: TableColumnsServicePort,
+        R: TableColumnsServicePort,
+        W: RowWriteServicePort,
+    {
+        self.policies
+            .scans()
+            .paired_columns()
+            .paired(left, right, related, writer)
+    }
+}
+impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    OrderedSetsBindingServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+{
+    fn bind_sets<'scan, 'frame, D, S, P, R>(
+        &'scan self,
+        frame: &'scan mut Evaluation<'frame, D, S, P, R>,
+    ) -> impl OrderedSetsServicePort<'scan, 'frame, S> + 'scan
+    where
+        S: Tables + 'frame,
+        P: PlanInputsServicePort<S>,
+        R: FileResourcesServicePort,
+    {
+        self.policies.scans().sets().bind_sets(frame)
+    }
+}
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     ExecutionBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
@@ -443,6 +495,7 @@ where
         + KernelPrepareServicePort
         + AxisBindingServicePort
         + UnaryBindingServicePort
+        + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
 {
@@ -1019,6 +1072,7 @@ where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
+        + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
@@ -1459,6 +1513,7 @@ where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
+        + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
@@ -1909,6 +1964,7 @@ where
         + KernelPrepareServicePort
         + AxisBindingServicePort
         + UnaryBindingServicePort
+        + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     D: RunDriverServicePort<Store>,
@@ -2280,7 +2336,7 @@ where
     fn step_union(
         &mut self,
         node: &BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         state: &mut KernelState<'_, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
         let owner = self.run.node;
@@ -2362,7 +2418,7 @@ where
     fn step_kernel(
         &mut self,
         node: &'r BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
         let owner = self.run.node;
@@ -2415,7 +2471,7 @@ where
                 self.ordered_sets().run_paired(node, &left, &right)?;
                 Ok(KernelProgress::Done)
             }
-            KernelDispatch::Select(args) => self.step_select(node, step, args, state),
+            KernelDispatch::Select(args) => self.step_select(node, step.as_ref(), args, state),
             KernelDispatch::Antijoin(args) => self.step_antijoin(node, args, state),
             KernelDispatch::RenderSyntax(args) => {
                 if let Some(id) = self.ensure_primary(owner, 0.into(), state)? {
@@ -2518,6 +2574,7 @@ where
         + KernelPrepareServicePort
         + AxisBindingServicePort
         + UnaryBindingServicePort
+        + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,
@@ -2550,7 +2607,7 @@ where
                     pair_probe: None,
                 };
                 loop {
-                    match self.step_kernel(node, step.as_ref(), &mut state) {
+                    match self.step_kernel(node, step, &mut state) {
                         Ok(KernelProgress::Done) => return Ok(()),
                         Ok(KernelProgress::NeedNode(producer)) => {
                             if let Err(fault) = self.run.driver.run(

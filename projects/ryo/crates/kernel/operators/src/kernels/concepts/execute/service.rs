@@ -7,7 +7,6 @@ use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
 use crate::kernels::concepts::recipe::types::StepRecipe;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::traversal::schema::SubtreeTables;
@@ -435,7 +434,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
     fn run_standard<'r>(
         &mut self,
         node: &BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         primary: Option<&S::Reader<'_>>,
         extras: [Option<S::Reader<'r>>; 3],
     ) -> Result<(), OperatorFault>
@@ -528,7 +527,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
             | Call::SourceMatches(_)
             | Call::SpanBetween(_)
             | Call::SpanBounds(_)
-            | Call::Words(_) => self.run_unary(node, step, primary),
+            | Call::Words(_) => self.run_unary(node, step.as_ref(), primary),
         }
     }
 }

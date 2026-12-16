@@ -11,8 +11,11 @@ use ryo_table::{
 };
 
 /// Pair either the next unused row or the nearest point on an ordered timeline.
-pub(crate) trait OrderedMatchGroupsServicePort {
+pub trait OrderedMatchGroupsServicePort {
     /// Join paired inputs in original group order and project the written output columns.
+    ///
+    /// # Errors
+    /// Returns a schema or ordering fault if the input groups cannot be paired.
     fn pair_rows<Rows>(
         &self,
         left: &Input<'_, Rows>,
@@ -25,6 +28,9 @@ pub(crate) trait OrderedMatchGroupsServicePort {
     where
         Rows: TableColumns;
     /// Consume matching inputs in key and order sequence using the cursors shared with projection.
+    ///
+    /// # Errors
+    /// Returns a fault for incompatible keys or duplicate ordering values.
     fn consume_inputs<'a, Rows>(
         &self,
         left: &Input<'a, Rows>,

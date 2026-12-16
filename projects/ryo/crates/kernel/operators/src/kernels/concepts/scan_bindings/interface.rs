@@ -1,0 +1,25 @@
+//! Reader and writer bindings for the live worker.
+use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
+
+/// Select the service that opens each kind of physical scan.
+pub trait ScanBindingsServicePort: Clone + Send + Sync {
+    /// Hierarchy traversal.
+    type Axis: AxisBindingServicePort;
+    /// Borrow the caller-selected hierarchy traversal.
+    fn hierarchy(&self) -> &Self::Axis;
+    /// Single-input dispatch.
+    type Unary: UnaryBindingServicePort;
+    /// Borrow the caller-selected single-input dispatch.
+    fn single_source(&self) -> &Self::Unary;
+    /// Paired column binding.
+    type Paired: PairedBindingServicePort;
+    /// Borrow the caller-selected paired column binding.
+    fn paired_columns(&self) -> &Self::Paired;
+    /// Ordered and set operations.
+    type Sets: OrderedSetsBindingServicePort;
+    /// Borrow the caller-selected ordered and set operations.
+    fn sets(&self) -> &Self::Sets;
+}

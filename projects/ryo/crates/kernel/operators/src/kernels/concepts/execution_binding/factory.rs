@@ -3,6 +3,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
@@ -33,6 +34,7 @@ where
         + KernelPrepareServicePort
         + AxisBindingServicePort
         + UnaryBindingServicePort
+        + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionBindingServicePort,
     Store: Tables + 'r,

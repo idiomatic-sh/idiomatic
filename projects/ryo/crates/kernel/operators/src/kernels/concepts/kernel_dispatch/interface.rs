@@ -2,6 +2,7 @@
 use crate::kernels::concepts::execute::schema::KernelProgress;
 use crate::kernels::concepts::execute::schema::KernelState;
 use crate::kernels::concepts::recipe::types::StepRecipe;
+use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
@@ -48,14 +49,14 @@ pub(in crate::kernels) trait KernelDispatchServicePort<'r, Store: Tables + 'r, I
     fn step_union(
         &mut self,
         node: &BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         state: &mut KernelState<'_, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault>;
     /// Advance one non-recursive step of kernel execution, returning `NeedNode` when an upstream run is needed.
     fn step_kernel(
         &mut self,
         node: &'r BoundNode,
-        step: &StepRecipe,
+        step: &PreparedStep,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault>;
     /// Release pending antijoin resources and close any open probe span on error.

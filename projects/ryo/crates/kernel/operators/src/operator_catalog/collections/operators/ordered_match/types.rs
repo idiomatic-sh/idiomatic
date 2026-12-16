@@ -46,7 +46,8 @@ pub(crate) struct Matches {
 }
 
 /// The physical input and its bound key and order columns.
-pub(crate) struct Input<'a, Rows> {
+#[derive(Debug)]
+pub struct Input<'a, Rows> {
     /// Rows read by the kernel.
     pub rows: &'a Rows,
     /// Columns of those rows.
@@ -66,8 +67,8 @@ pub(crate) struct Spelling<'a>(pub &'a [u8]);
 pub(crate) struct SignedWord(pub i64);
 
 /// How each input row selects the right-hand rows of the same key.
-#[derive(Clone, Copy)]
-pub(crate) enum Pairing<'a> {
+#[derive(Clone, Copy, Debug)]
+pub enum Pairing<'a> {
     /// Take each strictly later right row at most once.
     Consume(&'a Dictionary),
     /// Include all ties at the nearest permitted position.

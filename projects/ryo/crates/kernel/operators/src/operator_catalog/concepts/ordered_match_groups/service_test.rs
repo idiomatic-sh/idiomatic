@@ -88,7 +88,7 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
 #[test]
 fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
     let kit = Recorder::default();
-    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
+    let owner = super::factory::new(kit.clone());
     let dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
     let key: ColumnName = "key".to_owned().into();
     let order: ColumnName = "order".to_owned().into();

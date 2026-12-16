@@ -4,8 +4,8 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::Count;
 
 /// An input paired with its authored ordinal, even when earlier inputs were skipped.
-#[derive(Clone, Copy)]
-pub(crate) struct UnionSource<R> {
+#[derive(Clone, Copy, Debug)]
+pub struct UnionSource<R> {
     /// Authored input ordinal in the union call.
     pub input: SourceOrdinal,
     /// Reader over that input's rows.
