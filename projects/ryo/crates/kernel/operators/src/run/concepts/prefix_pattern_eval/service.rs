@@ -215,13 +215,15 @@ impl<I: Instruments, M: PrefixMatchServicePort, W: PrefixPatternWalkServicePort>
             {
                 return Ok(());
             }
-            if ctx.upstream_fallback(pattern, up_codes, scratch.span_epochs) {
+            if ctx.validate_upstream(pattern, up_codes, scratch.span_epochs)
+                == WalkOutcome::Fallback
+            {
                 if let Some(slot) = scratch.states.get_mut(idx) {
                     slot.status = MatcherEvalStatus::Fallback;
                 }
             } else {
                 let any_empty_reg = usize::from(choice.count) == 0
-                    || ctx.empty_register(pattern, scratch.states, &postings);
+                    || ctx.empty_register(pattern, scratch.states, &postings) == Presence::Present;
                 let outcome = if any_empty_reg {
                     WalkOutcome::Done
                 } else {
@@ -413,22 +415,26 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
     }
 
     /// Validate required text before skipping a pattern with empty input.
-    fn upstream_fallback(
+    fn validate_upstream(
         &self,
         pattern: &TreePattern,
         up_codes: &[KindBits],
         epochs: &mut SpanEpochs,
-    ) -> bool {
-        (pattern.upstream_all_spans == Presence::Present
+    ) -> WalkOutcome {
+        if pattern.upstream_all_spans == Presence::Present
             || !up_codes.is_empty()
-            || !pattern.upstream_text_fields.is_empty())
-            && self.walker.validate_text_buckets(
+            || !pattern.upstream_text_fields.is_empty()
+        {
+            self.walker.validate_text_buckets(
                 &self.frame,
                 up_codes,
                 &pattern.upstream_text_fields,
                 pattern.upstream_all_spans,
                 epochs,
-            ) == WalkOutcome::Fallback
+            )
+        } else {
+            WalkOutcome::Done
+        }
     }
 
     /// An empty seed or required posting list rules out every tuple.
@@ -437,8 +443,8 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
         pattern: &TreePattern,
         states: &[MatcherFileState],
         postings: &[Count],
-    ) -> bool {
-        pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
+    ) -> Presence {
+        if pattern.nodes.iter().enumerate().any(|(reg_idx, node)| {
             matches!(
                 SeedStatus::from(SeedLookup {
                     node,
@@ -451,7 +457,11 @@ impl<'a, W: PrefixPatternWalkServicePort> HopEvaluator<'a, W> {
                 && postings
                     .get(reg_idx)
                     .is_some_and(|count| usize::from(*count) == 0))
-        })
+        }) {
+            Presence::Present
+        } else {
+            Presence::Absent
+        }
     }
 
     /// Count visible postings once per register using the selected walker.
