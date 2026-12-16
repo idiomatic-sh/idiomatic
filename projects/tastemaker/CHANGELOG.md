@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.9](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.8...idiomatic-sh-tastemaker-v0.1.9) - 2026-12-16
+
+### Bug fixes
+
+- *(tastemaker)* reject leftover scaffold instructions and scope ignores by rule ([#1127](https://github.com/idiomatic-sh/idiomatic/pull/1127))
+
 ## [0.1.8](https://github.com/idiomatic-sh/idiomatic/compare/idiomatic-sh-tastemaker-v0.1.7...idiomatic-sh-tastemaker-v0.1.8) - 2026-12-15
 
 ### Bug fixes
