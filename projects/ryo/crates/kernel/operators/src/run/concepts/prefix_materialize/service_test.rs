@@ -88,7 +88,12 @@ fn try_materialize_declines_suspended_and_unbound_nodes() {
     };
     let owner = builder::prefix(Off, &inputs.tree);
     for depth in [PrefixSuspendDepth(1), PrefixSuspendDepth(0)] {
-        buffers.scratch.as_mut().suspended_depth = depth;
+        buffers
+            .scratch
+            .prefix
+            .get_or_insert_default()
+            .as_mut()
+            .suspended_depth = depth;
         let answer = prefix_file::new(&owner, &mut buffers, &inputs, &mut resources)
             .try_materialize(&program, PlanNodeId::from(0_u32))
             .expect("no fault");

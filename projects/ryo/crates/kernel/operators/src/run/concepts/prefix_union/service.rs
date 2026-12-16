@@ -415,7 +415,13 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
                         .take(bound.shape.as_ref().len())
                         .collect();
                 let mut rows_emitted = 0_usize;
-                let hit_positions = std::mem::take(&mut buffers.as_mut().hit_positions);
+                let hit_positions = std::mem::take(
+                    &mut buffers
+                        .prefix
+                        .get_or_insert_default()
+                        .as_mut()
+                        .hit_positions,
+                );
 
                 let written = (|| -> Result<(), OperatorFault> {
                     let mut writer =
@@ -457,7 +463,11 @@ impl<I: Instruments, U: PrefixMaterializeServicePort, S: Tables, R: FileResource
                     }
                     Ok(())
                 })();
-                buffers.as_mut().hit_positions = hit_positions;
+                buffers
+                    .prefix
+                    .get_or_insert_default()
+                    .as_mut()
+                    .hit_positions = hit_positions;
                 for mut field in fields {
                     if written.is_err() {
                         field.clear();

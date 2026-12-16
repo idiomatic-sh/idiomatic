@@ -87,7 +87,7 @@ pub struct PrefixKindDispatch {
 }
 
 /// Reusable worker-local scratch for single-pass syntax prefix execution and lazy materialization.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct PrefixScratch {
     /// Active per-file epoch (bumped in O(1) at file end).
     pub(crate) file_epoch: PrefixEpoch,
@@ -127,6 +127,33 @@ pub struct PrefixScratch {
     pub(crate) walk_stack: Vec<PlanNodeId>,
     /// Reusable visited set for lazy root-matcher discovery.
     pub(crate) walk_visited: FxHashSet<PlanNodeId>,
+}
+
+impl Default for PrefixScratch {
+    fn default() -> Self {
+        Self {
+            file_epoch: PrefixEpoch::default(),
+            evaluated_fingerprint: PrefixFingerprint::default(),
+            // Zero is the unseen mark, including before the first explicit selection.
+            active_epoch: PrefixEpoch(1),
+            suspended_depth: PrefixSuspendDepth::default(),
+            states: Vec::default(),
+            active_marks: Vec::default(),
+            active_list: Vec::default(),
+            hit_positions: Vec::default(),
+            multi_hits: Vec::default(),
+            kind_active: Vec::default(),
+            pattern_active: Vec::default(),
+            union_active: Vec::default(),
+            span_epochs: SpanEpochs::default(),
+            desc_stack: Vec::default(),
+            dispatch_cache: PrefixKindDispatch::default(),
+            root_cache_fp: PrefixFingerprint::default(),
+            root_matchers: FxHashMap::default(),
+            walk_stack: Vec::default(),
+            walk_visited: FxHashSet::default(),
+        }
+    }
 }
 
 /// Validity epochs of the text spans observed at each syntax extent.

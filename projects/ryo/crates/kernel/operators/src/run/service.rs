@@ -13,7 +13,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
 use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
+use crate::prefix::types::{PrefixKindDispatch, PrefixScratch};
 use crate::prepare::concepts::prefix::types::PrefixFingerprint;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::inputs::service as inputs;
@@ -317,7 +317,7 @@ where
         let known = std::mem::take(&mut state.known);
         let known_epoch = state.known_epoch;
         inputs::clear_known(&mut state.known, &mut state.known_epoch);
-        let prefix = state.as_mut();
+        let prefix = state.prefix.get_or_insert_default().as_mut();
         prefix.suspended_depth.0 = prefix.suspended_depth.0.saturating_add(1);
         let result = std::panic::catch_unwind(AssertUnwindSafe(|| visit(self)));
         let FrameLoan(active): FrameLoan<&mut FileBuffers<S>> = (&mut *self).into();
@@ -585,18 +585,6 @@ where
     ) -> Self {
         let demand = D::Demand::from((&worker.driver, &mut worker.frame, inputs, resources));
         Self::new(&worker.instruments, demand)
-    }
-}
-
-impl<T, P> AsMut<PrefixScratch> for WorkerStorage<T, P> {
-    /// Returns a mutable reference to the syntax prefix scratch, allocating lazily on first use.
-    #[inline]
-    fn as_mut(&mut self) -> &mut PrefixScratch {
-        self.prefix.get_or_insert_with(|| {
-            let mut scratch = Box::<PrefixScratch>::default();
-            scratch.active_epoch = PrefixEpoch(1);
-            scratch
-        })
     }
 }
 

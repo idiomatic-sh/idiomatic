@@ -315,7 +315,13 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
         edges_relation: Some(1.into()),
         plan: invalid_anchor_plan(),
     }]);
-    let file = work.worker.frame_mut().scratch.as_mut();
+    let file = work
+        .worker
+        .frame_mut()
+        .scratch
+        .prefix
+        .get_or_insert_default()
+        .as_mut();
     file.evaluated_fingerprint = prefix.fingerprint;
     file.states = vec![MatcherFileState {
         epoch: file.file_epoch,
@@ -330,7 +336,13 @@ fn speculative_anchor_fault_keeps_the_node_pending_and_preserves_prior_hits() {
             .is_known_empty(&work.plan, work.node),
         Presence::Absent
     );
-    let after = work.worker.frame_mut().scratch.as_mut();
+    let after = work
+        .worker
+        .frame_mut()
+        .scratch
+        .prefix
+        .get_or_insert_default()
+        .as_mut();
     assert_eq!(after.states[0].status, MatcherEvalStatus::PendingOwn);
     assert_eq!(after.hit_positions, prior);
     let recording = kit.snapshot().unwrap();
@@ -373,7 +385,7 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
     ]);
     let program = &work.plan.0.prefix;
     let buffers = work.worker.frame_mut();
-    let file = buffers.scratch.as_mut();
+    let file = buffers.scratch.prefix.get_or_insert_default().as_mut();
     file.evaluated_fingerprint = program.fingerprint;
     file.states = vec![
         MatcherFileState {
@@ -442,7 +454,8 @@ fn bad_anchor_errors_during_speculation_and_union_materialization_while_empty_is
         ),
         Err(OperatorFault::WrongBinding)
     ));
-    assert_eq!(buffers.scratch.as_mut().hit_positions, before);
+    let restored = buffers.scratch.prefix.as_ref().unwrap();
+    assert_eq!(restored.hit_positions, before);
     let recording = kit.snapshot().unwrap();
     let entry = &recording.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_pattern_eval::service::eval_pending_matcher"];
     assert_eq!(entry.outcomes["Failed"], 2);

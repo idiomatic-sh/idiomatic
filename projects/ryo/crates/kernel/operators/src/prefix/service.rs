@@ -290,7 +290,7 @@ impl<A: PrefixEvalServicePort, T, P> PrefixSelectionServicePort
         if prefix.matchers.is_empty() {
             return;
         }
-        let scratch = self.buffers.as_mut();
+        let scratch = self.buffers.prefix.get_or_insert_default().as_mut();
         if scratch.root_cache_fp != prefix.fingerprint {
             scratch.root_matchers.clear();
             scratch.root_cache_fp = prefix.fingerprint;
@@ -328,7 +328,7 @@ impl<A: PrefixEvalServicePort, T, P> PrefixSelectionServicePort
             return;
         }
         self.begin_active_selection();
-        let scratch = self.buffers.as_mut();
+        let scratch = self.buffers.prefix.get_or_insert_default().as_mut();
         for &node in active_nodes {
             if let Some(mid) = prefix
                 .node_to_matcher
@@ -367,7 +367,11 @@ impl<A: PrefixEvalServicePort, T, P, F: FnMut(RelationInput) -> NativeExtent> Pr
         }
         A::Active::from((
             self.selection.scan,
-            self.selection.buffers.as_mut(),
+            self.selection
+                .buffers
+                .prefix
+                .get_or_insert_default()
+                .as_mut(),
             self.resolve,
         ))
         .run_active_pass(&program.as_ref().prefix, input);
@@ -468,7 +472,7 @@ impl<
                         mid,
                         &pass_in,
                         budget,
-                        &mut PatternState::from(buffers.as_mut()),
+                        &mut PatternState::from(buffers.prefix.get_or_insert_default().as_mut()),
                     ),
                     MatcherPlan::TreePattern(_) | MatcherPlan::SingleNode { .. } => {
                         self.owner.patterns.eval_pending_matcher(
@@ -476,7 +480,9 @@ impl<
                             mid,
                             &pass_in,
                             AnchorBudget::AtMost(budget),
-                            &mut PatternState::from(buffers.as_mut()),
+                            &mut PatternState::from(
+                                buffers.prefix.get_or_insert_default().as_mut(),
+                            ),
                         )
                     }
                 };

@@ -247,7 +247,7 @@ impl<
                 matcher_id,
                 &pass_in,
                 AnchorBudget::Unbounded,
-                &mut PatternState::from(buffers.as_mut()),
+                &mut PatternState::from(buffers.prefix.get_or_insert_default().as_mut()),
             )?;
             let mid = usize::try_from(matcher_id.0).unwrap_or(usize::MAX);
             let Some(&resolved) = buffers
@@ -652,14 +652,24 @@ impl<
             | (MatcherEvalStatus::HitsWhole, NativeExtent::Whole) => {
                 let start = usize::try_from(state.hit_start.0).unwrap_or(0);
                 let end = usize::try_from(state.hit_end.0).unwrap_or(0);
-                let hit_positions = std::mem::take(&mut buffers.as_mut().hit_positions);
+                let hit_positions = std::mem::take(
+                    &mut buffers
+                        .prefix
+                        .get_or_insert_default()
+                        .as_mut()
+                        .hit_positions,
+                );
                 let result = self.write_hit_tuples(
                     buffers,
                     inputs,
                     spec,
                     hit_positions.get(start..end).unwrap_or_default(),
                 );
-                buffers.as_mut().hit_positions = hit_positions;
+                buffers
+                    .prefix
+                    .get_or_insert_default()
+                    .as_mut()
+                    .hit_positions = hit_positions;
                 Ok(PrefixResolution::Ready(result?))
             }
             (MatcherEvalStatus::AllKindsOwn, NativeExtent::Own)

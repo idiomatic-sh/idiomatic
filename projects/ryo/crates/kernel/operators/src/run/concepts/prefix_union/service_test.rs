@@ -171,7 +171,7 @@ fn check_writer(
         service.materialize_union(ctx, buffers, columns),
         Ok(PrefixResolution::Fallback)
     ));
-    let scratch = buffers.as_mut();
+    let scratch = buffers.prefix.get_or_insert_default().as_mut();
     scratch.evaluated_fingerprint = ctx.program.as_ref().prefix.fingerprint;
     scratch.states = vec![
         MatcherFileState {
@@ -212,7 +212,8 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
             needs_span: Presence::Absent,
         },
     }]);
-    let scratch = work.worker.frame_mut().scratch.as_mut();
+    let frame = work.worker.frame_mut();
+    let scratch = frame.scratch.prefix.get_or_insert_default();
     scratch.hit_positions.push(1.into());
     scratch.states.push(MatcherFileState {
         epoch: scratch.file_epoch,
@@ -266,20 +267,20 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         )
     };
     assert!(matches!(
-        run(work.worker.frame_mut(), &mut work.context, 0),
+        run(frame, &mut work.context, 0),
         Ok(PrefixResolution::Ready(NodeTable::Empty))
     ));
-    work.worker.frame_mut().scratch.as_mut().states[0].status = MatcherEvalStatus::HitsOwn;
+    frame.scratch.prefix.as_mut().unwrap().states[0].status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
-        run(work.worker.frame_mut(), &mut work.context, 1),
+        run(frame, &mut work.context, 1),
         Err(OperatorFault::ShapeMismatch)
     ));
     assert_eq!(
-        work.worker.frame_mut().scratch.as_mut().hit_positions,
+        frame.scratch.prefix.as_ref().unwrap().hit_positions,
         [1.into()]
     );
     let Ok(PrefixResolution::Ready(NodeTable::Materialized(table))) =
-        run(work.worker.frame_mut(), &mut work.context, 0)
+        run(frame, &mut work.context, 0)
     else {
         panic!("expected original hit after retry")
     };
@@ -342,7 +343,7 @@ fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
         field_words: &[],
     };
     let worker = work.worker.frame_mut();
-    let scratch = worker.scratch.as_mut();
+    let scratch = worker.scratch.prefix.get_or_insert_default().as_mut();
     scratch.evaluated_fingerprint = work.plan.0.prefix.fingerprint;
     scratch.hit_positions.push(1.into());
     scratch.states.push(MatcherFileState {

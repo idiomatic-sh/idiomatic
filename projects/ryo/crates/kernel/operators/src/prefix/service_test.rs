@@ -51,7 +51,7 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
 
     let mut buffers = FileBuffers::from(Store::<false>::default());
     reset(&prefix, &mut buffers);
-    let scratch = buffers.scratch.as_mut();
+    let scratch = buffers.scratch.prefix.get_or_insert_default().as_mut();
     scratch
         .hit_positions
         .resize(SOFT_CAP_PREFIX_HITS * 2, Position::from(0));
@@ -126,7 +126,13 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
         writer.leave_node(1.into());
         let _root = writer.finished();
     }
-    let scratch = work.worker.frame_mut().scratch.as_mut();
+    let scratch = work
+        .worker
+        .frame_mut()
+        .scratch
+        .prefix
+        .get_or_insert_default()
+        .as_mut();
     scratch.hit_positions.push(1.into());
     scratch.states.push(MatcherFileState {
         epoch: scratch.file_epoch,
@@ -156,11 +162,30 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
     }]);
     // This binding and epoch are live. Suspension alone must prevent dispatch
     // and leave the same matcher usable once the enclosing scan resumes.
-    work.worker.frame_mut().scratch.as_mut().suspended_depth = PrefixSuspendDepth(1);
+    work.worker
+        .frame_mut()
+        .scratch
+        .prefix
+        .get_or_insert_default()
+        .as_mut()
+        .suspended_depth = PrefixSuspendDepth(1);
     assert!(matches!(attempt(&mut work), Ok(None)));
-    work.worker.frame_mut().scratch.as_mut().suspended_depth = PrefixSuspendDepth(0);
+    work.worker
+        .frame_mut()
+        .scratch
+        .prefix
+        .get_or_insert_default()
+        .as_mut()
+        .suspended_depth = PrefixSuspendDepth(0);
     assert!(matches!(attempt(&mut work), Ok(Some(NodeTable::Empty))));
-    work.worker.frame_mut().scratch.as_mut().states[0].status = MatcherEvalStatus::HitsOwn;
+    work.worker
+        .frame_mut()
+        .scratch
+        .prefix
+        .get_or_insert_default()
+        .as_mut()
+        .states[0]
+        .status = MatcherEvalStatus::HitsOwn;
     assert!(matches!(
         attempt(&mut work),
         Err(OperatorFault::InvalidSpan)
