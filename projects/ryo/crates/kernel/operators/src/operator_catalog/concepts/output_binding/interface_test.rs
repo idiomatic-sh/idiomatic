@@ -323,6 +323,7 @@ where
     let table = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[23]]);
     let mark = Count::from(buffers.scratch.temporaries.len());
     buffers.scratch.temporaries.push(table.clone());
+    let _prior = PORTS.replace(Some(Vec::new()));
     let result =
         base(&refusing, &mut buffers).finish_base(OnceCell::from(table), 1_usize.into(), mark);
     assert!(matches!(result, Err(OperatorFault::WrongBinding)));
