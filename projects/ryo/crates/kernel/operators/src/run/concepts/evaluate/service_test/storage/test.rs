@@ -8,6 +8,7 @@ use crate::run::schema::SlotReplacement;
 use crate::run::types::{
     FileBuffers, FrameSlot, KnownStop, NodeTable, SlotDirty, StopEpoch, TableHandle, WorkerStorage,
 };
+use crate::steps::types::NodeAddress;
 use crate::stops::types::StopAnswer;
 use crate::test_tables::{Store, TestTable};
 use crate::{test_dispatch, test_operations, test_worker};
@@ -132,7 +133,7 @@ fn check_recipe(
 ) {
     let mut work = test_operations::workload(OperatorName::Project, 3, Off).unwrap();
     let id = work.node;
-    work.plan.0.nodes.last_mut().unwrap().binding = None;
+    work.plan.0.nodes[NodeAddress::from(id).0].binding = None;
     let node = &work.plan.as_ref()[id];
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
     let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);

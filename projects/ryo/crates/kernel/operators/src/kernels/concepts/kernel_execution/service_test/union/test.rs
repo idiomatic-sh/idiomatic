@@ -13,10 +13,14 @@ use std::cell::OnceCell;
 #[test]
 fn resolve_owner_before_publishing() {
     let mut work = crate::test_operations::workload(OperatorName::Union, 3, Off).unwrap();
+    let expected = work.input.tables[0].rows_as_words();
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);
     let owner = service_test::worker(ryo_symbols::factory::new(Off), Off);
-    check(&mut super::super::super::factory::new(&owner, &mut frame));
+    check(
+        &mut super::super::super::factory::new(&owner, &mut frame),
+        &expected,
+    );
 }
 
 fn check<'scope, 'r>(
@@ -24,6 +28,7 @@ fn check<'scope, 'r>(
              impl KernelExecutionServicePort<'scope, 'r, Store = Store>
              + KernelDispatchServicePort<'r, Store, Off>
          ),
+    expected: &[Vec<u64>],
 ) {
     let frame = service.frame();
     let node = &frame.program.as_ref()[frame.node];
@@ -42,11 +47,5 @@ fn check<'scope, 'r>(
     let NodeTable::Materialized(TableHandle::Owned(rows)) = &service.frame().output else {
         panic!("union must publish rows")
     };
-    assert_eq!(
-        rows.rows_as_words()
-            .iter()
-            .map(|row| row[0])
-            .collect::<Vec<_>>(),
-        [0, 1, 2]
-    );
+    assert_eq!(rows.rows_as_words(), expected);
 }

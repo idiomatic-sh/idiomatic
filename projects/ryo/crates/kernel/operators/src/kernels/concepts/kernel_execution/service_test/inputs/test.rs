@@ -74,9 +74,18 @@ fn check<'scope, 'r>(
             .collect::<Vec<_>>()),
         Ok(vec![3_usize.into()])
     );
+    assert_eq!(service.frame().rows_in, 9_u64.into());
     let extra = [const { OnceCell::new() }; 2];
     assert_eq!(
         service.pull_all(node, &extra).unwrap_err(),
         OperatorFault::MissingInput
     );
+    // Reading the first input succeeded and counts toward work performed.
+    // The missing second input must not be filled or counted.
+    assert_eq!(service.frame().rows_in, 12_u64.into());
+    assert_eq!(
+        extra[0].get().unwrap().rows_as_words(),
+        [vec![3], vec![8], vec![3]]
+    );
+    assert!(extra[1].get().is_none());
 }

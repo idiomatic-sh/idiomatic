@@ -9,7 +9,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
 /// Open inputs and synchronize the primary row count.
-pub(crate) trait KernelInputsServicePort<'frame, Store: Tables + 'frame, I: Instruments>
+pub(in crate::kernels) trait KernelInputsServicePort<'frame, Store: Tables + 'frame, I: Instruments>
 {
     /// Consume the frame's open primary reader exactly once.
     fn take_primary(&mut self) -> Result<Store::Reader<'frame>, OperatorFault>;

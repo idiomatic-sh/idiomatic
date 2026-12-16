@@ -19,7 +19,7 @@ use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Borrow one frame for a complete invocation, including recursive producer requests.
-pub(crate) fn new<'scope, 'r, I, O, D, Store, P, R>(
+pub(in crate::kernels) fn new<'scope, 'r, I, O, D, Store, P, R>(
     owner: &'scope O,
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
 ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store, Worker = O>

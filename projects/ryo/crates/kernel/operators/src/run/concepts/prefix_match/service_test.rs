@@ -130,7 +130,7 @@ fn checks_the_same_token_through_the_worker_lookup_and_pattern_guards() {
     );
     let recorded = kit.snapshot().unwrap();
     let point = &recorded.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_match::service::select_rarest_anchor"];
-    assert_eq!(point.calls, 4);
+    assert_eq!(point.calls, 5);
 }
 
 /// Register, posting count and whether candidates come from the kind index.
@@ -248,6 +248,19 @@ fn check(service: &impl PrefixMatchServicePort<Kit = Recorder>, tree: &FileColum
             )
             .map(|choice| choice.count),
         Ok(Count::from(1_usize))
+    );
+    let single = service
+        .select_rarest_anchor(
+            &pattern,
+            &[],
+            PrefixEpoch(1),
+            Presence::Present,
+            &[1.into()],
+        )
+        .unwrap();
+    assert_eq!(
+        AnchorSummary::from(&single),
+        AnchorSummary(PrefixReg(0), 1.into(), true)
     );
     // Fewer postings take priority. Only equal counts defer to branching cost.
     pattern.nodes = Box::from([pattern.nodes[0].clone(), pattern.nodes[0].clone()]);

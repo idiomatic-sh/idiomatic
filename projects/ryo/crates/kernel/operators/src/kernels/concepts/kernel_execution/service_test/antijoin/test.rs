@@ -43,5 +43,6 @@ fn check<'scope, 'r>(
         service.step_antijoin(node, args, &mut super::super::pending()),
         Ok(KernelProgress::Done)
     );
+    assert_eq!(service.frame().rows_in, 6_u64.into());
     assert!(matches!(service.frame().output, NodeTable::Empty));
 }

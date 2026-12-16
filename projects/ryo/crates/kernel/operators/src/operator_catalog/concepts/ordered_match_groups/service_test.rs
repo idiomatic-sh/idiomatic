@@ -61,15 +61,25 @@ fn equal_reserved_spellings_are_one_key_and_do_not_hide_a_duplicate() {
 #[test]
 fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
     let kit = Recorder::default();
+    let keys = Recorder::default();
     check(&super::factory::new(
         ScanRecorder {
             scope: "groups",
             events: kit.clone(),
         },
-        crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
+        crate::operator_catalog::concepts::ordered_match_keys::factory::new(keys.clone()),
     ));
     let snapshot = kit.snapshot().expect("all grouping spans closed");
-    let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"];
+    let label =
+        "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs";
+    assert!(
+        keys.snapshot()
+            .unwrap()
+            .threads
+            .values()
+            .all(|thread| !thread.points.contains_key(label))
+    );
+    let point = &snapshot.threads[&std::thread::current().id()].points[label];
     assert_eq!(point.calls, 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
 }

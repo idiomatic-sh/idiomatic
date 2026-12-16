@@ -365,6 +365,13 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
         &shape,
     );
 
+    assert!(
+        kit.snapshot()
+            .unwrap()
+            .threads
+            .values()
+            .all(|thread| !thread.points.contains_key("columns.contract"))
+    );
     let snapshot = events.snapshot().expect("paired observer closed");
     assert_eq!(
         snapshot.threads[&std::thread::current().id()].points["columns.contract"].calls,
@@ -408,10 +415,6 @@ fn check_columns<'a, 'm, M>(
 {
     assert!(std::ptr::eq(*columns.matcher(), matcher));
     assert!(std::ptr::eq(columns.recorder(), recorder));
-    assert!(!std::ptr::eq(
-        &columns.recorder().events,
-        matcher.operation_observer()
-    ));
     assert_eq!(columns.recorder().scope, "membership");
     let active = columns.active_pair();
     assert_eq!(active.left.column(0.into()).at(0.into()), 13.into());
