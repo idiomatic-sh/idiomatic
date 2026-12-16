@@ -188,7 +188,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             &binding,
             crate::kernels::concepts::selection_paths::factory::new(
                 &worker,
-                &binding,
+                worker.selection(),
                 &readers,
                 &mut good.context,
                 &mut output,
@@ -202,7 +202,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             &binding,
             crate::kernels::concepts::selection_paths::factory::new(
                 &worker,
-                &binding,
+                worker.selection(),
                 &readers,
                 &mut bad.context,
                 &mut refused,
@@ -216,7 +216,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             &binding,
             crate::kernels::concepts::selection_paths::factory::new(
                 &worker,
-                &binding,
+                worker.selection(),
                 &pair,
                 &mut vacant.context,
                 &mut skipped,

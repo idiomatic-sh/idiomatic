@@ -39,15 +39,17 @@ type PairPolicy<O> =
     <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Band;
 
 /// Compiler selected for both paired and general scans.
-type CompilerPolicy<B> = <B as SelectionBindingServicePort>::Flat;
+type CompilerPolicy<O> =
+    <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Flat;
 /// Candidate policy selected for general scans.
-type CursorPolicy<B> = <B as SelectionBindingServicePort>::Candidates;
+type CursorPolicy<O> =
+    <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Candidates;
 
 /// Scan-scoped compiler borrowing the worker and the current columns.
-type Compiler<'a, B, C> = <CompilerPolicy<B> as FlatEvalServicePort>::Compiler<'a, C>;
+type Compiler<'a, O, C> = <CompilerPolicy<O> as FlatEvalServicePort>::Compiler<'a, C>;
 /// Scan-scoped cursor over the validated candidate path.
-type SelectedCursor<'a, B, S> =
-    <CursorPolicy<B> as CandidateCursorServicePort>::CandidateCursor<'a, S>;
+type SelectedCursor<'a, O, S> =
+    <CursorPolicy<O> as CandidateCursorServicePort>::CandidateCursor<'a, S>;
 
 /// Whether an empty-width distinct select has already emitted its single empty row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -123,8 +125,9 @@ impl ActiveDedupCols {
 }
 
 /// A single scan borrows all tables and the file's reusable projection buffers.
-pub(super) struct SelectionPathsService<'scan, I, O, B, S, W, R>
+pub(super) struct SelectionPathsService<'scan, I, O, S, W, R>
 where
+    O: SelectionWorkerServicePort,
     W: ProjectionWriterServicePort,
 {
     /// Worker recorder used for individual path attempts.
@@ -132,7 +135,7 @@ where
     /// Selected projection compiler and scalar evaluator.
     owner: &'scan O,
     /// The same selection used to open this scan.
-    policies: &'scan B,
+    policies: &'scan O::Binding,
     /// Readers in authored order.
     inputs: &'scan [S],
     /// Active file and dictionary state.
@@ -143,10 +146,9 @@ where
     scratch: SelectScratch<'scan>,
 }
 
-impl<'scan, I: Instruments, O, B, S, W, R> SelectionPathsService<'scan, I, O, B, S, W, R>
+impl<'scan, I: Instruments, O, S, W, R> SelectionPathsService<'scan, I, O, S, W, R>
 where
     O: SelectionWorkerServicePort,
-    B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -155,7 +157,7 @@ where
     pub(super) const fn new(
         kit: &'scan I,
         owner: &'scan O,
-        policies: &'scan B,
+        policies: &'scan O::Binding,
         inputs: &'scan [S],
         resources: &'scan mut R,
         writer: &'scan mut W,
@@ -245,7 +247,7 @@ where
             _ => None,
         };
         let policies = self.policies;
-        let compiler = Compiler::<B, _>::from((policies.flat(), columns.as_slice()));
+        let compiler = Compiler::<O, _>::from((policies.flat(), columns.as_slice()));
         let paths = band_paths::new(self.kit, pair, ctx, &compiler, eval, |pair, eval_fn| {
             if width == 0 {
                 if empty_emit == EmptyEmit::Emitted {
@@ -300,11 +302,10 @@ where
     }
 }
 
-impl<I: Instruments, O, B, S, W, R> SelectionPathsServicePort
-    for SelectionPathsService<'_, I, O, B, S, W, R>
+impl<I: Instruments, O, S, W, R> SelectionPathsServicePort
+    for SelectionPathsService<'_, I, O, S, W, R>
 where
     O: SelectionWorkerServicePort,
-    B: SelectionBindingServicePort,
     S: TableRead,
     W: ProjectionWriterServicePort,
     R: FileResourcesServicePort,
@@ -355,7 +356,7 @@ where
                     _ => None,
                 };
                 let policies = self.policies;
-                let compiler = Compiler::<B, _>::from((policies.flat(), columns.as_slice()));
+                let compiler = Compiler::<O, _>::from((policies.flat(), columns.as_slice()));
                 let paths =
                     band_paths::new(self.kit, pair, ctx, &compiler, eval, |pair, eval_fn| {
                         if width == 0 {
@@ -417,7 +418,7 @@ where
         let reset = OnceCell::new();
         let (mut empty_emit, mut last_hit) = (EmptyEmit::NoneYet, RowHit::Miss);
         let policies = self.policies;
-        let compiler = Compiler::<B, _>::from((policies.flat(), columns.as_slice()));
+        let compiler = Compiler::<O, _>::from((policies.flat(), columns.as_slice()));
         let filter = ScanFilter::from((select, inputs.len().into(), spec.bucketed[0]));
         let plan = compiler.plan_select_scan(filter);
         let request = CandidatePlan {
@@ -427,8 +428,8 @@ where
             phase: spec.phase,
         };
         let bound =
-            <CursorPolicy<B> as CandidateCursorServicePort>::Scan::try_from((inputs, request))?;
-        let mut scan = SelectedCursor::<B, _>::from((policies.candidates(), bound));
+            <CursorPolicy<O> as CandidateCursorServicePort>::Scan::try_from((inputs, request))?;
+        let mut scan = SelectedCursor::<O, _>::from((policies.candidates(), bound));
         let mut evaluator = self.owner.evaluation()(resources);
         let groups = self.owner.row_groups();
         let projected = unique
