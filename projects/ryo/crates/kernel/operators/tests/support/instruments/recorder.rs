@@ -188,6 +188,7 @@ fn original_function_file_points() {
                 "ryo_operators::kernels::concepts::selection_scan::service::scan",
                 "ryo_operators::kernels::service::kernel",
                 "ryo_operators::operator_catalog::collections::operators::select::item::run",
+                "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open",
                 "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates",
                 "ryo_operators::prepare::concepts::binding::service::build_graph",
                 "ryo_operators::prepare::concepts::demands::service::collect_demands",

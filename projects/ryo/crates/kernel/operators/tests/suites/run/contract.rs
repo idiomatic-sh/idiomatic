@@ -1,7 +1,7 @@
 //! Independent call, measurement and output expectations at the public service boundary.
 use crate::builder;
 use crate::builder::Work;
-use crate::projection::{ProjectionKit, SELECT};
+use crate::projection::{OPEN, ProjectionKit, SELECT};
 use crate::tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
@@ -347,7 +347,10 @@ fn scalar_projection_rejects_duplicate_caller_or_extra_writer() {
     let caller = ProjectionKit::new(&RecordingKit::default());
     assert!(caller.verify_caller().is_err());
     caller.begin_run();
-    caller.measure(SELECT.into(), || caller.measure(CAMEL.into(), || ()));
+    caller.measure(SELECT.into(), || {
+        caller.measure(OPEN.into(), || ());
+        caller.measure(CAMEL.into(), || ());
+    });
     caller.verify_caller().unwrap();
     caller.measure(SELECT.into(), || ());
     assert!(caller.verify_caller().is_err());
@@ -356,6 +359,7 @@ fn scalar_projection_rejects_duplicate_caller_or_extra_writer() {
         let kit = ProjectionKit::new(&recorder);
         kit.begin_run();
         kit.measure(SELECT.into(), || {
+            kit.measure(OPEN.into(), || ());
             kit.measure(CAMEL.into(), || ());
             kit.measure(extra.into(), || ());
         });
@@ -368,10 +372,28 @@ fn scalar_projection_rejects_duplicate_caller_or_extra_writer() {
 }
 
 #[test]
+fn scalar_writer_requires_one_completed_cursor_open_before_its_call() {
+    const CAMEL: &str = "ryo_operators::compare::collections::functions::camel::item::write";
+    for events in [&[CAMEL][..], &[CAMEL, OPEN], &[OPEN, OPEN, CAMEL], &[OPEN]] {
+        let kit = ProjectionKit::new(&RecordingKit::default());
+        kit.begin_run();
+        kit.measure(SELECT.into(), || {
+            for &point in events {
+                kit.measure(point.into(), || ());
+            }
+        });
+        assert!(kit.verify_caller().is_err(), "{events:?}");
+    }
+}
+
+#[test]
 fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
     const CAMEL: &str = "ryo_operators::compare::collections::functions::camel::item::write";
     let kit = ProjectionKit::new(&RecordingKit::default());
-    kit.measure(SELECT.into(), || kit.measure(CAMEL.into(), || ()));
+    kit.measure(SELECT.into(), || {
+        kit.measure(OPEN.into(), || ());
+        kit.measure(CAMEL.into(), || ());
+    });
     kit.begin_run();
     assert!(
         kit.verify_caller().is_err(),
@@ -385,6 +407,7 @@ fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
     );
     kit.begin_run();
     kit.measure(SELECT.into(), || {
+        kit.measure(OPEN.into(), || ());
         std::thread::scope(|scope| {
             scope
                 .spawn(|| kit.measure(CAMEL.into(), || ()))
@@ -397,7 +420,10 @@ fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
         "another thread cannot satisfy the select"
     );
     kit.begin_run();
-    kit.measure(SELECT.into(), || kit.measure(CAMEL.into(), || ()));
+    kit.measure(SELECT.into(), || {
+        kit.measure(OPEN.into(), || ());
+        kit.measure(CAMEL.into(), || ());
+    });
     kit.verify_caller().unwrap();
 }
 

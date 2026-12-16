@@ -942,6 +942,12 @@ physical_operation!(
     "kernel.select-pair",
     "ryo_operators::kernels::concepts::selection_paths::service::run_select_pair"
 );
+physical_operation!(
+    OpenCandidates,
+    SelectReplay,
+    "kernel.open-candidates",
+    "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open"
+);
 physical_operation!(@bind Item, AxisReplay, "item.axis");
 physical_operation!(@bind Item, CaptureReplay, "item.capture");
 physical_operation!(@bind Item, AntijoinReplay, "item.antijoin");

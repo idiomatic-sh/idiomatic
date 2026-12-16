@@ -9,6 +9,10 @@ use std::thread::ThreadId;
 pub(crate) const SELECT: &str =
     "ryo_operators::operator_catalog::collections::operators::select::item::run";
 
+/// Opening the candidate input is a separate production measurement.
+pub(crate) const OPEN: &str =
+    "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open";
+
 /// Legal entry and return order for one scalar projection.
 #[derive(Clone, Copy, Debug, Default)]
 enum Projection {
@@ -19,6 +23,10 @@ enum Projection {
     Ready,
     /// The enclosing select is running on this thread.
     Selecting(ThreadId),
+    /// One cursor is opening under the select.
+    Opening(ThreadId),
+    /// The cursor opened before any row could be emitted.
+    Opened(ThreadId),
     /// One writer entered on the selecting thread.
     Writing(ThreadId),
     /// The writer returned and its caller must now return.
@@ -60,7 +68,7 @@ impl ProjectionKit {
             Ok(())
         } else {
             Err(ReplayError::new(format!(
-                "expected one select enclosing one same-thread scalar writer, observed {state:?}"
+                "expected one select enclosing a cursor open and one same-thread scalar writer, observed {state:?}"
             )))
         }
     }
@@ -87,27 +95,32 @@ impl Instruments for ProjectionKit {
         self.writer.measure_result(point, operation)
     }
     fn measure<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
-        let select = <&str>::from(point) == SELECT;
+        let name = <&str>::from(point);
         let id = thread::current().id();
         {
             let mut state = self.state();
-            *state = match (*state, select) {
+            *state = match (*state, name) {
                 (Projection::Preparing, _) => Projection::Preparing,
-                (Projection::Ready, true) => Projection::Selecting(id),
-                (Projection::Selecting(owner), false) if owner == id => Projection::Writing(id),
+                (Projection::Ready, SELECT) => Projection::Selecting(id),
+                (Projection::Selecting(owner), OPEN) if owner == id => Projection::Opening(id),
+                (Projection::Opened(owner), name)
+                    if owner == id && name != SELECT && name != OPEN =>
+                {
+                    Projection::Writing(id)
+                }
                 _ => Projection::Rejected,
             };
         }
-        let value = if select {
+        let value = if matches!(name, SELECT | OPEN) {
             operation()
         } else {
             self.writer.measure(point, operation)
         };
         let mut state = self.state();
-        *state = match (*state, select) {
+        *state = match (*state, name) {
             (Projection::Preparing, _) => Projection::Preparing,
             (Projection::Writing(owner), false) if owner == id => Projection::Written(id),
-            (Projection::Written(owner), true) if owner == id => Projection::Complete,
+            (Projection::Written(owner), SELECT) if owner == id => Projection::Complete,
             _ => Projection::Rejected,
         };
         value

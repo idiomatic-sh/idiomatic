@@ -214,5 +214,11 @@ point = "ryo_operators::worker::service::prefix"
 calls = 1
 counts = {}
 
+[[points]]
+operation = "function-file"
+point = "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open"
+calls = 1
+counts = {}
+
 [expected_outputs]
 "function-file" = ["distinct-file"]
