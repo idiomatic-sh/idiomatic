@@ -519,7 +519,7 @@ impl<T: OrderedPairServicePort> OrderedPairServicePort for Scan<T> {
 }
 
 /// Exercise one render dispatch over six captured expression responses.
-pub(super) struct RenderPolicy;
+pub(crate) struct RenderPolicy;
 impl WorkerCase for RenderPolicy {
     const KIND: OperatorName = OperatorName::RenderSyntax;
     const OPERATION: OperationId = OperationId::new("policy.render");
@@ -529,7 +529,7 @@ impl WorkerCase for RenderPolicy {
     }
 }
 /// Exercise the lazy writer on the rows selected by group minimum.
-pub(super) struct GatherPolicy;
+pub(crate) struct GatherPolicy;
 impl WorkerCase for GatherPolicy {
     const KIND: OperatorName = OperatorName::GroupMin;
     const OPERATION: OperationId = OperationId::new("policy.gather");

@@ -28,10 +28,10 @@ struct ExpectedKernel {
 }
 
 impl PartialEq<ExpectedKernel> for KernelOutcome<TestTable> {
-    fn eq(&self, expected: &ExpectedKernel) -> bool {
-        self.answer == expected.status
-            && u64::from(self.rows_in) == expected.visited
-            && match (&self.output, &expected.owned) {
+    fn eq(&self, other: &ExpectedKernel) -> bool {
+        self.answer == other.status
+            && u64::from(self.rows_in) == other.visited
+            && match (&self.output, &other.owned) {
                 (NodeTable::Materialized(TableHandle::Owned(table)), Some(rows)) => {
                     table.rows_as_words() == *rows
                 }
