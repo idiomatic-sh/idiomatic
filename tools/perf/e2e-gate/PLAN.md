@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · replaceable worker recipes and four independently selected replays** · 2026-12-16
+
+- Local through `91c0db523`. The evaluator now accepts the worker’s recipe policy. An exclusive frame borrow supplies the session’s store and scratch at construction. A test replaces the policy while keeping the same frame, verifies refusal and cleanup with no cached step, then retries and checks the exact projection rows. The public lookup returns a hit or miss and an opaque recipe handle. No caller crate changed.
+- Focused TM fell from 443 to 439 in Operators. The remaining issues include uncredited behavioral checks for the selected session despite passing execution tests. The separate full scan at `5ad424c5b` returned 6,078 findings across Ryo, 459 in Operators and 24 workspace suppressions. That predates the recipe changes. A later workspace scan at `90a115de0` was still running and predates the driver rename.
+- Four selectors exercise cache lookup, storage, output rows and temporary release. The [feedback log](https://github.com/idiomatic-sh/idiomatic/blob/a9c6c54d7/tools/perf/e2e-gate/TASTEMAKER.md#asset-updates) records why TM missed three. A controlled scan that distinguished the driver’s bound-node operation from kernel execution cleared all three. Opus review prompted stronger column identity, recorder isolation and failed-cache assertions.
+- Local strict Clippy, rustdoc, Asymptote formatting, 974 unit, 20 allocation, 35 contract, 6 positive and 41 negative doc tests passed. All 41 diagnostics matched. Replay audit passed 3,652 checks including 238 wrong-answer controls. All 144 component and 22 workflow selections passed. Full workload speed and memory effects are unmeasured.
+- [Previous CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49768706035) passed root, changes and pull-request checks at `db3871ad9`. The Ryo job was pending at this checkpoint. Queue this push after that run. Next address private helpers, worker construction and the remaining contract findings.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · cursor, projection and traversal verification** · 2026-12-16
 
 - Local through `e5ad2b19a`. Column validation now returns its own checked types. Tests pin duplicate ordering, direction, arity, linear thresholds, indexed misses and re-entry, and traversal storage identity. The selected merger and recorder are borrowed for each pair. After Opus review the bad projection proves one failure on the pair recorder and no extra grouping call. No downstream crate changed.
