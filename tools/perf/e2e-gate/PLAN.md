@@ -55,6 +55,16 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · caller-selected binding and preparation** · 2026-12-16
+
+- [Checked revision](https://github.com/idiomatic-sh/idiomatic/commit/275bc94b9f6b81df9bf6e2d54f77643ae7168a7a) reduced the isolated Operators scan from 1,421 to 1,328 findings. Four existing file-length suppressions remain. This is a focused comparison. The last full workspace scan below is a separate measurement.
+- The caller selects hierarchy traversal, scalar binding and four preparation stages. A substituted axis rejects the traversal. A substituted select binder leaves the recipe uncached and defers failure to the affected input. Independent dictionaries begin from the same snapshot.
+- File-local stop checks and prefix writers borrow the active worker resources. Live and deferred prefix scans share the selected union policy. Tests check source table recycling and dictionary identity. Consumers outside Operators are unchanged.
+- The first audit rejected four captures for entering the nested decision service first. Across Django, Dagster, VS Code and Ruff the original projection must proceed on the restored worker. A second replay binds a frame seeded with an empty result and must stop. Each measures one production entry and rejects its own flipped answer. Fourteen existing worker cases now require the additional binding event.
+- Local verification passed 2,569 replay checks, 779 unit tests, 19 allocation tests, 29 contracts, four scenarios, six doc examples, 38 compile-fail tests with zero diagnostic mismatches, strict Clippy and rustdoc, and Asymptote formatting. Opus reviewed the changes. The two final concerns were checked against the code. Both benchmark builders restore the same worker with different recorders. The harness resets measurements after preparation in both audit and timed runs.
+- [Previous published run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49677720001) was still running during local verification. No remote pass claimed for this revision.
+- Six crate-level collaborator selections remain, down from eight. Continue in Operators with scalar evaluation, unary scans, paired columns, band joins, selection scans and ordered sets. The largest rule groups remain dependency parameters (344), service contract proofs (259) and trait operations (140).
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · frame ownership and contract checks** · 2026-12-15
 
 - [Prior published run](https://github.com/idiomatic-sh/idiomatic/actions/runs/49675461109) on 4688166b5 was still in progress when the next batch was recorded. The previous completed red run includes a Language manifest consumer of the old Relations contract. Leave that migration for the Language PR.
