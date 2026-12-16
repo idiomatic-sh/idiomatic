@@ -30,8 +30,7 @@ use suites::kernels::{
     SelectionPair, SelectionScan, SortedBand,
 };
 use suites::operator_catalog::CatalogReplay;
-use suites::prefix::{HitReplay, PrefixReplay, PrefixTarget};
-use suites::prefix_stages::{PrefixMatchReplay, StagesReplay};
+use suites::prefix::{HitReplay, PrefixMatchReplay, PrefixReplay, PrefixTarget, StagesReplay};
 use suites::prepare::{
     BandPolicies, BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions,
     Graph, Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay,
