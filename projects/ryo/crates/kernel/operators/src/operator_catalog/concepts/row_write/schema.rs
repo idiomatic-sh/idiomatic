@@ -19,6 +19,12 @@ impl<A: ExactSizeIterator, B: ExactSizeIterator<Item = A::Item>> Iterator for Jo
     fn next(&mut self) -> Option<Self::Item> {
         self.0.next()
     }
+    fn fold<Acc, F>(self, init: Acc, f: F) -> Acc
+    where
+        F: FnMut(Acc, Self::Item) -> Acc,
+    {
+        self.0.fold(init, f)
+    }
     fn size_hint(&self) -> (usize, Option<usize>) {
         self.0.size_hint()
     }

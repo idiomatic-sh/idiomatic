@@ -27,16 +27,28 @@ fn concatenation_keeps_the_schema_and_values_aligned() {
     assert_eq!(row.values.map(u64::from).collect::<Vec<_>>(), [7, 1, 11]);
 }
 
-#[test]
-fn mismatched_field_counts_cannot_shift_the_suffix_or_fabricate_a_cell() {
-    let malformed = || ProjectedRow {
-        kinds: std::iter::empty::<CellKind>(),
-        values: std::iter::once(CellWord::from(7_u64)),
-    };
-    let valid = || ProjectedRow {
+fn malformed()
+-> ProjectedRow<impl ExactSizeIterator<Item = CellKind>, impl ExactSizeIterator<Item = CellWord>> {
+    ProjectedRow {
+        kinds: std::iter::empty(),
+        values: std::iter::once(CellWord::from(7)),
+    }
+}
+fn valid()
+-> ProjectedRow<impl ExactSizeIterator<Item = CellKind>, impl ExactSizeIterator<Item = CellWord>> {
+    ProjectedRow {
         kinds: std::iter::once(CellKind::Flag),
-        values: std::iter::once(CellWord::from(1_u64)),
-    };
-    assert!(std::panic::catch_unwind(|| ProjectedRow::from((malformed(), valid()))).is_err());
-    assert!(std::panic::catch_unwind(|| ProjectedRow::from((valid(), malformed()))).is_err());
+        values: std::iter::once(CellWord::from(1)),
+    }
+}
+
+#[test]
+#[should_panic(expected = "one kind per prefix field")]
+fn a_bad_prefix_cannot_shift_suffix_kinds() {
+    let _row = ProjectedRow::from((malformed(), valid()));
+}
+#[test]
+#[should_panic(expected = "one kind per suffix field")]
+fn a_bad_suffix_cannot_fabricate_a_kind() {
+    let _row = ProjectedRow::from((valid(), malformed()));
 }

@@ -199,11 +199,14 @@ impl<M: ObservationServicePort> ObservationServicePort for Earlier<M> {
         self.0.operation_observer()
     }
 }
-impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for Earlier<M> {
+impl<M: OrderedMatchGroupsServicePort + ObservationServicePort> OrderedMatchGroupsServicePort
+    for Earlier<M>
+{
     fn bind<'a, 'scan, S>(&'a self, session: &'a mut S) -> impl OrderedPairServicePort + 'a
     where
         S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
     {
+        let _binding = self.operation_observer().span("earlier.bind".into());
         Earlier(self.0.bind(session))
     }
 }
@@ -282,6 +285,10 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::collections::operators::as_of::item::run"];
     assert_eq!(point.calls, 2);
     let matching = matching_kit.snapshot().expect("the replacement completed");
+    assert_eq!(
+        matching.threads[&std::thread::current().id()].points["earlier.bind"].calls,
+        1
+    );
     assert!(
         matching
             .threads

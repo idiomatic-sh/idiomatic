@@ -8,11 +8,13 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
+use instrumentation::Instruments as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -217,6 +219,7 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
             [],
             &mut writer,
         );
+        let _attempt = session.recorder().span("pair.attempt".into());
         owner.bind(&mut session).pair_rows(
             &Input {
                 shape: &shape,
@@ -257,12 +260,20 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         ),
         Ok(())
     );
+    check_group_and_pair_recorders(&kit, &pair_kit);
+}
+
+fn check_group_and_pair_recorders(kit: &Recorder, pair_kit: &Recorder) {
     let snapshot = kit.snapshot().expect("every grouped match exits cleanly");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"];
     assert_eq!(point.calls, 4);
     assert_eq!(point.outcomes["Succeeded"], 1);
     assert_eq!(point.outcomes["Failed"], 3);
     let pair = pair_kit.snapshot().expect("paired scan closed");
+    assert_eq!(
+        pair.threads[&std::thread::current().id()].points["pair.attempt"].calls,
+        5
+    );
     assert!(pair.threads.values().all(|thread| {
         !thread.points.contains_key(
         "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"
