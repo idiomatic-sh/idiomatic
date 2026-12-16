@@ -59,7 +59,7 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 - Reproduced three scenario failures on the previous rules. They required two unit-only replay entries and one unit-only contract proof while crediting four calls confined to test code. Added a positive static invocation control after Opus review. TM 0.1.8 validated all 328 root and 402 Ryo definitions. No executable release is needed.
 - A focused comparison on the same [Operators source](https://github.com/idiomatic-sh/idiomatic/commit/9bad15c81) removed exactly six findings, from 835 to 829. Each of three unit-only frame accessors accounted for one benchmark obligation and one contract obligation. Four production replay methods remained visible. This isolated comparison predates the explicit predicate parentheses and positive control.
-- Keep runtime source verification and independent wrong-answer checks. A call path alone cannot establish either. Remote checks pending.
+- Keep runtime source verification and independent wrong-answer checks. A call path alone cannot establish either. [Remote CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49720225795) caught one missing trailing comma in a scenario. After Taplo formatting, Asymptote repository and repository-check passed locally. The new remote run is pending.
 
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · provider retry and scaffolded band and column access** · 2026-12-16
 

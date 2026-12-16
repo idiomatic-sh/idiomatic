@@ -334,7 +334,7 @@ then.findings = [
   { path = 'src/book/interface.rs', line = 2 },
   { path = 'src/book/interface.rs', line = 3 },
   { path = 'src/book/interface.rs', line = 4 },
-  { path = 'src/book/interface.rs', line = 5 }
+  { path = 'src/book/interface.rs', line = 5 },
 ]
 
 [[scenarios]]
