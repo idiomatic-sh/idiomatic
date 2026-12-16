@@ -67,12 +67,10 @@ impl ScalarSelectionServicePort for FunctionItems {
     }
 }
 
-/// Read the dispatch key from the implementation constant.
-fn item_name<T>(_: &T) -> Function
-where
-    T: FunctionsItem,
-{
-    T::NAME
+impl<T: FunctionsItem> From<&T> for Function {
+    fn from(_: &T) -> Self {
+        T::NAME
+    }
 }
 
 /// Row writers have no predicate compiler. Reject glob writes before borrowing one.
@@ -83,7 +81,7 @@ macro_rules! apply_item {
     ($mode:ident, $owner:expr, $selected:expr, $input:expr, $module:ident $(, $dependency:ident)?) => {{
         let owner = $owner;
         let item = functions::$module::factory::new(owner $(, owner.$dependency())?);
-        if item_name(&item) != $selected {
+        if Function::from(&item) != $selected {
             return Err(OperatorFault::WrongBinding);
         }
         item.apply($input)
