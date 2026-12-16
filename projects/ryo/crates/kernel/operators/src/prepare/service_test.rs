@@ -481,14 +481,14 @@ fn check(service: &impl PrepareServicePort) {
     assert_eq!(
         service
             .prepare(&program, &[], &mut dictionary)
-            .map(|value| value.as_ref().emission),
+            .map(|value| EmissionMode::from(&value)),
         Ok(EmissionMode::AdHoc)
     );
     builder.emit(&mut program, 0.into(), 0.into(), 0.into());
     assert_eq!(
         service
             .prepare(&program, &[], &mut dictionary)
-            .map(|value| value.as_ref().emission),
+            .map(|value| EmissionMode::from(&value)),
         Err(OperatorFault::WrongOperation)
     );
     let source = PlanInput::Relation(0.into());
@@ -513,7 +513,7 @@ fn check(service: &impl PrepareServicePort) {
     assert_eq!(
         service
             .prepare(&program, &[], &mut dictionary)
-            .map(|value| value.as_ref().emission),
+            .map(|value| EmissionMode::from(&value)),
         Ok(EmissionMode::Declared)
     );
 }

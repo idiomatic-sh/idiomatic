@@ -11,9 +11,9 @@ use crate::prepare::concepts::stop_meta::interface::StopMetaServicePort;
 use crate::prepare::concepts::subgraph::interface::SubgraphServicePort;
 use crate::prepare::interface::PrepareServicePort;
 use crate::prepare::types::{
-    BoundGraph, BoundNode, BoundSource, DirectRelationInput, FaultRisk, InputNumber, InputSet,
-    LogicalProgram, PreparedNode, PreparedOverview, PreparedProgram, Producer, RelationInputs,
-    RowFailure, RuleDemands, RuleOrdinal, SelectCall,
+    BoundGraph, BoundNode, BoundSource, DirectRelationInput, EmissionMode, FaultRisk, InputNumber,
+    InputSet, LogicalProgram, PreparedNode, PreparedOverview, PreparedProgram, Producer,
+    RelationInputs, RowFailure, RuleDemands, RuleOrdinal, SelectCall,
 };
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
@@ -343,6 +343,12 @@ impl Iterator for RelationInputs<'_> {
                 }),
                 _ => None,
             })
+    }
+}
+
+impl From<&PreparedProgram> for EmissionMode {
+    fn from(program: &PreparedProgram) -> Self {
+        program.as_ref().emission
     }
 }
 

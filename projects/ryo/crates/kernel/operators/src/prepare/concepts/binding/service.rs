@@ -590,7 +590,7 @@ fn consumer_multiplicity_view(
 
 /// Propagate `MultiplicityBlindness` backwards across declared-emission graphs.
 fn compute_multiplicity_blindness(graph: &mut PreparedProgram, logical: &LogicalProgram<'_>) {
-    if graph.as_ref().emission != EmissionMode::Declared {
+    if EmissionMode::from(&*graph) != EmissionMode::Declared {
         return;
     }
     let count = graph.as_ref().nodes.len();

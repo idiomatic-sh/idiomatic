@@ -442,7 +442,7 @@ pub(crate) fn compute_static_partition_entry(
     target_id: PlanNodeId,
     target_col: ColumnNumber,
 ) -> Option<StaticPartitionEntry> {
-    if program.as_ref().emission != EmissionMode::Declared {
+    if EmissionMode::from(program) != EmissionMode::Declared {
         return None;
     }
     let nodes = &program.as_ref().nodes;
@@ -532,7 +532,7 @@ fn discover_partitions(
     program: &PreparedProgram,
 ) -> FxHashMap<PartitionTarget, StaticPartitionEntry> {
     let mut entries = FxHashMap::default();
-    if program.as_ref().emission != EmissionMode::Declared {
+    if EmissionMode::from(program) != EmissionMode::Declared {
         return entries;
     }
     let mut seen = FxHashSet::default();

@@ -173,7 +173,7 @@ fn check(service: &impl BindingServicePort) {
     assert_eq!(
         service
             .build_graph(&kernels, &demands, &program, &mut symbols)
-            .map(|value| value.as_ref().emission),
+            .map(|value| EmissionMode::from(&value)),
         Err(OperatorFault::WrongOperation)
     );
     let source = PlanInput::Relation(0.into());
@@ -198,7 +198,7 @@ fn check(service: &impl BindingServicePort) {
     assert_eq!(
         service
             .build_graph(&kernels, &demands, &program, &mut symbols)
-            .map(|value| value.as_ref().emission),
+            .map(|value| EmissionMode::from(&value)),
         Ok(EmissionMode::Declared)
     );
 }
