@@ -9,6 +9,7 @@ use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::select_execution::schema::{SeedJoin, SeedProjection};
 use crate::run::service_test::graphs::test;
 use crate::test_tables::{PORTS, PortCall, Store};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
@@ -50,6 +51,8 @@ fn succeeds() -> Result<(), OperatorFault> {
         })
         .collect();
     let actual = result.rows_as_words();
+    // The single consumer must not also run the full closure.
+    assert_eq!(u64::from(work.worker.counts().step_runs), 1);
     assert_eq!(expected, actual);
     crate::cases::check(
         ORIGINAL,

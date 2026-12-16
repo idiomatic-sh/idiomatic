@@ -74,7 +74,7 @@ impl<I: Instruments, D: TableColumnsServicePort, C: ColumnReadServicePort, S: Ta
             mut writer,
         } = self;
         kit.measure_result(
-            concat!(module_path!(), stringify!(::project_seed)).into(),
+            concat!(module_path!(), "::", stringify!(project_seed)).into(),
             || {
                 let bind_column = |term: ProjectedColumn| {
                     if usize::from(term.source) == 0 {
