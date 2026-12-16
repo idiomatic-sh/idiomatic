@@ -1,3 +1,7 @@
+## 0.3.12
+
+Recognize a private reader that borrows a worker’s associated state. Follow the selected argument through the conversion into the reader constructor. Keep calls outside the component and concrete dependency inputs subject to the factory boundary.
+
 ## 0.3.11
 
 Let the final caller select domain collaborators and verify direct constructor forwarding.

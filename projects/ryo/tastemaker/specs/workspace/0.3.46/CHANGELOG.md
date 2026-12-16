@@ -1,3 +1,7 @@
+## 0.3.46
+
+Apply the shared construction check for readers borrowing a selected worker’s associated state.
+
 ## 0.3.45
 
 Let the final caller select domain collaborators and verify direct constructor forwarding.
