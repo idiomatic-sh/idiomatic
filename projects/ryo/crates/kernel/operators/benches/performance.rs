@@ -22,7 +22,7 @@ use suites::active_kernel::{
 };
 use suites::compare::CompareReplay;
 use suites::file_run::{KindBucketReplay, KindReplay, ProjectReplay, RowGroupsReplay};
-use suites::kernel_prepare::ReplacementReplay;
+use suites::kernel_prepare::{self, ReplacementReplay};
 use suites::kernels::{
     AntijoinReplay, AxisReplay, AxisWalk, BandReplay, CaptureReplay, FirstRows, Install,
     IsolatedReplay, OpenCandidates, Pair, Projection, PushedPair, ResolveInput, SelectReplay,
@@ -650,7 +650,8 @@ fn transfer_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayErr
 
 /// Run planner workflows separately from the production component clocks.
 fn preparation_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
-    suite.run_corpus_matrix_with::<DemandReplay<true>, _>(run_dir, prepare::observed_plan)?;
+    suite
+        .run_corpus_matrix_with::<DemandReplay<true>, _>(run_dir, kernel_prepare::observed_plan)?;
     suite.run_corpus_matrix_with::<PrepareReplay, _>(run_dir, |kit| {
         let catalog = builder::relation_catalog(kit.clone());
         let (kit, words) = fixtures::bind_words(kit);
