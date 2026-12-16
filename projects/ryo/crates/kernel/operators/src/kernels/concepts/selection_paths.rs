@@ -1,2 +1,4 @@
-//! Exclusive access to a scan across dispatch and pair fallback.
+//! Available selection paths sharing the same open resources.
+pub(crate) mod factory;
 pub mod interface;
+pub(crate) mod service;

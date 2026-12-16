@@ -7,6 +7,9 @@ pub(crate) mod axis_kernel;
 pub mod band;
 /// Bind the selected two-source scan.
 pub mod band_binding;
+/// Available algorithms over one pair of readers.
+pub mod band_paths;
+pub(crate) mod band_worker;
 pub(crate) mod base_kernel;
 pub(crate) mod binding;
 pub(crate) mod capture_kernel;
@@ -67,6 +70,7 @@ pub(crate) mod selection_compiler;
 pub mod selection_paths;
 /// Project rows from the selected candidate path.
 pub mod selection_scan;
+pub(crate) mod selection_worker;
 pub(crate) mod source_matches_kernel;
 pub(crate) mod span_between_kernel;
 pub(crate) mod span_bounds_kernel;

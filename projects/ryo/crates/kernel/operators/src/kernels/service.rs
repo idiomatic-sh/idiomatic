@@ -31,9 +31,8 @@ use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::{PairContext, PairPhase};
-use crate::kernels::concepts::band_binding::interface::{
-    BandBindingServicePort as _, BandWorkerServicePort,
-};
+use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
+use crate::kernels::concepts::band_worker::interface::BandWorkerServicePort;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
 use crate::kernels::concepts::execute::schema::{
@@ -83,10 +82,9 @@ use crate::kernels::concepts::select::service as select_kernel;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
-use crate::kernels::concepts::selection_binding::interface::{
-    SelectionBindingServicePort as _, SelectionWorkerServicePort,
-};
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::concepts::subgraph::interface::SubgraphServicePort as _;
 use crate::kernels::concepts::subgraph::schema::{PartitionEntry, SlotAvailability};
 use crate::kernels::concepts::subgraph::service as subgraph;
@@ -476,6 +474,8 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
 }
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     BandWorkerServicePort for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+where
+    Self: ObservationServicePort,
 {
     fn band<'scan, 'cols, S, E, F>(
         &'scan self,
@@ -490,7 +490,13 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
         E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
         F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
     {
-        let paths = crate::kernels::concepts::band::factory::paths(inputs, ctx, eval, emit);
+        let paths = crate::kernels::concepts::band_paths::factory::new(
+            self.operation_observer(),
+            inputs,
+            ctx,
+            eval,
+            emit,
+        );
         self.policies.scans().selection().bands().bind(paths)
     }
 }
@@ -513,8 +519,13 @@ where
         W: ProjectionWriterServicePort,
         R: FileResourcesServicePort,
     {
-        let paths = crate::kernels::concepts::selection_scan::factory::paths(
-            self, inputs, resources, writer, scratch,
+        let paths = crate::kernels::concepts::selection_paths::factory::new(
+            self.operation_observer(),
+            self,
+            inputs,
+            resources,
+            writer,
+            scratch,
         );
         self.policies.scans().selection().bind(paths)
     }

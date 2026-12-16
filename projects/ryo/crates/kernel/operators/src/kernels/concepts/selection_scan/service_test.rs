@@ -6,9 +6,8 @@ use crate::compare::types::SourceAlias;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
-use crate::kernels::concepts::selection_binding::interface::{
-    SelectionBindingServicePort as _, SelectionWorkerServicePort as _,
-};
+use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::{
@@ -160,15 +159,16 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let mut refused = TestWriter::new(&test_dispatch::numeric_shape(2));
     let kit = Recorder::default();
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
-    let binding = super::factory::new(
+    let binding = crate::kernels::concepts::selection_binding::factory::new(
         kit.clone(),
-        crate::kernels::concepts::band::factory::new(Off),
+        crate::kernels::concepts::band_binding::factory::new(Off),
     );
     let good_state = &mut good.worker.frame_mut().scratch;
     let bad_state = &mut bad.worker.frame_mut().scratch;
     let vacant_state = &mut vacant.worker.frame_mut().scratch;
     check(
-        binding.bind(super::factory::paths(
+        binding.bind(crate::kernels::concepts::selection_paths::factory::new(
+            &Off,
             &worker,
             &readers,
             &mut good.context,
@@ -178,7 +178,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
                 answers: &mut good_state.answers,
             },
         )),
-        binding.bind(super::factory::paths(
+        binding.bind(crate::kernels::concepts::selection_paths::factory::new(
+            &Off,
             &worker,
             &readers,
             &mut bad.context,
@@ -188,7 +189,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
                 answers: &mut bad_state.answers,
             },
         )),
-        binding.bind(super::factory::paths(
+        binding.bind(crate::kernels::concepts::selection_paths::factory::new(
+            &Off,
             &worker,
             &pair,
             &mut vacant.context,

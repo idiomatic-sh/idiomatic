@@ -1,5 +1,5 @@
 //! Execute a selection with bound readers, writer, file state, and projection scratch.
-pub mod factory;
+pub(crate) mod factory;
 pub mod interface;
 mod service;
 pub mod types;

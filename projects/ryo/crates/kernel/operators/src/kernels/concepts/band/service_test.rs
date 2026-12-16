@@ -2,15 +2,14 @@
 #![cfg(test)]
 use super::interface::BandServicePort;
 use super::schema::{BandHandled, BandRequest, BandSide, PairContext, PairPhase};
-use super::service;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanExpression, PlanNumber, RowComparison,
     Scalar, SourceAlias, WholeNumber,
 };
-use crate::kernels::concepts::band_binding::interface::{
-    BandBindingServicePort as _, BandWorkerServicePort as _,
-};
+use crate::kernels::concepts::band_binding::interface::BandBindingServicePort as _;
+use crate::kernels::concepts::band_paths::service;
+use crate::kernels::concepts::band_worker::interface::BandWorkerServicePort as _;
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns,
 };
@@ -817,18 +816,23 @@ fn factory_retries_the_failed_row_before_advancing() {
         reaches: [KeyReach::EveryPiece; 2],
     };
     let mut observed = Vec::new();
-    check(&mut super::factory::new(Off).bind(super::factory::paths(
-        Some(readers.each_ref()),
-        ctx,
-        |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),
-        |pair, _| {
-            observed.push(pair.map(u32::from));
-            if observed.len() == 1 {
-                Err(OperatorFault::NotRun)
-            } else {
-                Ok(())
-            }
-        },
-    )));
+    check(
+        &mut crate::kernels::concepts::band_binding::factory::new(Off).bind(
+            crate::kernels::concepts::band_paths::factory::new(
+                &Off,
+                Some(readers.each_ref()),
+                ctx,
+                |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),
+                |pair, _| {
+                    observed.push(pair.map(u32::from));
+                    if observed.len() == 1 {
+                        Err(OperatorFault::NotRun)
+                    } else {
+                        Ok(())
+                    }
+                },
+            ),
+        ),
+    );
     assert_eq!(observed, [[0, 0], [0, 0], [1, 0]]);
 }
