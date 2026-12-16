@@ -72,9 +72,9 @@ impl<S: ScalarSelectionServicePort + 'static> ReplayCase<RecordingKit, S>
             .collect::<Result<Vec<_>, _>>()?;
         Ok(Preparation {
             prepared: (kit, [Function::StartsWith; 2]),
-            expected: expected
-                .try_into()
-                .map_err(|_| fixtures::err("expected both affix cases"))?,
+            expected: expected.try_into().map_err(|cases: Vec<Function>| {
+                fixtures::err(format!("expected both affix cases, got {}", cases.len()))
+            })?,
         })
     }
 
@@ -141,8 +141,8 @@ impl<S: ScalarSelectionServicePort + 'static> ReplayCase<RecordingKit, S> for Su
         })
     }
 
-    fn run(selection: &mut S) -> Function {
-        selection.select(Function::EndsWith)
+    fn run(state: &mut S) -> Function {
+        state.select(Function::EndsWith)
     }
 
     fn verify<'a>(expected: &Function, actual: Function, checks: &mut OracleChecks)
