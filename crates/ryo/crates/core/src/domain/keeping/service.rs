@@ -4,6 +4,7 @@
 use ryo_language::domain::words::service::{
     decode_kind, decode_places, decode_value, encode_kind, encode_places, encode_value,
 };
+use ryo_relations::domain::relations::constants::NO_SYMBOL;
 use ryo_relations::domain::relations::service::{node_file, node_id, node_position};
 use ryo_relations::domain::relations::types::Integer;
 use ryo_relations::domain::relations::types::{Bits, NamePlace, Offset, Origin, Value, Words};
@@ -83,6 +84,8 @@ fn moved(value: Value, map: &Remap) -> Option<Value> {
         Value::Node(node) if node_file(node) == map.from_file => {
             Value::Node(node_id(map.to_file, node_position(node)))
         }
+        // The marker for absent text has no owner. Every real symbol belongs to this run.
+        Value::Symbol(NO_SYMBOL) => value,
         Value::File(_) | Value::Node(_) | Value::Symbol(_) => return None,
         // A name is its hash and the number of its place among the places of its table, which `moved_place` moves.
         Value::Name(_) | Value::Span(_) | Value::Number(Integer(_)) | Value::Flag(_) => value,

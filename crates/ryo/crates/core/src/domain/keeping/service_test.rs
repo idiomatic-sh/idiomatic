@@ -1,11 +1,12 @@
 //! The `keeping` service's cases, on values alone.
 
+use ryo_relations::domain::relations::constants::NO_SYMBOL;
 use ryo_relations::domain::relations::service::{node_file, node_id};
-use ryo_relations::domain::relations::types::Integer;
 use ryo_relations::domain::relations::types::{
-    CellKind, FileId, Name, NamePlace, Offset, Origin, PlaceNumber, Position, Span, TextHash,
-    Value as Cell, WorkerNumber,
+    CellKind, FileId, Integer, Name, NamePlace, Offset, Origin, PlaceNumber, Position, Span,
+    TextHash, Value as Cell, Words, WorkerNumber,
 };
+use ryo_relations::domain::terms::types::Symbol;
 
 use super::service::{
     configuration_bytes, findings_of, remap_packed, rendered_of, rows_from, rows_of,
@@ -24,7 +25,6 @@ use ryo_values::domain::row_texts::types::{RowEnds, RowsTextAt, TextRange};
 use ryo_values::domain::table_words::service::{decode_combined, encode_table, pack, unpacked};
 use ryo_values::domain::table_words::types::WordSlice;
 
-use ryo_relations::domain::relations::types::Words;
 use ryo_values::domain::descriptions::types::ColumnName;
 use ryo_values::domain::files::types::Glob;
 use ryo_values::domain::plan_parts::types::QueryText;
@@ -45,6 +45,8 @@ enum Scenario {
     PackedWordsComeBack,
     /// The words of a file move to another file number and another worker's arena.
     WordsMoveWithTheFile,
+    /// A live symbol has no meaning in another run.
+    LiveSymbolsStay,
     /// Words that point at another file cannot be moved.
     WordsOfAnotherFileStay,
     /// Words that point at text of another worker cannot be moved.
@@ -153,6 +155,7 @@ fn words_move_with_the_file() -> Value {
             name(1),
             span,
             Cell::Number(Integer(8)),
+            Cell::Symbol(NO_SYMBOL),
         ],
         &[
             place(Origin::Source, 3, 1, 4),
@@ -164,7 +167,7 @@ fn words_move_with_the_file() -> Value {
         .map(|moved| decode_combined(&pack(WordSlice(&moved.0)), &mut places).cells)
         .unwrap_or_default();
     usize::from(
-        cells.len() == 6
+        cells.len() == 7
             && cells[0] == Cell::File(FileId(7))
             && matches!(cells[1], Cell::Node(node) if node_file(node) == FileId(7))
             && places
@@ -174,6 +177,7 @@ fn words_move_with_the_file() -> Value {
                 ]
             && cells[4] == span
             && cells[5] == Cell::Number(Integer(8))
+            && cells[6] == Cell::Symbol(NO_SYMBOL)
             && moved_packed(&words, &stays()) == Some(Words(words.clone())),
     )
 }
@@ -308,6 +312,11 @@ fn subject(scenario: Input) -> Value {
             )
         }
         Scenario::WordsMoveWithTheFile => words_move_with_the_file(),
+        Scenario::LiveSymbolsStay => {
+            usize::from([0, u32::MAX - 1].into_iter().all(|id| {
+                moved_packed(&words_of(vec![Cell::Symbol(Symbol(id))]), &map()).is_none()
+            }))
+        }
         Scenario::WordsOfAnotherFileStay => {
             let words = words_of(vec![Cell::File(FileId(4))]);
             let named = words_with(vec![name(0)], &[place(Origin::Source, 4, 0, 1)]);
@@ -351,6 +360,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("the_words_of_a_file_move_to_its_new_number_and_arena"),
         word: Word::Succeeds,
         input: || Scenario::WordsMoveWithTheFile,
+        expect: Expect::Value(1),
+    },
+    Case {
+        name: CaseName("live_symbols_cannot_move_between_runs"),
+        word: Word::Succeeds,
+        input: || Scenario::LiveSymbolsStay,
         expect: Expect::Value(1),
     },
     Case {
