@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · fresh prefix selections at 5a9d299dd** · 2026-12-16
+
+- Opus raised a stale selection risk. Reproduced it locally by opening an empty selection after a populated pass. The worker requested RelationInput(0) when the expected list was empty. Selection now resets at acquisition, including an empty pass on a warm worker. The shared checker verifies the resolver calls and file epochs. A focused unit regression checks that the program cache survives. Tests and the benchmark now use the same activation and execution methods. The redundant run_prefix_pass method was removed.
+- The pair executor shares setup and rollback while retaining separate All and Distinct loops. Tests cover partial rows, key spill and retry. Worklist coverage checks held frontiers and observer attribution. Scalar checks now distinguish file-only inputs from row inputs. Reviewed the enum variants and predicates raised by Opus. Strict Clippy, rustdoc and Asymptote formatting passed. Only Operators and this tracker changed.
+- Local verification passed 1,045 unit tests, 21 allocation checks, 37 behavioral tests, six positive doctests and 43 negative cases. The negative diagnostics matched exactly. All 3,820 replay checks passed, including 255 rejected wrong answers. Ran 155 individual components and 22 workflow operations independently.
+- Focused TM at 5a9d299dd reports 310 Operators findings, down from 332 on the prior push. With [#1126 at dc1383a02](https://github.com/idiomatic-sh/idiomatic/pull/1126) applied, it reports 322, down from 327 on the preceding local batch using that same rule set. Both checks show zero suppressions. Of the 322, 264 concern shared checks and 58 concern architecture and file boundaries. Next address proof recognition for borrowed workers and private factory boundaries without making internal contracts public.
+- [Previous CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49824936827) failed at languages/interface/src/connection/concepts/manifest/service.rs line 36 with E0220 on R::Row. That downstream migration remains separate. [TM asset CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49831084857) and the next Operators run need separate verification. No performance claim.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · worker ownership and policy selection at 4f7ae962c** · 2026-12-16
 
 - Nine frame operations now take their store and scratch from an exclusive borrow of the same worker. Two workers can use the same node number without sharing tables, releases or counts. A refused second loan retains the original table. Union publication borrows the selected set policy and reader slice for one call. Scan and stop checks distinguish the observers selected by the caller.
