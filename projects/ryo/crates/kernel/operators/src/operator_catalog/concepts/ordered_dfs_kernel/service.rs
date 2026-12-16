@@ -306,7 +306,11 @@ where
                 walk.roots_seen.groups.clear();
                 for row in RowNumbers::try_from(roots.rows())? {
                     let origin = root.at(row);
-                    if PartitionRow(&mut walk.roots_seen, bound_roots.as_ref(), row).first() != row
+                    if RowNumber::from(PartitionRow(
+                        &mut walk.roots_seen,
+                        bound_roots.as_ref(),
+                        row,
+                    )) != row
                     {
                         continue;
                     }

@@ -1,5 +1,5 @@
 //! Verify graph partition deduplication, lookup, and partitioned row emission.
-use super::schema::{GraphColumns, Partitions};
+use super::schema::{GraphColumns, PartitionGroup, PartitionHash, Partitions};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
@@ -30,7 +30,7 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     let mut partitions = Partitions::default();
     let empty = reader.bind_columns(&mut opened, &[]);
     assert_eq!(
-        PartitionRow(&mut partitions, empty.as_ref(), 2.into()).first(),
+        RowNumber::from(PartitionRow(&mut partitions, empty.as_ref(), 2.into())),
         0.into()
     );
     assert_eq!(
@@ -39,15 +39,15 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     );
     assert!(partitions.groups.is_empty());
     assert_eq!(
-        PartitionRow(&mut partitions, keys.as_ref(), 0.into()).first(),
+        RowNumber::from(PartitionRow(&mut partitions, keys.as_ref(), 0.into())),
         0.into()
     );
     assert_eq!(
-        PartitionRow(&mut partitions, keys.as_ref(), 1.into()).first(),
+        RowNumber::from(PartitionRow(&mut partitions, keys.as_ref(), 1.into())),
         1.into()
     );
     assert_eq!(
-        PartitionRow(&mut partitions, keys.as_ref(), 2.into()).first(),
+        RowNumber::from(PartitionRow(&mut partitions, keys.as_ref(), 2.into())),
         0.into()
     );
     assert_eq!(
@@ -95,5 +95,39 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
             &[10.into()]
         )),
         None
+    );
+}
+
+#[test]
+fn colliding_hashes_still_compare_every_partition_column() {
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let table = TestTable::from_rows(&shape, &[&[4, 7], &[4, 9], &[4, 9]]);
+    let reader = table.reader();
+    let mut opened = OpenedColumns::default();
+    let keys = reader.bind_columns(&mut opened, &[0.into(), 1.into()]);
+    let columns = keys.as_ref();
+    let mut partitions = Partitions::default();
+    // Put row zero in the incoming key's bucket to force a full hash collision.
+    let hash = PartitionHash::from_iter([4.into(), 9.into()]);
+    let _entry = partitions.groups.insert_unique(
+        hash.0,
+        PartitionGroup {
+            hash,
+            first: 0.into(),
+        },
+        |entry| entry.hash.0,
+    );
+    assert_eq!(
+        RowNumber::from(PartitionRow(&mut partitions, columns, 1.into())),
+        1.into()
+    );
+    assert_eq!(
+        RowNumber::from(PartitionRow(&mut partitions, columns, 2.into())),
+        1.into()
+    );
+    assert_eq!(partitions.groups.len(), 2);
+    assert_eq!(
+        Option::<RowNumber>::from(PartitionProbe(&partitions, columns, &[4.into(), 9.into()])),
+        Some(1.into())
     );
 }

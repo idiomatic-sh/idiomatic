@@ -622,8 +622,11 @@ impl<'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort> GraphIndexS
                 }
                 if let Some(last) = last {
                     for row in (0..=u32::from(last)).map(RowNumber::from) {
-                        let group =
-                            PartitionRow(&mut edges.groups, columns.keys.as_ref(), row).first();
+                        let group = RowNumber::from(PartitionRow(
+                            &mut edges.groups,
+                            columns.keys.as_ref(),
+                            row,
+                        ));
                         let from = Vertex(from.at(row));
                         let key = PartitionedVertex(group, from);
                         if destinations == Destinations::Fixed && from.0 == to.at(row) {

@@ -66,10 +66,9 @@ impl FromIterator<CellWord> for PartitionHash {
 /// A tuple in a physical source row, with access to its partition index.
 pub(crate) struct PartitionRow<'a, C>(pub &'a mut Partitions, pub &'a [C], pub RowNumber);
 
-impl<C: ColumnReadServicePort> PartitionRow<'_, C> {
-    /// Enter this row and return the partition representative. The empty key is always row zero.
-    pub(crate) fn first(self) -> RowNumber {
-        let Self(index, columns, row) = self;
+impl<C: ColumnReadServicePort> From<PartitionRow<'_, C>> for RowNumber {
+    /// Enter this row and return the first row with the same key. The empty key maps to row zero.
+    fn from(PartitionRow(index, columns, row): PartitionRow<'_, C>) -> Self {
         if columns.is_empty() {
             return 0.into();
         }

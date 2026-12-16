@@ -113,8 +113,14 @@ fn check_partitions(keys: &[impl ColumnReadServicePort]) {
         Option::<RowNumber>::from(PartitionProbe(&index, keys, &[5.into()])),
         None
     );
-    assert_eq!(PartitionRow(&mut index, keys, 1.into()).first(), 1.into());
-    assert_eq!(PartitionRow(&mut index, keys, 0.into()).first(), 0.into());
+    assert_eq!(
+        RowNumber::from(PartitionRow(&mut index, keys, 1.into())),
+        1.into()
+    );
+    assert_eq!(
+        RowNumber::from(PartitionRow(&mut index, keys, 0.into())),
+        0.into()
+    );
     assert_eq!(
         Option::<RowNumber>::from(PartitionProbe(&index, keys, &[5.into()])),
         Some(0.into())
