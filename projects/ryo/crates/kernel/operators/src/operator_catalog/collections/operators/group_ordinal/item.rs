@@ -70,7 +70,7 @@ where
                 let mut groups = Groups::<Vec<i64>>::default();
                 let mut emitted = Vec::new();
                 let projected = grouping.bind_columns(&key);
-                let unique = grouping.bind_columns(&whole);
+                let unique = grouping.bind_columns(whole.as_ref());
                 for index in RowNumbers::try_from(source.rows())? {
                     if unique.position(&mut distinct, index).0 < emitted.len() {
                         continue;

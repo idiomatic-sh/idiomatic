@@ -63,7 +63,7 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
     let counted = reader.with_count(0.into(), &ordinals, &single, Some(31.into()), 2.into());
     check_words(counted, &[5, 31, 2]);
     let all = reader.all_columns().unwrap();
-    assert_eq!(all.len(), 2);
+    assert_eq!(all.as_ref().len(), 2);
     check_words(reader.selected(&all, 1.into()), &[7, 11]);
     check_words(
         reader.with_field(&all, 0.into(), CellKind::Number, 17.into()),
@@ -176,11 +176,14 @@ fn selected_reader_controls_cell_order_and_opens_only_consumed_columns() {
         [5, 11]
     );
     assert_eq!(reader.opened.get(), 1);
+    let first = reader.cursors(&[0.into()]);
+    assert_eq!(first[0].at(1.into()), 11.into());
+    assert_eq!(reader.opened.get(), 2);
     let mut output = TestWriter::new(&shape);
     let opened = reader.all_columns().unwrap();
-    assert_eq!(reader.opened.get(), 3);
+    assert_eq!(reader.opened.get(), 4);
     output.project_row(reader.selected(&opened, 1.into()));
     output.project_row(reader.selected(&opened, 0.into()));
     assert_eq!(output.finish().rows_as_words(), [[11, 7], [5, 13]]);
-    assert_eq!(reader.opened.get(), 3);
+    assert_eq!(reader.opened.get(), 4);
 }

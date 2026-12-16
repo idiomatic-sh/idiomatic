@@ -46,16 +46,13 @@ fn opens_columns_once_and_projects_selected_row() {
     assert_eq!(bound.as_ref().len(), 2);
 
     let mut store = Store::<false>::default();
-    let out_shape = Shape::from(vec![ShapeColumn {
-        name: String::from("b").into(),
-        kind: CellKind::Number,
-    }]);
-    let prepared = store.prepare(&out_shape);
+    let columns = reader.all_columns().unwrap();
+    let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 1.into());
-    RowWriteServicePort::project_row(&mut writer, reader.selected(&[first], 1.into()));
+    RowWriteServicePort::project_row(&mut writer, reader.selected(&columns, 1.into()));
     assert_eq!(
         ryo_table::table_write::interface::TableWriteServicePort::finish(writer).rows_as_words(),
-        vec![vec![12]]
+        vec![vec![7, 12]]
     );
 }
 

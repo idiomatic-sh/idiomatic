@@ -316,7 +316,7 @@ where
         let (left, right, writer) = (io.left, io.right, io.writer);
 
         let output_columns = left.all_columns()?;
-        let output_columns = output_columns.as_slice();
+        let output_columns = &output_columns;
         let left_col = left.column(left_ord);
         let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));
         if right_len <= SMALL_SCAN_RIGHT_LIMIT
@@ -408,7 +408,7 @@ where
         let (left, right, writer) = (io.left, io.right, io.writer);
 
         let output_columns = left.all_columns()?;
-        let output_columns = output_columns.as_slice();
+        let output_columns = &output_columns;
         let lhs = left.cursors(ordered_left);
         let lhs = lhs.as_slice();
         let (left_len, right_len) = (usize::from(left.rows()), usize::from(right.rows()));

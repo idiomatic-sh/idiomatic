@@ -8,7 +8,6 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
@@ -67,15 +66,6 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"];
     assert_eq!(point.calls, 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
-}
-
-impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for &M {
-    fn bind<'a, 'scan, S>(&'a self, session: &'a mut S) -> impl OrderedPairServicePort + 'a
-    where
-        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
-    {
-        (*self).bind(session)
-    }
 }
 
 fn check(

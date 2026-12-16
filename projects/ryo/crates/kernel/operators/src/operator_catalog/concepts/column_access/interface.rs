@@ -1,12 +1,12 @@
 //! The `column_access` contract.
 
+use super::schema::WholeColumns;
 use crate::kernels::concepts::columns::schema::{
     BoundCursors, INLINE_COLUMNS, OpenedColumn, OpenedColumns,
 };
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::concepts::row_groups::schema::AggregateCount;
-use core::ops::Index;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, RowCount, RowNumber};
@@ -38,7 +38,7 @@ pub(crate) trait ColumnAccessServicePort: TableColumns {
         columns: &[ColumnNumber],
     ) -> BoundCursors<Self::Cursor<'scan>>;
     /// Open the complete row in its original column order.
-    fn all_columns(&self) -> Result<Vec<Self::Cursor<'_>>, OperatorFault>;
+    fn all_columns(&self) -> Result<WholeColumns<Self::Cursor<'_>>, OperatorFault>;
     /// Check all addresses before reading any cell kind, retaining the first missing ordinal.
     fn require_spans<const N: usize>(
         &self,
@@ -59,7 +59,7 @@ pub(crate) trait ColumnAccessServicePort: TableColumns {
     /// Forward an original row directly to the store, including its zero-column multiplicity.
     fn selected(
         &self,
-        columns: &[Self::Cursor<'_>],
+        columns: &WholeColumns<Self::Cursor<'_>>,
         row: RowNumber,
     ) -> ProjectedRow<
         impl ExactSizeIterator<Item = CellKind>,
@@ -68,7 +68,7 @@ pub(crate) trait ColumnAccessServicePort: TableColumns {
     /// Append one computed field to a borrowed source row without materializing its prefix.
     fn with_field(
         &self,
-        columns: &[Self::Cursor<'_>],
+        columns: &WholeColumns<Self::Cursor<'_>>,
         at: RowNumber,
         field: CellKind,
         word: CellWord,
@@ -79,7 +79,7 @@ pub(crate) trait ColumnAccessServicePort: TableColumns {
     /// Lend the source prefix and produce each additional field only when the store reads it.
     fn with_fields(
         &self,
-        columns: &[Self::Cursor<'_>],
+        columns: &WholeColumns<Self::Cursor<'_>>,
         at: RowNumber,
         suffix: ProjectedRow<
             impl ExactSizeIterator<Item = CellKind>,
@@ -164,14 +164,16 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
             width: columns.len().into(),
         }
     }
-    fn all_columns(&self) -> Result<Vec<Self::Cursor<'_>>, OperatorFault> {
+    fn all_columns(&self) -> Result<WholeColumns<Self::Cursor<'_>>, OperatorFault> {
         let width = self.width();
         let _last = u32::try_from(usize::from(width).saturating_sub(1))
             .map_err(|_cause| OperatorFault::ShapeMismatch)?;
-        Ok((0..=u32::MAX)
-            .take(usize::from(width))
-            .map(|ordinal| self.column(ordinal.into()))
-            .collect::<Vec<<T as TableColumns>::Cursor<'_>>>())
+        Ok(WholeColumns(
+            (0..=u32::MAX)
+                .take(usize::from(width))
+                .map(|ordinal| self.column(ordinal.into()))
+                .collect::<Vec<<T as TableColumns>::Cursor<'_>>>(),
+        ))
     }
     fn require_spans<const N: usize>(
         &self,
@@ -219,23 +221,27 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
     }
     fn selected(
         &self,
-        columns: &[Self::Cursor<'_>],
+        columns: &WholeColumns<Self::Cursor<'_>>,
         row: RowNumber,
     ) -> ProjectedRow<
         impl ExactSizeIterator<Item = CellKind>,
         impl ExactSizeIterator<Item = CellWord>,
     > {
-        let fields = 0..usize::from(self.width());
+        let cursors = columns.as_ref();
+        debug_assert_eq!(
+            usize::from(self.width()),
+            cursors.len(),
+            "one cursor per source field"
+        );
         ProjectedRow {
-            kinds: fields
-                .clone()
+            kinds: (0..cursors.len())
                 .map(move |at| self.kind(u32::try_from(at).unwrap_or(u32::MAX).into())),
-            values: fields.map(move |at| Index::index(columns, at).at(row)),
+            values: cursors.iter().map(move |column| column.at(row)),
         }
     }
     fn with_field(
         &self,
-        columns: &[Self::Cursor<'_>],
+        columns: &WholeColumns<Self::Cursor<'_>>,
         at: RowNumber,
         field: CellKind,
         word: CellWord,
@@ -254,7 +260,7 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
     }
     fn with_fields(
         &self,
-        columns: &[Self::Cursor<'_>],
+        columns: &WholeColumns<Self::Cursor<'_>>,
         at: RowNumber,
         suffix: ProjectedRow<
             impl ExactSizeIterator<Item = CellKind>,

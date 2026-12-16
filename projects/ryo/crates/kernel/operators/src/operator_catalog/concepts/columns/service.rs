@@ -146,7 +146,7 @@ where
 
         let left_columns = left.all_columns()?;
         let stored = groups.bind_columns(&right_columns);
-        let projected = groups.bind_columns(&left_columns);
+        let projected = groups.bind_columns(left_columns.as_ref());
         let mut members = DistinctRows::default();
         for row in RowNumbers::try_from(right.rows())? {
             let _new_member = stored.first(&mut members, row);
@@ -156,8 +156,10 @@ where
             concat!(module_path!(), stringify!(::copy_matching)).into(),
             || {
                 for row in RowNumbers::try_from(left.rows())? {
-                    if stored.membership(&members, left_columns.iter().map(|column| column.at(row)))
-                        == expected
+                    if stored.membership(
+                        &members,
+                        left_columns.as_ref().iter().map(|column| column.at(row)),
+                    ) == expected
                         && projected.first(&mut emitted, row) == Occurrence::First
                     {
                         RowWriteServicePort::project_row(writer, left.selected(&left_columns, row));

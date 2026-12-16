@@ -284,30 +284,35 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
 #[test]
 fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
     let kit = Recorder::default();
-    let groups = crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+    let matcher = crate::operator_catalog::concepts::ordered_match_groups::factory::new(
         kit.clone(),
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone()),
     );
     let shape = crate::test_dispatch::numeric_shape(2);
     let left = TestTable::from_rows(&shape, &[&[13, 5], &[7, 11]]);
     let right = TestTable::from_rows(&shape, &[&[11, 7]]);
-    let mut selected = TestWriter::new(&shape);
 
     let source = left.reader();
-    let binding = super::factory::new(&groups, crate::run::concepts::row_groups::factory::new(Off));
-    check(
-        &mut open(&binding, &source, &right.reader(), [], &mut selected),
-        &groups,
+    let binding = super::factory::new(
+        &matcher,
+        crate::run::concepts::row_groups::factory::new(Off),
     );
-    assert_eq!(selected.finish().rows_as_words(), [[7, 11]]);
+    for _ in 0_usize..2 {
+        let mut selected = TestWriter::new(&shape);
+        check(
+            &mut open(&binding, &source, &right.reader(), [], &mut selected),
+            &matcher,
+        );
+        assert_eq!(selected.finish().rows_as_words(), [[7, 11]]);
+    }
 
-    let snapshot = groups
+    let snapshot = matcher
         .operation_observer()
         .snapshot()
         .expect("paired observer closed");
     assert_eq!(
         snapshot.threads[&std::thread::current().id()].points["columns.contract"].calls,
-        1
+        2
     );
 }
 

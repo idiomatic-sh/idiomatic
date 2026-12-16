@@ -9,3 +9,12 @@ pub trait OrderedMatchGroupsServicePort {
     where
         S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>;
 }
+
+impl<M: OrderedMatchGroupsServicePort> OrderedMatchGroupsServicePort for &M {
+    fn bind<'a, 'scan, S>(&'a self, session: &'a mut S) -> impl OrderedPairServicePort + 'a
+    where
+        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
+    {
+        M::bind(*self, session)
+    }
+}

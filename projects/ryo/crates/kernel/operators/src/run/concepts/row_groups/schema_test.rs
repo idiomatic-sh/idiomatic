@@ -165,11 +165,11 @@ fn word_keys() -> Result<(), OperatorFault> {
     crate::cases::check(
         KEYS,
         "a_whole_row_hashes_as_all_of_its_columns",
-        &groups.bind_columns(&all).row_hash(0.into()).0,
+        &groups.bind_columns(all.as_ref()).row_hash(0.into()).0,
         &groups.bind_columns(&[number, flag]).row_hash(0.into()).0,
     );
     // A zero-width key has no words. A present all-ones word remains distinct from zero.
-    let empty = &all[..0];
+    let empty = &all.as_ref()[..0];
 
     let lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
     let zero = lookup.key_of(std::iter::empty());
