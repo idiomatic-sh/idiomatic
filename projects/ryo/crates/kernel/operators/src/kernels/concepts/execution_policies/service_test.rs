@@ -1,5 +1,6 @@
 //! Verify selected policies through actual kernel dispatch.
 use super::interface::ExecutionPoliciesServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernels::concepts::axis::interface::AxisServicePort;
@@ -459,12 +460,13 @@ fn run_configured(
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         policies,
     );
+    let functions = kernels.selected_functions().clone();
     let mut driver = crate::run::factory::new(
         crate::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::native_evaluation(&Off),
+                    builder::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

@@ -1,4 +1,5 @@
 //! Check the actual owner and worker lifetimes of the immutable graph.
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::prepare::concepts::prefix::schema::{PrefixCompiler, StepResult, Unions};
 use crate::prepare::concepts::prefix::types::{Lowering, PrefixFingerprint, SyntaxPrefixProgram};
@@ -135,12 +136,14 @@ fn graph_specific_shared_recipes() {
             }])
         );
         for _worker in 0_i32..6_i32 {
+            let kernels = test_worker::kernels(work.context.dictionaries.clone(), recorder.clone());
+            let functions = kernels.selected_functions().clone();
             let mut worker = crate::run::factory::new(
                 crate::run_driver::factory::new(
-                    test_worker::kernels(work.context.dictionaries.clone(), recorder.clone()),
+                    kernels,
                     crate::stops::factory::new(
                         crate::stops::concepts::decision::factory::new(
-                            crate::builder::native_evaluation(&recorder),
+                            crate::builder::evaluation(functions, &recorder),
                             crate::stops::concepts::sets::factory::new(recorder.clone()),
                             recorder.clone(),
                         ),

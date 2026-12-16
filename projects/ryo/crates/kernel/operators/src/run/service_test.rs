@@ -1,4 +1,5 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -880,9 +881,10 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
 fn executes_only_the_requested_operation_in_the_requested_frame() {
     let tree = builder::empty_tree();
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = kernels.selected_functions().clone();
     let stops = crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(
-            builder::native_evaluation(&Off),
+            builder::evaluation(functions, &Off),
             crate::stops::concepts::sets::factory::new(Off),
             Off,
         ),

@@ -2,6 +2,7 @@
 use super::interface::SelectUniquenessServicePort;
 use super::schema::BoundProjectionFacts;
 use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{
@@ -150,13 +151,14 @@ fn work_from_prepared(
 ) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let kernels = crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
+    let functions = kernels.selected_functions().clone();
     Work {
         worker: crate::run::factory::new(
             crate::run_driver::factory::new(
                 kernels,
                 crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::native_evaluation(&Off),
+                        crate::builder::evaluation(functions, &Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),

@@ -1,6 +1,7 @@
 //! Exercise the internal transitions that the public file runner keeps private.
 use super::super::super::concepts::demand::interface::DemandServicePort;
 use super::super::super::service::{DemandService, RunDriverService};
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
@@ -42,11 +43,13 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
     work.plan.0.emission = EmissionMode::Declared;
     work.input.fail_next_fill = true;
     let kit = Recorder::default();
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = kernels.selected_functions().clone();
     let driver = RunDriverService::new(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+        kernels,
         crate::stops::factory::new::<_, Store, _, _>(
             crate::stops::concepts::decision::factory::new(
-                test_worker::native_evaluation(&Off),
+                test_worker::evaluation(functions, &Off),
                 crate::stops::concepts::sets::factory::new(Off),
                 Off,
             ),

@@ -209,7 +209,6 @@ where
 }
 
 /// Compose the native scalar vocabulary and evaluator with the fixture's observer.
-#[cfg(test)]
 pub(crate) fn native_evaluation<I>(
     kit: &I,
 ) -> impl EvaluationBindingServicePort
@@ -256,10 +255,7 @@ where
 {
     ryo_operators::kernels::factory::new(
         &ops::operator_catalog::factory::new(items, kit.clone()),
-        ryo_operators::compare::factory::new(
-            evaluation(scalar_selection::factory::new(kit.clone()), &kit),
-            kit.clone(),
-        ),
+        ryo_operators::compare::factory::new(native_evaluation(&kit), kit.clone()),
         binder,
         kit.clone(),
         SelectionPolicies {
@@ -570,7 +566,7 @@ where
     Words: InternServicePort,
 {
     let (file_tree, scan) = file_tree;
-    let selected = evaluation(scalar_selection::factory::new(kit.clone()), &kit);
+    let selected = native_evaluation(&kit);
     with_evaluation(
         (file_tree, dictionaries, scan),
         steps,

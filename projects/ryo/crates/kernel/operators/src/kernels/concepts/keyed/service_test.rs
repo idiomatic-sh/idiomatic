@@ -1,6 +1,7 @@
 //! Verify keyed antijoin probes and restricted as-of evaluation.
 use super::interface::KeyedServicePort;
 use super::schema::{PairEquijoinColumns, ProbeEligibility};
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::prepare::schema::PartitionRoot;
@@ -191,13 +192,14 @@ fn open_probed_work(
 ) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>> {
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let tree = crate::builder::empty_tree();
+    let functions = kernels.selected_functions().clone();
     Work {
         worker: crate::run::factory::new(
             crate::run_driver::factory::new(
                 kernels,
                 crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::native_evaluation(&Off),
+                        crate::builder::evaluation(functions, &Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),

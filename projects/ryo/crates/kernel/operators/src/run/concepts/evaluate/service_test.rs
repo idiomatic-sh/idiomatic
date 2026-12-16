@@ -470,7 +470,7 @@ fn check_rollover(evaluator: &impl EvaluateServicePort) {
 fn stop_policy<Tree, F: ScalarSelectionServicePort + Clone + Send + Sync>(
     tree: &Tree,
     functions: F,
-) -> impl StopsServicePort<Store, Selection = F> + Clone
+) -> impl StopsServicePort<Store, Selection = F> + Clone + use<Tree, F>
 where
     Tree: TreeReadServicePort,
 {

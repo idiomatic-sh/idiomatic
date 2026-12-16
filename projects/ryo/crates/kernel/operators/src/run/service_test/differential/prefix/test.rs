@@ -1,6 +1,7 @@
 //! Deterministic seeded Shield A differential oracle for syntax prefix execution comparing
 //! fused single-pass prefix ON vs baseline `RunService` OFF over synthetic `FileTree` + UTF-8 inputs.
 #![cfg(test)]
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, PlanConstant,
     PlanExpression, RowComparison, SourceAlias,
@@ -604,12 +605,14 @@ fn assert_prefix_parity(
     run: &ParityRun<'_, impl TreeReadServicePort>,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(Off, run.tree);
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = kernels.selected_functions().clone();
     let mut buf_on = crate::run::factory::new(
         crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
+            kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::native_evaluation(&Off),
+                    builder::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
@@ -665,12 +668,14 @@ fn assert_prefix_parity(
     let out_on =
         out_on.map(|()| extract_decoded_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = kernels.selected_functions().clone();
     let mut buf_off = crate::run::factory::new(
         crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
+            kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::native_evaluation(&Off),
+                    builder::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
@@ -1392,13 +1397,15 @@ fn build_coloring_tree() -> impl TreeReadServicePort {
     tree
 }
 fn coloring_worker(tree: &impl TreeReadServicePort) -> impl RunServicePort<Store> {
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = kernels.selected_functions().clone();
     let prefix = builder::prefix(Off, tree);
     crate::run::factory::new(
         crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
+            kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::native_evaluation(&Off),
+                    builder::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

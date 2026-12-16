@@ -1,5 +1,6 @@
 //! Exercise a recursive driver independently from the worker's normal stop policy.
 use super::interface::RunDriverServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::file_run::service_test as files;
 use crate::prefix::interface::PrefixServicePort as _;
@@ -29,12 +30,14 @@ fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
 -> Result<(), OperatorFault> {
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
     let kit = Recorder::default();
+    let kernels = test_worker::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = kernels.selected_functions().clone();
     check(
         &super::factory::new(
-            test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+            kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    crate::builder::native_evaluation(&Off),
+                    crate::builder::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

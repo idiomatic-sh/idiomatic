@@ -1,5 +1,6 @@
 //! Deterministic seeded Shield A differential oracle for Wave C3c multi-hop tree-pattern prefix fusion.
 #![cfg(test)]
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant, PlanExpression,
     PlanNumber, RowComparison, SourceAlias,
@@ -521,12 +522,14 @@ fn assert_multihop_parity_with_instruments(
     instruments: impl Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(instruments.clone(), run.tree);
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = kernels.selected_functions().clone();
     let mut buf_on = crate::run::factory::new(
         crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
+            kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::native_evaluation(&instruments),
+                    builder::evaluation(functions, &instruments),
                     crate::stops::concepts::sets::factory::new(instruments.clone()),
                     instruments.clone(),
                 ),
@@ -593,12 +596,14 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = kernels.selected_functions().clone();
     let mut buf_off = crate::run::factory::new(
         crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
+            kernels,
             crate::stops::factory::new(
                 crate::stops::concepts::decision::factory::new(
-                    builder::native_evaluation(&Off),
+                    builder::evaluation(functions, &Off),
                     crate::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

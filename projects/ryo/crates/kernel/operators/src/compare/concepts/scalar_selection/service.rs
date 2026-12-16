@@ -3,6 +3,7 @@ use super::interface::ScalarSelectionServicePort;
 use crate::compare::types::Function;
 use instrumentation::Instruments;
 
+/// Worker-selected identity mapping for the built-in scalar vocabulary.
 #[derive(Clone)]
 pub(super) struct ScalarSelectionService<I> {
     /// Observe individual selections only when requested.
