@@ -267,17 +267,17 @@ impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedServicePort
         R: FileResourcesServicePort + 'p;
 }
 /// Native access scoped to this kernel's exclusive evaluation frame.
-pub(super) struct NativeProbeService<'a, 'r, W: NativeKeyedServicePort, T, D, S: Tables, P, R> {
+pub(super) struct NativeProbeService<'a, 'p, W: NativeKeyedServicePort, T, D, S: Tables, P, R> {
     /// Worker observer for both operations.
     instruments: &'a W::Kit,
     /// Projection service selected at worker construction.
     tables: &'a T,
     /// Active input and output frame.
-    run: &'a mut Evaluation<'r, D, S, P, R>,
+    run: &'a mut Evaluation<'p, D, S, P, R>,
 }
 impl<
     'a,
-    'r,
+    'p,
     I: Instruments,
     W: NativeKeyedServicePort<Kit = I>,
     T: NativeTablesServicePort,
@@ -285,13 +285,13 @@ impl<
     S: Tables,
     P,
     R,
-> NativeProbeService<'a, 'r, W, T, D, S, P, R>
+> NativeProbeService<'a, 'p, W, T, D, S, P, R>
 {
     /// Borrow the worker-selected observer and materializer with one execution frame.
     pub(super) const fn new(
         instruments: &'a I,
         tables: &'a T,
-        run: &'a mut Evaluation<'r, D, S, P, R>,
+        run: &'a mut Evaluation<'p, D, S, P, R>,
     ) -> Self {
         Self {
             instruments,
@@ -300,11 +300,11 @@ impl<
         }
     }
 }
-impl<'a, 'r, W: NativeKeyedServicePort + AsRef<T>, T: NativeTablesServicePort, D, S: Tables, P, R>
-    From<(&'a W, &'a mut Evaluation<'r, D, S, P, R>)>
-    for NativeProbeService<'a, 'r, W, T, D, S, P, R>
+impl<'a, 'p, W: NativeKeyedServicePort + AsRef<T>, T: NativeTablesServicePort, D, S: Tables, P, R>
+    From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>)>
+    for NativeProbeService<'a, 'p, W, T, D, S, P, R>
 {
-    fn from((owner, run): (&'a W, &'a mut Evaluation<'r, D, S, P, R>)) -> Self {
+    fn from((owner, run): (&'a W, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
         Self::new(owner.observer(), owner.as_ref(), run)
     }
 }
