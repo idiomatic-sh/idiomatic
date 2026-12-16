@@ -55,6 +55,12 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**No-compile checks and shared sessions · 2026-12-16**
+
+- [#1132](https://github.com/idiomatic-sh/idiomatic/pull/1132) adds the Ryo `no-compile` tag to four existing tools. The Asymptote plan for the 21 PR checks is unchanged. Use `--tool tastemaker` alone for TM. A positional path skips that untargeted tool. Use `tm check <path>` from the product root to narrow the report. Default to the no-compile loop until the crate is clean. Explain and isolate any earlier compiler check needed to resolve a blocker.
+- TM 0.1.9 passed the 725 service-contract scenarios. The selected public session and its direct supertrait now get credit for two existing checks in Operators. The isolated Compare count fell from 20 to 18. Mutating either probe to repeat its first input brings the corresponding finding back.
+- The broader local scan with Operators at df98654cd plus the draft unary and seeded projection changes went from 275 to 277 findings, zero suppressions. Two shared proof and two service structure findings cleared. Six new public-method replay findings appeared in unary and graph traversal. Resolve them before calling the boundary work complete. The current changes have had no local Rust builds.
+
 Private session checks on [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126). The shared rule and scaffold now cover additional private operations on a selected worker session. The checker needs a matching factory path, a separate public recovery assertion sequence and independent contrasting outcomes. A substitute worker or session got zero of ten private checks in a focused scalar probe. A repeated answer or a missing recovery lost one each. An indirect answer derived from the session lost all four methods that used it. Rust still evaluates the expectations. TM cannot determine the semantic equality of arbitrary expressions.
 
 TM 0.1.9 passed 716 service-contract scenarios, 328 shared definitions and 402 Ryo definitions locally. A clean domain scaffold emitted the updated checker instructions. Opus feedback led to private visibility and repeated literal checks. The previous [Linux TM job](https://github.com/idiomatic-sh/idiomatic/actions/runs/49899950722/job/153783979683) failed the nested scaffold fixture with 18 definitions rejected by its built executable. That remote consumer gap remains open.

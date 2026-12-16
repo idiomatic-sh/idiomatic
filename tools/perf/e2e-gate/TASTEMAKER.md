@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
-| [Asset bugs](#asset-bugs) | 130 | 22 |
+| [Asset bugs](#asset-bugs) | 131 | 22 |
 | [Asset updates](#asset-updates) | 4 | 10 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -41,6 +41,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **A public session could lose credit for contrasting answers** · The selected worker’s associated session now proves its direct and inherited infallible methods. Nine scenarios cover projection aliases, foreign enum variants, alternate workers, identical requests, repeated answers, unrelated ports, self-derived answers and mismatched enum variants. The unchanged Operators comparison checks for file rejection and matching both gain credit. Replacing a contrasting request with the first one restores the finding.
 - [x] **Private session tests lost their link to the factory** · [Rule and cases](../../../tastemaker/rules/service-contract-test/0.1.19/rule.toml) on [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126). A separate private checker must open the selected worker’s associated session through its real constructor and declared bound. It only receives credit once public factory recovery has its own proof. All ten scalar method checks were recognized in a focused probe. Changing the receiver or making the port public removed all ten private proofs. Broader mutable worker checks remain open below.
 - [x] **Fallible session checks through imported worker contracts** · The [service contract rule](../../../tastemaker/rules/service-contract-test/0.1.19/rule.toml) traces the imported worker, its policy and its borrowed session to a real operation. Require the original success again after a distinct refusal. The earlier two-call checker let a stateful fake ignore its request. The new rule denies that pattern, an unrelated worker, self-derived answers and changed repeat arguments. Higher-ranked loans with state assertions remain a separate issue below.
 - [x] **Public service implementations in interface modules** · On [#1126](https://github.com/idiomatic-sh/idiomatic/pull/1126), the [behavior rule](../../../tastemaker/rules/behavior-implementation-name/0.1.0/rule.toml) now flags public top-level declarations in interface.rs that implement an executable role. Tests cover direct, alias and sibling paths, imported owners, item roles and passive records. A focused scan exposed three Operators leaks. This check does not cover nested declarations, reexports or macro expansion.
