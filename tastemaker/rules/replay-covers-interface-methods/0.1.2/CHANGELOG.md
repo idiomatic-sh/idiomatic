@@ -1,5 +1,7 @@
 ## 0.1.2
 
+Follow calls through canonical collection items and include their implemented public contracts in the benchmark obligations. Test-only and disconnected item methods cannot supply coverage.
+
 Require benchmark coverage of production methods. Exclude unit-only declarations and calls from the benchmark routes. For local contracts the port declares the benchmark surface. Rust checks that implementation guards agree.
 
 ## 0.1.1

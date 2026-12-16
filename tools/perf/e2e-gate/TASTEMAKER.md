@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 6 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
-| [Asset bugs](#asset-bugs) | 125 | 21 |
+| [Asset bugs](#asset-bugs) | 126 | 22 |
 | [Asset updates](#asset-updates) | 4 | 10 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -41,6 +41,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [ ] **Private helpers within replay paths** · A measured service can delegate to an inherent method before calling a collection item. TM traces only trait methods. Preserve ambiguity checks, test indirect calls and require runtime attribution even when static coverage succeeds.
+- [x] **Benchmark routes through collection items** · The shared replay rule now follows canonical collection items and requires public contracts implemented there to have a benchmark path. Three TM cases cover reachable, disconnected, unit-only and missing calls. The Operators scan exposed seven unproved routes. Each needs a real replay or verification of the intervening calls.
 - [ ] **Projection handles receive contradictory placement advice** · In a temporary Operators copy, following interface-shape's advice to move the associated-type contract to types.rs cleared one finding but introduced six from domain-operations, role-definition, hollow-types and transparent-types. Keep the contract in interface.rs while resolving the disagreement.
 - [x] **Configured slice readers were classified as dependencies** · [Operation parameters 0.1.7](../../../tastemaker/rules/no-operation-dependency-params/0.1.7/rule.toml) now checks the configured policy family, retained observer and original slice on a same-worker loan. Fifteen cases cover valid and adversarial declarations. The syntax check cannot resolve macro-generated implementations.
 - [x] **Worker and session share one generic implementation** · Verified with TM 0.1.9. The selected associated type, conversion and port implementation must match the ordered observer and resource borrows. Reversed, extra, mismatched and unchecked cases fail. A second port retains its own obligation. Operators gains one verified contract without changing the worker.

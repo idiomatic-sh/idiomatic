@@ -1,5 +1,5 @@
-description = "In any crate that has benchmark or replay files under `benches/`, every production method of a local service trait or imported ServicePort implemented in that crate's `src/**/service.rs` or `src/**/use_case.rs` is exercised in `benches/**/*.rs`."
-why = "When a crate ships replay or benchmark workloads under `benches/`, adding a new method to an implemented service contract without exercising it in `benches/` leaves the new entry point unmeasured and unverified against replay corpora. Pure handle or outbound port traits that are not implemented in the crate's own `service.rs` or `use_case.rs` are excluded, as are crates without `benches/`. Calls under unit-test declarations cannot prove a production route."
+description = "In any crate that has benchmark or replay files under `benches/`, every production method of a local service trait or imported ServicePort implemented in that crate's services, use cases or collection items is exercised in `benches/**/*.rs`."
+why = "When a crate ships replay or benchmark workloads under `benches/`, adding a new method to an implemented service contract without exercising it in `benches/` leaves the new entry point unmeasured and unverified against replay corpora. Pure handle or outbound port traits that are not implemented by those roles are excluded, as are crates without `benches/`. Calls under unit-test declarations cannot prove a production route."
 
 query = '''
 let all-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -32,7 +32,7 @@ let public-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."
 let iface-traits-raw = antijoin(left=public-traits, right=test-only, left-on=["tid"], right-on=["id"]);
 let iface-traits-pkg = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", r."pkg" as "pkg" from iface-traits-raw as l join src-files as r on l."file" = r."file";
 let benched-iface-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg" from iface-traits-pkg as l join benched-pkgs as r on l."pkg" = r."pkg";
-let svc-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/src/**/service.rs,src/**/service.rs,**/src/service.rs,src/service.rs,**/src/**/use_case.rs,src/**/use_case.rs,**/src/use_case.rs,src/use_case.rs}");
+let svc-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/src/**/service.rs,src/**/service.rs,**/src/service.rs,src/service.rs,**/src/**/use_case.rs,src/**/use_case.rs,**/src/use_case.rs,src/use_case.rs,**/src/**/collections/*/*/item.rs,src/**/collections/*/*/item.rs,**/src/collections/*/*/item.rs,src/collections/*/*/item.rs}");
 let for-kws = select * from tree-tokens where kind = "for-kw";
 let impl-for = select l."parent" as "id", l."ordinal" as "for_ord" from "syntax-child" as l join for-kws as r on l."child" = r."id";
 let svc-trait-impls = select l."id" as "impl_id", l."file" as "file", r."for_ord" as "for_ord" from svc-impls as l join impl-for as r on l."id" = r."id";
@@ -100,7 +100,7 @@ emit findings subject "file" key("span");
 [diagnostic]
 primary = "span"
 message = "implemented service trait method `{trait_name}::{method_name}` has no visible call path from `benches/`"
-help = "Exercise `{trait_name}::{method_name}` in a workload under `benches/` directly or through an unambiguous service or use case. Verify execution separately with the replay runner."
+help = "Exercise `{trait_name}::{method_name}` in a workload under `benches/` directly or through an unambiguous service, use case or collection item. Verify execution separately with the replay runner."
 
 [given]
 include = ['src/**/*.rs', 'benches/**/*.rs']
@@ -382,3 +382,59 @@ then.findings = [
   { path = 'src/ledger/interface.rs', line = 5 },
   { path = 'src/ledger/interface.rs', line = 8 },
 ]
+
+[[scenarios]]
+id = "collection-routes"
+scenario = "The shipping pipeline reaches the encoder through a collection item. A different operation in a test-only item cannot cover the decoder."
+given.files.'src/codec/interface.rs' = '''
+pub trait CodecServicePort {
+    fn encode(&self);
+    fn decode(&self);
+}
+'''
+given.files.'src/codec/service.rs' = '''
+impl CodecServicePort for Codec {
+    fn encode(&self) {}
+    fn decode(&self) {}
+}
+'''
+given.files.'src/pipeline/service.rs' = 'impl PipelineServicePort for Pipeline { fn run(&self) { self.step.apply(); } }'
+given.files.'src/registry/collections/steps/emit/item.rs' = '''
+impl ApplyServicePort for Emit {
+    fn apply(&self) { self.codec.encode(); }
+}
+#[cfg(test)]
+impl ApplyServicePort for Read {
+    fn apply(&self) { self.codec.decode(); }
+}
+'''
+given.files.'benches/performance.rs' = 'fn main() { pipeline.run(); }'
+then.findings = [{ path = 'src/codec/interface.rs', line = 3 }]
+
+[[scenarios]]
+id = "disconnected-collection-item"
+scenario = "A sibling item which alone calls the encoder is not reachable from the measured operation."
+given.files.'src/codec/interface.rs' = 'pub trait CodecServicePort { fn encode(&self); }'
+given.files.'src/codec/service.rs' = 'impl CodecServicePort for Codec { fn encode(&self) {} }'
+given.files.'src/collections/steps/emit/item.rs' = 'impl ApplyServicePort for Emit { fn apply(&self) {} }'
+given.files.'src/collections/steps/store/item.rs' = 'impl StoreServicePort for Store { fn store(&self) { self.codec.encode(); } }'
+given.files.'benches/performance.rs' = 'fn main() { step.apply(); }'
+then.findings = [{ path = 'src/codec/interface.rs', line = 1 }]
+
+[[scenarios]]
+id = "item-contract-must-run"
+scenario = "A service implemented only by a collection item needs a replay route for every public operation, even when one method already runs."
+given.files.'src/step/interface.rs' = '''
+pub trait StepServicePort {
+    fn apply(&self);
+    fn undo(&self);
+}
+'''
+given.files.'src/collections/steps/start/item.rs' = '''
+impl StepServicePort for Start {
+    fn apply(&self) {}
+    fn undo(&self) {}
+}
+'''
+given.files.'benches/performance.rs' = 'fn main() { start.apply(); }'
+then.findings = [{ path = 'src/step/interface.rs', line = 3 }]
