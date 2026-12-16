@@ -56,7 +56,7 @@ use crate::run::concepts::writers::interface::WritersServicePort;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::run::types::{FileBuffers, Publication, TableHandle};
-use crate::steps::types::PlanNodeId;
+use crate::steps::types::{NodeAddress, PlanNodeId};
 use crate::test_tables::{Store, TestTable};
 use crate::{builder, test_operations};
 use instrumentation::Off;
@@ -679,7 +679,7 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
     let evaluation = Recorder::default();
     let inputs = Recorder::default();
     let scanning = Recorder::default();
-    let native = Arc::new(AtomicUsize::default());
+    let native = Recorder::default();
     let outputs = Arc::new(AtomicUsize::default());
     let scans = builder::execution(
         ScanRecorder {
@@ -695,7 +695,10 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
             inputs.clone(),
             crate::run::concepts::native_tables::factory::new(Off),
         ),
-        EmptyNative(Arc::clone(&native), Off),
+        crate::run::concepts::native_keyed::factory::new(
+            native.clone(),
+            crate::run::concepts::native_tables::factory::new(Off),
+        ),
         LeftDefault {
             inner,
             calls: Arc::clone(&calls),
@@ -707,7 +710,6 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
         },
     ));
     assert_eq!(calls.load(Ordering::Relaxed), 3);
-    assert_eq!(native.load(Ordering::Relaxed), 1);
     assert_eq!(outputs.load(Ordering::Relaxed), 1);
     let id = thread::current().id();
     assert_eq!(
@@ -715,6 +717,10 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
             .calls,
         1
     );
+    let buckets = native.snapshot().unwrap();
+    let bucket = &buckets.threads[&id].points["ryo_operators::run::concepts::native_keyed::service::select_bucket"];
+    assert_eq!(bucket.calls, 1);
+    assert_eq!(bucket.outcomes["Declined"], 1);
     let reading = inputs.snapshot().unwrap();
     let point = &reading.threads[&id].points["ryo_operators::run::concepts::inputs::service::resolve_input"];
     assert_eq!(point.calls, 2);
@@ -737,7 +743,7 @@ where
     S: ExecutionPoliciesServicePort,
 {
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
-    work.plan.0.nodes.last_mut().unwrap().producers[0] = Producer::Supplied(0.into());
+    work.plan.0.nodes[NodeAddress::from(work.node).0].producers[0] = Producer::Supplied(0.into());
     let (driver, buffers) = work.worker.split_frame();
     let mut run = Evaluation {
         driver,
@@ -768,7 +774,7 @@ where
     assert!(matches!(
         <S::Native as NativeKeyedServicePort>::Probe::from((service.native(), &mut run))
             .select_bucket(0.into(), BoundCondition(&condition), &OnceCell::new()),
-        Ok(BucketedScan::Empty)
+        Ok(BucketedScan::Declined)
     ));
 
     let shape = crate::test_dispatch::numeric_shape(2);

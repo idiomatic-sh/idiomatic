@@ -5,6 +5,7 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::axis::interface::AxisServicePort as _;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort as _;
@@ -24,24 +25,48 @@ use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as
 use crate::operator_catalog::concepts::columns::service_test::{self as pairs, ScanRecorder};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
+use crate::prepare::types::StepScope;
+use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::{DistinctRows, Occurrence};
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
-use crate::run::types::{NodeTable, TableHandle, WriterSlot};
+use crate::run::types::{NodeTable, Publication, WriterSlot};
 use crate::test_tables::{Store, TestTable, TestWriter};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{builder, test_kernels, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellKind, KeyReach, RowHit};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::cell::OnceCell;
+use std::ptr;
 use std::sync::atomic::Ordering;
 use std::thread;
 
 #[test]
 fn selected_bindings_are_retained_across_operations() {
+    let policies = builder::execution(Recorder::default(), ryo_symbols::factory::new(Off));
+    let selected = policies.scans();
+    let hierarchy = selected.hierarchy();
+    let unary = selected.single_source();
+    let paired = selected.paired_columns();
+    let sets = selected.sets();
+    let selection = selected.selection();
+    let partitions = selected.partitions();
+    check(selected);
+    assert!(ptr::eq(selected, policies.scans()));
+    assert!(ptr::eq(hierarchy, selected.hierarchy()));
+    assert!(ptr::eq(unary, selected.single_source()));
+    assert!(ptr::eq(paired, selected.paired_columns()));
+    assert!(ptr::eq(sets, selected.sets()));
+    assert!(ptr::eq(selection, selected.selection()));
+    assert!(ptr::eq(partitions, selected.partitions()));
+}
+
+#[test]
+fn scans_reach_the_independently_selected_policies() {
     let (single, unary_calls) = grouping::traced(Projection::All);
     let paired = Recorder::default();
     let axis = Recorder::default();
@@ -284,14 +309,16 @@ where
         &node.shape,
     );
     assert_eq!(service.sets().bind_sets(&mut frame).rows(&step), Ok(()));
-    let NodeTable::Materialized(TableHandle::Owned(table)) = frame.output else {
-        panic!("missing literal output")
+    crate::run::concepts::evaluate::factory::new(Off).install(
+        frame.buffers,
+        frame.node,
+        Publication(frame.output),
+        StepScope::PerFile,
+    );
+    let NodeTable::Materialized(table) = work.worker.table(work.node) else {
+        panic!("missing published literal output")
     };
     assert_eq!(table.rows_as_words(), [[1], [2], [3]]);
-    assert!(matches!(
-        crate::test_worker::execute(&mut work).unwrap(),
-        NodeTable::Materialized(_)
-    ));
     assert_eq!(
         <S::Partitions as PartitionBindingServicePort>::Probe::from((
             service.partitions(),
