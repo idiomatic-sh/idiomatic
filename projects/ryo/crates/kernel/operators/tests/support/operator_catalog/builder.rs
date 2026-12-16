@@ -1,4 +1,8 @@
-//! Distinguish named set operands with the same column kind.
+//! Build named graph inputs and substitute catalog bindings for public worker tests.
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::collections::operators::interface::OperatorBindings;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::{OperatorCall, OperatorItems, SelectedRecipe};
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 
@@ -8,4 +12,44 @@ pub(crate) fn node_shape(name: &str) -> Shape {
         name: name.to_owned().into(),
         kind: CellKind::Node,
     }])
+}
+
+/// Graph nodes in their declared column order.
+pub(crate) fn node_columns(names: &[&str]) -> Shape {
+    names
+        .iter()
+        .map(|name| ShapeColumn {
+            name: (*name).to_owned().into(),
+            kind: CellKind::Node,
+        })
+        .collect::<Vec<_>>()
+        .into()
+}
+
+/// Deliberately different public bindings to detect an internal catalog fallback.
+#[derive(Clone)]
+pub(crate) struct ReplacementOperators(pub(crate) Option<OperatorCall>);
+
+impl OperatorBindings<OperatorCall> for ReplacementOperators {
+    fn sources(&self, call: &OperatorCall) -> StepInputs {
+        assert!(matches!(call, OperatorCall::Rows(_)));
+        StepInputs(vec![7.into()])
+    }
+
+    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
+        assert!(matches!(call, OperatorCall::Rows(_)));
+        assert_eq!(inputs.len(), 0);
+        Ok(node_shape("replacement"))
+    }
+
+    fn bind_item(
+        &self,
+        call: &OperatorCall,
+        inputs: &[&Shape],
+    ) -> Result<SelectedRecipe, OperatorFault> {
+        assert!(matches!(call, OperatorCall::Rows(_)));
+        assert_eq!(inputs.len(), 0);
+        let operation = self.0.as_ref().ok_or(OperatorFault::NotRun)?;
+        OperatorItems.bind_item(operation, inputs)
+    }
 }

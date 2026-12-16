@@ -1,6 +1,7 @@
 //! Independent call, measurement and output expectations at the public service boundary.
 use crate::builder;
 use crate::builder::Work;
+use crate::operator_catalog::{ReplacementOperators, node_columns};
 use crate::projection::{OPEN, ProjectionKit, SELECT};
 use crate::tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
@@ -29,7 +30,6 @@ use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
 use ryo_operators::kernels::types::SelectionPolicies;
-use ryo_operators::operator_catalog::types::SelectedRecipe;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PreparedNode;
@@ -41,7 +41,6 @@ use ryo_operators::{
     compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
     operands::types::EdgeKeys, operands::types::ProbeMark, operands::types::RowCondition,
     operands::types::SelectSource, operands::types::SelectedColumns, operands::types::StepInputs,
-    operator_catalog::collections::operators::interface::OperatorBindings,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::EdgeArguments, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorItems, operator_catalog::types::OperatorName,
@@ -55,7 +54,6 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort;
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table::types::{CellWord, RowNumber};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -63,16 +61,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn schema(names: &[&str]) -> Shape {
-    names
-        .iter()
-        .map(|name| ShapeColumn {
-            name: (*name).to_owned().into(),
-            kind: CellKind::Node,
-        })
-        .collect::<Vec<_>>()
-        .into()
-}
 fn select(probe: ProbeMark) -> OperatorCall {
     let column = |name: &str| {
         PlanExpression::Column(ExpressionColumn {
@@ -101,8 +89,8 @@ fn select(probe: ProbeMark) -> OperatorCall {
     })
 }
 fn observe(kit: &impl Instruments) {
-    let roots = schema(&["root"]);
-    let edges = schema(&["parent", "child"]);
+    let roots = node_columns(&["root"]);
+    let edges = node_columns(&["parent", "child"]);
     let inputs = [roots.clone(), edges.clone()];
     let tables = || {
         vec![
@@ -148,7 +136,7 @@ fn observe(kit: &impl Instruments) {
     let catalog = ops::operator_catalog::factory::new(OperatorItems, kit.clone());
     assert_eq!(
         catalog.shape(&probed, &[&roots, &edges]).unwrap(),
-        schema(&["root", "parent", "child"]),
+        node_columns(&["root", "parent", "child"]),
         "catalog shape of the probed select"
     );
     let mut probed = builder::restore(
@@ -189,12 +177,16 @@ fn observe(kit: &impl Instruments) {
         matches!(builder::execute(&mut anti).unwrap(), NodeTable::Empty),
         "the matching root is excluded"
     );
-    observe_render(kit, &inputs, tables());
+    observe_render(kit, tables());
     observe_compare(kit);
 }
 
 /// An unsupported render context yields an empty result through the actual worker.
-fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTable>) {
+fn observe_render(kit: &impl Instruments, tables: Vec<TestTable>) {
+    let inputs = tables
+        .iter()
+        .map(|table| table.shape().clone())
+        .collect::<Vec<_>>();
     let render = OperatorCall::RenderSyntax(RenderSyntaxArguments {
         from: 0.into(),
         node: "root".to_owned().into(),
@@ -206,7 +198,7 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
         ryo_symbols::factory::new(Off),
         &render,
         [PlanInput::Relation(0.into())],
-        inputs,
+        &inputs,
         tables,
         kit.clone(),
     )
@@ -279,8 +271,8 @@ fn operators_enters_every_point() {
 #[test]
 fn run_enters_its_points() {
     let recorded = Recorder::default();
-    let roots = schema(&["root"]);
-    let edges = schema(&["parent", "child"]);
+    let roots = node_columns(&["root"]);
+    let edges = node_columns(&["parent", "child"]);
     let inputs = [roots.clone(), edges.clone()];
     let tables = vec![
         TestTable::from_rows(&roots, &[&[11]]),
@@ -502,34 +494,6 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
     ));
 }
 
-/// Deliberately different public bindings to detect an internal catalog fallback.
-#[derive(Clone)]
-struct ReplacementOperators(Option<OperatorCall>);
-
-impl OperatorBindings<OperatorCall> for ReplacementOperators {
-    fn sources(&self, call: &OperatorCall) -> StepInputs {
-        assert!(matches!(call, OperatorCall::Rows(_)));
-        StepInputs(vec![7.into()])
-    }
-
-    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        assert!(matches!(call, OperatorCall::Rows(_)));
-        assert_eq!(inputs.len(), 0);
-        Ok(schema(&["replacement"]))
-    }
-
-    fn bind_item(
-        &self,
-        call: &OperatorCall,
-        inputs: &[&Shape],
-    ) -> Result<SelectedRecipe, OperatorFault> {
-        assert!(matches!(call, OperatorCall::Rows(_)));
-        assert_eq!(inputs.len(), 0);
-        let operation = self.0.as_ref().ok_or(OperatorFault::NotRun)?;
-        OperatorItems.bind_item(operation, inputs)
-    }
-}
-
 #[test]
 fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let call = OperatorCall::Rows(
@@ -541,7 +505,10 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     );
     let catalog = ops::operator_catalog::factory::new(ReplacementOperators(None), Off);
     assert_eq!(catalog.inputs(&call), StepInputs(vec![7.into()]));
-    assert_eq!(catalog.shape(&call, &[]), Ok(schema(&["replacement"])));
+    assert_eq!(
+        catalog.shape(&call, &[]),
+        Ok(node_columns(&["replacement"]))
+    );
 
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
     let functions = FunctionItems;
@@ -588,7 +555,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         .unwrap();
     assert_eq!(
         PreparedNode::from((&plan, node)).shape,
-        &schema(&["replacement"])
+        &node_columns(&["replacement"])
     );
 
     assert!(matches!(
@@ -650,24 +617,27 @@ fn selected_scalar_implementation_changes_the_predicate_result() {
     assert!(!points.contains_key("operators.compare.bind.starts_with"));
 }
 
+/// Apply a stateless substitution before the standard scalar dispatch.
 #[derive(Clone)]
-struct WrongKind(FunctionItems);
-impl ScalarSelectionServicePort for WrongKind {
+struct Remap(fn(Function) -> Function);
+impl ScalarSelectionServicePort for Remap {
     fn select(&self, function: Function) -> Function {
-        self.0.select(if function == Function::StartsWith {
-            Function::Lower
-        } else {
-            Function::StartsWith
-        })
+        FunctionItems.select((self.0)(function))
+    }
+}
+
+fn wrong_kind(function: Function) -> Function {
+    if function == Function::StartsWith {
+        Function::Lower
+    } else {
+        Function::StartsWith
     }
 }
 
 #[test]
 fn scalar_predicate_cannot_replace_a_text_maker_or_list_binder() {
-    let compare = ryo_operators::compare::factory::new(
-        builder::evaluation(WrongKind(FunctionItems), &Off),
-        Off,
-    );
+    let compare =
+        ryo_operators::compare::factory::new(builder::evaluation(Remap(wrong_kind), &Off), Off);
     assert!(matches!(
         compare.bind_globs(&[]),
         Err(OperatorFault::WrongBinding)
@@ -750,10 +720,11 @@ where
         count: CountMark::Unmarked,
         probe: ProbeMark::Unmarked,
     });
-    let shape = Shape::from(vec![ShapeColumn {
+    let shape = vec![ShapeColumn {
         name: "name".to_owned().into(),
         kind: CellKind::Symbol,
-    }]);
+    }]
+    .into();
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let word = u64::from(u32::from(
         fixture_words.intern(&mut dict, b"aZ".as_slice().into()),
@@ -858,7 +829,7 @@ fn dynamic_pattern_binds_the_requested_name_once() {
 
 #[test]
 fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
-    let items = WrongKind(FunctionItems);
+    let items = Remap(wrong_kind);
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     let compare =
         ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
@@ -875,10 +846,11 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
         builder::execution(Off, kernel_words),
     );
-    let shape = Shape::from(vec![ShapeColumn {
+    let shape = vec![ShapeColumn {
         name: "name".to_owned().into(),
         kind: CellKind::Symbol,
-    }]);
+    }]
+    .into();
     assert!(matches!(
         kernels.prepare(
             &work.plan,
@@ -1054,22 +1026,18 @@ fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
     );
 }
 
-#[derive(Clone)]
-struct PrefixAsGlob;
-impl ScalarSelectionServicePort for PrefixAsGlob {
-    fn select(&self, function: Function) -> Function {
-        if function == Function::StartsWith {
-            Function::GlobAny
-        } else {
-            function
-        }
+fn prefix_as_glob(function: Function) -> Function {
+    if function == Function::StartsWith {
+        Function::GlobAny
+    } else {
+        function
     }
 }
 
 #[test]
 fn worker_selection_changes_dynamic_prefix_to_glob_for_rows_and_files() {
     let native = builder::evaluation(FunctionItems, &Off);
-    let mapped = builder::evaluation(PrefixAsGlob, &Off);
+    let mapped = builder::evaluation(Remap(prefix_as_glob), &Off);
     let mut ordinary =
         evaluated_predicate(Function::StartsWith, column(), lower("a*"), native.clone());
     let mut glob = evaluated_predicate(Function::StartsWith, column(), lower("a*"), mapped.clone());

@@ -128,9 +128,13 @@ impl TestTable {
     pub(crate) fn vocabulary_words(&self) -> &[CellWord] {
         self.0.columns.first().map_or(&[], Vec::as_slice)
     }
+    /// The schema supplied when constructing this table.
+    pub(crate) fn shape(&self) -> &Shape {
+        &self.0.shape
+    }
     /// Column names in their original physical order.
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
-        self.0.shape.as_ref().iter().map(|col| col.name.as_ref())
+        self.shape().as_ref().iter().map(|col| col.name.as_ref())
     }
     /// Build a fixture from complete rows, retaining the zero-width row count.
     pub(crate) fn from_rows(shape: &Shape, rows: &[&[u64]]) -> Self {
