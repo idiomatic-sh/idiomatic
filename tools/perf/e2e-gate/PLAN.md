@@ -55,6 +55,14 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · Cursor and projection measurements** · 2026-12-16
+
+- Published baseline at `1778752f2` had 1,388 focused findings. Local focused TM at `ff11224a9` had 1,276 and three suppressions (132 findings removed, 20 introduced). This scan preceded the recorder exit fix. The last full workspace scan at `413069161` had 7,081 findings and 28 suppressions, including 1,466 findings in Operators and zero in Relations. Full and isolated scopes differ.
+- The cursor retains its selected probe, readers and output tuple. Flat compilation borrows the live columns once per compiler and accepts expression data. Comparison helpers are private. Open work includes factory decisions still inside the kernel, dependency-bearing records and independent contract proofs.
+- Added isolated `kernel.select-pair` and `kernel.open-candidates` using existing captures, ordered output oracles and wrong-answer checks. The audit initially failed on two unanticipated cursor events and six scalar replays counting a cursor as a writer. The corrected contract requires one complete cursor open followed by one writer on the selecting thread. It rejects duplicates, wrong order and cross-thread substitutions. Opus approved the corrected recorder.
+- At `d6baafdc4`, 2,632 replay checks, 800 unit tests, 19 allocation tests, 32 contracts, six documentation examples and 38 negative tests with their expected diagnostics passed. Strict Clippy, rustdoc and Asymptote formatting passed. Several prefix tests now exercise their cases together through one shared checker. No caller crates changed.
+- [CI for the previous push](https://github.com/idiomatic-sh/idiomatic/actions/runs/49689077388) was still running at this checkpoint. Check remote CI and a fresh workspace scan separately before calling the crate clean.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · Selection loans, prefix faults and worker contracts** · 2026-12-16
 
 - The workspace scan at `23a284013` reported 7,152 findings, 28 suppressions and 1,537 findings in Operators including the manifest. Relations remained clear. This was 31 more workspace findings than the preceding scan.
