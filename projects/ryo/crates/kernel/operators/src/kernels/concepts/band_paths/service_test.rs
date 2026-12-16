@@ -312,3 +312,4 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
     assert_eq!(discarded, [[0, 1]]);
     assert_eq!(published, [[0, 1], [1, 0], [2, 1]]);
 }
+mod attempts;

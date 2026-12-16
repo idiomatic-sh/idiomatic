@@ -402,3 +402,4 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     assert_eq!(point.outcomes["Succeeded"], 1);
     assert_eq!(point.outcomes["Failed"], 1);
 }
+mod loans;

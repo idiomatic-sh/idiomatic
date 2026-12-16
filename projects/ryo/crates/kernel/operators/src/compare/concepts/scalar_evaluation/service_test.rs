@@ -147,8 +147,8 @@ fn check<S>(
 ) where
     S: ScalarWorkerServicePort<Selection = Remap, Kit = Recorder>,
 {
+    const LOWER: &str = "ryo_operators::compare::collections::functions::lower::item::write";
     let mut service = S::Session::from((worker.scalar_policy(), words, binder));
-    let kit = worker.operation_observer();
     assert!(std::ptr::eq(
         service.selected_functions(),
         worker.selected_functions()
@@ -161,7 +161,10 @@ fn check<S>(
         service.selected_functions().select(Function::StartsWith),
         Function::EndsWith
     );
-    assert!(std::ptr::eq(service.operation_observer(), kit));
+    assert!(std::ptr::eq(
+        service.operation_observer(),
+        worker.operation_observer()
+    ));
     let file = ScalarCell(CellKind::File, 1_u64.into());
     let low = ScalarCell(CellKind::Number, 1_u64.into());
     let high = ScalarCell(CellKind::Number, 7_u64.into());
@@ -169,17 +172,20 @@ fn check<S>(
         service.matched(file.0, file.1, predicate),
         PredicateOutcome::Holds
     );
+    assert_eq!(
+        service.matched(mixed.0, mixed.1, predicate),
+        PredicateOutcome::Fails
+    );
+    assert_eq!(
+        service.matched(file.0, file.1, predicate),
+        PredicateOutcome::Holds
+    );
+    assert_eq!(service.operation_observer(), &Calls(LOWER, 0));
     let lower =
         |cell: ScalarCell| Scalar::Call(Function::Lower, vec![Scalar::Value(cell.0, cell.1)]);
     assert_eq!(service.evaluate_file(&lower(mixed), file.1), Ok(path));
     assert_eq!(service.evaluate_file(&lower(file), file.1), Ok(path));
-    assert_eq!(
-        service.operation_observer(),
-        &Calls(
-            "ryo_operators::compare::collections::functions::lower::item::write",
-            2
-        )
-    );
+    assert_eq!(service.operation_observer(), &Calls(LOWER, 2));
     let one = Scalar::Value(low.0, low.1);
     let seven = Scalar::Value(high.0, high.1);
     let bad = Scalar::Call(Function::StartsWith, vec![]);
@@ -189,37 +195,23 @@ fn check<S>(
     let domain = FileDomain::General;
     let value = |cell: ScalarCell| Box::new(Scalar::Value(cell.0, cell.1));
     let passing = Scalar::Compare(Comparator::Less, value(low), value(high));
-    let reject = || Box::new(Scalar::Compare(Comparator::Less, value(high), value(low)));
+    let rejected = || Scalar::Compare(Comparator::Less, value(high), value(low));
+    let failing = rejected();
     assert_eq!(
         service.file_rejection(&passing, file.1, domain),
         FileDecision::Proceed
     );
-    let filter = Scalar::And(Box::new(passing), reject());
-    let Scalar::And(_, right) = &filter else {
-        panic!("expected a conjunction")
-    };
     assert_eq!(
-        service.file_rejection(&filter, file.1, domain),
-        FileDecision::Rejected(right)
+        service.file_rejection(&failing, file.1, domain),
+        FileDecision::Rejected(&failing)
     );
-    let both = Scalar::And(reject(), reject());
-    let Scalar::And(left, _) = &both else {
-        panic!("expected a conjunction")
-    };
     assert_eq!(
-        service.file_rejection(&both, file.1, domain),
-        FileDecision::Rejected(left)
+        service.file_rejection(&passing, file.1, domain),
+        FileDecision::Proceed
     );
+    check_conjuncts(&mut service, passing, rejected, file);
     let mut bank = AnswerBank::default();
-    let columns: &[Vec<TestCursor<'_>>] = &[];
-    assert_eq!(
-        service.row_evaluator()(columns, &mut bank)(&seven, &[]),
-        Ok(high)
-    );
-    assert_eq!(
-        service.row_evaluator()(columns, &mut bank)(&bad, &[]),
-        Err(WrongBinding)
-    );
+    check_constant_rows(&mut service, &mut bank, &seven, &bad, high);
     let input = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[1], &[7]]);
     let table = input.reader();
     let sources = [vec![table.column(0.into())]];
@@ -236,6 +228,7 @@ fn check<S>(
     let mut rows = service.row_evaluator()(&sources, &mut bank);
     assert_eq!(rows(&column, &[1.into()]), Ok(high));
     assert_eq!(rows(&column, &[]), Err(OperatorFault::MissingInput));
+    assert_eq!(rows(&column, &[1.into()]), Ok(high));
     assert_eq!(
         rows(&row_test, &[0.into()]),
         Ok(ScalarCell(CellKind::Flag, 1_u64.into()))
@@ -245,6 +238,47 @@ fn check<S>(
         Ok(ScalarCell(CellKind::Flag, 0_u64.into()))
     );
     assert_eq!(rows(&column, &[0.into()]), Ok(low));
+}
+
+fn check_constant_rows(
+    service: &mut impl ScalarEvaluationServicePort,
+    bank: &mut AnswerBank,
+    seven: &Scalar,
+    bad: &Scalar,
+    high: ScalarCell,
+) {
+    let columns: &[Vec<TestCursor<'_>>] = &[];
+    assert_eq!(service.row_evaluator()(columns, bank)(seven, &[]), Ok(high));
+    assert_eq!(
+        service.row_evaluator()(columns, bank)(bad, &[]),
+        Err(WrongBinding)
+    );
+}
+
+fn check_conjuncts(
+    service: &mut impl ScalarEvaluationServicePort,
+    passing: Scalar,
+    rejected: impl Fn() -> Scalar,
+    file: ScalarCell,
+) {
+    let domain = FileDomain::General;
+    let reject = || Box::new(rejected());
+    let filter = Scalar::And(Box::new(passing), reject());
+    let Scalar::And(_, right) = &filter else {
+        panic!("expected a conjunction")
+    };
+    assert_eq!(
+        service.file_rejection(&filter, file.1, domain),
+        FileDecision::Rejected(right)
+    );
+    let both = Scalar::And(reject(), reject());
+    let Scalar::And(left, _) = &both else {
+        panic!("expected a conjunction")
+    };
+    assert_eq!(
+        service.file_rejection(&both, file.1, domain),
+        FileDecision::Rejected(left)
+    );
 }
 
 #[test]
