@@ -55,6 +55,11 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · repository formatting follow-up** · 2026-12-16
+
+- The [repository check](https://github.com/idiomatic-sh/idiomatic/actions/runs/49760421141/job/153293673856) caught a missing space between two expected diagnostics. Taplo changed only that space. The Tastemaker and Asymptote product jobs passed, with Ryo still running when checked.
+- Local Asymptote passed the repository and repository-check groups. TM passed all 328 repository and 402 Ryo definitions, with 328 and 400 cached respectively. The focused comparison on [Operators 811f1796f](https://github.com/idiomatic-sh/idiomatic/commit/811f1796f) had 445 findings before and 427 after the asset changes. The difference includes six reader constructions, nine contract findings and three replay findings. A remote result on this revision is pending.
+
 **[TM assets #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126) · private reader construction** · 2026-12-16
 
 - [Construction 0.3.12 and Ryo workspace 0.3.46](https://github.com/idiomatic-sh/idiomatic/commit/0468adb11c5ad9a8fbb1aeef4ff3a14135377b1e) recognize a private reader that takes only the selected worker’s associated state. Nineteen generic scenarios exercise the proof. Before the change the good control failed. Early drafts missed wrong input and return types, mismatched lifetimes and recorder substitutions. Opus review led to stronger getter and conversion matching.

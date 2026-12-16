@@ -3528,7 +3528,7 @@ impl<P: PoolPort, T> ReadPort for View<'_, P, T> {}
 struct Clock;
 impl ClockPort for Clock {}
 '''
-then.findings = [{ path = "crates/sample/src/service.rs", line = 4 },{ path = "crates/sample/src/service.rs", line = 4 }]
+then.findings = [{ path = "crates/sample/src/service.rs", line = 4 }, { path = "crates/sample/src/service.rs", line = 4 }]
 
 [[scenarios]]
 id = "projected-worker-selection"
