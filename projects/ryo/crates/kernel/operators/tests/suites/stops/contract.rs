@@ -1,7 +1,9 @@
 //! A file mismatch can only prove emptiness while the file is open.
 use crate::tables::{Store, TestTable};
 use instrumentation::Off;
-use ryo_operators::compare::types::{FunctionItems, Scalar};
+use ryo_operators::compare::concepts::scalar_selection;
+use ryo_operators::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use ryo_operators::compare::types::Scalar;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
@@ -44,7 +46,7 @@ fn an_external_policy_can_delegate_to_the_selected_decision() {
     let mut work = crate::producer::projection(Off, 8, true);
     let policy = Delegating(ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            crate::builder::evaluation(FunctionItems, &Off),
+            crate::builder::evaluation(scalar_selection::factory::new(Off), &Off),
             ryo_operators::stops::concepts::sets::factory::new(Off),
             Off,
         ),
@@ -127,7 +129,7 @@ fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
     .expect("base relation");
     let policy = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            crate::builder::evaluation(FunctionItems, &Off),
+            crate::builder::evaluation(scalar_selection::factory::new(Off), &Off),
             sets,
             Off,
         ),
@@ -145,47 +147,54 @@ fn unfilled_base(sets: impl SetsBindingServicePort + Clone) -> StopAnswer {
 
 /// The caller knows one producer is empty independently of the file's cached results.
 #[derive(Clone)]
-struct KnownEmpty(PlanNodeId);
-impl DecisionServicePort for KnownEmpty {
-    type Selection = FunctionItems;
-    type Policy = PlanNodeId;
-    fn decision_policy(&self) -> &PlanNodeId {
-        &self.0
+struct KnownEmpty<F>(PlanNodeId, F);
+impl<F: ScalarSelectionServicePort + Send + Sync> DecisionServicePort for KnownEmpty<F> {
+    type Selection = F;
+    type Policy = Self;
+    fn decision_policy(&self) -> &Self {
+        self
     }
     type File<'a, Prefix, S, P, R>
-        = SelectedNode<'a>
+        = SelectedNode<'a, F>
     where
+        Self: 'a,
         Prefix: PrefixServicePort + 'a,
         S: WorkerTablesServicePort + 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
 }
-struct SelectedNode<'a>(&'a PlanNodeId);
-impl<'a, Prefix, S: WorkerTablesServicePort, P, R>
+struct SelectedNode<'a, F> {
+    node: PlanNodeId,
+    _selection: &'a F,
+}
+impl<'a, F, Prefix, S: WorkerTablesServicePort, P, R>
     From<(
-        &'a PlanNodeId,
+        &'a KnownEmpty<F>,
         &'a Prefix,
         &'a mut FileBuffers<S>,
         &'a P,
         &'a mut R,
-    )> for SelectedNode<'a>
+    )> for SelectedNode<'a, F>
 {
     fn from(
-        (node, _, _, _, _): (
-            &'a PlanNodeId,
+        (policy, _, _, _, _): (
+            &'a KnownEmpty<F>,
             &'a Prefix,
             &'a mut FileBuffers<S>,
             &'a P,
             &'a mut R,
         ),
     ) -> Self {
-        Self(node)
+        Self {
+            node: policy.0,
+            _selection: &policy.1,
+        }
     }
 }
-impl StopFileServicePort for SelectedNode<'_> {
-    type Selection = FunctionItems;
+impl<F> StopFileServicePort for SelectedNode<'_, F> {
+    type Selection = F;
     fn stopped(&mut self, _: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
-        if node == *self.0 {
+        if node == self.node {
             StopAnswer::Empty
         } else {
             StopAnswer::Proceed
@@ -199,7 +208,7 @@ fn external_decision_applies_only_to_the_caller_selected_node() {
     let base = PlanNodeId::from(0);
     assert_ne!(work.node, base);
     let policy = ryo_operators::stops::factory::new(
-        KnownEmpty(work.node),
+        KnownEmpty(work.node, scalar_selection::factory::new(Off)),
         crate::builder::prefix(Off, &work.input.tree),
         &Off,
     );

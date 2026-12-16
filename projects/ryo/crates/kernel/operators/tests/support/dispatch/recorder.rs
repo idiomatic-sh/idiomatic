@@ -1,5 +1,4 @@
 //! Run and observe the physical operator selected for historical inputs.
-use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operands::types::CountedRows;
 use crate::operator_catalog::errors::OperatorFault;
@@ -19,6 +18,8 @@ use crate::test_tables::{PORTS, PortCall, Store, TestTable};
 use crate::test_worker::{Inputs, Work};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
+use ryo_operators::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
+use ryo_operators::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::run::interface::RunServicePort;
@@ -235,11 +236,14 @@ pub(crate) fn execute_with_driver_cursors(
 }
 
 /// Default-independent policy for measuring the decisions made within the frame.
-pub(crate) struct Proceed<P>(pub(crate) P);
-impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
-    for Proceed<Prefix>
+pub(crate) struct Proceed<P, F>(pub(crate) P, pub(crate) F);
+impl<
+    S: WorkerTablesServicePort,
+    Prefix: PrefixServicePort,
+    F: ScalarSelectionServicePort + Send + Sync,
+> StopsServicePort<S> for Proceed<Prefix, F>
 {
-    type Selection = FunctionItems;
+    type Selection = F;
     type Prefix = Prefix;
     fn prefix(&self) -> &Self::Prefix {
         &self.0
@@ -249,37 +253,41 @@ impl<S: WorkerTablesServicePort, Prefix: PrefixServicePort> StopsServicePort<S>
         self
     }
     type File<'a, P, R>
-        = AlwaysProceed
+        = AlwaysProceed<'a, F>
     where
         Self: 'a,
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
 }
-pub(crate) struct AlwaysProceed;
-impl<'a, Prefix, M, S: WorkerTablesServicePort, P, R>
+pub(crate) struct AlwaysProceed<'a, F> {
+    _selection: &'a F,
+}
+impl<'a, F, Prefix, M, S: WorkerTablesServicePort, P, R>
     From<(
-        &'a Proceed<Prefix>,
+        &'a Proceed<Prefix, F>,
         &'a M,
         &'a mut FileBuffers<S>,
         &'a P,
         &'a mut R,
-    )> for AlwaysProceed
+    )> for AlwaysProceed<'a, F>
 {
     fn from(
-        _: (
-            &'a Proceed<Prefix>,
+        (policy, _, _, _, _): (
+            &'a Proceed<Prefix, F>,
             &'a M,
             &'a mut FileBuffers<S>,
             &'a P,
             &'a mut R,
         ),
     ) -> Self {
-        Self
+        Self {
+            _selection: &policy.1,
+        }
     }
 }
-impl StopFileServicePort for AlwaysProceed {
-    type Selection = FunctionItems;
+impl<F> StopFileServicePort for AlwaysProceed<'_, F> {
+    type Selection = F;
     fn stopped(&mut self, _: &PreparedProgram, _: PlanNodeId) -> StopAnswer {
         StopAnswer::Proceed
     }
@@ -296,7 +304,7 @@ where
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let stops = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            crate::builder::evaluation(FunctionItems, &kit),
+            crate::builder::evaluation(kernels.selected_functions().clone(), &kit),
             ryo_operators::stops::concepts::sets::factory::new(kit.clone()),
             kit.clone(),
         ),

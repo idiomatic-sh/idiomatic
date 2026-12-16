@@ -6,9 +6,9 @@ use dhat::{HeapStats, Profiler};
 use instrumentation::Off;
 use ops::prepare::interface::PrepareServicePort as _;
 use ryo_operators as ops;
+use ryo_operators::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
-use ryo_operators::compare::types::FunctionItems;
 use ryo_operators::compare::types::PlanExpression;
 use ryo_operators::compare::types::PlanNumber;
 use ryo_operators::compare::types::RowComparison;
@@ -345,6 +345,7 @@ fn build_declared_work<'plan>(
         bytes: b"fixture text".to_vec(),
     };
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let selection = kernels.selected_functions().clone();
     let plan = builder::planner(
         kernels.clone(),
         ryo_symbols::factory::new(Off),
@@ -365,7 +366,7 @@ fn build_declared_work<'plan>(
                 kernels,
                 ryo_operators::stops::factory::new(
                     ryo_operators::stops::concepts::decision::factory::new(
-                        builder::evaluation(FunctionItems, &Off),
+                        builder::evaluation(selection, &Off),
                         ryo_operators::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),

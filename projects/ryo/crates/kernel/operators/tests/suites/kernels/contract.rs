@@ -5,7 +5,7 @@ use crate::{
 };
 use instrumentation::{Off, recording::Recorder};
 use ryo_operators::{
-    compare::types::FunctionItems,
+    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     kernels::interface::KernelsServicePort,
     operator_catalog::types::{OperatorCall, ProjectArguments},
     prepare::types::PlanInput,
@@ -27,7 +27,9 @@ fn projection_uses_written_column_order_and_keeps_first_distinct_rows() {
     );
 }
 
-fn project(kernels: impl KernelsServicePort<Store, Selection = FunctionItems>) {
+fn project(
+    kernels: impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>,
+) {
     let tree = builder::empty_tree();
     let words = ryo_symbols::factory::new(Off);
     let dictionary = words.layer(&FrozenDictionary::default());
@@ -36,7 +38,7 @@ fn project(kernels: impl KernelsServicePort<Store, Selection = FunctionItems>) {
             kernels.clone(),
             ryo_operators::stops::factory::new(
                 ryo_operators::stops::concepts::decision::factory::new(
-                    builder::evaluation(FunctionItems, &Off),
+                    builder::evaluation(kernels.selected_functions().clone(), &Off),
                     ryo_operators::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

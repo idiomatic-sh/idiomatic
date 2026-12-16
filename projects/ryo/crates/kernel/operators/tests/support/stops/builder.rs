@@ -2,9 +2,9 @@
 use crate::builder;
 use crate::tables::Store;
 use instrumentation::Off;
+use ryo_operators::compare::concepts::scalar_selection;
 use ryo_operators::compare::types::{
-    Comparator, ExpressionColumn, FunctionItems, PlanConstant, PlanExpression, RowComparison,
-    SourceAlias,
+    Comparator, ExpressionColumn, PlanConstant, PlanExpression, RowComparison, SourceAlias,
 };
 use ryo_operators::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns,
@@ -23,7 +23,7 @@ pub(crate) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> 
     let tree = builder::empty_tree();
     let stops = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            builder::evaluation(FunctionItems, &Off),
+            builder::evaluation(scalar_selection::factory::new(Off), &Off),
             ryo_operators::stops::concepts::sets::factory::new(Off),
             Off,
         ),

@@ -4,6 +4,7 @@ use crate::builder::{Context, Inputs};
 use crate::tables::{Store, TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
+use ryo_operators::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prefix_pass::interface::PrefixPassServicePort as _;
@@ -12,15 +13,15 @@ use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::run::interface::RunServicePort as _;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
-    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionItems,
-    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
-    compare::types::SourceAlias, operands::types::CountMark, operands::types::ProbeMark,
-    operands::types::RowCondition, operands::types::SelectedColumns,
-    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
-    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::PreparedProgram,
-    prepare::types::StepScope, prepare::types::TreeForm, prepare::types::TreeInput,
-    run::types::NativeExtent, run::types::PrefixPassInput, steps::types::PlanNodeId,
+    compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanConstant,
+    compare::types::PlanExpression, compare::types::RowComparison, compare::types::SourceAlias,
+    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
+    operands::types::SelectedColumns, operator_catalog::types::OperatorCall,
+    operator_catalog::types::SelectArguments, prepare::interface::PrepareServicePort as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::PreparedProgram, prepare::types::StepScope, prepare::types::TreeForm,
+    prepare::types::TreeInput, run::types::NativeExtent, run::types::PrefixPassInput,
+    steps::types::PlanNodeId,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -152,12 +153,14 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
     writer.leave_node(1.into());
     let _root = writer.finished();
     let prefix = builder::prefix(Off, &tree);
+    let kernels = builder::kernels(context.dictionaries.clone(), Off);
+    let selection = kernels.selected_functions().clone();
     let mut worker = ops::run::factory::new(
         ops::run_driver::factory::new(
-            builder::kernels(context.dictionaries.clone(), Off),
+            kernels,
             ryo_operators::stops::factory::new(
                 ryo_operators::stops::concepts::decision::factory::new(
-                    builder::evaluation(FunctionItems, &Off),
+                    builder::evaluation(selection, &Off),
                     ryo_operators::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),
