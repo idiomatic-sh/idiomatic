@@ -16,9 +16,11 @@ roles = ["expected"]
 sha256 = "90932f0a5720124948f883d89f84d18f0dc1f1ef91313b563ba86046319759a8"
 
 [components]
+"kernel.follow-index" = "src/kernels/concepts/graph_index_binding/service.rs"
 "item.follow" = "src/operator_catalog/collections/operators/follow/item.rs"
 
 [operations]
+"kernel.follow-index" = 1
 "item.follow" = 1
 
 [[points]]
@@ -27,5 +29,12 @@ point = "ryo_operators::operator_catalog::collections::operators::follow::item::
 calls = 1
 counts = {}
 
+[[points]]
+operation = "kernel.follow-index"
+point = "operators.kernel.closure.adjacency"
+calls = 1
+counts = {}
+
 [expected_outputs]
+"kernel.follow-index" = ["ordered-table-and-dictionary"]
 "item.follow" = ["ordered-table-and-dictionary"]

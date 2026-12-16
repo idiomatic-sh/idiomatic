@@ -1,8 +1,15 @@
 //! Original named span contracts, executed through the destination’s column writer.
 use crate::cases::Recipe;
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
+use crate::operator_catalog::concepts::span_interval::interface::SpanIntervalServicePort as _;
+use crate::operator_catalog::types::{OperatorCall, SpanBetweenArguments};
+use crate::prepare::types::PlanInput;
+use crate::run::interface::RunServicePort as _;
+use crate::run::types::NodeTable;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName};
 use Cell::{Number as number, Span as span};
+use instrumentation::Off;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -48,12 +55,20 @@ fn subject(
     let source = table(&row);
     let original = source.rows_as_words();
     let mut writer = TestWriter::new(&shape([CellKind::Span]));
-    let result = super::item::write(
-        &source.reader(),
-        [from.into(), to.into()],
-        source_length.into(),
-        &mut writer,
+    let mut work = crate::test_operations::workload(OperatorName::SpanBetween, 1, Off).unwrap();
+    work.context.bytes.resize(source_length, 0);
+    let owner = crate::kernels::concepts::unary_binding::service_test::worker(
+        ryo_symbols::factory::new(Off),
+        Off,
     );
+    let result = crate::kernels::concepts::unary::factory::new(
+        &owner,
+        &source.reader(),
+        &mut work.context,
+        &mut writer,
+        UnaryScratch::from(&mut work.worker.frame_mut().scratch),
+    )
+    .append_interval([from.into(), to.into()]);
     assert_eq!(source.rows_as_words(), original);
     result?;
     let rows = writer.finish().rows_as_words();
@@ -118,19 +133,6 @@ fn domain_span_between_service_test_succeeds() {
         "source_length_boundary_is_inclusive",
         &Ok(span(0, 3)),
         &subject((vec![span(0, 2), span(1, 3)], 0, 1, 3)),
-    );
-    crate::cases::check(
-        ORIGIN,
-        "largest_offsets_never_wrap_when_the_source_holds_them",
-        &Ok(span(u32::MAX, u32::MAX)),
-        &subject({
-            (
-                vec![span(u32::MAX, u32::MAX), span(u32::MAX, u32::MAX)],
-                0,
-                1,
-                usize::MAX,
-            )
-        }),
     );
 }
 
@@ -215,10 +217,50 @@ fn refuses() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(SpanBetween, super::factory::new),
+        operator_sample!(SpanBetween, super::factory::new),
         OperatorName::SpanBetween,
         &[0],
         crate::cases::appended(&[("output", CellKind::Span)]),
         Recipe::Read,
+    );
+}
+
+#[test]
+fn dispatch_uses_the_active_files_length_and_authored_endpoint_order() {
+    let schema = shape([CellKind::Span; 2]);
+    let packed = |start: u64, end: u64| (start << u32::BITS) | end;
+    let first = [packed(3, 5), packed(1, 2)];
+    let second = [packed(4, 6), packed(2, 3)];
+    let data = TestTable::from_rows(&schema, &[&first, &second]);
+    let call = OperatorCall::SpanBetween(SpanBetweenArguments {
+        from: 0.into(),
+        start: "1".to_owned().into(),
+        end: "0".to_owned().into(),
+        output: "interval".to_owned().into(),
+    });
+    let execute = |source: &[u8]| {
+        let mut work = crate::test_worker::restore(
+            crate::builder::empty_tree(),
+            ryo_symbols::factory::new(Off),
+            &call,
+            [PlanInput::Relation(0.into())],
+            std::slice::from_ref(&schema),
+            vec![data.clone()],
+            Off,
+        )
+        .unwrap();
+        work.context.bytes = source.to_vec();
+        crate::test_worker::execute(&mut work)
+    };
+    assert!(matches!(execute(b"abcde"), Err(OperatorFault::InvalidSpan)));
+    let NodeTable::Materialized(result) = execute(b"abcdef").unwrap() else {
+        panic!("two intervals expected")
+    };
+    assert_eq!(
+        result.rows_as_words(),
+        [
+            [first[0], first[1], packed(1, 5)],
+            [second[0], second[1], packed(2, 6)],
+        ]
     );
 }

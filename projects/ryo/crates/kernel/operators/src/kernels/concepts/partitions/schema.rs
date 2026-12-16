@@ -1,5 +1,5 @@
 //! Data contracts for graph partitions borrowing key cells from edge rows.
-use crate::kernels::concepts::columns::schema::BoundCursors;
+use crate::kernels::concepts::graph_read_binding::types::GraphKeys;
 use hashbrown::HashTable;
 use rustc_hash::FxHasher;
 use ryo_table::column_read::interface::ColumnReadServicePort;
@@ -28,11 +28,14 @@ pub(crate) struct Partitions {
 }
 
 /// Source columns opened together when a graph index is constructed.
-pub(crate) struct GraphColumns<C> {
+#[derive(Debug)]
+pub struct GraphColumns<C, State = ()> {
+    /// State owned by this index build and consumed by its worker's walks.
+    pub state: State,
     /// Physical destination cursor shared by all walks.
     pub destination: C,
     /// Physical keys in declared partition order.
-    pub keys: BoundCursors<C>,
+    pub keys: GraphKeys<C>,
     /// Source and destination kinds in output order.
     pub endpoints: [CellKind; 2],
 }
@@ -66,10 +69,9 @@ impl FromIterator<CellWord> for PartitionHash {
 /// A tuple in a physical source row, with access to its partition index.
 pub(crate) struct PartitionRow<'a, C>(pub &'a mut Partitions, pub &'a [C], pub RowNumber);
 
-impl<C: ColumnReadServicePort> PartitionRow<'_, C> {
-    /// Enter this row and return the partition representative. The empty key is always row zero.
-    pub(crate) fn first(self) -> RowNumber {
-        let Self(index, columns, row) = self;
+impl<C: ColumnReadServicePort> From<PartitionRow<'_, C>> for RowNumber {
+    /// Enter this row and return the first row with the same key. The empty key maps to row zero.
+    fn from(PartitionRow(index, columns, row): PartitionRow<'_, C>) -> Self {
         if columns.is_empty() {
             return 0.into();
         }

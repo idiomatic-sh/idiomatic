@@ -4,25 +4,26 @@ use super::service::EvaluationBindingService;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::compare::concepts::scalar_worker::interface::ScalarWorkerServicePort;
+use crate::observation::interface::ObservationServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+
 use instrumentation::Instruments;
 
-/// Reuse this selection in comparison, file stops and kernel scans.
-pub fn new<I, Fns>(
-    items: Fns,
+/// Reuse the selected scalar worker in comparison, file stops and kernel scans.
+pub fn new<S, I>(
+    worker: S,
     globs: impl GlobMatchingServicePort + Clone,
     instruments: I,
 ) -> impl EvaluationBindingServicePort
-+ ScalarBindingsServicePort<Selection = Fns>
++ ScalarBindingsServicePort<Selection = S::Selection>
 + GlobCompilerServicePort
 + ExpressionBindingServicePort
 + ObservationServicePort<Kit = I>
 + Clone
 where
+    S: ScalarWorkerServicePort + Clone,
     I: Instruments,
-    Fns: ScalarSelectionServicePort + Clone,
 {
-    EvaluationBindingService::new(items, globs, instruments)
+    EvaluationBindingService::new(worker, globs, instruments)
 }

@@ -1,9 +1,33 @@
 //! Data contracts and trait implementations for worker table handles and buffers.
+use super::types::NodeTable;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::prefix::types::PrefixSuspendDepth;
+use crate::prepare::types::{BoundNode, PreparedProgram, StepScope};
+use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
+use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::PlanNodeId;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
+/// Restoration authority for one nesting level of the borrowed worker.
+pub(crate) struct SuspendedFrame<W: FrameAccessServicePort> {
+    /// An enclosing loan must not restore over a forgotten inner restriction.
+    pub(super) depth: PrefixSuspendDepth,
+    /// The owner borrowing the worker's store and instrumentation.
+    pub(crate) worker: W,
+}
+
+impl<W: FrameAccessServicePort> Debug for SuspendedFrame<W> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("SuspendedFrame")
+            .field("depth", &self.depth)
+            .finish_non_exhaustive()
+    }
+}
 impl<T> AsRef<T> for TableHandle<T> {
     fn as_ref(&self) -> &T {
         match self {
@@ -54,12 +78,56 @@ impl<S: Tables> Debug for NodeRows<'_, S> {
 
 /// Whether replacing a memo slot overwrote an existing populated entry.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum SlotReplacement {
+pub(crate) enum SlotReplacement {
     /// Slot was previously `Absent` for this node (first population in this file/request).
     FirstWrite,
     /// Slot already held a `Materialized` or `Empty` value for the same node (e.g. worklist re-seed).
     Overwritten,
 }
 
-/// Only the frame and the runner that owns it can lend this internal projection.
-pub(super) struct FrameLoan<T>(pub(super) T);
+/// A checked lookup keeps the plan borrow and never panics on an untrusted ordinal.
+impl<'a> TryFrom<(&'a PreparedProgram, NodeAddress)> for &'a BoundNode {
+    type Error = OperatorFault;
+
+    fn try_from(
+        (program, address): (&'a PreparedProgram, NodeAddress),
+    ) -> Result<Self, Self::Error> {
+        program
+            .as_ref()
+            .nodes
+            .get(address.0)
+            .ok_or(OperatorFault::MissingInput)
+    }
+}
+
+/// A step keeps its declared scope until execution reaches the cross-file phase.
+pub(crate) struct NodePhase<'a>(pub(crate) &'a BoundNode, pub(crate) &'a RunPhase<'a>);
+
+impl From<NodePhase<'_>> for StepScope {
+    fn from(NodePhase(node, phase): NodePhase<'_>) -> Self {
+        match phase {
+            RunPhase::File(_) => node.lifetime,
+            RunPhase::AfterLastFile(_) => Self::CrossFile,
+        }
+    }
+}
+
+impl<'a, S: Tables> From<(&'a FileBuffers<S>, PlanNodeId)> for NodeRows<'a, S> {
+    fn from((frame, node): (&'a FileBuffers<S>, PlanNodeId)) -> Self {
+        match <&NodeTable<_>>::from((&frame.scratch, node)) {
+            NodeTable::Absent => Self::Absent,
+            NodeTable::Empty => Self::Empty,
+            NodeTable::Materialized(value) => Self::Materialized(frame.store.read(value.as_ref())),
+        }
+    }
+}
+
+impl<S: Tables> From<(&FileBuffers<S>, PlanNodeId)> for NodeTable<S::Table> {
+    fn from((frame, node): (&FileBuffers<S>, PlanNodeId)) -> Self {
+        match <&NodeTable<_>>::from((&frame.scratch, node)) {
+            NodeTable::Absent => Self::Absent,
+            NodeTable::Empty => Self::Empty,
+            NodeTable::Materialized(value) => Self::Materialized(value.as_ref().clone()),
+        }
+    }
+}

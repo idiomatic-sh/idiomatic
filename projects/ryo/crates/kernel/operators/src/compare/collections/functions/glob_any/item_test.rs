@@ -6,7 +6,7 @@ use crate::compare::service_test::registration::test::ScalarCase;
 use crate::compare::types::LiteralText;
 use crate::{
     compare::interface::CompareServicePort as _, compare::types::Function,
-    compare::types::FunctionItems, compare::types::PredicateOutcome,
+    compare::types::PredicateOutcome,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -15,8 +15,7 @@ use std::sync::Arc;
 
 #[test]
 fn matching_fixtures_contract_rows() {
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for (label, left, right, expected) in [
         (
             "text_star_crosses_separator",
@@ -111,8 +110,7 @@ fn matching_fixtures_contract_rows() {
 }
 #[test]
 fn matching_use_case_test_rows() {
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for (label, left, right, expected) in [
         (
             "text_glob_crosses_separator",
@@ -148,8 +146,7 @@ fn matching_use_case_test_rows() {
 }
 #[test]
 fn domain_comparing_collections_comparisons_glob_item_test_rows() {
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     for (label, left, right, expected) in [
         (
             "a_star_crosses_directories_as_today",
@@ -249,12 +246,12 @@ fn function_contract() {
     crate::cases::check_function(
         &super::factory::new(
             kit.clone(),
-            crate::compare::concepts::glob_matching::factory::new(
+            &crate::compare::concepts::glob_matching::factory::new(
                 kit.clone(),
                 crate::compare::concepts::glob_pattern::factory::new(kit.clone()),
             ),
         ),
-        &crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone()),
+        &crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone()),
         &kit,
         Function::GlobAny,
         &ScalarCase::Predicate {
@@ -267,8 +264,7 @@ fn function_contract() {
 
 #[test]
 fn bound_glob_reuses_unicode_classes_across_subjects() {
-    let compare =
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off);
     let bound = compare
         .bind(Function::GlobAny, "*a[è-ê][!😀-😂]".as_bytes().into())
         .expect("Unicode class pattern binds");
@@ -309,7 +305,7 @@ fn the_selected_compiler_receives_the_complete_alternative_list() {
             }
         }
     }
-    let item = super::factory::new(Recorder::default(), Replacement);
+    let item = super::factory::new(Recorder::default(), &Replacement);
     let alternatives = ["a?c", "*.rs"].map(|text| LiteralText::from(String::from(text)));
     let FunctionResult::Bound(bound) = item
         .apply(FunctionInput::Bind(PredicateInput::Alternatives(

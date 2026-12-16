@@ -33,7 +33,7 @@ rules = [
   { rule = "idiomatic.arch/types-shape@0.1.1", include = ["src/*/types.rs", "src/*/concepts/*/types.rs"], description = "A types.rs holds data definitions and trait impls only, with no inherent impl blocks and no free functions." },
   { rule = "idiomatic.arch/no-process-globals@0.2.1", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain source declares no `static` items and invokes no `thread_local!` macros." },
   { rule = "idiomatic.arch/no-adapter-dependencies@0.1.1", include = ["Cargo.toml"], params = { adapter-packages = { param = "adapter-packages" } }, description = "A domain crate never depends on concrete adapter packages across normal, dev, or build dependencies." },
-  { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.2", include = ["src/**/*.rs", "benches/**/*.rs"], description = "In any domain crate with `benches/`, every method of a service trait declared in `src/**/interface.rs` and implemented in `src/**/service.rs` is exercised in `benches/**/*.rs`." },
+  { rule = "idiomatic.arch/replay-covers-interface-methods@0.1.2", include = ["Cargo.toml", "src/**/*.rs", "benches/**/*.rs"], description = "In any domain crate with `benches/`, every method of a service trait declared in `src/**/interface.rs` and implemented in `src/**/service.rs` is exercised in `benches/**/*.rs`." },
 ]
 
 [params]

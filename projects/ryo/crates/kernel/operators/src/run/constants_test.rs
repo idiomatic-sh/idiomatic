@@ -18,6 +18,10 @@ fn converts_operator_points_counts_and_outcomes_to_wire_names() {
         "Proceed"
     );
     assert_eq!(<&str>::from(PointName::from(RUN)), "operators.run");
+    assert_eq!(
+        <&str>::from(PointName::from(OperatorsPoint::WorkerRestrict)),
+        "operators.worker.restrict"
+    );
     assert_eq!(<&str>::from(PointName::from(FILL)), "operators.fill");
     assert_eq!(
         <&str>::from(PointName::from(OperatorsPoint::Prepare)),

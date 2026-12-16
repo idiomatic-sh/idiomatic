@@ -1,5 +1,6 @@
 //! Verify unary relational, aggregation, and text kernels execute on worker buffers.
 use super::interface::UnaryServicePort;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
 use crate::kernels::schema::GraphScratch;
@@ -17,13 +18,16 @@ use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use std::collections::BTreeMap;
+use std::ptr;
 
 mod columns;
+mod dispatch;
+mod graph;
 mod transform;
 
 #[test]
@@ -79,7 +83,7 @@ fn execute_unary_preserves_rows_or_fault_across_service_spans() {
         let snapshot = kit.snapshot().expect("all worker spans closed");
         let points = &snapshot.threads[&std::thread::current().id()].points;
         for name in [
-            "ryo_operators::kernels::service::kernel",
+            "ryo_operators::kernels::concepts::kernel_execution::service::execute",
             "ryo_operators::kernels::concepts::execute::service::run_unary",
             "ryo_operators::kernels::concepts::unary::service::execute_unary",
         ] {
@@ -110,12 +114,28 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
         bytes: vec![],
     };
     let kit = Recorder::default();
-    let owner = crate::test_kernels::worker(dictionaries, kit.clone());
+    let owner =
+        crate::kernels::concepts::unary_binding::service_test::worker(dictionaries, kit.clone());
     let mut writer = TestWriter::new(&shape);
+    let mut numbers = Vec::new();
+    let source = table.reader();
     check(
-        &mut super::factory::new(&owner, &table.reader(), &mut file, &mut writer),
+        &mut super::factory::new(
+            &owner,
+            &source,
+            &mut file,
+            &mut writer,
+            UnaryScratch {
+                graph: &mut GraphScratch::default(),
+                projected: &mut DistinctRows::default(),
+                numbers: &mut numbers,
+            },
+        ),
         &shape,
+        &owner,
+        &source,
     );
+    assert_eq!(numbers.as_slice(), &[0.into(), 2.into()]);
     assert_eq!(writer.finish().rows_as_words(), vec![vec![7], vec![4]]);
     let snapshot = kit.snapshot().expect("all spans completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -130,33 +150,38 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
     );
 }
 
-fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>, shape: &Shape) {
-    let source = service.active_io().source;
-    assert_eq!(usize::from(source.rows()), 3);
+fn check<'scan, W, S>(
+    service: &mut impl UnaryServicePort<'scan, Worker = W, Source = S, Writer = TestWriter>,
+    shape: &Shape,
+    owner: &W,
+    source: &S,
+) where
+    W: 'scan,
+    S: TableReadServicePort,
+{
+    assert!(ptr::eq(service.worker(), owner));
+    let bound = service.active_io().source;
+    assert!(ptr::eq(bound, source));
+    assert_eq!(usize::from(bound.rows()), 3);
     let ctx = UnaryContext {
         shape,
         phase: RunPhase::File(1_u64.into()),
         file_domain: FileDomain::General,
     };
-    let mut scratch = UnaryScratch {
-        graph: &mut GraphScratch::default(),
-        projected: &mut DistinctRows::default(),
-        numbers: &mut Vec::new(),
-    };
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["key".to_owned().into()],
     });
-    let missing = StepRecipe {
+    let missing = PreparedStep(StepRecipe {
         name: OperatorName::Project,
         data: BoundOperation::Read,
         scope: RecipeScope::Graph,
-    };
-    let compiled = StepRecipe {
+    });
+    let compiled = PreparedStep(StepRecipe {
         name: OperatorName::Project,
         data: BoundOperation::Columns(vec![0.into()].into()),
         scope: RecipeScope::Graph,
-    };
+    });
     assert_eq!(
         service.execute_eager_unary(&project, &compiled, shape),
         Err(OperatorFault::WrongOperation)
@@ -165,17 +190,10 @@ fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>,
         service.transform(&ctx, &project, &compiled),
         Err(OperatorFault::WrongOperation)
     );
+    assert_eq!(service.project_bound(&missing), Err(OperatorFault::Unbound));
     assert_eq!(
-        service.project_bound(&missing, &mut scratch),
+        service.execute_unary(&ctx, &project, &missing),
         Err(OperatorFault::Unbound)
     );
-    assert_eq!(
-        service.execute_unary(&ctx, &mut scratch, &project, &missing),
-        Err(OperatorFault::Unbound)
-    );
-    assert_eq!(
-        service.execute_unary(&ctx, &mut scratch, &project, &compiled),
-        Ok(())
-    );
-    assert_eq!(scratch.numbers.as_slice(), &[0.into(), 2.into()]);
+    assert_eq!(service.execute_unary(&ctx, &project, &compiled), Ok(()));
 }

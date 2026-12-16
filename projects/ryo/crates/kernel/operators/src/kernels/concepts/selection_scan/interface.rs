@@ -1,5 +1,5 @@
 //! Run a selection over the worker-bound sources and destination.
-use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
+use crate::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 
@@ -10,7 +10,7 @@ pub trait SelectionScanServicePort<'scan> {
     /// The recorder remains valid through result publication.
     fn observer(&self) -> &'scan Self::Kit;
     /// Locate the first empty input, if any, before opening candidate cursors.
-    fn empty_input(&self) -> ScanInputs;
+    fn empty_input(&self) -> ScanReadiness;
     /// Visit candidates in encounter order after the item has admitted this product.
     ///
     /// # Errors

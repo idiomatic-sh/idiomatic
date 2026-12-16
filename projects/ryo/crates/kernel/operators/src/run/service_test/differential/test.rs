@@ -21,13 +21,14 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
 };
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    compare::types::FunctionItems, prepare::types::PreparedProgram, run::types::NativeExtent,
-    run::types::NodeTable, test_worker as builder,
+    prepare::types::PreparedProgram, run::types::NativeExtent, run::types::NodeTable,
+    test_worker as builder,
 };
 use instrumentation::Off;
 use ryo_relations::catalog::types::Relation;
@@ -498,7 +499,7 @@ fn walk_capture_slots<'a>(
 /// Operator contract citations:
 /// - Single-source projection dedup (`select_uniqueness::service::select_multiplicity`): a 1-source `Select`
 ///   projecting a strict subset of direct columns emits distinct rows.
-/// - `ProbeMark::Probed(p)` (`candidate_inputs::interface::CandidateInputsServicePort::open_candidates_with_reach`): semijoin stopping on the first
+/// - `ProbeMark::Probed(p)` (`candidate_cursor::schema::BoundScan::try_from`): semijoin stopping on the first
 ///   matching row of side `p` per kept row; generated projections read only kept-side columns.
 /// - `CountMark::Counted` (`binding::service::consumer_multiplicity_view`, `keyed::service::form`): planner
 ///   hint disabling pushdown and multiplicity-blind dedup without altering logical row semantics.
@@ -1300,19 +1301,25 @@ fn run_real_plan(
     let (plan, last_id) =
         prepare_real_plan(steps, base_tables, &mut dict, is_targeted_heavy, coverage);
     let mut tree = builder::empty_tree();
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = kernels.selected_functions().clone();
     let mut worker = crate::run::factory::new(
         crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
+            kernels,
             crate::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
+                crate::stops::concepts::decision::factory::new(
+                    builder::evaluation(functions, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
                 builder::prefix(Off, &tree),
-                Off,
+                &Off,
             ),
-            crate::run::concepts::evaluate::factory::new(Off),
+            builder::evaluator(Off),
+            crate::fact_selection::factory::new(Off),
             Off,
         ),
-        Store::<false>::default(),
-        Off,
+        crate::frame_owner::factory::new(Store::<false>::default(), Off),
     );
     let mut context = Context {
         dictionaries: ryo_symbols::factory::new(Off),

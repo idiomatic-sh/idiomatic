@@ -2,6 +2,7 @@
 use super::constants::LAZY_STOP_ANCHOR_LIMIT;
 use super::interface::PrefixServicePort;
 use super::service::PrefixService;
+use crate::observation::interface::ObservationServicePort;
 use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
 use crate::run::concepts::prefix_materialize::interface::PrefixMaterializeServicePort;
 use crate::run::concepts::prefix_pattern_eval::interface::PrefixPatternEvalServicePort;
@@ -16,7 +17,7 @@ pub fn new<I, A, P, U, B>(
     patterns: P,
     tables: U,
     unions: B,
-) -> impl PrefixServicePort
+) -> impl PrefixServicePort + ObservationServicePort<Kit = I>
 where
     I: Instruments,
     A: PrefixEvalServicePort + Clone + Send + Sync,

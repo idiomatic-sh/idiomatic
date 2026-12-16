@@ -99,7 +99,7 @@ fn restricted_reads_require_a_file_key_and_ignore_absent_or_excluded_file_words(
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(AsOf, super::factory::new),
+        operator_sample!(AsOf, super::factory::new),
         OperatorName::AsOf,
         &[0, 1],
         crate::cases::projected(&[("origin", CellKind::Node), ("peer", CellKind::Node)]),

@@ -1,7 +1,8 @@
 //! Resumable scalar-expression and select-binding state schemas.
 use crate::compare::types::RegexReason;
 use crate::compare::types::{
-    BoundComparison, Comparator, Function, LiteralText, Membership, PlanExpression, Scalar,
+    BoundComparison, Comparator, Function, LiteralText, Membership, PlanConstant, PlanExpression,
+    Scalar,
 };
 use crate::operands::types::SelectItem;
 use crate::operator_catalog::errors::OperatorFault;
@@ -179,5 +180,33 @@ impl From<Option<Result<BoundComparison, OperatorFault>>> for BindingReply {
 impl AsRef<SelectArguments> for SelectBinder<'_> {
     fn as_ref(&self) -> &SelectArguments {
         self.arguments
+    }
+}
+
+/// Validated alternatives in authored order for a glob predicate.
+pub(super) struct LiteralPatterns(pub Vec<LiteralText>);
+
+/// Extract literal glob patterns from a `glob_any` argument list.
+impl TryFrom<&[PlanExpression]> for LiteralPatterns {
+    type Error = OperatorFault;
+    fn try_from(items: &[PlanExpression]) -> Result<Self, Self::Error> {
+        items
+            .iter()
+            .map(|item| match item {
+                PlanExpression::Literal(PlanConstant::Text(text)) => Ok(text.clone()),
+                PlanExpression::And(_)
+                | PlanExpression::Call(_)
+                | PlanExpression::Column(_)
+                | PlanExpression::Compare(_)
+                | PlanExpression::In(_)
+                | PlanExpression::List(_)
+                | PlanExpression::Literal(_)
+                | PlanExpression::Not(_)
+                | PlanExpression::NotIn(_)
+                | PlanExpression::Number(_)
+                | PlanExpression::Or(_) => Err(OperatorFault::WrongBinding),
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .map(Self)
     }
 }

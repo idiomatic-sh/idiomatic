@@ -381,7 +381,7 @@ mod native;
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Select, super::factory::new),
+        operator_sample!(Select, super::factory::new),
         OperatorName::Select,
         &[0],
         crate::test_operations::schema(),

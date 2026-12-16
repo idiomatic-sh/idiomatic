@@ -3,7 +3,7 @@ use crate::prepare::types::{
     BorrowedPlanLists, LogicalCapacity, LogicalNode, LogicalProgram, OwnedLogicalProgram,
     PlanInput, RuleOrdinal, SubjectScope,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 
@@ -43,11 +43,16 @@ impl<I: Instruments> LogicalProgramServicePort for LogicalProgramService<I> {
             .push(DeclaredInput { source, shape });
     }
     fn node<'p>(&self, program: &mut LogicalProgram<'p>, node: LogicalNode<'p>) -> PlanNodeId {
-        let id = u32::try_from(program.as_ref().nodes.len());
-        assert!(id.is_ok(), "operator plan node ordinal exceeds u32");
+        let ordinal = program.as_ref().nodes.len();
+        let id = PlanNodeId::from(u32::try_from(ordinal).unwrap_or(u32::MAX));
+        assert_eq!(
+            NodeAddress::from(id).0,
+            ordinal,
+            "operator plan node ordinal exceeds u32"
+        );
         program.as_mut().nodes.push(node);
         program.as_mut().subjects.push(SubjectScope::AllRows);
-        id.unwrap_or_default().into()
+        id
     }
     fn emit(
         &self,

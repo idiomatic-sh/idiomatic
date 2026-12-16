@@ -1,85 +1,44 @@
 //! Exercise both selections through a live kernel invocation and output publication.
-use super::super::CountingOutputs;
+use super::super::{CountingOutputs, TracePolicy};
 use crate::builder;
-use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
+use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::kernels::types::Evaluation;
+use crate::observation::interface::ObservationServicePort;
 use crate::operands::types::OutputColumn;
+use crate::operator_catalog::collections::operators::base::types::BaseWriter;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::collections::operators::project::types::ProjectWriter;
+use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
+use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
-use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
-use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::run::service_test::ScanRecorder;
 use crate::run::types::NodeTable;
 use crate::test_tables::TestTable;
 use instrumentation::Off;
-use ryo_table::table_columns::interface::TableColumnsServicePort;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use instrumentation::recording::Recorder;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::thread;
 
-/// Track reader sessions through the installed implementation.
-#[derive(Clone)]
-struct TracePairs<B> {
-    /// Factory selected independently of frame binding.
-    inner: B,
-    /// Number of pairs opened by this path.
-    calls: Arc<AtomicUsize>,
-}
-impl<B: PairedBindingServicePort> PairedBindingServicePort for TracePairs<B> {
-    fn paired<'scan, L, R, W, const N: usize>(
-        &'scan self,
-        left: &'scan L,
-        right: &'scan R,
-        related: [&'scan R; N],
-        writer: &'scan mut W,
-    ) -> impl ColumnsServicePort<
-        'scan,
-        N,
-        Left = L,
-        Right = R,
-        Writer = W,
-        Matcher: OrderedMatchGroupsServicePort,
-    > + 'scan
-    where
-        L: TableColumnsServicePort,
-        R: TableColumnsServicePort,
-        W: RowWriteServicePort,
-    {
-        assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
-        self.inner.paired(left, right, related, writer)
-    }
-}
-
-/// Track frame bindings independently of the implementation selected for columns.
-#[derive(Clone)]
-struct TraceSets<B> {
-    /// Actual worker used to publish the result.
-    inner: B,
-    /// Number of borrowed frames.
-    calls: Arc<AtomicUsize>,
-}
-impl<B: OrderedSetsBindingServicePort> OrderedSetsBindingServicePort for TraceSets<B> {
-    fn bind_sets<'scan, 'frame, D, S, P, R>(
-        &'scan self,
-        frame: &'scan mut Evaluation<'frame, D, S, P, R>,
-    ) -> impl OrderedSetsServicePort<'scan, 'frame, S> + 'scan
-    where
-        S: Tables + 'frame,
-        P: PlanInputsServicePort<S>,
-        R: FileResourcesServicePort,
-    {
-        assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
-        self.inner.bind_sets(frame)
-    }
+/// Count completed loans on the set worker's own recorder, separately from policy selection.
+fn bindings(kit: &Recorder) -> u64 {
+    let snapshot = kit.snapshot().expect("all set sessions returned");
+    snapshot
+        .threads
+        .get(&thread::current().id())
+        .and_then(|thread| {
+            thread
+                .points
+                .get("ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets")
+        })
+        .map_or(0, |point| point.calls)
 }
 
 fn run(
@@ -92,7 +51,10 @@ fn run(
         4,
         crate::run::concepts::native_keyed::factory::new(
             Off,
-            crate::run::concepts::native_tables::factory::new(Off),
+            crate::run::concepts::native_tables::factory::new(
+                Off,
+                crate::run::concepts::writers::factory::new(Off),
+            ),
         ),
         crate::kernels::concepts::axis::factory::new(Off),
         paired,
@@ -106,22 +68,38 @@ fn traversal_and_membership_use_their_own_selected_readers() {
     let membership = Arc::new(AtomicUsize::default());
     let outputs = Arc::new(AtomicUsize::default());
     let frames = Arc::new(AtomicUsize::default());
-    let direct = TracePairs {
+    let direct = TracePolicy {
+        limit: 1,
         inner: builder::paired_columns(Off),
         calls: Arc::clone(&traversal),
     };
-    let nested = TracePairs {
+    let nested = TracePolicy {
+        limit: 1,
         inner: builder::paired_columns(Off),
         calls: Arc::clone(&membership),
     };
-    let sets = TraceSets {
+    let loans = Recorder::default();
+    let sets = TracePolicy {
+        limit: 1,
         inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
-            Off,
+            ScanRecorder {
+                scope: "sets",
+                events: loans.clone(),
+            },
             nested,
             CountingOutputs {
                 inner: crate::run::concepts::writers::factory::new(Off),
                 calls: Arc::clone(&outputs),
             },
+            crate::operator_catalog::concepts::output_binding::factory::new(
+                ScanRecorder {
+                    scope: "sets",
+                    events: loans.clone(),
+                },
+                BaseWriter::default(),
+                RowsWriter::default(),
+                UnionWriter::default(),
+            ),
         ),
         calls: Arc::clone(&frames),
     };
@@ -130,6 +108,7 @@ fn traversal_and_membership_use_their_own_selected_readers() {
     assert_eq!(traversal.load(Ordering::Relaxed), 1);
     assert_eq!(membership.load(Ordering::Relaxed), 0);
     assert_eq!(frames.load(Ordering::Relaxed), 0);
+    assert_eq!(bindings(&loans), 0);
     assert_eq!(outputs.load(Ordering::Relaxed), 0);
 
     let NodeTable::Materialized(common) = run(OperatorName::Intersection, direct, sets).unwrap()
@@ -140,6 +119,7 @@ fn traversal_and_membership_use_their_own_selected_readers() {
     assert_eq!(traversal.load(Ordering::Relaxed), 1);
     assert_eq!(membership.load(Ordering::Relaxed), 1);
     assert_eq!(frames.load(Ordering::Relaxed), 1);
+    assert_eq!(bindings(&loans), 1);
     assert_eq!(outputs.load(Ordering::Relaxed), 1);
 }
 
@@ -155,11 +135,24 @@ impl ObservationServicePort for RefuseGroups {
 }
 
 impl OrderedMatchGroupsServicePort for RefuseGroups {
-    fn bind<'a, 'scan, S>(&'a self, _session: &'a mut S) -> impl OrderedPairServicePort + 'a
+    type Policy = Self;
+    fn group_policy(&self) -> &Self {
+        self
+    }
+    type Pair<'a, 'scan, S>
+        = Self
     where
-        S: ColumnsServicePort<'scan, 0, Right = <S as ColumnsServicePort<'scan, 0>>::Left>,
-    {
-        self.clone()
+        Self: 'a,
+        'scan: 'a,
+        S: PairedColumnsServicePort<
+                'scan,
+                0,
+                Right = <S as PairedColumnsServicePort<'scan, 0>>::Left,
+            > + 'a;
+}
+impl<S> From<(&RefuseGroups, &mut S)> for RefuseGroups {
+    fn from((owner, _session): (&RefuseGroups, &mut S)) -> Self {
+        owner.clone()
     }
 }
 impl OrderedPairServicePort for RefuseGroups {
@@ -183,22 +176,44 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         Off,
         direct.clone(),
         crate::run::concepts::writers::factory::new(Off),
+        crate::operator_catalog::concepts::output_binding::factory::new(
+            Off,
+            BaseWriter::default(),
+            RowsWriter::default(),
+            UnionWriter::default(),
+        ),
     );
     let NodeTable::Materialized(rows) = run(OperatorName::AsOf, direct.clone(), normal).unwrap()
     else {
         panic!("expected paired output")
     };
     assert_eq!(rows.rows_as_words(), [[0, 0], [2, 2], [1, 1], [3, 3]]);
-    let rejected = crate::kernels::concepts::paired_binding::factory::new(
+    let rejected = crate::operator_catalog::concepts::paired_columns::factory::new(
+        Off,
         RefuseGroups(Off),
-        crate::run::concepts::row_groups::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
+        CompositeProbeReader::default(),
     );
     let calls = Arc::new(AtomicUsize::default());
-    let replacement = TraceSets {
+    let loans = Recorder::default();
+    let replacement = TracePolicy {
+        limit: 1,
         inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
-            Off,
+            ScanRecorder {
+                scope: "sets",
+                events: loans.clone(),
+            },
             rejected,
             crate::run::concepts::writers::factory::new(Off),
+            crate::operator_catalog::concepts::output_binding::factory::new(
+                ScanRecorder {
+                    scope: "sets",
+                    events: loans.clone(),
+                },
+                BaseWriter::default(),
+                RowsWriter::default(),
+                UnionWriter::default(),
+            ),
         ),
         calls: Arc::clone(&calls),
     };
@@ -207,4 +222,5 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         Err(OperatorFault::WrongBinding)
     ));
     assert_eq!(calls.load(Ordering::Relaxed), 1);
+    assert_eq!(bindings(&loans), 1);
 }

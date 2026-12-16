@@ -26,6 +26,7 @@ use crate::prepare::types::{
     BoundSource, EmissionMode, Gate, LogicalNode, PlanInput, PlanInputList, PreparedProgram,
     RowFailure, RuleOrdinal, StepScope, StepSummary, SubjectScope, TreeForm, TreeInput,
 };
+use crate::run::service_test::Calls;
 use crate::snapshot::schema::{
     AnchorPlanSnapshot, BranchWeight, BytePredicateSnapshot, ChildCountIndex,
     ChildCountSpecSnapshot, ChildOrdinalGuardSnapshot, FieldConditionSnapshot, GlobPoolId,
@@ -746,6 +747,16 @@ fn emissions_are_independent_of_graph_size() {
         Off,
     );
     check(&super::factory::new(steps, prefixes, Off));
+    let kit = Recorder::default();
+    check(&plan_snapshots(kit.clone()));
+    assert_eq!(
+        kit,
+        Calls("ryo_operators::snapshot::service::snapshot_prepared", 1)
+    );
+    assert_eq!(
+        kit,
+        Calls("ryo_operators::snapshot::service::restore_prepared", 2)
+    );
 }
 
 /// Check both wire modes and reject an invalid pool even in a graph without nodes.
@@ -761,14 +772,14 @@ fn check(service: &impl SnapshotServicePort) {
     assert_eq!(
         service
             .restore_prepared(declared.clone())
-            .map(|program| program.as_ref().emission),
+            .map(|program| EmissionMode::from(&program)),
         Ok(EmissionMode::Declared)
     );
     declared.regexes.push(PatternString("[".to_owned()));
     assert_eq!(
         service
             .restore_prepared(declared)
-            .map(|program| program.as_ref().emission),
+            .map(|program| EmissionMode::from(&program)),
         Err(PreparedRestoreFault::InvalidPatternCompilation)
     );
 }

@@ -17,10 +17,11 @@ sha256 = "eda568326d2b6c2b39226ad89494b42109222faf2431e7e91a3383e1802f9fa9"
 
 [components]
 "kernel.paired-order" = "src/kernels/concepts/select_order/service.rs"
-"kernel.as-of" = "src/kernels/concepts/ordered_sets/service.rs"
+"kernel.as-of" = "src/kernels/concepts/ordered_sets_binding/service.rs"
 "item.as-of" = "src/operator_catalog/collections/operators/as_of/item.rs"
 
 [operations]
+"policy.as-of" = 1
 "kernel.paired-order" = 1
 "kernel.as-of" = 1
 "item.as-of" = 1
@@ -33,7 +34,7 @@ counts = {}
 
 [[points]]
 operation = "kernel.as-of"
-point = "ryo_operators::kernels::concepts::ordered_sets::service::as_of"
+point = "ryo_operators::kernels::concepts::ordered_sets_binding::service::as_of"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
@@ -47,12 +48,83 @@ outcomes = { Left = 1 }
 
 [[points]]
 operation = "item.as-of"
-point = "ryo_operators::kernels::concepts::columns::service::bind_projection"
+point = "ryo_operators::operator_catalog::concepts::ordered_match_groups::service::bind_projection"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.policy.run_paired"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.policy.bind_sets"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.policy.choose_paired_first"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.policy.kept_ordinal"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.policy.order_pair_readers"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.policy.resolve_input"
+calls = 2
+counts = {}
+outcomes = { Fact = 2 }
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.admission.decision"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.columns.active_pair"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.columns.pair_rows"
+calls = 1
+counts = {}
+outcomes = { Succeeded = 1 }
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.columns.recorder"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "policy.as-of"
+point = "operators.policy.kernel"
 calls = 1
 counts = {}
 outcomes = { Succeeded = 1 }
 
 [expected_outputs]
+"policy.as-of" = ["ordered-table-and-dictionary"]
 "kernel.paired-order" = ["ordered-table-and-dictionary"]
 "kernel.as-of" = ["ordered-table-and-dictionary"]
 "item.as-of" = ["ordered-table-and-dictionary"]

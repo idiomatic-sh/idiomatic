@@ -1,17 +1,17 @@
 //! Check the observable points reached by real public worker and binding calls.
+use crate::scalar_fixtures::SCALARS;
 use crate::tables::TestTable;
 use crate::{builder, operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ops::compare::types::Function;
 use ryo_operators as ops;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::{
-    compare::interface::CompareServicePort as _, compare::types::FunctionItems,
-    operator_catalog::errors::OperatorFault,
+    compare::interface::CompareServicePort as _, operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    operator_catalog::types::ProjectArguments, prepare::types::PlanInput, run::types::NodeTable,
+    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
+    prepare::types::PlanInput, run::types::NodeTable, scalar_selection,
 };
 use ryo_replay::{Capture, Suite};
 use std::collections::{BTreeMap, BTreeSet};
@@ -19,7 +19,7 @@ use std::path::Path;
 
 /// Exercise every typed worker call and require its own preparation and execution points.
 pub(crate) fn operations_observed() {
-    let catalog = ops::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     let mut visited = BTreeSet::new();
     for call in operations::calls() {
         let kind = catalog.name(&call);
@@ -76,25 +76,12 @@ pub(crate) fn operations_observed() {
 /// Bind each scalar through the real operation and check its declared response.
 pub(crate) fn bindings_observed() {
     let kit = Recorder::default();
-    let service =
-        ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &kit), kit.clone());
+    let service = ryo_operators::compare::factory::new(
+        builder::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
+        kit.clone(),
+    );
     let mut expected = BTreeSet::new();
-    for (function, word, predicate) in [
-        (Function::Camel, "camel", false),
-        (Function::Concat, "concat", false),
-        (Function::EndsWith, "ends_with", true),
-        (Function::FloatTextGreaterOrEqual, "float_text_gte", true),
-        (Function::GlobAny, "glob_any", true),
-        (Function::IntegerSuccessor, "integer_successor", true),
-        (Function::Kebab, "kebab", false),
-        (Function::Lower, "lower", false),
-        (Function::Matches, "matches", true),
-        (Function::NaturalLess, "natural_lt", true),
-        (Function::NumericGreaterOrEqual, "numeric_gte", true),
-        (Function::Pascal, "pascal", false),
-        (Function::Snake, "snake", false),
-        (Function::StartsWith, "starts_with", true),
-    ] {
+    for (function, word, predicate) in SCALARS {
         let answer = service.bind(function, b"2".as_slice().into());
         if predicate {
             assert!(answer.is_ok(), "{word}");
@@ -178,20 +165,21 @@ fn original_function_file_points() {
             .lines()
             .chain([
                 "operators.stop.bind",
+                "operators.stop.policy",
                 "operators.worker.run",
                 "ryo_operators::active_kernel::service::kernel",
                 "ryo_operators::compare::concepts::binding::service::bind_select_step",
                 "ryo_operators::kernels::concepts::flat_eval::service::compile_projections",
-                "ryo_operators::kernels::concepts::select::service::build_selection",
+                "ryo_operators::kernels::concepts::kernel_execution::service::execute",
                 "ryo_operators::kernels::concepts::select_uniqueness::service::select_multiplicity",
+                "ryo_operators::kernels::concepts::selection_access::service::build_selection",
                 "ryo_operators::kernels::concepts::selection_paths::service::run_select_pair",
                 "ryo_operators::kernels::concepts::selection_scan::service::scan",
-                "ryo_operators::kernels::service::kernel",
                 "ryo_operators::operator_catalog::collections::operators::select::item::run",
                 "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open",
                 "ryo_operators::operator_catalog::concepts::select_execution::service::plan_candidates",
-                "ryo_operators::prepare::concepts::binding::service::build_graph",
                 "ryo_operators::prepare::concepts::demands::service::collect_demands",
+                "ryo_operators::prepare::concepts::graph_binding::service::build_graph",
                 "ryo_operators::prepare::concepts::prefix::service::compile_program",
                 "ryo_operators::prepare::concepts::stop_meta::service::populate_stop_metadata",
                 "ryo_operators::prepare::concepts::subgraph::service::precompute_partition_subgraphs",
@@ -204,6 +192,7 @@ fn original_function_file_points() {
             .collect::<Vec<_>>()
     );
     assert_eq!(points["operators.stop.bind"].calls, 1);
+    assert_eq!(points["operators.stop.policy"].calls, 1);
     assert_eq!(points["operators.worker.run"].calls, 1);
     assert_eq!(points["ryo_operators::worker::service::prefix"].calls, 1);
     let active = &points["ryo_operators::active_kernel::service::kernel"];

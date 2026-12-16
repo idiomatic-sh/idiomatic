@@ -1,16 +1,22 @@
 //! Pull-planning schemas and resumable kernel state for operator dispatch.
 use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::keyed::schema::{PairProbePhase, PendingAnti, PendingPairFrame};
-use crate::operator_catalog::concepts::columns::schema::WrittenStep;
+use crate::kernels::types::{Evaluation, KernelOutcome};
+use crate::operands::types::NullKeyPolicy;
+use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall as Call;
 use crate::operator_catalog::types::{AntijoinArguments, RenderSyntaxArguments, SelectArguments};
+use crate::prepare::types::BoundNode;
+use crate::run::types::{NodeTable, TableHandle};
 use crate::steps::types::{PlanNodeId, SourceOrdinal};
+use instrumentation::CountAmount;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 /// Whether a requested input pull may reuse the pre-opened frame gate reader.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PullKind {
     /// Reuse `run.primary_reader` when available.
     Primary,
@@ -19,7 +25,7 @@ pub(crate) enum PullKind {
 }
 
 /// One input pull demanded by a standard operator.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PullRequest {
     /// Input ordinal on the current node.
     pub ordinal: SourceOrdinal,
@@ -88,6 +94,7 @@ impl<'a> TryFrom<&'a Call> for KernelDispatch<'a> {
 }
 
 /// Result of one non-recursive step of kernel execution.
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 pub(crate) enum KernelProgress {
     /// The operator finished and published its output.
     Done,
@@ -156,4 +163,112 @@ where
     pub anti_stack: Vec<PendingAnti<'a, S>>,
     /// Lazily allocated keyed partner pushdown state for heavy two-source `Call::Select` steps.
     pub pair_probe: Option<Box<PairProbeState<'a, S>>>,
+}
+
+/// Result of advancing a two-source `Select` keyed partner pushdown state machine.
+#[cfg_attr(test, derive(Debug, PartialEq))]
+pub(in crate::kernels) enum PairProbeOutcome<T> {
+    /// Suspended awaiting upstream node execution.
+    NeedNode(PlanNodeId),
+    /// Completed with a restricted owned partner table.
+    Restricted(T),
+    /// Partner could not be restricted; fall back to standard pull.
+    Fallback,
+}
+
+/// Outcome of resolving a two-source `Select` partner reader.
+pub(in crate::kernels) enum PairPartner<'r, Store>
+where
+    Store: Tables + 'r,
+{
+    /// Partner reader is ready with an optional pre-bucketed column.
+    Ready {
+        /// Opened partner reader.
+        reader: Store::Reader<'r>,
+        /// Optional bucketed column ordinal on the partner reader.
+        bucket: Option<ColumnNumber>,
+    },
+    /// Evaluation must suspend or finish immediately.
+    Suspend(KernelProgress),
+}
+
+/// Descent inputs shared by `descend_pair_anti` and `descend_pair_select`.
+pub(in crate::kernels) struct PairDescent<'r, S>
+where
+    S: Tables,
+{
+    /// Target derived node ID.
+    pub(in crate::kernels) target_id: PlanNodeId,
+    /// Bound target node metadata.
+    pub(in crate::kernels) target_node: &'r BoundNode,
+    /// Output column on `target_node` restricted to `keys`.
+    pub(in crate::kernels) target_col: ColumnNumber,
+    /// Store-owned distinct key iterator driving restriction.
+    pub(in crate::kernels) keys: S::DistinctKeys,
+    /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
+    pub(in crate::kernels) policy: NullKeyPolicy,
+}
+
+/// Descent inputs for `descend_partition_subgraph`.
+pub(in crate::kernels) struct SubgraphDescent<S>
+where
+    S: Tables,
+{
+    /// Output node ID of the closed partition-keyed subgraph.
+    pub(in crate::kernels) target_id: PlanNodeId,
+    /// Output column on `target_id` restricted to `keys`.
+    pub(in crate::kernels) target_col: ColumnNumber,
+    /// Store-owned distinct key iterator driving restriction.
+    pub(in crate::kernels) keys: S::DistinctKeys,
+    /// Whether `u64::MAX` (`NULL`) keys must be skipped during gather.
+    pub(in crate::kernels) policy: NullKeyPolicy,
+}
+
+/// Metadata identifying one unwinding restricted two-source select frame.
+#[derive(Clone, Copy)]
+pub(in crate::kernels) struct RestrictedSelectFrame<'r> {
+    /// Plan node ID of this derived select.
+    pub(in crate::kernels) id: PlanNodeId,
+    /// Bound node of this derived select.
+    pub(in crate::kernels) node: &'r BoundNode,
+    /// Authored arguments of this derived select.
+    pub(in crate::kernels) args: &'r SelectArguments,
+    /// Companion input ordinal to resolve next.
+    pub(in crate::kernels) other_source: SourceOrdinal,
+}
+
+/// Transfer a replacement kernel's table to the driver. An absent result cannot be published.
+impl<T> From<(CountAmount, NodeTable<T>)> for KernelOutcome<T> {
+    fn from((rows_in, result): (CountAmount, NodeTable<T>)) -> Self {
+        let (answer, output) = match result {
+            NodeTable::Absent => (Err(OperatorFault::NotRun), NodeTable::Absent),
+            NodeTable::Empty => (Ok(()), NodeTable::Empty),
+            NodeTable::Materialized(table) => {
+                (Ok(()), NodeTable::Materialized(TableHandle::Owned(table)))
+            }
+        };
+        Self {
+            answer,
+            rows_in,
+            output,
+        }
+    }
+}
+
+impl<T> From<OperatorFault> for KernelOutcome<T> {
+    fn from(fault: OperatorFault) -> Self {
+        Self {
+            answer: Err(fault),
+            rows_in: 0_u64.into(),
+            output: NodeTable::Absent,
+        }
+    }
+}
+
+impl<D, S: Tables, P, R> Debug for Evaluation<'_, D, S, P, R> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(Evaluation))
+            .field(stringify!(node), &self.node)
+            .finish_non_exhaustive()
+    }
 }

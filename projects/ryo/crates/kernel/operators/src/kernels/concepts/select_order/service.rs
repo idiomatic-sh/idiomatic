@@ -12,7 +12,7 @@ use crate::prepare::types::{
     BoundNode, BoundSource, FaultRisk, MultiplicityBlindness, NodeProfile, PreparedProgram,
     ProbeReachability, Producer, RelationDeps, ScanSelectivity, SubgraphWeight, TraversalCost,
 };
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;

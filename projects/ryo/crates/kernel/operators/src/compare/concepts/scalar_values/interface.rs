@@ -1,17 +1,17 @@
 //! Evaluate scalar cells against the selected worker's actual symbols and paths.
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::schema::{DynamicPatternScope, DynamicPatternSlot, ScalarCell, WordSpelling};
 use crate::compare::types::{
     AnswerBank, AnswerScope, BoundComparison, Comparator, DynamicPatternKey, Function, Membership,
     Scalar, SymbolSet,
 };
 use crate::operator_catalog::errors::OperatorFault;
+use crate::scalar_match::interface::ScalarMatchServicePort;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::CellKind;
 use std::cmp::Ordering;
 
 /// Native single-cell operations used by the row and file evaluator.
-pub(crate) trait ScalarValuesServicePort: ScalarEvaluationServicePort {
+pub(crate) trait ScalarValuesServicePort: ScalarMatchServicePort {
     /// Probe the pattern cache or compile the requested dynamic spelling on a miss.
     ///
     /// # Errors

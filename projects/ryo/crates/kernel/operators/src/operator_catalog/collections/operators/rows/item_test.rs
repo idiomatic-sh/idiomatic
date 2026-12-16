@@ -2,16 +2,18 @@
 use super::super::interface::OperatorsItem;
 use crate::cases::Recipe;
 use crate::file_resources::interface::FileResourcesServicePort as _;
+use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::operands::types::ConstantRow;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
+use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
-use crate::operator_catalog::types::{RowsArguments, SelectedRecipe, SharedRows};
+use crate::operator_catalog::types::{RowsArguments, SharedRows};
 use crate::run::types::NodeTable;
 use crate::test_worker;
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextLookup};
@@ -36,7 +38,7 @@ fn literal_width_before_intern() {
     let fixture_words = ryo_symbols::factory::new(Off);
     let arguments = literals(&["one", "two"], &[&["old", "again"], &["wrong"]]);
     let mut symbols = fixture_words.layer(&FrozenDictionary::default());
-    let result = OperatorRecipeServicePort::bind_item(
+    let result = RecipeServicePort::bind_item(
         &crate::test_kernels::worker(fixture_words.clone(), Off),
         &OperatorCall::Rows(arguments),
         &[],
@@ -73,6 +75,7 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
         ],
     );
     let call = OperatorCall::Rows(arguments);
+    let recorder = Recorder::default();
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
@@ -80,11 +83,17 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
         [],
         &[],
         Vec::new(),
-        Off,
+        recorder.clone(),
     )?;
     let NodeTable::Materialized(table) = test_worker::execute(&mut work)? else {
         return Err(OperatorFault::NotRun);
     };
+    let snapshot = recorder.snapshot().expect("worker measurements");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::operator_catalog::collections::operators::rows::item::run"].calls,
+        1
+    );
     assert!(table.names().eq(["path", "resource"]));
     let symbols = work.context.symbols();
     let id = |word: &[u8]| match fixture_words.find(&*symbols, word.into()) {
@@ -179,7 +188,7 @@ fn rows_succeeds() -> Result<(), OperatorFault> {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Rows, super::factory::new),
+        operator_sample!(Rows, super::factory::new),
         OperatorName::Rows,
         &[],
         crate::cases::projected(&[("name", CellKind::Symbol)]),
@@ -212,7 +221,7 @@ fn item_contract_rejects_an_altered_selected_spelling() {
     let failure = std::panic::catch_unwind(|| {
         crate::cases::check_operator(
             &crate::cases::operator_calls(),
-            crate::cases::sample!(Rows, ChangedSpelling),
+            operator_sample!(Rows, ChangedSpelling),
             OperatorName::Rows,
             &[],
             crate::cases::projected(&[("name", CellKind::Symbol)]),
@@ -225,5 +234,17 @@ fn item_contract_rejects_an_altered_selected_spelling() {
             .downcast_ref::<String>()
             .expect("spelling mismatch")
             .contains("selected row spelling")
+    );
+}
+
+#[test]
+fn literal_tables_reject_upstream_schemas() {
+    let rows = literals(&["name"], &[&["value"]]);
+    let item = super::factory::new(&rows);
+    let upstream = crate::test_operations::schema();
+    assert_eq!(item.shape(&[&upstream]), Err(OperatorFault::ShapeMismatch));
+    assert_eq!(
+        item.prepare(&[&upstream]).unwrap_err(),
+        OperatorFault::ShapeMismatch
     );
 }

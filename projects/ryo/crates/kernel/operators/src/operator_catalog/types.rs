@@ -1,6 +1,5 @@
 //! Typed operator calls and their spelling in a query.
 use crate::compare::types::{LiteralText, PlanConstant, WholeNumber};
-use crate::kernels::types::PreparedStep;
 use crate::operands::types::{
     AsOfBound, CaptureSeparator, CapturedText, ConstantRow, CountMark, CountedRows, Direction,
     EdgeKeys, ExistsMark, ExtendedValue, OptionalColumn, OrderComparison, OutputColumn, ProbeMark,
@@ -422,21 +421,15 @@ pub struct RowsArguments {
 
 /// Literal rows shared between plan records.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct SharedRows(RowStorage);
+pub struct SharedRows(pub(super) RowStorage);
 
-/// Internal allocation owner. The original capture format includes this type name.
+/// The catalog schema shares the row allocation. Captures preserve this wrapper name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct RowStorage(Arc<RowsArguments>);
+pub(super) struct RowStorage(pub(super) Arc<RowsArguments>);
 
 impl AsRef<RowsArguments> for SharedRows {
     fn as_ref(&self) -> &RowsArguments {
         &self.0.0
-    }
-}
-
-impl From<RowsArguments> for SharedRows {
-    fn from(value: RowsArguments) -> Self {
-        Self(RowStorage(Arc::new(value)))
     }
 }
 
@@ -597,17 +590,3 @@ pub struct SelectArguments {
     /// Whether to retain counts for a counted select.
     pub count: CountMark,
 }
-
-/// The selected recipe before assigning worker-specific literal IDs.
-#[derive(Debug)]
-pub enum SelectedRecipe {
-    /// No literal table is required.
-    Ready(PreparedStep),
-    /// Resolve each cell in row order against this worker's dictionary.
-    Rows(SharedRows),
-}
-
-/// The built-in set of typed operator factories has fixed dispatch.
-/// Callers select a different vocabulary by supplying their own operator bindings.
-#[derive(Clone, Copy, Debug)]
-pub struct OperatorItems;

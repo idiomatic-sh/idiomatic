@@ -1,6 +1,6 @@
 //! Complete structural class identities observed through the file worker.
 use crate::cases::Recipe;
-use crate::test_dispatch::hosted_rowset;
+use crate::test_dispatch;
 use crate::test_tables::TestTable;
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
@@ -73,6 +73,42 @@ fn subtree_class_case_table() {
     );
 }
 
+/// The selected endpoint controls both discovery and the child class in each signature.
+#[test]
+fn changing_only_the_child_projection_changes_equivalence() -> Result<(), OperatorFault> {
+    let name = |n: usize| ColumnName::from(n.to_string());
+    let classify = |child| {
+        test_dispatch::hosted_rowset(
+            &OperatorCall::SubtreeClass(SubtreeClassArguments {
+                from: 0.into(),
+                relation: 1.into(),
+                labels: 2.into(),
+                leaves: 3.into(),
+                id: name(0),
+                parent: name(0),
+                child: name(child),
+                step: vec![name(2)],
+                label: vec![name(1)],
+                leaf_label: vec![name(1)],
+                output: "class".to_owned().into(),
+            }),
+            &[
+                (1, &[&[10], &[20]]),
+                (4, &[&[10, 11, 7, 11], &[20, 21, 7, 11]]),
+                (2, &[&[10, 5], &[20, 5]]),
+                (2, &[&[11, 8], &[21, 9]]),
+            ],
+        )
+    };
+    // Distinct leaves take classes 0 and 2 immediately before their respective roots.
+    assert_eq!(classify(1)?, [[10, 1], [20, 3]]);
+    // Both alternate endpoints lead to leaf 11. The parents now share one class.
+    assert_eq!(classify(3)?, [[10, 1], [20, 1]]);
+    // Neither root can be classified when its endpoint is the absent node 7.
+    assert_eq!(classify(2)?, Vec::<Vec<u64>>::new());
+    Ok(())
+}
+
 /// These two genuinely unequal two-word keys produce the same full `FxHash` even after a family tag.
 #[test]
 fn same_full_hash_keeps_distinct_rows_and_subtree_classes() -> Result<(), OperatorFault> {
@@ -98,7 +134,7 @@ fn same_full_hash_keeps_distinct_rows_and_subtree_classes() -> Result<(), Operat
         columns: vec![name(0), name(1)],
     });
     assert_eq!(
-        hosted_rowset(
+        test_dispatch::hosted_rowset(
             &project,
             &[(2, &[&[0, 0], &[1, cancel], &[0, 0], &[1, cancel]])]
         )?,
@@ -118,7 +154,7 @@ fn same_full_hash_keeps_distinct_rows_and_subtree_classes() -> Result<(), Operat
         output: "class".to_owned().into(),
     });
     assert_eq!(
-        hosted_rowset(
+        test_dispatch::hosted_rowset(
             &class,
             &[
                 (1, &[&[10], &[20], &[30]]),
@@ -211,7 +247,7 @@ fn subtree_fixture() -> ([Shape; 4], [TestTable; 4]) {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(SubtreeClass, super::factory::new),
+        operator_sample!(SubtreeClass, super::factory::new),
         OperatorName::SubtreeClass,
         &[0, 1, 2, 3],
         crate::cases::appended(&[("output", CellKind::Number)]),

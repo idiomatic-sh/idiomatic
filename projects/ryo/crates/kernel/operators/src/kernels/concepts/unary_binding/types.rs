@@ -1,6 +1,6 @@
 //! Borrowed input context and reusable scratch for unary kernels.
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::schema::GraphScratch;
-use crate::kernels::types::PreparedStep;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::types::OperatorCall;
 use crate::run::concepts::row_groups::schema::DistinctRows;

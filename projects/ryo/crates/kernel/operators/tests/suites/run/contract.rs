@@ -1,21 +1,26 @@
 //! Independent call, measurement and output expectations at the public service boundary.
 use crate::builder;
 use crate::builder::Work;
+use crate::operator_catalog::{self, ReplacementOperators};
 use crate::projection::{OPEN, ProjectionKit, SELECT};
 use crate::tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
-use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use ops::compare::concepts::evaluation_binding::interface::{
+    EvaluationBindingServicePort, EvaluatorConstructorServicePort,
+};
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use ops::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
+use ops::compare::concepts::scalar_evaluation::interface::{
+    RowConstructorServicePort, ScalarEvaluationServicePort,
+};
 use ops::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use ops::compare::schema::FileDecision;
 use ops::compare::schema::ScalarCell;
-use ops::compare::types::{AnswerBank, BoundComparison, PredicateOutcome, Scalar};
+use ops::compare::types::{BoundComparison, PredicateOutcome, Scalar};
 use ops::match_binding::interface::MatchBindingServicePort as _;
 use ops::operands::types::FileDomain;
+use ops::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::scalar_match::interface::ScalarMatchServicePort;
 use ops::{
     compare::interface::CompareServicePort as _, compare::types::Function,
@@ -26,33 +31,32 @@ use ryo_operators as ops;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort as _;
-use ryo_operators::operator_catalog::types::SelectedRecipe;
+use ryo_operators::kernels::types::SelectionPolicies;
+use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::scalar_selection;
 use ryo_operators::{
-    compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::FunctionCall,
-    compare::types::FunctionItems, compare::types::PlanConstant, compare::types::PlanExpression,
-    compare::types::RowComparison, compare::types::SourceAlias, operands::types::CountMark,
-    operands::types::EdgeKeys, operands::types::ProbeMark, operands::types::RowCondition,
-    operands::types::SelectSource, operands::types::SelectedColumns, operands::types::StepInputs,
-    operator_catalog::collections::operators::interface::OperatorBindings,
+    compare::types::PlanConstant, compare::types::PlanExpression, compare::types::RowComparison,
+    compare::types::SourceAlias, operands::types::CountMark, operands::types::EdgeKeys,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectSource,
+    operands::types::SelectedColumns, operands::types::StepInputs,
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
     operator_catalog::types::EdgeArguments, operator_catalog::types::OperatorCall,
-    operator_catalog::types::OperatorItems, operator_catalog::types::OperatorName,
-    operator_catalog::types::RenderSyntaxArguments, operator_catalog::types::RowsArguments,
-    operator_catalog::types::SelectArguments, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
-    run::types::NodeTable,
+    operator_catalog::types::OperatorName, operator_catalog::types::RenderSyntaxArguments,
+    operator_catalog::types::RowsArguments, operator_catalog::types::SelectArguments,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::types::NodeTable,
+    scalar_selection::interface::ScalarSelectionServicePort,
 };
 use ryo_replay::{Capture, OperationId, RecordingKit};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::column_read::interface::ColumnReadServicePort;
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_table::table::types::{CellWord, RowNumber};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
@@ -60,16 +64,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-fn schema(names: &[&str]) -> Shape {
-    names
-        .iter()
-        .map(|name| ShapeColumn {
-            name: (*name).to_owned().into(),
-            kind: CellKind::Node,
-        })
-        .collect::<Vec<_>>()
-        .into()
-}
 fn select(probe: ProbeMark) -> OperatorCall {
     let column = |name: &str| {
         PlanExpression::Column(ExpressionColumn {
@@ -98,8 +92,8 @@ fn select(probe: ProbeMark) -> OperatorCall {
     })
 }
 fn observe(kit: &impl Instruments) {
-    let roots = schema(&["root"]);
-    let edges = schema(&["parent", "child"]);
+    let roots = operator_catalog::node_columns(&["root"]);
+    let edges = operator_catalog::node_columns(&["parent", "child"]);
     let inputs = [roots.clone(), edges.clone()];
     let tables = || {
         vec![
@@ -142,10 +136,13 @@ fn observe(kit: &impl Instruments) {
         "the seed reaches both descendants"
     );
     let probed = select(ProbeMark::Probed(1.into()));
-    let catalog = ops::operator_catalog::factory::new(OperatorItems, kit.clone());
+    let catalog = ops::operator_catalog::factory::new(
+        operator_bindings::factory::new(kit.clone()),
+        kit.clone(),
+    );
     assert_eq!(
         catalog.shape(&probed, &[&roots, &edges]).unwrap(),
-        schema(&["root", "parent", "child"]),
+        operator_catalog::node_columns(&["root", "parent", "child"]),
         "catalog shape of the probed select"
     );
     let mut probed = builder::restore(
@@ -186,12 +183,16 @@ fn observe(kit: &impl Instruments) {
         matches!(builder::execute(&mut anti).unwrap(), NodeTable::Empty),
         "the matching root is excluded"
     );
-    observe_render(kit, &inputs, tables());
+    observe_render(kit, tables());
     observe_compare(kit);
 }
 
 /// An unsupported render context yields an empty result through the actual worker.
-fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTable>) {
+fn observe_render(kit: &impl Instruments, tables: Vec<TestTable>) {
+    let inputs = tables
+        .iter()
+        .map(|table| table.shape().clone())
+        .collect::<Vec<_>>();
     let render = OperatorCall::RenderSyntax(RenderSyntaxArguments {
         from: 0.into(),
         node: "root".to_owned().into(),
@@ -203,7 +204,7 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
         ryo_symbols::factory::new(Off),
         &render,
         [PlanInput::Relation(0.into())],
-        inputs,
+        &inputs,
         tables,
         kit.clone(),
     )
@@ -218,7 +219,10 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
 fn observe_compare(kit: &impl Instruments) {
     let compare = ryo_operators::compare::factory::new(
         ryo_operators::compare::concepts::evaluation_binding::factory::new(
-            FunctionItems,
+            ryo_operators::compare::concepts::scalar_evaluation::factory::new(
+                kit.clone(),
+                scalar_selection::factory::new(kit.clone()),
+            ),
             builder::globs(kit),
             kit.clone(),
         ),
@@ -276,8 +280,8 @@ fn operators_enters_every_point() {
 #[test]
 fn run_enters_its_points() {
     let recorded = Recorder::default();
-    let roots = schema(&["root"]);
-    let edges = schema(&["parent", "child"]);
+    let roots = operator_catalog::node_columns(&["root"]);
+    let edges = operator_catalog::node_columns(&["parent", "child"]);
     let inputs = [roots.clone(), edges.clone()];
     let tables = vec![
         TestTable::from_rows(&roots, &[&[11]]),
@@ -452,17 +456,24 @@ fn scalar_writer_must_run_inside_its_select_on_the_same_thread() {
 fn kernel_rejects_a_selected_recipe_for_another_operator() {
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
     let prepare = |substitute| {
-        let catalog =
-            ops::operator_catalog::factory::new(ReplacementOperators(Some(substitute)), Off);
-        let compare =
-            ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off);
+        let catalog = ops::operator_catalog::factory::new(
+            ReplacementOperators(Some(substitute), operator_bindings::factory::new(Off)),
+            Off,
+        );
+        let compare = ryo_operators::compare::factory::new(
+            builder::evaluation(scalar_selection::factory::new(Off), &Off),
+            Off,
+        );
         let kernel_words = ryo_symbols::factory::new(Off);
-        ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
+        ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
             &catalog,
             compare,
             ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
             Off,
-            ops::kernels::concepts::select::factory::new(Off),
+            SelectionPolicies {
+                planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: ops::kernels::concepts::selection_access::factory::new(Off),
+            },
             ops::kernels::concepts::select_uniqueness::factory::new(Off),
             builder::execution(Off, kernel_words),
         )
@@ -496,34 +507,6 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
     ));
 }
 
-/// Deliberately different public bindings to detect an internal catalog fallback.
-#[derive(Clone)]
-struct ReplacementOperators(Option<OperatorCall>);
-
-impl OperatorBindings<OperatorCall> for ReplacementOperators {
-    fn sources(&self, call: &OperatorCall) -> StepInputs {
-        assert!(matches!(call, OperatorCall::Rows(_)));
-        StepInputs(vec![7.into()])
-    }
-
-    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        assert!(matches!(call, OperatorCall::Rows(_)));
-        assert_eq!(inputs.len(), 0);
-        Ok(schema(&["replacement"]))
-    }
-
-    fn bind_item(
-        &self,
-        call: &OperatorCall,
-        inputs: &[&Shape],
-    ) -> Result<SelectedRecipe, OperatorFault> {
-        assert!(matches!(call, OperatorCall::Rows(_)));
-        assert_eq!(inputs.len(), 0);
-        let operation = self.0.as_ref().ok_or(OperatorFault::NotRun)?;
-        OperatorItems.bind_item(operation, inputs)
-    }
-}
-
 #[test]
 fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let call = OperatorCall::Rows(
@@ -533,12 +516,19 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         }
         .into(),
     );
-    let catalog = ops::operator_catalog::factory::new(ReplacementOperators(None), Off);
+    let catalog = ops::operator_catalog::factory::new(
+        ReplacementOperators(None, operator_bindings::factory::new(Off)),
+        Off,
+    );
     assert_eq!(catalog.inputs(&call), StepInputs(vec![7.into()]));
-    assert_eq!(catalog.shape(&call, &[]), Ok(schema(&["replacement"])));
+    assert_eq!(
+        catalog.shape(&call, &[]),
+        Ok(operator_catalog::node_columns(&["replacement"]))
+    );
 
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
-    let functions = FunctionItems;
+    let primary = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let functions = primary.selected_functions().clone();
     let compare = ryo_operators::compare::factory::new(builder::evaluation(functions, &Off), Off);
     let kernel_words = ryo_symbols::factory::new(Off);
     let kernels = ryo_operators::kernels::factory::new(
@@ -546,12 +536,15 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         compare,
         ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
-        ops::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: ops::kernels::concepts::selection_access::factory::new(Off),
+        },
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
         builder::execution(Off, kernel_words),
     );
     let swapped = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
-        builder::kernels(ryo_symbols::factory::new(Off), Off),
+        primary,
         OperatorName::Rows,
         kernels.clone(),
         Off,
@@ -579,7 +572,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
         .unwrap();
     assert_eq!(
         PreparedNode::from((&plan, node)).shape,
-        &schema(&["replacement"])
+        &operator_catalog::node_columns(&["replacement"])
     );
 
     assert!(matches!(
@@ -595,19 +588,19 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
 }
 
 #[derive(Clone)]
-struct SuffixInsteadOfPrefix {
-    functions: FunctionItems,
+struct SuffixInsteadOfPrefix<F> {
+    functions: F,
     selections: Arc<AtomicUsize>,
 }
 
-fn replacement() -> SuffixInsteadOfPrefix {
+fn replacement<F>(functions: F) -> SuffixInsteadOfPrefix<F> {
     SuffixInsteadOfPrefix {
-        functions: FunctionItems,
+        functions,
         selections: Arc::default(),
     }
 }
 
-impl ScalarSelectionServicePort for SuffixInsteadOfPrefix {
+impl<F: ScalarSelectionServicePort> ScalarSelectionServicePort for SuffixInsteadOfPrefix<F> {
     fn select(&self, function: Function) -> Function {
         let _previous = self.selections.fetch_add(1, Ordering::Relaxed);
         self.functions.select(if function == Function::StartsWith {
@@ -626,7 +619,10 @@ impl ScalarSelectionServicePort for SuffixInsteadOfPrefix {
 fn selected_scalar_implementation_changes_the_predicate_result() {
     let recorder = Recorder::default();
     let compare = ryo_operators::compare::factory::new(
-        builder::evaluation(replacement(), &recorder),
+        builder::evaluation(
+            replacement(scalar_selection::factory::new(recorder.clone())),
+            &recorder,
+        ),
         recorder.clone(),
     );
     let predicate = compare
@@ -641,22 +637,27 @@ fn selected_scalar_implementation_changes_the_predicate_result() {
     assert!(!points.contains_key("operators.compare.bind.starts_with"));
 }
 
+/// Apply a stateless substitution before the standard scalar dispatch.
 #[derive(Clone)]
-struct WrongKind(FunctionItems);
-impl ScalarSelectionServicePort for WrongKind {
+struct Remap<F>(F, fn(Function) -> Function);
+impl<F: ScalarSelectionServicePort> ScalarSelectionServicePort for Remap<F> {
     fn select(&self, function: Function) -> Function {
-        self.0.select(if function == Function::StartsWith {
-            Function::Lower
-        } else {
-            Function::StartsWith
-        })
+        self.0.select((self.1)(function))
+    }
+}
+
+fn wrong_kind(function: Function) -> Function {
+    if function == Function::StartsWith {
+        Function::Lower
+    } else {
+        Function::StartsWith
     }
 }
 
 #[test]
 fn scalar_predicate_cannot_replace_a_text_maker_or_list_binder() {
     let compare = ryo_operators::compare::factory::new(
-        builder::evaluation(WrongKind(FunctionItems), &Off),
+        builder::evaluation(Remap(scalar_selection::factory::new(Off), wrong_kind), &Off),
         Off,
     );
     assert!(matches!(
@@ -741,10 +742,11 @@ where
         count: CountMark::Unmarked,
         probe: ProbeMark::Unmarked,
     });
-    let shape = Shape::from(vec![ShapeColumn {
+    let shape = vec![ShapeColumn {
         name: "name".to_owned().into(),
         kind: CellKind::Symbol,
-    }]);
+    }]
+    .into();
     let mut dict = fixture_words.layer(&FrozenDictionary::default());
     let word = u64::from(u32::from(
         fixture_words.intern(&mut dict, b"aZ".as_slice().into()),
@@ -766,12 +768,12 @@ where
 
 #[test]
 fn selected_writer_and_predicate_drive_row_execution() {
-    let mut control = scalar_work(column(), lower("z"), FunctionItems);
+    let mut control = scalar_work(column(), lower("z"), scalar_selection::factory::new(Off));
     assert!(matches!(
         builder::execute(&mut control).unwrap(),
         NodeTable::Empty
     ));
-    let items = replacement();
+    let items = replacement(scalar_selection::factory::new(Off));
     let mut work = scalar_work(column(), lower("z"), items.clone());
     let before = items.selections.load(Ordering::Relaxed);
     let NodeTable::Materialized(table) = builder::execute(&mut work).unwrap() else {
@@ -783,7 +785,11 @@ fn selected_writer_and_predicate_drive_row_execution() {
 
 #[test]
 fn selected_writer_and_predicate_drive_stop_evaluation() {
-    let mut control = scalar_work(literal("aZ"), lower("z"), FunctionItems);
+    let mut control = scalar_work(
+        literal("aZ"),
+        lower("z"),
+        scalar_selection::factory::new(Off),
+    );
     assert_eq!(
         file_run::new(
             &mut control.worker,
@@ -793,7 +799,7 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
         .stopped(&control.plan, control.node),
         ops::stops::types::StopAnswer::Empty
     );
-    let items = replacement();
+    let items = replacement(scalar_selection::factory::new(Off));
     let mut work = scalar_work(literal("aZ"), lower("z"), items.clone());
     let before = items.selections.load(Ordering::Relaxed);
     assert_eq!(
@@ -806,7 +812,7 @@ fn selected_writer_and_predicate_drive_stop_evaluation() {
 
 #[test]
 fn selected_predicate_is_bound_during_preparation() {
-    let items = replacement();
+    let items = replacement(scalar_selection::factory::new(Off));
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     assert!(items.selections.load(Ordering::Relaxed) > 0);
     assert!(matches!(
@@ -816,8 +822,8 @@ fn selected_predicate_is_bound_during_preparation() {
 }
 
 #[derive(Clone)]
-struct PatternChain(FunctionItems, Arc<AtomicUsize>);
-impl ScalarSelectionServicePort for PatternChain {
+struct PatternChain<F>(F, Arc<AtomicUsize>);
+impl<F: ScalarSelectionServicePort> ScalarSelectionServicePort for PatternChain<F> {
     fn select(&self, function: Function) -> Function {
         if function == Function::GlobAny {
             let _previous = self.1.fetch_add(1, Ordering::Relaxed);
@@ -839,7 +845,7 @@ fn dynamic_pattern_binds_the_requested_name_once() {
     let mut work = scalar_work(
         column(),
         lower("^a."),
-        PatternChain(FunctionItems, Arc::default()),
+        PatternChain(scalar_selection::factory::new(Off), Arc::default()),
     );
     assert!(matches!(
         builder::execute(&mut work).unwrap(),
@@ -849,24 +855,28 @@ fn dynamic_pattern_binds_the_requested_name_once() {
 
 #[test]
 fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
-    let items = WrongKind(FunctionItems);
+    let items = Remap(scalar_selection::factory::new(Off), wrong_kind);
     let mut work = scalar_work(column(), literal("Z"), items.clone());
     let compare =
         ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
     let kernel_words = ryo_symbols::factory::new(Off);
-    let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
-        &ops::operator_catalog::factory::new(OperatorItems, Off),
+    let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
+        &ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
         compare,
         ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
-        ops::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: ops::kernels::concepts::selection_access::factory::new(Off),
+        },
         ops::kernels::concepts::select_uniqueness::factory::new(Off),
         builder::execution(Off, kernel_words),
     );
-    let shape = Shape::from(vec![ShapeColumn {
+    let shape = vec![ShapeColumn {
         name: "name".to_owned().into(),
         kind: CellKind::Symbol,
-    }]);
+    }]
+    .into();
     assert!(matches!(
         kernels.prepare(
             &work.plan,
@@ -886,7 +896,7 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
 
 #[test]
 fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
-    let items = PatternChain(FunctionItems, Arc::default());
+    let items = PatternChain(scalar_selection::factory::new(Off), Arc::default());
     let compare =
         ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
     assert!(matches!(
@@ -942,11 +952,11 @@ impl<E: GlobCompilerServicePort> GlobCompilerServicePort for AcceptPredicates<E>
     }
 }
 impl<E: EvaluationBindingServicePort> EvaluationBindingServicePort for AcceptPredicates<E> {
-    fn evaluation<'a>(
-        &'a self,
-        words: &'a mut impl ScalarWordsServicePort,
-    ) -> impl ScalarEvaluationServicePort + 'a {
-        AcceptPredicates(self.0.evaluation(words))
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
+    where
+        W: ScalarWordsServicePort + 'a,
+    {
+        move |words| AcceptPredicates(self.0.evaluation()(words))
     }
 }
 impl<E> ScalarMatchServicePort for AcceptPredicates<E> {
@@ -955,20 +965,19 @@ impl<E> ScalarMatchServicePort for AcceptPredicates<E> {
     }
 }
 impl<E: ScalarEvaluationServicePort> ScalarEvaluationServicePort for AcceptPredicates<E> {
-    fn evaluate_row<C>(
-        &mut self,
-        term: &Scalar,
-        columns: &[Vec<C>],
-        rows: &[RowNumber],
-        answers: &mut AnswerBank,
-    ) -> Result<ScalarCell, OperatorFault>
+    fn row_evaluator<'a, C>(&'a mut self) -> impl RowConstructorServicePort<'a, C>
     where
-        C: ColumnReadServicePort,
+        C: ColumnReadServicePort + 'a,
     {
-        if matches!(term, Scalar::Call(Function::StartsWith, _)) {
-            return Ok(ScalarCell::from(true));
+        move |columns, answers| {
+            let mut evaluate = self.0.row_evaluator()(columns, answers);
+            move |term: &Scalar, rows: &[RowNumber]| {
+                if matches!(term, Scalar::Call(Function::StartsWith, _)) {
+                    return Ok(ScalarCell::from(true));
+                }
+                evaluate(term, rows)
+            }
         }
-        self.0.evaluate_row(term, columns, rows, answers)
     }
     fn evaluate_file(
         &mut self,
@@ -992,7 +1001,7 @@ impl<E: ScalarEvaluationServicePort> ScalarEvaluationServicePort for AcceptPredi
 
 #[test]
 fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
-    let native = builder::evaluation(FunctionItems, &Off);
+    let native = builder::evaluation(scalar_selection::factory::new(Off), &Off);
     let replacement = AcceptPredicates(native.clone());
     let mut ordinary =
         evaluated_predicate(Function::StartsWith, column(), lower("z"), native.clone());
@@ -1008,15 +1017,11 @@ fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
         .expect("prefix");
     let original = ops::compare::factory::new(native.clone(), Off);
     assert_eq!(
-        original
-            .matcher(&mut ordinary.context)
-            .matched(CellKind::File, 1.into(), &test),
+        original.matcher()(&mut ordinary.context).matched(CellKind::File, 1.into(), &test),
         PredicateOutcome::Fails
     );
     assert_eq!(
-        comparison
-            .matcher(&mut overridden.context)
-            .matched(CellKind::File, 1.into(), &test),
+        comparison.matcher()(&mut overridden.context).matched(CellKind::File, 1.into(), &test),
         PredicateOutcome::Holds
     );
     assert!(matches!(
@@ -1046,22 +1051,21 @@ fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
     );
 }
 
-#[derive(Clone)]
-struct PrefixAsGlob;
-impl ScalarSelectionServicePort for PrefixAsGlob {
-    fn select(&self, function: Function) -> Function {
-        if function == Function::StartsWith {
-            Function::GlobAny
-        } else {
-            function
-        }
+fn prefix_as_glob(function: Function) -> Function {
+    if function == Function::StartsWith {
+        Function::GlobAny
+    } else {
+        function
     }
 }
 
 #[test]
 fn worker_selection_changes_dynamic_prefix_to_glob_for_rows_and_files() {
-    let native = builder::evaluation(FunctionItems, &Off);
-    let mapped = builder::evaluation(PrefixAsGlob, &Off);
+    let native = builder::evaluation(scalar_selection::factory::new(Off), &Off);
+    let mapped = builder::evaluation(
+        Remap(scalar_selection::factory::new(Off), prefix_as_glob),
+        &Off,
+    );
     let mut ordinary =
         evaluated_predicate(Function::StartsWith, column(), lower("a*"), native.clone());
     let mut glob = evaluated_predicate(Function::StartsWith, column(), lower("a*"), mapped.clone());

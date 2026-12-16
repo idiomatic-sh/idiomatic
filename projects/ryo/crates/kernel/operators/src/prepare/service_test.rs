@@ -5,6 +5,7 @@ use crate::prepare::concepts::prefix::types::{Lowering, PrefixFingerprint, Synta
 use crate::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
 use crate::prepare::types::BoundGraph;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::CellWord;
 
@@ -19,13 +20,13 @@ use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::ProjectArguments,
-    prepare::interface::PrepareServicePort, prepare::types::BoundObservationPlace,
-    prepare::types::BoundSource, prepare::types::EmissionMode, prepare::types::FrontierPlace,
-    prepare::types::Gate, prepare::types::LogicalNode, prepare::types::PlanInput,
-    prepare::types::PlanInputList, prepare::types::PreparedProgram, prepare::types::StepScope,
-    prepare::types::SubjectScope, run::types::NodeTable, test_worker,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::ProjectArguments, prepare::interface::PrepareServicePort,
+    prepare::types::BoundObservationPlace, prepare::types::BoundSource,
+    prepare::types::EmissionMode, prepare::types::FrontierPlace, prepare::types::Gate,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::PreparedProgram, prepare::types::StepScope, prepare::types::SubjectScope,
+    run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -135,19 +136,25 @@ fn graph_specific_shared_recipes() {
             }])
         );
         for _worker in 0_i32..6_i32 {
+            let kernels = test_worker::kernels(work.context.dictionaries.clone(), recorder.clone());
+            let functions = kernels.selected_functions().clone();
             let mut worker = crate::run::factory::new(
                 crate::run_driver::factory::new(
-                    test_worker::kernels(work.context.dictionaries.clone(), recorder.clone()),
+                    kernels,
                     crate::stops::factory::new(
-                        crate::builder::evaluation(FunctionItems, &recorder),
+                        crate::stops::concepts::decision::factory::new(
+                            crate::builder::evaluation(functions, &recorder),
+                            crate::stops::concepts::sets::factory::new(recorder.clone()),
+                            recorder.clone(),
+                        ),
                         test_worker::prefix(recorder.clone(), &work.input.tree),
-                        recorder.clone(),
+                        &recorder,
                     ),
-                    crate::run::concepts::evaluate::factory::new(recorder.clone()),
+                    crate::builder::evaluator(recorder.clone()),
+                    crate::fact_selection::factory::new(recorder.clone()),
                     recorder.clone(),
                 ),
-                Store::<false>::default(),
-                recorder.clone(),
+                crate::frame_owner::factory::new(Store::<false>::default(), recorder.clone()),
             );
             for _file in 0_i32..2_i32 {
                 file_run::new(&mut worker, &mut work.input, &mut work.context)
@@ -465,9 +472,12 @@ fn preparation_installs_the_selected_prefix_compilers_output() {
 #[test]
 fn outputs_must_reference_an_existing_node() {
     check(&super::factory::new(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        super::concepts::binding::factory::new(crate::builder::relation_catalog(Off), Off),
-        super::concepts::demands::factory::new(ryo_symbols::factory::new(Off), Off),
+        super::concepts::graph_binding::factory::new(
+            test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+            super::concepts::demands::factory::new(ryo_symbols::factory::new(Off), Off),
+            crate::builder::relation_catalog(Off),
+            Off,
+        ),
         super::concepts::stop_meta::factory::new(Off),
         super::concepts::subgraph::factory::new(Off),
         crate::builder::prefix_compiler(ryo_symbols::factory::new(Off), Off),

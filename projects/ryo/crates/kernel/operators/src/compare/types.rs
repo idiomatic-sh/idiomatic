@@ -536,6 +536,29 @@ impl AsRef<str> for RegexReason {
     }
 }
 
-/// The standard scalar selection preserves every authored function.
-#[derive(Clone, Copy, Debug)]
-pub struct FunctionItems;
+/// A bound list may contain row expressions as well as literal values.
+pub(super) struct MembershipList {
+    /// Value tested against this list.
+    pub subject: Scalar,
+    /// Ordered list of alternatives.
+    pub items: Vec<Scalar>,
+    /// Inclusion or exclusion requested by the author.
+    pub membership: Membership,
+}
+
+/// An ordered sequence of predicates combined by one connective.
+pub(super) struct PredicateChain {
+    /// Boolean connective shared across these leaves.
+    pub chain: FoldChain,
+    /// Left-to-right evaluation order.
+    pub leaves: Vec<Scalar>,
+}
+
+/// Only the two chains whose comparison and null semantics permit folding.
+#[derive(Clone, Copy)]
+pub(super) enum FoldChain {
+    /// Any equality suffices.
+    Disjunction,
+    /// Every inequality must hold and the subject must be present.
+    Conjunction,
+}

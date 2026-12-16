@@ -35,6 +35,7 @@ struct File<'a, Words> {
 }
 enum Script<'a> {
     Recorded(&'a [RenderOutcome]),
+    Extra,
     RefuseAt { at: u32, message: &'a str },
     UnsupportedAt(u32),
 }
@@ -42,33 +43,43 @@ impl<Words: InternServicePort> RenderRowsServicePort for &mut File<'_, Words> {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
-        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        let mut batch = Vec::new();
-        let result = requests.enumerate().try_for_each(|(index, request)| {
-            let node = u32::from(request.node);
-            batch.push((node, request.context.as_ref().to_owned()));
-            let answer = match self.script {
-                Script::Recorded(answers) => {
-                    *answers.get(index).ok_or(OperatorFault::MissingInput)?
-                }
-                Script::RefuseAt { at, message } if node == at => {
-                    return Err(OperatorFault::RenderRefused {
-                        refusal: message.to_owned().into(),
-                    });
-                }
-                Script::UnsupportedAt(at) if node == at => RenderOutcome::Unsupported(7.into()),
-                Script::RefuseAt { .. } | Script::UnsupportedAt(_) if node.is_multiple_of(3) => {
-                    RenderOutcome::NotApplicable
-                }
-                Script::RefuseAt { .. } | Script::UnsupportedAt(_) => RenderOutcome::Rendered(
-                    self.context.intern_word(node.to_string().as_bytes().into()),
-                ),
-            };
-            each(answer)
-        });
-        self.batches.push(batch);
-        result
+    ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>> {
+        let batch = self.batches.push_mut(Vec::new());
+        let script = &self.script;
+        let context = &mut *self.context;
+        let limit = match script {
+            Script::Recorded(answers) => answers.len(),
+            Script::RefuseAt { .. } | Script::UnsupportedAt(_) | Script::Extra => usize::MAX,
+        };
+        let extra = matches!(script, Script::Extra).then_some(Ok(RenderOutcome::NotApplicable));
+        requests
+            .take(limit)
+            .enumerate()
+            .map(move |(index, request)| {
+                let node = u32::from(request.node);
+                batch.push((node, request.context.as_ref().to_owned()));
+                let answer = match *script {
+                    Script::Extra => RenderOutcome::NotApplicable,
+                    // take(limit) bounds this index by the number of recorded answers.
+                    Script::Recorded(answers) => answers[index],
+                    Script::RefuseAt { at, message } if node == at => {
+                        return Err(OperatorFault::RenderRefused {
+                            refusal: message.to_owned().into(),
+                        });
+                    }
+                    Script::UnsupportedAt(at) if node == at => RenderOutcome::Unsupported(7.into()),
+                    Script::RefuseAt { .. } | Script::UnsupportedAt(_)
+                        if node.is_multiple_of(3) =>
+                    {
+                        RenderOutcome::NotApplicable
+                    }
+                    Script::RefuseAt { .. } | Script::UnsupportedAt(_) => RenderOutcome::Rendered(
+                        context.intern_word(node.to_string().as_bytes().into()),
+                    ),
+                };
+                Ok(answer)
+            })
+            .chain(extra)
     }
 }
 impl<Words: InternServicePort> FileResourcesServicePort for File<'_, Words> {
@@ -113,6 +124,8 @@ impl<Words: InternServicePort> FileResourcesServicePort for File<'_, Words> {
 #[derive(Clone, Copy)]
 enum Batch {
     Three,
+    Short,
+    Long,
     Empty,
     Unsupported,
 }
@@ -150,11 +163,21 @@ fn scripted(mode: Batch, first: TextId, last: TextId) -> Vec<RenderOutcome> {
             RenderOutcome::NotApplicable,
             RenderOutcome::Rendered(last),
         ],
-        Batch::Empty => Vec::new(),
+        Batch::Empty | Batch::Long => Vec::new(),
+        Batch::Short => vec![RenderOutcome::Rendered(first)],
         Batch::Unsupported => vec![
             RenderOutcome::Rendered(first),
             RenderOutcome::Unsupported(7.into()),
         ],
+    }
+}
+fn request_batch(mode: Batch, answers: &[RenderOutcome]) -> (usize, Script<'_>) {
+    match mode {
+        Batch::Short => (2, Script::Recorded(answers)),
+        Batch::Long => (2, Script::Extra),
+        Batch::Three | Batch::Empty | Batch::Unsupported => {
+            (answers.len(), Script::Recorded(answers))
+        }
     }
 }
 fn observed(mode: Batch) -> Result<(), OperatorFault> {
@@ -177,11 +200,12 @@ fn observed(mode: Batch) -> Result<(), OperatorFault> {
         &[48, 49, 50, 51, 2][..],
     ];
     let outcomes = scripted(mode, x, z);
-    let rows = &rows[..outcomes.len()];
+    let (count, script) = request_batch(mode, &outcomes);
+    let rows = &rows[..count];
     work.input.hosted.push(TestTable::from_rows(&shape, rows));
     let mut file = File {
         context: &mut work.context,
-        script: Script::Recorded(&outcomes),
+        script,
         acquisitions: 0,
         batches: vec![],
     };
@@ -192,6 +216,16 @@ fn observed(mode: Batch) -> Result<(), OperatorFault> {
     let requests = requested(rows.len());
     let published = work.worker.table(work.node);
     match mode {
+        Batch::Short | Batch::Long => {
+            let (error, seen) = if matches!(mode, Batch::Short) {
+                (OperatorFault::MissingInput, 1)
+            } else {
+                (OperatorFault::WrongBinding, 2)
+            };
+            assert_eq!(result, Err(error));
+            assert_eq!(issued, [requested(seen)]);
+            assert!(matches!(published, NodeTable::Absent));
+        }
         Batch::Empty => {
             result?;
             assert!(
@@ -252,6 +286,13 @@ fn render_succeeds() -> Result<(), OperatorFault> {
         observed(batch)?;
     }
     Ok(())
+}
+
+#[test]
+fn render_rejects_incomplete_and_surplus_answers_without_publication() -> Result<(), OperatorFault>
+{
+    observed(Batch::Short)?;
+    observed(Batch::Long)
 }
 
 /// At each failure the dictionary contains the preceding rendered words and the provider has seen no later request.

@@ -1,7 +1,7 @@
 //! Lower text construction for query expressions.
 use super::super::interface::{FunctionInput, FunctionResult, FunctionsItem};
 use crate::compare::types::{Function, LiteralText, ScalarText};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments as _;
 /// Transform one spelling using the same Unicode-aware case rules as the source evaluator.

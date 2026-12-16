@@ -1,5 +1,8 @@
 //! Original named span contracts, executed through the destination’s column writer.
 use crate::cases::Recipe;
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
+use crate::operator_catalog::concepts::span_endpoints::interface::SpanEndpointsServicePort as _;
+use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
@@ -52,7 +55,19 @@ fn subject((row, column): (Vec<Cell>, u32)) -> Result<[Cell; 2], OperatorFault> 
     let source = table(&row);
     let original = source.rows_as_words();
     let mut writer = TestWriter::new(&shape([CellKind::Number; 2]));
-    let result = super::item::write(&source.reader(), column.into(), &mut writer);
+    let mut work = crate::test_operations::workload(OperatorName::SpanBounds, 1, Off).unwrap();
+    let owner = crate::kernels::concepts::unary_binding::service_test::worker(
+        ryo_symbols::factory::new(Off),
+        Off,
+    );
+    let result = crate::kernels::concepts::unary::factory::new(
+        &owner,
+        &source.reader(),
+        &mut work.context,
+        &mut writer,
+        UnaryScratch::from(&mut work.worker.frame_mut().scratch),
+    )
+    .append_endpoints(column.into());
     assert_eq!(source.rows_as_words(), original);
     result?;
     let rows = writer.finish().rows_as_words();
@@ -181,7 +196,7 @@ fn physical_text_map_dispatch() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(SpanBounds, super::factory::new),
+        operator_sample!(SpanBounds, super::factory::new),
         OperatorName::SpanBounds,
         &[0],
         crate::cases::appended(&[
@@ -189,5 +204,43 @@ fn operator_contract() {
             ("end_output", CellKind::Number),
         ]),
         Recipe::Read,
+    );
+}
+
+#[test]
+fn dispatch_preserves_the_prefix_and_checks_every_row_of_the_named_span() {
+    let schema = shape([CellKind::Number, CellKind::Span]);
+    let call = OperatorCall::SpanBounds(SpanBoundsArguments {
+        from: 0.into(),
+        span: "1".to_owned().into(),
+        start_output: "lo".to_owned().into(),
+        end_output: "hi".to_owned().into(),
+    });
+    let first = (3_u64 << u32::BITS) | 8;
+    let execute = |next: u64| {
+        let data = TestTable::from_rows(&schema, &[&[27, first], &[13, next]]);
+        let mut work = crate::test_worker::restore(
+            crate::builder::empty_tree(),
+            ryo_symbols::factory::new(Off),
+            &call,
+            [PlanInput::Relation(0.into())],
+            std::slice::from_ref(&schema),
+            vec![data],
+            Off,
+        )
+        .unwrap();
+        crate::test_worker::execute(&mut work)
+    };
+    assert!(matches!(
+        execute((7_u64 << u32::BITS) | 5),
+        Err(OperatorFault::InvalidSpanBounds)
+    ));
+    let second = (7_u64 << u32::BITS) | 9;
+    let NodeTable::Materialized(table) = execute(second).unwrap() else {
+        panic!("two rows expected")
+    };
+    assert_eq!(
+        table.rows_as_words(),
+        [[27, first, 3, 8], [13, second, 7, 9]]
     );
 }

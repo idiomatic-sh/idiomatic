@@ -1,13 +1,14 @@
 //! Operations that evaluate a prepared syntax prefix.
 
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::frame_owner::types::FrameLoan;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix_file::interface::PrefixFileServicePort;
 use crate::prepare::types::PreparedProgram;
+use crate::run::types::FileBuffers;
 use crate::run::types::WorkerStorage;
 
 use crate::prefix_pass::interface::PrefixPassServicePort;
-use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
 use crate::steps::types::RelationInput;
@@ -28,17 +29,23 @@ pub trait PrefixServicePort: Clone + Send + Sync {
     #[must_use = "Inspect compiled prefix node count for diagnostics or verification."]
     fn compiled_node_count(&self, program: &PreparedProgram) -> Count;
 
-    /// Borrow the prefix policy with this worker's matcher state.
-    type Selection<'a, T: 'a, P: 'a>: PrefixSelectionServicePort
-        + From<(&'a Self, &'a mut WorkerStorage<T, P>)>
+    /// Start with no active roots, retaining the worker's per-program matcher cache.
+    type Selection<'a, T: 'a, P: 'a, F>: PrefixSelectionServicePort
+        + PrefixPassServicePort
+        + From<(&'a Self, &'a mut WorkerStorage<T, P>, F)>
         + 'a
     where
-        Self: 'a;
+        Self: 'a,
+        F: FnMut(RelationInput) -> NativeExtent + 'a;
 
     /// Select the file implementation before probing or publishing any node.
     type File<'a, S, D, R>: PrefixFileServicePort<Table = S::Table>
-        + From<(&'a Self, &'a mut FileBuffers<S>, &'a D, &'a mut R)>
-        + 'a
+        + From<(
+            &'a Self,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a D,
+            &'a mut R,
+        )> + 'a
     where
         Self: 'a,
         S: Tables + 'a,
@@ -52,10 +59,6 @@ pub trait PrefixSelectionServicePort: Sized {
     fn begin_active_selection(&mut self);
     /// Activate the matchers reachable from this root.
     fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId);
-    /// Supply just the active node list for this pass.
+    /// Replace the current selection with exactly the supplied nodes, including an empty list.
     fn activate_nodes(&mut self, program: &PreparedProgram, active_nodes: &[PlanNodeId]);
-    /// The pass owns its resolver until the scan finishes.
-    type Pass<F>: PrefixPassServicePort + From<(Self, F)>
-    where
-        F: FnMut(RelationInput) -> NativeExtent;
 }

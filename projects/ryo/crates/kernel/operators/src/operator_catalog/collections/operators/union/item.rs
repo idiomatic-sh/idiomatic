@@ -1,22 +1,20 @@
 //! Catalog and execution behavior for the union operator.
-use super::types::{UnionColumns, UnionSource};
+use super::types::{UnionColumns, UnionSource, UnionWriter};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::DeclaredFieldIndex;
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::operator_catalog::concepts::output_binding::interface::{OutputPolicies, UnionOutput};
+use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::UnionArguments;
 use crate::steps::types::SourceOrdinal;
-use instrumentation::Instruments as _;
+use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::RowNumber;
-use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -40,41 +38,6 @@ fn shape(_: &UnionArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> 
     Ok(left.clone())
 }
 
-/// Append one aligned or column-reordered reader into `writer`.
-fn append_aligned<S>(
-    writer: &mut S::Writer,
-    source: &impl TableColumnsServicePort,
-    columns: Option<&[ColumnNumber]>,
-    numbers: &mut Vec<RowNumber>,
-) -> Result<(), OperatorFault>
-where
-    S: WorkerTablesServicePort,
-{
-    let Some(order) = columns else {
-        RowWriteServicePort::append(writer, column_access::new(source).batches(), source.rows());
-        return Ok(());
-    };
-    let aligned = order
-        .iter()
-        .copied()
-        .enumerate()
-        .all(|(index, column)| usize::try_from(u32::from(column)) == Ok(index))
-        && usize::from(source.width()) == order.len();
-    if aligned {
-        RowWriteServicePort::append(writer, column_access::new(source).batches(), source.rows());
-    } else {
-        let rows = RowNumbers::try_from(source.rows())?;
-        numbers.clear();
-        numbers.extend(rows);
-        RowWriteServicePort::gather(
-            writer,
-            column_access::new(source).gathered(numbers, order),
-            numbers.len().into(),
-        );
-    }
-    Ok(())
-}
-
 item!(UnionItem, Union, UnionArguments, bind_recipe);
 
 /// Resolve this operation's immutable fields while its input schemas and query dictionary are available.
@@ -92,27 +55,48 @@ fn bind_recipe(
     let mut mappings = Vec::with_capacity(rest.len().saturating_mul(left_cols.len()));
     for &other in rest {
         for col in left_cols {
-            mappings.push(ColumnNumber::try_from(DeclaredFieldIndex(
+            mappings.push(ColumnNumber::from(DeclaredFieldIndex::try_from((
                 other, &col.name,
-            ))?);
+            ))?));
         }
     }
     Ok(BoundOperation::Columns(mappings.into()))
 }
 
-impl<Owner: ObservationServicePort> UnionKernelServicePort for Owner {
-    /// Append inputs in encounter order and deduplicate complete rows once.
-    fn union<S>(
-        &self,
-        store: &mut S,
+impl<I: Instruments, B, R> UnionOutput<OutputPolicies<I, B, R, UnionWriter>> for UnionWriter {
+    type Writer<'a, 'table, S>
+        = UnionWriter<
+        &'a OutputPolicies<I, B, R, UnionWriter>,
+        &'a mut S,
+        &'a [UnionSource<S::Reader<'table>>],
+    >
+    where
+        OutputPolicies<I, B, R, UnionWriter>: 'a,
+        'table: 'a,
+        S: WorkerTablesServicePort + 'table;
+}
+
+impl<'table, I, B, R, S> UnionKernelServicePort
+    for UnionWriter<
+        &OutputPolicies<I, B, R, UnionWriter>,
+        &mut S,
+        &[UnionSource<S::Reader<'table>>],
+    >
+where
+    I: Instruments,
+    S: WorkerTablesServicePort + 'table,
+{
+    type Prepared = S::Prepared;
+    type Table = S::Table;
+
+    fn union(
+        self,
         prepared: &S::Prepared,
-        sources: &[UnionSource<S::Reader<'_>>],
         layout: UnionColumns<'_>,
         numbers: &mut Vec<RowNumber>,
-    ) -> Result<S::Table, OperatorFault>
-    where
-        S: WorkerTablesServicePort,
-    {
+    ) -> Result<S::Table, OperatorFault> {
+        let Self(policies, store, sources) = self;
+        let instruments = &policies.observer;
         let (point, width_usize, column_mappings) = match layout {
             UnionColumns::Restricted(columns) => (
                 concat!(module_path!(), stringify!(::union)),
@@ -125,7 +109,7 @@ impl<Owner: ObservationServicePort> UnionKernelServicePort for Owner {
                 columns,
             ),
         };
-        self.operation_observer().measure(point.into(), || {
+        instruments.measure(point.into(), || {
             if let UnionColumns::Restricted(_) = layout {
                 match sources {
                     [] | [_] => return Err(OperatorFault::MissingInput),
@@ -170,14 +154,40 @@ impl<Owner: ObservationServicePort> UnionKernelServicePort for Owner {
             }
             let mut writer = store.write(prepared, total.into());
             for source in sources {
-                append_aligned::<S>(
-                    &mut writer,
-                    &source.reader,
-                    mapping_for(source.input)?,
-                    numbers,
-                )?;
+                let reader = &source.reader;
+                let reorder = mapping_for(source.input)?.filter(|order| {
+                    order
+                        .iter()
+                        .copied()
+                        .enumerate()
+                        .any(|(index, column)| usize::try_from(u32::from(column)) != Ok(index))
+                        || usize::from(reader.width()) != order.len()
+                });
+                if let Some(order) = reorder {
+                    let rows = RowNumbers::try_from(reader.rows())?;
+                    numbers.clear();
+                    numbers.extend(rows);
+                    RowWriteServicePort::gather(
+                        &mut writer,
+                        reader.gathered(numbers, order),
+                        numbers.len().into(),
+                    );
+                } else {
+                    RowWriteServicePort::append(&mut writer, reader.batches(), reader.rows());
+                }
             }
             Ok(store.distinct(writer.finish()))
         })
+    }
+}
+
+impl<'a, 'table, Worker, S: WorkerTablesServicePort + 'table>
+    From<(&'a Worker, &'a mut S, &'a [UnionSource<S::Reader<'table>>])>
+    for UnionWriter<&'a Worker, &'a mut S, &'a [UnionSource<S::Reader<'table>>]>
+{
+    fn from(
+        (worker, store, sources): (&'a Worker, &'a mut S, &'a [UnionSource<S::Reader<'table>>]),
+    ) -> Self {
+        Self(worker, store, sources)
     }
 }

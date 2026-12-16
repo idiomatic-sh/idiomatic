@@ -1,16 +1,20 @@
 //! Partitioned walks and delivery of a real result larger than the former cell chunk.
 #![cfg(test)]
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::recipe::types::BoundOperation;
-use crate::kernels::concepts::select::service as select;
+use crate::kernels::concepts::seeded_projection::interface::SeededProjectionServicePort as _;
+use crate::kernels::concepts::selection_access::schema::{SeedCandidate, SeededTarget};
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::kernels::types::SelectionPolicies;
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::concepts::select_execution::schema::{SeedJoin, SeedProjection};
 use crate::run::service_test::graphs::test;
 use crate::test_tables::{PORTS, PortCall, Store};
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     run::types::NodeTable, test_worker,
 };
 use instrumentation::Off;
@@ -49,6 +53,8 @@ fn succeeds() -> Result<(), OperatorFault> {
         })
         .collect();
     let actual = result.rows_as_words();
+    // The single consumer must not also run the full closure.
+    assert_eq!(u64::from(work.worker.counts().step_runs), 1);
     assert_eq!(expected, actual);
     crate::cases::check(
         ORIGINAL,
@@ -69,12 +75,15 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     };
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
     let kernel_words = ryo_symbols::factory::new(Off);
-    let kernels = crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
-        &crate::operator_catalog::factory::new(OperatorItems, Off),
-        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
+    let kernels = crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
+        &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
+        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
         crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
-        crate::kernels::concepts::select::factory::new(Off),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+            access: crate::kernels::concepts::selection_access::factory::new(Off),
+        },
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
         crate::builder::execution(Off, kernel_words),
     );
@@ -85,11 +94,20 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         &[],
         &mut work.context.dictionary,
     )?;
-    let BoundOperation::Select(selection) = &prepared.as_ref().data else {
+    let BoundOperation::Select(_) = &prepared.as_ref().data else {
         panic!("expected select binding");
     };
-    let plan = Option::<SeedProjection<'_>>::from(SeedJoin(selection, args))
+    let plan = Option::<SeedProjection<'_>>::from(SeedJoin(&prepared, args))
         .expect("an unpartitioned seeded join");
+    let target = Option::<SeededTarget<'_>>::from(SeedCandidate(
+        &work.plan,
+        node,
+        SeedJoin(&prepared, args),
+    ))
+    .expect("eligible single-consumer closure");
+    assert_eq!(target.closure_id, 0.into());
+    assert_eq!(target.projection.key, plan.key);
+    assert_eq!(target.projection.residual, plan.residual);
     let mut graph = GraphScratch::default();
     let mut store = Store::<true>::default();
     let driver = work.input.tables[0].reader();
@@ -100,8 +118,7 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     let partition = ["ordinal".to_owned().into()];
     let mut reused = None;
     for keys in [partition.as_slice(), &[]] {
-        let target = edge.index_graph(
-            &mut graph,
+        let columns = graph_reads::index(&graph_reads::worker(), &edge, &mut graph).index_graph(
             Endpoints {
                 start: &source,
                 end: &destination,
@@ -112,8 +129,16 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         )?;
         let writer = store.write(&node.shape, 1.into());
         let _old = PORTS.replace(Some(vec![]));
-        let result =
-            select::seeded_closure(&plan, &driver, &target, &mut graph, &mut store, writer);
+        let result = crate::kernels::concepts::seeded_projection::factory::new(
+            &Off,
+            &driver,
+            &graph_reads::worker(),
+            &columns,
+            &mut graph,
+            &mut store,
+            writer,
+        )
+        .project_seed(&target.projection);
         let trace = PORTS.take().expect("observed store calls");
         if keys.is_empty() {
             let output = result?;

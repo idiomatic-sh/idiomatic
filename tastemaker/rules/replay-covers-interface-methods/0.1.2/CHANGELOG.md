@@ -1,5 +1,7 @@
 ## 0.1.2
 
+Resolve explicit benchmark calls on uniquely imported local service traits against the crate library name, module and implementation. Follow each matching implementation when multiple services share a method name. Accept both `Trait::method` and `<T as Trait>::method` through an exact import. Follow qualified calls inside a reachable service, use case or collection item through the same implementation check. Resolve sibling interfaces for services, use cases and collection items. Ignore shadowed imports and calls confined to unit tests. A static call with a shared verb must identify the contract.
+
 Follow calls through canonical collection items and include their implemented public contracts in the benchmark obligations. Test-only and disconnected item methods cannot supply coverage.
 
 Require benchmark coverage of production methods. Exclude unit-only declarations and calls from the benchmark routes. For local contracts the port declares the benchmark surface. Rust checks that implementation guards agree.

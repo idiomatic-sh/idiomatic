@@ -3,37 +3,39 @@ use super::collections::functions;
 use super::collections::functions::interface::{
     FunctionInput, FunctionKind, FunctionResult, FunctionsItem, PredicateInput, PredicateMode,
 };
-use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use super::concepts::evaluation_binding::interface::{
+    EvaluationBindingServicePort, EvaluatorConstructorServicePort,
+};
 use super::concepts::glob_pattern::types::TextGlobProgram;
-use super::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use super::concepts::scalar_words::interface::ScalarWordsServicePort;
-use super::types::FunctionItems;
 use crate::compare::schema::WorkerFork;
+use crate::compare::types::{Comparator, FoldChain, Membership, MembershipList, PredicateChain};
+use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
+use crate::steps::types::SourceOrdinal;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::{CellKind, Count};
 
 use super::types::{
-    AliasName, AliasSpelling, AnswerBank, AnswerScope, BaseSymbolCount, BitMask, BlockIndex,
-    BoundComparison, BoundFinite, BoundNumeric, BoundPredicate, BoundSuccessor, ExpressionTree,
-    LiteralWord, MadeText, NaturalKey, PageSlab, PlanExpression, Scalar, SharedExpression,
-    SymbolSet, SymbolSetBlock,
+    AliasName, AliasSpelling, AnswerScope, BitMask, BlockIndex, BoundFinite, BoundNumeric,
+    BoundPredicate, BoundSuccessor, ExpressionTree, LiteralWord, MadeText, NaturalKey,
+    PlanExpression, Scalar, SharedExpression, SymbolSet, SymbolSetBlock,
 };
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::interface::CompareServicePort;
-use crate::compare::types::{Function, LiteralText, PredicateOutcome};
-use crate::match_binding::interface::MatchBindingServicePort;
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::compare::types::{BoundComparison, Function, LiteralText, PredicateOutcome};
+use crate::match_binding::interface::{MatchBindingServicePort, MatcherConstructorServicePort};
+use crate::observation::interface::ObservationServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::scalar_selection::interface::ScalarSelectionServicePort;
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::types::OperatorsPoint;
-use crate::scalar_match::interface::ScalarMatchServicePort;
 use instrumentation::Instruments;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount};
+use ryo_symbols::lookup::types::TextBytes;
 
 use std::sync::Arc;
 
@@ -58,18 +60,10 @@ impl From<PlanExpression> for SharedExpression {
     }
 }
 
-impl ScalarSelectionServicePort for FunctionItems {
-    fn select(&self, function: Function) -> Function {
-        function
+impl<T: FunctionsItem> From<&T> for Function {
+    fn from(_: &T) -> Self {
+        T::NAME
     }
-}
-
-/// Verify that the selected implementation agrees with the dispatch key.
-fn item_name<T>(_: &T) -> Function
-where
-    T: FunctionsItem,
-{
-    T::NAME
 }
 
 /// Row writers have no predicate compiler. Reject glob writes before borrowing one.
@@ -80,7 +74,7 @@ macro_rules! apply_item {
     ($mode:ident, $owner:expr, $selected:expr, $input:expr, $module:ident $(, $dependency:ident)?) => {{
         let owner = $owner;
         let item = functions::$module::factory::new(owner $(, owner.$dependency())?);
-        if item_name(&item) != $selected {
+        if Function::from(&item) != $selected {
             return Err(OperatorFault::WrongBinding);
         }
         item.apply($input)
@@ -246,19 +240,19 @@ impl<I: Instruments, E: EvaluationBindingServicePort> CompareService<I, E> {
     }
 }
 impl<I, E: EvaluationBindingServicePort> EvaluationBindingServicePort for CompareService<I, E> {
-    fn evaluation<'a>(
-        &'a self,
-        words: &'a mut impl ScalarWordsServicePort,
-    ) -> impl ScalarEvaluationServicePort + 'a {
-        self.evaluation.evaluation(words)
+    fn evaluation<'a, W>(&'a self) -> impl EvaluatorConstructorServicePort<'a, W>
+    where
+        W: ScalarWordsServicePort + 'a,
+    {
+        self.evaluation.evaluation()
     }
 }
 impl<I, E: EvaluationBindingServicePort> MatchBindingServicePort for CompareService<I, E> {
-    fn matcher<'a>(
-        &'a self,
-        file: &'a mut impl FileResourcesServicePort,
-    ) -> impl ScalarMatchServicePort + 'a {
-        self.evaluation.evaluation(file)
+    fn matcher<'a, W>(&'a self) -> impl MatcherConstructorServicePort<'a, W>
+    where
+        W: FileResourcesServicePort + 'a,
+    {
+        self.evaluation.evaluation()
     }
 }
 impl<I: Instruments, E> CompareServicePort for CompareService<I, E>
@@ -316,65 +310,243 @@ impl From<(&BoundComparison, TextBytes<'_>)> for PredicateOutcome {
         }
     }
 }
-/// Clear a page slab, shrinking outlier allocations so peak file sizes do not pin RSS.
-fn clear_slab(slab: &mut PageSlab) {
-    slab.slots.clear();
-    slab.tested.clear();
-    slab.exceptions.clear();
-    if slab.slots.capacity() > 32 {
-        slab.slots.shrink_to(32);
-    }
-    if slab.tested.capacity() > 16 {
-        slab.tested.shrink_to(16);
-    }
-    if slab.exceptions.capacity() > 8 {
-        slab.exceptions.shrink_to(8);
+/// Column identity key for folding repeated equality or inequality tests into one `MemberSet`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct FoldColumn {
+    /// Bound source ordinal.
+    source: SourceOrdinal,
+    /// Column ordinal within `source`.
+    column: ColumnNumber,
+    /// Homogeneous cell domain (`Symbol` or `Number`).
+    kind: CellKind,
+}
+
+/// Accumulated literal words for one [`FoldColumn`] across a flat `Or` or `And` chain.
+struct FoldBucket {
+    /// Target column identity.
+    key: FoldColumn,
+    /// Number of contributing leaves in the chain.
+    hits: Count,
+    /// Collected literal words from all contributing leaves.
+    words: Vec<LiteralWord>,
+    /// Whether the folded `MemberSet` has already been emitted in place of the first leaf.
+    emitted: FoldEmitState,
+}
+
+/// Extracted column and literal words from a single foldable leaf.
+struct FoldContribution {
+    /// Target column identity.
+    key: FoldColumn,
+    /// Literal words contributed by this leaf.
+    words: Vec<LiteralWord>,
+}
+
+/// Whether a [`FoldBucket`] has already emitted its replacement `MemberSet`.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FoldEmitState {
+    /// Replacement has not yet been emitted.
+    Pending,
+    /// Replacement was emitted at the first matching leaf's position.
+    Emitted,
+}
+
+/// Index homogeneous symbol or number literals in a membership set.
+impl From<MembershipList> for Scalar {
+    fn from(
+        MembershipList {
+            subject: left,
+            items,
+            membership,
+        }: MembershipList,
+    ) -> Self {
+        if items.is_empty() {
+            return Scalar::MemberSet(
+                Box::new(left),
+                CellKind::Symbol,
+                std::iter::empty::<LiteralWord>().collect(),
+                membership,
+            );
+        }
+        let homogeneous = match items.first() {
+            Some(Scalar::Value(kind @ (CellKind::Symbol | CellKind::Number), _)) => {
+                let expected = *kind;
+                let mut words = Vec::with_capacity(items.len());
+                let mut all_match = true;
+                for item in &items {
+                    if let Scalar::Value(item_kind, word) = item
+                        && *item_kind == expected
+                    {
+                        words.push(*word);
+                    } else {
+                        all_match = false;
+                        break;
+                    }
+                }
+                all_match.then_some((expected, words))
+            }
+            _ => None,
+        };
+        if let Some((kind, words)) = homogeneous {
+            Scalar::MemberSet(
+                Box::new(left),
+                kind,
+                words
+                    .into_iter()
+                    .map(|word| LiteralWord(u64::from(word)))
+                    .collect(),
+                membership,
+            )
+        } else {
+            Scalar::Member(Box::new(left), items, membership)
+        }
     }
 }
 
-/// Truncate file-local IDs (`>= base_count`) and per-file path answers at file end.
-pub(crate) fn clear_local(bank: &mut AnswerBank) {
-    for slot in bank.dirty_local.drain(..) {
-        if let Some(pages) = bank.matchers.get_mut(slot.0) {
-            clear_slab(&mut pages.local);
-            pages.last_file = None;
+/// Extract a foldable [`FoldContribution`] from one leaf of an `Or` or `And` chain.
+fn extract_fold_leaf(
+    leaf: &Scalar,
+    comparator: Comparator,
+    membership: Membership,
+) -> Option<FoldContribution> {
+    match leaf {
+        Scalar::Compare(op, left, right) if *op == comparator => {
+            for (col_side, val_side) in [
+                (left.as_ref(), right.as_ref()),
+                (right.as_ref(), left.as_ref()),
+            ] {
+                if let (Scalar::Column(source, column, col_kind), Scalar::Value(val_kind, word)) =
+                    (col_side, val_side)
+                    && col_kind == val_kind
+                    && matches!(col_kind, CellKind::Symbol | CellKind::Number)
+                    && u64::from(*word) != u64::MAX
+                {
+                    return Some(FoldContribution {
+                        key: FoldColumn {
+                            source: *source,
+                            column: *column,
+                            kind: *col_kind,
+                        },
+                        words: vec![LiteralWord(u64::from(*word))],
+                    });
+                }
+            }
+            None
         }
-    }
-    for key in bank.dirty_dynamic_base.drain(..) {
-        if let Some(entry) = bank.dynamic_base.get_mut(&key) {
-            entry.last_file = None;
+        Scalar::MemberSet(left, val_kind, set, mem) if *mem == membership => {
+            if let Scalar::Column(source, column, col_kind) = left.as_ref()
+                && col_kind == val_kind
+                && matches!(col_kind, CellKind::Symbol | CellKind::Number)
+            {
+                return Some(FoldContribution {
+                    key: FoldColumn {
+                        source: *source,
+                        column: *column,
+                        kind: *col_kind,
+                    },
+                    words: set.words.to_vec(),
+                });
+            }
+            None
         }
-    }
-    if !bank.dynamic_local.is_empty() {
-        bank.dynamic_local.clear();
-        if bank.dynamic_local.capacity() > 64 {
-            bank.dynamic_local.shrink_to(64);
-        }
+        Scalar::Column(..)
+        | Scalar::Value(..)
+        | Scalar::Compare(..)
+        | Scalar::And(..)
+        | Scalar::Or(..)
+        | Scalar::Not(_)
+        | Scalar::Member(..)
+        | Scalar::MemberSet(..)
+        | Scalar::Test(..)
+        | Scalar::RejectedPattern(..)
+        | Scalar::Call(..) => None,
     }
 }
 
-/// Ensure `bank`'s cached base verdicts belong to `dictionary`'s immutable frozen base.
-pub(crate) fn sync_base(bank: &mut AnswerBank, dictionary: &Dictionary) {
-    let current = dictionary.as_ref();
-    if bank
-        .base
-        .as_ref()
-        .is_some_and(|prev| BodyMatch::from((prev, current)) == BodyMatch::Shared)
-    {
-        return;
+/// Fold `>= 2` pure `col = lit` leaves in an `Or` chain (or `col != lit` conjuncts in an `And` chain)
+/// targeting the same `(source, column, kind)` into one `Scalar::MemberSet`.
+impl From<PredicateChain> for Scalar {
+    fn from(PredicateChain { leaves, chain }: PredicateChain) -> Self {
+        let (comparator, membership) = match chain {
+            FoldChain::Disjunction => (Comparator::Equal, Membership::Inside),
+            FoldChain::Conjunction => (Comparator::NotEqual, Membership::OutsidePresent),
+        };
+
+        let all_pure = leaves
+            .iter()
+            .all(|leaf| Fallibility::from(leaf) == Fallibility::Pure);
+        let mut buckets: Vec<FoldBucket> = Vec::new();
+        let mut leaf_bucket: Vec<Option<Count>> = Vec::new();
+        if all_pure {
+            leaf_bucket.reserve(leaves.len());
+            for leaf in &leaves {
+                if let Some(FoldContribution { key, words }) =
+                    extract_fold_leaf(leaf, comparator, membership)
+                {
+                    if let Some((idx, bucket)) = buckets
+                        .iter_mut()
+                        .enumerate()
+                        .find(|(_, bucket)| bucket.key == key)
+                    {
+                        bucket.hits = Count::from(usize::from(bucket.hits) + 1);
+                        bucket.words.extend(words);
+                        leaf_bucket.push(Some(Count::from(idx)));
+                    } else {
+                        let idx = buckets.len();
+                        buckets.push(FoldBucket {
+                            key,
+                            hits: Count::from(1),
+                            words,
+                            emitted: FoldEmitState::Pending,
+                        });
+                        leaf_bucket.push(Some(Count::from(idx)));
+                    }
+                } else {
+                    leaf_bucket.push(None);
+                }
+            }
+        }
+        let any_folded = buckets.iter().any(|bucket| usize::from(bucket.hits) >= 2);
+        let mut combined: Option<Scalar> = None;
+        let mut push_term = |term: Scalar| {
+            combined = Some(match combined.take() {
+                None => term,
+                Some(acc) => match chain {
+                    FoldChain::Disjunction => Scalar::Or(Box::new(acc), Box::new(term)),
+                    FoldChain::Conjunction => Scalar::And(Box::new(acc), Box::new(term)),
+                },
+            });
+        };
+        if any_folded {
+            for (leaf, slot) in leaves.into_iter().zip(leaf_bucket) {
+                if let Some(bucket_idx) = slot
+                    && let Some(bucket) = buckets.get_mut(usize::from(bucket_idx))
+                    && usize::from(bucket.hits) >= 2
+                {
+                    if bucket.emitted == FoldEmitState::Pending {
+                        bucket.emitted = FoldEmitState::Emitted;
+                        let key = bucket.key;
+                        let set = bucket.words.iter().copied().collect();
+                        push_term(Scalar::MemberSet(
+                            Box::new(Scalar::Column(key.source, key.column, key.kind)),
+                            key.kind,
+                            set,
+                            membership,
+                        ));
+                    }
+                } else {
+                    push_term(leaf);
+                }
+            }
+        } else {
+            for leaf in leaves {
+                push_term(leaf);
+            }
+        }
+        combined.unwrap_or_else(|| match chain {
+            FoldChain::Disjunction => Scalar::Value(CellKind::Flag, 0.into()),
+            FoldChain::Conjunction => Scalar::Value(CellKind::Flag, 1.into()),
+        })
     }
-    for pages in &mut bank.matchers {
-        clear_slab(&mut pages.base);
-        clear_slab(&mut pages.local);
-        pages.last_file = None;
-    }
-    bank.dirty_local.clear();
-    bank.dynamic_base.clear();
-    bank.dynamic_local.clear();
-    bank.dirty_dynamic_base.clear();
-    bank.base_count =
-        BaseSymbolCount(u32::try_from(u64::from(TextCount::from(current))).unwrap_or(u32::MAX));
-    bank.base = Some(current.clone());
 }
 
 /// Expressions and snapshots share a single construction path for the sparse set.

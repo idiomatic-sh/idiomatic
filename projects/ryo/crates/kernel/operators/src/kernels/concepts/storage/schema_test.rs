@@ -1,12 +1,13 @@
 //! Observe each indexed endpoint read, the stored edges, and the actual emitted component rows.
 use super::schema::{Components, DirectedEdge, GraphFault, Vertex};
 use crate::kernels::concepts::columns::schema::OpenedColumns;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::partitions::schema::Partitions;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{
@@ -123,8 +124,7 @@ fn domain_cycle_adjacency_service_test_refuses() {
     let mut writer = TestWriter::new(&shape);
     let source_name = "from".to_owned().into();
     let dest_name = "missing".to_owned().into();
-    let result = edges
-        .reader()
+    let result = graph_reads::edges(&graph_reads::worker(), &edges.reader())
         .component_edges(
             Endpoints {
                 start: &source_name,
@@ -156,7 +156,7 @@ fn indexed(edges: &[&[u64]]) -> (Components, Vec<Vec<u64>>) {
     writer
         .emit_components(
             &mut graph,
-            reader
+            graph_reads::edges(&graph_reads::worker(), &reader)
                 .component_edges(
                     Endpoints {
                         start: &"from".to_owned().into(),
@@ -202,7 +202,7 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
     let table = TestTable::from_rows(&shape, &[&[1, 2], &[2, 3]]);
     let reader = table.reader();
     let mut opened = OpenedColumns::default();
-    let keys = column_access::new(&reader).bind_columns(&mut opened, &[]);
+    let keys = reader.bind_columns(&mut opened, &[]);
     let partition =
         Option::<RowNumber>::from(PartitionProbe(&Partitions::default(), keys.as_ref(), &[]))
             .map(u32::from);
@@ -306,8 +306,12 @@ fn domain_adjacency_service_test_refuses() {
     let start = ColumnName::from("from".to_owned());
     let missing = ColumnName::from("missing-endpoint".to_owned());
     let reader = table.reader();
-    let fault = reader.index_graph(
+    let fault = graph_reads::index(
+        &graph_reads::worker(),
+        &reader,
         &mut GraphScratch::default(),
+    )
+    .index_graph(
         Endpoints {
             start: &start,
             end: &missing,

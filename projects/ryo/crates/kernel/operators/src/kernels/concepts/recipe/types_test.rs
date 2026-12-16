@@ -2,7 +2,7 @@
 use super::types::BoundOperation;
 use super::types::RecipeScope;
 use super::types::StepRecipe;
-use crate::kernels::types::PreparedStep;
+use crate::kernel_prepare::types::PreparedStep;
 use crate::operator_catalog::types::OperatorName;
 
 #[test]

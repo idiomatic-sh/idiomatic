@@ -2437,7 +2437,34 @@ let native-names = select p.path as path,p.file as file,p.checker as checker,p.s
 let native-unique = antijoin(left=native-names,right=ambiguous-inspections,left-on=["definition","operation"],right-on=["definition","method"]);
 let native-methods = select p.path as path,p.file as file,p.checker as checker,p.stmt as stmt,p.worker as worker,p.subject as subject,p.operation as operation,o.id as id from native-unique as p join policy-ready as o on p.path=o.path and p.service=o.service and p.port=o.port and p.operation=o.operation;
 
-let loan-probes = union(left=policy-imported,right=native-methods);
+
+let public-traits = select t.file as file,t.port as port,t.id as id from trait-declarations as t join loan-exports as e on t.id=e.owner;
+let public-files = replace(from=public-traits,text="file",pattern="^",replacement="",output="interface");
+let public-interfaces = select c.path as path,t.port as port,t.id as id from local-contracts as c join public-files as t on c.interface=t.interface;
+let public-contracts = select p.path as path,p.port as port,t.id as id from policy-concrete as p join public-interfaces as t on p.path=t.path and p.port=t.port;
+let public-signatures = antijoin(left=shipping-signatures,right=guarded,left-on=["id"],right-on=["id"]);
+let public-targets = select c.path as path,c.port as port,i.target as target from public-contracts as c join primary-impls as i on c.path=i.path and c.port=i.port where i.target=concat("super::interface::",c.port);
+let public-local = select c.path as path,c.port as contract,c.port as port,c.target as target,s.method as operation from public-targets as c join public-signatures as s on c.path=s.path and c.port=s.port;
+let public-lists = select c.path as path,c.port as contract,e.id as list from public-contracts as c join edges as e on c.id=e.parent where e.kind="type-bound-list";
+let public-bounds = select c.path as path,c.contract as contract,e.id as id from public-lists as c join edges as e on c.list=e.parent where e.kind="type-bound";
+let public-supers = select c.path as path,c.contract as contract,t.target as target from public-bounds as c join exact-ports as t on c.id=t.owner where starts_with(t.target,"crate::");
+let public-packages = select c.path as path,c.contract as contract,c.target as target,s.crate as package from public-supers as c join sources as s on c.path=s.path;
+let public-declarations = select t.port as port,m.crate as package,m.address as address from public-traits as t join module-addresses as m on t.file=m.path;
+let public-parents = select c.path as path,c.contract as contract,d.port as port,c.target as target,d.package as package,d.address as address from public-packages as c join public-declarations as d on c.package=d.package where c.target=concat("crate::",d.address,"::",d.port);
+let public-inherited = select d.path as path,d.contract as contract,d.port as port,d.target as target,n.operation as operation from public-parents as d join imported-worker-names as n on d.package=n.package and d.address=n.address and d.port=n.port;
+let public-declared = union(left=public-local,right=public-inherited);
+let public-bindings = select p.path as path,p.definition as definition,p.service as service,p.member as member,p.target as worker,p.getter as getter,d.port as port,d.target as target,d.operation as operation from policy-concrete as p join public-declared as d on p.path=d.path and p.port=d.contract;
+let public-impls = select b.path as path,b.definition as definition,b.service as service,b.member as member,b.worker as worker,b.getter as getter,b.port as port,b.target as target,b.operation as operation,i.impl as impl from public-bindings as b join primary-impls as i on b.path=i.path and b.service=i.service and b.target=i.target and b.port=i.port;
+let public-shaped = select p.path as path,p.definition as definition,p.service as service,p.member as member,p.worker as worker,p.getter as getter,p.port as port,p.target as target,p.operation as operation,s.first as first,s.second as second,s.shared as shared,s.exclusive as exclusive from public-impls as p join policy-shapes as s on p.impl=s.owner;
+let public-matches = select p.path as path,p.definition as definition,p.service as service,p.member as member,p.worker as worker,p.getter as getter,p.port as port,p.target as target,p.operation as operation from public-shaped as p join policy-instantiated as i on p.path=i.path and p.definition=i.definition and p.first=i.first and p.second=i.second and p.shared=i.shared and p.exclusive=i.exclusive;
+let public-distinct = antijoin(left=public-matches,right=ambiguous-inspections,left-on=["definition","operation"],right-on=["definition","method"]);
+let public-session-ops = antijoin(left=public-distinct,right=session-inherent,left-on=["path","service"],right-on=["path","session"]);
+let public-values = antijoin(left=complete-values,right=fallible,left-on=["id"],right-on=["id"]);
+let public-reads = select p.path as path,p.member as member,p.worker as worker,p.getter as getter,p.target as target,p.operation as operation,v.id as id from public-session-ops as p join public-values as v on p.path=v.path and p.service=v.service and p.port=v.port and p.operation=v.method;
+let public-selected = select b.path as path,b.file as file,b.checker as checker,b.stmt as stmt,b.worker as worker,b.subject as subject,t.operation as operation,t.id as id,t.target as target from issued-subjects as b join public-reads as t on b.path=t.path and b.target=t.worker and b.getter=t.getter where b.callee=concat(b.variable,"::",t.member,"::from");
+let public-probes = select p.path as path,p.file as file,p.checker as checker,p.stmt as stmt,p.worker as worker,p.subject as subject,p.operation as operation,p.id as id from public-selected as p join policy-in-scope as i on p.file=i.file and p.target=i.target;
+let value-probes = union(left=native-methods,right=public-probes);
+let loan-probes = union(left=policy-imported,right=value-probes);
 let policy-blocks = select p.checker as owner,b.id as id from loan-probes as p join blocks as b on p.checker=b.owner;
 let policy-binaries = axis(from=policy-blocks,relation="syntax-child",direction=descendant,domain=binary);
 let policy-operators = select b.owner as owner,e.child as id from policy-binaries as b join "syntax-child" as e on b.related=e.parent;
@@ -2468,7 +2495,7 @@ let native-syntax = select site,pos from tokens where pos=1 and kind="ident" or 
 let native-prefix = group-count(from=native-syntax,keys=["site"],count="n",distinct="pos");
 let native-exact = select site from native-prefix where n=5;
 let loan-candidates = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.operation as operation,p.id as id,p.site as site from policy-earlier as p join native-exact as e on p.site=e.site;
-let native-direct = select d.checker as checker,d.file as file,d.worker as worker,d.subject as subject,d.operation as operation,d.id as id,d.site as site from loan-candidates as d join native-methods as p on d.checker=p.checker and d.id=p.id;
+let native-direct = select d.checker as checker,d.file as file,d.worker as worker,d.subject as subject,d.operation as operation,d.id as id,d.site as site from loan-candidates as d join value-probes as p on d.checker=p.checker and d.id=p.id;
 let native-receivers = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.operation as operation,p.id as id,p.site as site from native-direct as p join tokens as t on p.site=t.site and p.subject=t.text where t.pos=1;
 let native-probes = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.id as id,p.site as site from native-receivers as p join tokens as t on p.site=t.site and p.operation=t.text where t.pos=3;
 let native-independent = antijoin(left=native-probes,right=policy-cycles,left-on=["site"],right-on=["site"]);
@@ -2534,7 +2561,24 @@ let exercised-policies = select c.path as path,c.id as id,c.file as file from po
 let issued-policies = select c.path as path,t.session as service,t.target as target,t.member as member,t.getter as getter,t.definition as definition from exercised-policies as c join policy-tested as t on c.id=t.id;
 let native-args = select site,pos,text as input from policy-atoms where slot=4 and glob_any(kind,"{ident,int-number,true-kw,false-kw}");
 let native-unsupported = select site from policy-atoms where slot=4 and not glob_any(kind,"{amp,mut-kw,comma,ident,int-number,true-kw,false-kw}");
-let native-viable = antijoin(left=native-independent,right=native-unsupported,left-on=["site"],right-on=["site"]);
+let native-simple = antijoin(left=native-independent,right=native-unsupported,left-on=["site"],right-on=["site"]);
+let public-independent = select p.checker as checker,p.file as file,p.worker as worker,p.subject as subject,p.id as id,p.site as site from native-independent as p join public-probes as q on p.checker=q.checker and p.id=q.id;
+let public-sites = select p.checker as checker,p.site as site,p.subject as subject,l.pos as pos from public-independent as p join site-lines as l on p.site=l.site;
+let public-loans = select r.id as id,r.name as subject from refs-only as r join mut-borrows as m on r.id=m.id;
+let public-statements = select l.checker as checker,l.stmt as id,l.pos as pos from lines as l join public-probes as p on l.checker=p.checker;
+let public-mutators = axis(from=public-statements,relation="syntax-child",direction=descendant,domain=public-loans);
+let public-mutations = select m.checker as checker,m.pos as pos,l.subject as subject from public-mutators as m join public-loans as l on m.related=l.id;
+let public-replaced = select p.site as site from public-sites as p join public-mutations as m on p.checker=m.checker and p.subject=m.subject where m.pos<p.pos;
+let public-intact = antijoin(left=public-independent,right=public-replaced,left-on=["site"],right-on=["site"]);
+let public-shaped-inputs = antijoin(left=public-intact,right=policy-complex,left-on=["site"],right-on=["site"]);
+let public-paths = select a.checker as checker,a.name as name,r.name as value from single-locals as a join refs as r on a.stmt=r.id;
+let public-aliases = select checker,name from public-paths where not glob_any(value,"*::*");
+let public-tokens = select p.checker as checker,p.site as site,a.input as name from public-shaped-inputs as p join native-args as a on p.site=a.site;
+let public-terms = union(left=public-tokens,right=uses-in-answer);
+let public-indirect = select p.site as site from public-terms as p join public-aliases as a on p.checker=a.checker and p.name=a.name;
+let public-fields = antijoin(left=public-shaped-inputs,right=public-indirect,left-on=["site"],right-on=["site"]);
+let nonpublic-simple = antijoin(left=native-simple,right=public-independent,left-on=["site"],right-on=["site"]);
+let native-viable = union(left=nonpublic-simple,right=public-fields);
 let native-used = select p.site as site,p.checker as checker,a.input as name from native-viable as p join native-args as a on p.site=a.site;
 let native-coupled = select u.site as site from native-used as u join policy-forbidden as d on u.checker=d.checker and u.name=d.name;
 let native-distinct = antijoin(left=native-viable,right=native-coupled,left-on=["site"],right-on=["site"]);
@@ -2561,7 +2605,28 @@ let native-answers = union(left=native-literals,right=native-named-answers);
 let native-absent = select site from native-short where text="None";
 let native-known = union(left=native-answers,right=native-absent);
 let native-replies = select a.site as site,s.text as reply from native-known as a join native-single as s on a.site=s.site;
-let native-expected = select a.site as site,a.reply as reply,t.text as outcome from native-replies as a join tokens as t on a.site=t.site where t.pos=6;
+let native-plain = select a.site as site,a.reply as reply,t.text as outcome from native-replies as a join tokens as t on a.site=t.site where t.pos=6;
+let public-reports = select p.file as file,p.site as site,p.id as id,t.answer as answer from public-fields as p join choice-results as t on p.id=t.id;
+let public-return-paths = select p.file as file,p.site as site,p.answer as answer,o.path as path from public-reports as p join operations as o on p.id=o.id;
+let public-owners = select r.file as file,r.site as site,r.answer as answer,m.crate as package,m.address as address,m.prefix as prefix from public-return-paths as r join module-prefixes as m on r.path=m.path;
+let public-enums = select r.file as file,r.site as site,c.name as name,c.address as address,c.member as member from public-owners as r join choice-cases as c on r.package=c.package where r.answer=concat("crate::",c.address,"::",c.name) or (r.answer=c.name or r.answer=concat("self::",c.name)) and r.address=c.address or r.answer=concat("super::types::",c.name) and c.address=concat(r.prefix,"types");
+let public-enum-imports = select p.site as site,p.member as member,i.binding as binding from public-enums as p join imported-worker-import-items as i on p.file=i.file where i.target=concat("crate::",p.address,"::",p.name);
+let public-replies = select t.site as site,t.pos as pos,t.text as text,t.kind as kind from public-reports as p join tokens as t on p.site=t.site where t.pos>=6;
+let public-dest = select l.site as site,l.text as binding,r.text as member from public-replies as l join public-replies as r on l.site=r.site where l.pos=6 and r.pos=9 and l.kind="ident" and r.kind="ident";
+let public-invalid = select site from public-replies where (pos=7 or pos=8) and kind!="colon" or pos>9 and kind!="r-paren" and (pos!=10 or kind!="comma");
+let public-labels = antijoin(left=public-dest,right=public-invalid,left-on=["site"],right-on=["site"]);
+let public-direct-members = select e.site as site,e.member as reply,e.binding as outcome from public-labels as e join public-enum-imports as i on e.site=i.site and e.member=i.member and e.binding=i.binding;
+let public-imported-members = select p.site as site,p.member as reply,i.binding as binding from public-enums as p join imported-worker-import-items as i on p.file=i.file where i.target=concat("crate::",p.address,"::",p.name,"::",p.member);
+let public-imported-answers = select a.site as site,m.reply as reply,a.name as outcome from native-globals as a join public-imported-members as m on a.site=m.site and a.name=m.binding;
+let public-local-names = select a.checker as checker,a.site as site,a.name as name from native-identifiers as a join native-fixtures as f on a.site=f.site;
+let public-local-paths = select a.site as site,r.value as value from public-local-names as a join public-paths as r on a.checker=r.checker and a.name=r.name;
+let public-short-members = select a.site as site,m.member as reply,m.binding as outcome from public-local-paths as a join public-enum-imports as m on a.site=m.site where a.value=concat(m.binding,"::",m.member);
+let public-full-members = select a.site as site,m.member as reply,m.name as outcome from public-local-paths as a join public-enums as m on a.site=m.site where a.value=concat("crate::",m.address,"::",m.name,"::",m.member);
+let public-local-members = union(left=public-short-members,right=public-full-members);
+let public-explicit-members = union(left=public-direct-members,right=public-imported-answers);
+let public-variants = union(left=public-local-members,right=public-explicit-members);
+let untyped-replies = antijoin(left=native-plain,right=public-enums,left-on=["site"],right-on=["site"]);
+let native-expected = union(left=untyped-replies,right=public-variants);
 let native-standard = antijoin(left=native-distinct,right=policy-masked,left-on=["file"],right-on=["file"]);
 let native-clear = antijoin(left=native-standard,right=policy-shadowed,left-on=["checker"],right-on=["checker"]);
 let native-cases = select p.checker as checker,p.file as file,p.subject as subject,p.id as id,p.site as site,r.reply as reply,r.outcome as outcome from native-clear as p join native-expected as r on p.site=r.site;
@@ -2572,7 +2637,10 @@ let loan-labels = union(left=loan-literals,right=loan-symbols);
 let loan-replies = select p.checker as checker,p.site as site,p.reply as name from native-cases as p;
 let loan-inputs = select p.checker as checker,p.site as site,a.input as name from native-cases as p join native-args as a on p.site=a.site;
 let loan-names = union(left=loan-replies,right=loan-inputs);
-let loan-named = select p.site as site,p.name as name,t.value as value from loan-names as p join loan-labels as t on p.checker=t.checker and p.name=t.name;
+let loan-bound = select p.site as site,p.name as name,t.value as value from loan-names as p join loan-labels as t on p.checker=t.checker and p.name=t.name;
+let public-names = select p.site as site,p.name as name,p.checker as checker from loan-names as p join public-fields as f on p.site=f.site;
+let public-symbols = select p.site as site,p.name as name,t.value as value from public-names as p join public-paths as t on p.checker=t.checker and p.name=t.name;
+let loan-named = union(left=loan-bound,right=public-symbols);
 let loan-direct-names = antijoin(left=loan-names,right=loan-named,left-on=["site","name"],right-on=["site","name"]);
 let loan-unbound = select site,name,name as value from loan-direct-names;
 let loan-normalized = union(left=loan-named,right=loan-unbound);
@@ -2601,7 +2669,43 @@ let applied-methods = select m.file as file,m.id as id from native-methods as m 
 let internal-probes = union(left=native-reads,right=native-recoveries);
 let native-proof = intersection(left=internal-probes,right=applied-methods);
 let base-proof = union(left=earlier-proofs,right=session-proof);
-let original-checks = union(left=base-proof,right=policy-proof);
+let public-observations = select id,file from public-probes;
+let public-contrasts = select a.id as id,a.file as file,a.first as first,a.second as second from native-adjacent as a join public-observations as o on a.file=o.file and a.id=o.id;
+let public-arg-atoms = select a.site as site,a.pos as pos,a.kind as kind,f.checker as checker from public-fields as f join policy-atoms as a on f.site=a.site where a.slot=4;
+let public-boundaries = select a.site as site,a.pos as pos,b.pos as prior from public-arg-atoms as a join public-arg-atoms as b on a.site=b.site where b.pos<=a.pos and (b.pos=1 or b.kind="comma");
+let public-slots = group-count(from=public-boundaries,keys=["site","pos"],count="slot",distinct="prior");
+let public-inputs = select a.site as site,a.pos as pos,s.slot as slot,a.input as input from loan-arguments as a join public-slots as s on a.site=s.site and a.pos=s.pos;
+let public-input-counts = group-count(from=public-inputs,keys=["site","slot"],count="n",distinct="pos");
+let public-bases = select a.site as site,a.slot as slot,a.input as input from public-inputs as a join public-input-counts as c on a.site=c.site and a.slot=c.slot where c.n=1;
+let public-direct-bases = select a.site as site,a.slot as slot,a.pos as pos,a.input as input from public-inputs as a join public-input-counts as c on a.site=c.site and a.slot=c.slot where c.n=2;
+let public-projections = select a.site as site,a.slot as slot,a.input as input,b.input as field from public-direct-bases as a join public-inputs as b on a.site=b.site and a.slot=b.slot where a.pos<b.pos;
+let public-field-locals = select a.checker as checker,a.name as name,e.id as id from single-locals as a join edges as e on a.stmt=e.parent where e.kind="field-expr";
+let public-field-roots = select a.checker as checker,a.name as name,a.id as id,r.name as input from public-field-locals as a join refs as r on a.id=r.id;
+let public-field-names = select a.id as owner,e.id as id from public-field-locals as a join edges as e on a.id=e.parent where e.kind="name-ref";
+let public-field-tokens = select n.owner as owner,e.child as id from public-field-names as n join "syntax-child" as e on n.id=e.parent;
+let public-field-terms = select t.owner as owner,w.text as field from public-field-tokens as t join tree as w on t.id=w.id where glob_any(w.kind,"{ident,int-number}");
+let public-field-aliases = select a.checker as checker,a.name as name,a.input as input,t.field as field from public-field-roots as a join public-field-terms as t on a.id=t.owner;
+let public-identities = select b.site as site,b.slot as slot,b.input as input,f.checker as checker from public-bases as b join public-fields as f on b.site=f.site;
+let public-simple = antijoin(left=public-identities,right=public-field-locals,left-on=["checker","input"],right-on=["checker","name"]);
+let public-aliased = select b.site as site,b.slot as slot,a.input as input,a.field as field from public-identities as b join public-field-aliases as a on b.checker=a.checker and b.input=a.name;
+let public-resolved = union(left=public-projections,right=public-aliased);
+let public-parameters = select a.checker as checker,p.name as input from declared-params as a join parameters as p on a.id=p.param;
+let public-origins = select p.site as site,p.slot as slot,p.input as input,p.field as field,f.checker as checker from public-resolved as p join public-fields as f on p.site=f.site;
+let public-supplied = select a.site as site,a.slot as slot,a.input as input,a.field as field from public-origins as a join public-parameters as p on a.checker=p.checker and a.input=p.input;
+let public-left = select p.first as first,p.second as second,a.slot as slot,a.input as input from public-contrasts as p join public-simple as a on p.first=a.site;
+let public-scalar-change = select p.first as first,p.second as second from public-left as p join public-simple as a on p.second=a.site and p.slot=a.slot where p.input!=a.input;
+let public-first-field = select p.first as first,p.second as second,a.slot as slot,a.input as input,a.field as field from public-contrasts as p join public-resolved as a on p.first=a.site;
+let public-second-field = select p.first as first,p.second as second,a.slot as slot,a.input as input,a.field as field from public-contrasts as p join public-resolved as a on p.second=a.site;
+let public-member-change = select p.first as first,p.second as second from public-first-field as p join public-resolved as a on p.second=a.site and p.slot=a.slot and p.input=a.input where p.field!=a.field;
+let public-different-left = select p.first as first,p.second as second from public-second-field as p join public-supplied as a on p.first=a.site and p.slot=a.slot where p.input!=a.input;
+let public-different-right = select p.first as first,p.second as second from public-first-field as p join public-supplied as a on p.second=a.site and p.slot=a.slot where p.input!=a.input;
+let public-different = union(left=public-different-left,right=public-different-right);
+let public-direct-changes = union(left=public-scalar-change,right=public-member-change);
+let public-changes = union(left=public-direct-changes,right=public-different);
+let public-evidence = select p.id as id,p.file as file from public-contrasts as p join public-changes as d on p.first=d.first and p.second=d.second;
+let public-proof = select id,file from public-evidence;
+let factory-checks = union(left=policy-proof,right=public-proof);
+let original-checks = union(left=base-proof,right=factory-checks);
 let unfiltered-proof = union(left=original-checks,right=native-proof);
 let nonchoice-proof = antijoin(left=unfiltered-proof,right=choice-methods,left-on=["id"],right-on=["id"]);
 let validated-choice = intersection(left=unfiltered-proof,right=choice-proof);
@@ -22417,3 +22521,1074 @@ where W: WorkerServicePort, W::Session<'a,B,A>: DetailServicePort {
 }
 '''
 then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "public-session-reads"
+scenario = "A factory-issued session proves its own and its direct supertrait’s infallible operations. The worker getter remains separate."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::gate::interface::GateServicePort;
+pub trait ReadServicePort: GateServicePort { fn adjust(&self, n: u8) -> u8; }
+'''
+given.files.'src/gate/interface.rs' = '''
+pub trait GateServicePort { fn allows(&self, n: u8) -> bool; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::gate::interface::GateServicePort;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, n: u8) -> u8 { n.wrapping_add((*self.0).into()) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> GateServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn allows(&self, n: u8) -> bool { n >= (*self.1).into() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(6), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(1), denied);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "public-session-denials"
+scenario = "No contrast is proven with a substitute, a repeated request or answer, self-derived expectations or an intervening statement."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::gate::interface::GateServicePort;
+pub trait ReadServicePort: GateServicePort { fn adjust(&self, n: u8) -> u8; }
+'''
+given.files.'src/gate/interface.rs' = '''
+pub trait GateServicePort { fn allows(&self, n: u8) -> bool; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::gate::interface::GateServicePort;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, n: u8) -> u8 { n.wrapping_add((*self.0).into()) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> GateServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn allows(&self, n: u8) -> bool { n >= (*self.1).into() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+mod unselected;
+mod private;
+mod elsewhere;
+mod unrelated;
+mod substitute;
+mod one_input;
+mod one_answer;
+mod derived;
+mod reassigned;
+mod aliased;
+mod interrupted;
+'''
+given.files.'src/read/service_test/unselected.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&other, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(6), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(1), denied);
+}
+'''
+given.files.'src/read/service_test/private.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::service::ReadService::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(6), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(1), denied);
+}
+'''
+given.files.'src/read/service_test/elsewhere.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((other.policy(), words, binder));
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(6), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(1), denied);
+}
+'''
+given.files.'src/read/service_test/unrelated.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Other::from((worker.policy(), words, binder));
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(6), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(1), denied);
+}
+'''
+given.files.'src/read/service_test/substitute.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(other.adjust(2), 3);
+    assert_eq!(other.adjust(6), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(other.allows(2), allowed);
+    assert_eq!(other.allows(1), denied);
+}
+'''
+given.files.'src/read/service_test/one_input.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(2), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(2), denied);
+}
+'''
+given.files.'src/read/service_test/one_answer.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(6), 3);
+    let allowed = true;
+    let denied = true;
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(1), denied);
+}
+'''
+given.files.'src/read/service_test/derived.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let result = subject.adjust(6);
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(6), result);
+    let allowed = true;
+    let denied = subject.allows(1);
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(1), denied);
+}
+'''
+given.files.'src/read/service_test/reassigned.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let mut subject = W::Session::from((worker.policy(), words, binder));
+    subject = other;
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(6), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(1), denied);
+}
+'''
+given.files.'src/read/service_test/aliased.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let n = 2;
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(n), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(n), denied);
+}
+'''
+given.files.'src/read/service_test/interrupted.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.adjust(2), 3); reset();
+    assert_eq!(subject.adjust(6), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(subject.allows(2), allowed); reset();
+    assert_eq!(subject.allows(1), denied);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "public-session-unrelated-port"
+scenario = "Another port on the same concrete loan is not a capability of its public session."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::gate::interface::GateServicePort;
+pub trait ReadServicePort { fn adjust(&self, n: u8) -> u8; }
+'''
+given.files.'src/gate/interface.rs' = '''
+pub trait GateServicePort { fn allows(&self, n: u8) -> bool; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::gate::interface::GateServicePort;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, n: u8) -> u8 { n.wrapping_add((*self.0).into()) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> GateServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn allows(&self, n: u8) -> bool { n >= (*self.1).into() }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.adjust(2), 3);
+    assert_eq!(subject.adjust(6), 7);
+    let allowed = true;
+    let denied = false;
+    assert_eq!(subject.allows(2), allowed);
+    assert_eq!(subject.allows(1), denied);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "public-session-enum-contrast"
+scenario = "Distinct field reads have different declared answers on the inherited port."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::gate::interface::GateServicePort;
+pub trait ReadServicePort: GateServicePort { fn adjust(&self, n: u8) -> u8; }
+'''
+given.files.'src/gate/interface.rs' = '''
+use crate::status::types::Verdict;
+pub trait GateServicePort { fn allows(&self, n: u8) -> Verdict; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::gate::interface::GateServicePort;
+use crate::status::types::Verdict;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, n: u8) -> u8 { n.wrapping_add((*self.0).into()) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> GateServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn allows(&self, n: u8) -> Verdict { if n >= (*self.1).into() { Verdict::Allowed } else { Verdict::Denied } }
+}
+'''
+given.files.'src/status/types.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict { Allowed, Denied }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "public-session-enum-denials"
+scenario = "Field inputs cannot be reused, read from the session or computed by another call. Only the declared enum and distinct members supply qualified answers."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::gate::interface::GateServicePort;
+pub trait ReadServicePort: GateServicePort { fn adjust(&self, n: u8) -> u8; }
+'''
+given.files.'src/gate/interface.rs' = '''
+use crate::status::types::Verdict;
+pub trait GateServicePort { fn allows(&self, n: u8) -> Verdict; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::gate::interface::GateServicePort;
+use crate::status::types::Verdict;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, n: u8) -> u8 { n.wrapping_add((*self.0).into()) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> GateServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn allows(&self, n: u8) -> Verdict { if n >= (*self.1).into() { Verdict::Allowed } else { Verdict::Denied } }
+}
+'''
+given.files.'src/status/types.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict { Allowed, Denied }
+'''
+given.files.'src/read/service_test.rs' = '''
+mod swapped;
+mod other_factory;
+mod shadowed;
+mod constructor;
+mod same_fields;
+mod reused_enum;
+mod duplicate_enum;
+mod mutator;
+mod wrong_enum;
+mod invented;
+mod duplicate_answer;
+mod duplicate_request;
+mod same_alias;
+mod derived_field;
+mod changing_arg;
+mod substituted;
+mod actual_reply;
+mod other_locals;
+mod wildcard;
+mod other_items;
+mod pretend_type;
+mod field_alias;
+mod same_alias_field;
+mod same_qualified;
+'''
+given.files.'src/read/service_test/swapped.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let mut subject = W::Session::from((worker.policy(), words, binder));
+    std::mem::swap(&mut subject, &mut other); let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/other_factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let held = super::super::factory::new(1, 2); let worker = fake(); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/shadowed.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let subject = other; let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/constructor.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = Wrong::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/same_fields.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &()); }
+fn check<W>(worker: &W, words: &mut (), binder: &()) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    let low = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/reused_enum.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let allowed = Verdict::Allowed; let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), allowed);
+}
+'''
+given.files.'src/read/service_test/duplicate_enum.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let allowed = Verdict::Allowed; let denied = Verdict::Allowed; let high = (2, 6);
+    assert_eq!(subject.allows(high.0), allowed);
+    assert_eq!(subject.allows(low.0), denied);
+}
+'''
+given.files.'src/read/service_test/mutator.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    replace(&mut subject); let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/wrong_enum.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::other::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/invented.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Missing);
+}
+'''
+given.files.'src/read/service_test/duplicate_answer.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Allowed);
+}
+'''
+given.files.'src/read/service_test/duplicate_request.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(high.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/same_alias.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = low;
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/derived_field.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (subject.adjust(2), 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/changing_arg.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.next()), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/substituted.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(alternate.allows(high.0), Verdict::Allowed);
+    assert_eq!(alternate.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/actual_reply.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), subject.allows(low.0));
+}
+'''
+given.files.'src/read/service_test/other_locals.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    let yes = crate::other::types::Verdict::Allowed;
+    let no = crate::other::types::Verdict::Denied;
+    assert_eq!(subject.allows(high.0), yes);
+    assert_eq!(subject.allows(low.0), no);
+}
+'''
+given.files.'src/read/service_test/wildcard.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::other::types::Verdict::*;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Allowed);
+    assert_eq!(subject.allows(low.0), Denied);
+}
+'''
+given.files.'src/read/service_test/other_items.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::other::types::Verdict::{Allowed, Denied};
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Allowed);
+    assert_eq!(subject.allows(low.0), Denied);
+}
+'''
+given.files.'src/read/service_test/pretend_type.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::other::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    let yes = Verdict::Allowed;
+    let no = Verdict::Denied;
+    assert_eq!(subject.allows(high.0), yes);
+    assert_eq!(subject.allows(low.0), no);
+}
+'''
+given.files.'src/read/service_test/field_alias.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let n = low.0;
+    assert_eq!(subject.allows(n), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/same_alias_field.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let n = low.0; let m = low.0;
+    assert_eq!(subject.allows(n), Verdict::Allowed);
+    assert_eq!(subject.allows(m), Verdict::Denied);
+}
+'''
+given.files.'src/read/service_test/same_qualified.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    let yes = Verdict::Allowed;
+    assert_eq!(subject.allows(high.0), yes);
+    assert_eq!(subject.allows(low.0), Verdict::Allowed);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "public-session-two-fields"
+scenario = "The same input tuple supplies different positions."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::gate::interface::GateServicePort;
+pub trait ReadServicePort: GateServicePort { fn adjust(&self, n: u8) -> u8; }
+'''
+given.files.'src/gate/interface.rs' = '''
+use crate::status::types::Verdict;
+pub trait GateServicePort { fn allows(&self, n: u8) -> Verdict; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::gate::interface::GateServicePort;
+use crate::status::types::Verdict;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, n: u8) -> u8 { n.wrapping_add((*self.0).into()) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> GateServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn allows(&self, n: u8) -> Verdict { if n >= (*self.1).into() { Verdict::Allowed } else { Verdict::Denied } }
+}
+'''
+given.files.'src/status/types.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict { Allowed, Denied }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    assert_eq!(subject.allows(low.1), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "public-session-field-alias"
+scenario = "A local binds another field on the same input."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::gate::interface::GateServicePort;
+pub trait ReadServicePort: GateServicePort { fn adjust(&self, n: u8) -> u8; }
+'''
+given.files.'src/gate/interface.rs' = '''
+use crate::status::types::Verdict;
+pub trait GateServicePort { fn allows(&self, n: u8) -> Verdict; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::gate::interface::GateServicePort;
+use crate::status::types::Verdict;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, n: u8) -> u8 { n.wrapping_add((*self.0).into()) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> GateServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn allows(&self, n: u8) -> Verdict { if n >= (*self.1).into() { Verdict::Allowed } else { Verdict::Denied } }
+}
+'''
+given.files.'src/status/types.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict { Allowed, Denied }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let n = low.1;
+    assert_eq!(subject.allows(n), Verdict::Allowed);
+    assert_eq!(subject.allows(low.0), Verdict::Denied);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "public-session-local-outcomes"
+scenario = "Named answers refer to different members of the declared enum."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::gate::interface::GateServicePort;
+pub trait ReadServicePort: GateServicePort { fn adjust(&self, n: u8) -> u8; }
+'''
+given.files.'src/gate/interface.rs' = '''
+use crate::read::types::Verdict;
+pub trait GateServicePort { fn allows(&self, n: u8) -> Verdict; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::gate::interface::GateServicePort;
+use super::types::Verdict;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, n: u8) -> u8 { n.wrapping_add((*self.0).into()) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> GateServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn allows(&self, n: u8) -> Verdict { if n >= (*self.1).into() { Verdict::Allowed } else { Verdict::Denied } }
+}
+'''
+given.files.'src/read/types.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict { Allowed, Denied }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::read::types::Verdict;
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    let yes = Verdict::Allowed;
+    let no = Verdict::Denied;
+    assert_eq!(subject.allows(high.0), yes);
+    assert_eq!(subject.allows(low.0), no);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "public-session-imported-variants"
+scenario = "The exact returned enum supplies both imported variants."
+given.files.'src/worker/interface.rs' = '''
+use crate::read::interface::ReadServicePort;
+pub trait WorkerServicePort {
+    type Policy<'a> where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_>;
+    type Session<'a, B, W>: ReadServicePort + From<(Self::Policy<'a>, &'a mut W, &'a B)> where Self: 'a, B: 'a, W: 'a;
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::gate::interface::GateServicePort;
+pub trait ReadServicePort: GateServicePort { fn adjust(&self, n: u8) -> u8; }
+'''
+given.files.'src/gate/interface.rs' = '''
+use crate::status::types::Verdict;
+pub trait GateServicePort { fn allows(&self, n: u8) -> Verdict; }
+'''
+given.files.'src/read/factory.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::service::ReadService;
+pub fn new(seed: u8, bias: u8) -> impl WorkerServicePort { ReadService::new(seed, bias) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort;
+use crate::gate::interface::GateServicePort;
+use crate::status::types::Verdict;
+pub(super) struct ReadService<I, F, B = (), W = ()>(I, F, B, W);
+impl<I, F> ReadService<I, F> { pub(super) fn new(seed: I, bias: F) -> Self { Self(seed, bias, (), ()) } }
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>> WorkerServicePort for ReadService<I, F> {
+    type Policy<'a> = (&'a I, &'a F) where Self: 'a;
+    fn policy(&self) -> Self::Policy<'_> { (&self.0, &self.1) }
+    type Session<'a, B, W> = ReadService<&'a I, &'a F, &'a B, &'a mut W> where Self: 'a, B: 'a, W: 'a;
+}
+impl<'a, I, F, B, W> From<((&'a I, &'a F), &'a mut W, &'a B)> for ReadService<&'a I, &'a F, &'a B, &'a mut W> {
+    fn from(((seed, bias), words, binder): ((&'a I, &'a F), &'a mut W, &'a B)) -> Self { Self(seed, bias, binder, words) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> ReadServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn adjust(&self, n: u8) -> u8 { n.wrapping_add((*self.0).into()) }
+}
+impl<I: Copy + Into<u8>, F: Copy + Into<u8>, B, W> GateServicePort for ReadService<&I, &F, &B, &mut W> {
+    fn allows(&self, n: u8) -> Verdict { if n >= (*self.1).into() { Verdict::Allowed } else { Verdict::Denied } }
+}
+'''
+given.files.'src/status/types.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub enum Verdict { Allowed, Denied }
+'''
+given.files.'src/read/service_test.rs' = '''
+use crate::worker::interface::WorkerServicePort;
+use super::interface::ReadServicePort as _;
+use crate::gate::interface::GateServicePort as _;
+use crate::status::types::Verdict::{Allowed, Denied};
+#[test] fn reads() { let worker = super::factory::new(1, 2); check(&worker, &mut (), &(), (1, 2)); }
+fn check<W>(worker: &W, words: &mut (), binder: &(), low: (u8, u8)) where W: WorkerServicePort {
+    let subject = W::Session::from((worker.policy(), words, binder));
+    let high = (2, 6);
+    assert_eq!(subject.allows(high.0), Allowed);
+    assert_eq!(subject.allows(low.0), Denied);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]

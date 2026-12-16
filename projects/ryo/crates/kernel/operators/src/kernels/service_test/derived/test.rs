@@ -1,22 +1,22 @@
 //! Derived requests now bind to a typed kernel and borrow the worker's equality postings.
 #![cfg(test)]
-use crate::active_kernel;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
+use crate::operator_catalog::concepts::operator_bindings;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedOverview;
 use crate::run::interface::RunServicePort as _;
+use crate::run::types::TestFrame;
 use crate::test_tables::TestTable;
 use crate::{
     cases, kernels::types::KernelRun, operator_catalog::errors::NoColumnNamedFault,
     operator_catalog::errors::OperatorFault,
     operator_catalog::interface::OperatorCatalogServicePort as _,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorItems,
-    operator_catalog::types::OperatorName, operator_catalog::types::OrderArguments,
-    prepare::interface::PrepareServicePort as _, prepare::types::LogicalNode,
-    prepare::types::PlanInput, prepare::types::PlanInputList, prepare::types::StepScope,
-    run::types::NodeTable, test_dispatch, test_streams, test_worker,
+    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
+    operator_catalog::types::OrderArguments, prepare::interface::PrepareServicePort as _,
+    prepare::types::LogicalNode, prepare::types::PlanInput, prepare::types::PlanInputList,
+    prepare::types::StepScope, run::types::NodeTable, test_dispatch, test_streams, test_worker,
 };
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -66,7 +66,7 @@ fn prepared_and_refused_metadata() {
     )
     .prepare(&program, &[], &mut dictionary)
     .unwrap();
-    let catalog = crate::operator_catalog::factory::new(OperatorItems, Off);
+    let catalog = crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off);
     cases::check(
         PREPARATION,
         "the_kind_names_the_request_variant",
@@ -189,7 +189,7 @@ fn mismatched_recipe_preserves_the_output_slot() {
     .unwrap();
     let binding = work.plan.as_ref().nodes[0].binding.as_ref().unwrap();
     let frame_slots = [const { OnceCell::new() }; 2];
-    let (driver, buffers) = work.worker.split_frame();
+    let TestFrame { driver, buffers } = work.worker.split_frame();
     for (origin, label) in [
         (DISPATCH, "inputs_of_another_kind_are_the_wrong_operation"),
         (BUILD, "inputs_of_another_kind_are_the_wrong_operation"),
@@ -199,22 +199,27 @@ fn mismatched_recipe_preserves_the_output_slot() {
         let run = KernelRun {
             program: &work.plan,
             node: work.node,
-            buffers,
             excluded: None,
             frame_slots: &frame_slots,
-            primary_reader: None,
-            rows_in: 0_u64.into(),
+            rows_in: 7_u64.into(),
             output: NodeTable::Absent,
         };
-        let result =
-            active_kernel::factory::new(&kernels, driver, &mut work.input, &mut work.context)
-                .kernel(binding, run);
+        let result = crate::kernels::service_test::open(
+            &kernels,
+            driver,
+            &mut work.input,
+            &mut work.context,
+            buffers,
+            run,
+        )
+        .kernel(binding);
         cases::check(
             origin,
             label,
             &Err(OperatorFault::WrongOperation),
             &result.answer,
         );
+        assert_eq!(result.rows_in, 7_u64.into());
         assert!(matches!(result.output, NodeTable::Absent));
     }
 }

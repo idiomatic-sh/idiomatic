@@ -9,11 +9,11 @@ use crate::prepare::types::HostedNumber;
 use crate::prepare::types::InputNumber;
 use crate::relation_fill::interface::RelationFillServicePort;
 use crate::run::types::FactRows;
-use crate::run::types::FieldWords;
 use crate::run::types::HeldRows;
 use crate::run::types::NativeExtent;
 use crate::run::types::RunPhase;
 use crate::run::types::TextCarriage;
+use crate::run::types::TraversalFieldWords;
 use crate::steps::types::RelationInput;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::FixtureFill;
@@ -125,7 +125,7 @@ impl<Tree: TreeReadServicePort> PlanInputsServicePort<Store> for Observed<'_, Tr
     fn kind_words(&self) -> &[CellWord] {
         self.input.kind_words()
     }
-    fn field_words(&self) -> FieldWords<'_> {
+    fn field_words(&self) -> TraversalFieldWords<'_> {
         self.input.field_words()
     }
     fn native_extent(&self, relation: RelationInput) -> NativeExtent {

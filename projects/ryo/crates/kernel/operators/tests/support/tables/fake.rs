@@ -57,7 +57,7 @@ fn coordinate(value: usize) -> u32 {
 type Postings = HashMap<CellWord, Vec<RowNumber>>;
 
 /// Immutable column data whose clones preserve the original cells.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct TestTable(Arc<Contents>);
 /// Immutable columns and per-column lazy indexes shared by readers.
 #[derive(Debug)]
@@ -72,6 +72,13 @@ pub(crate) struct Contents {
     indices: OnceLock<Vec<OnceLock<Postings>>>,
     /// Distinct keys cached in ascending word order by column.
     keys: OnceLock<Vec<OnceLock<Arc<[CellWord]>>>>,
+}
+// Compare the visible table, including column names and zero-width row counts.
+// Warming an index does not alter the answer.
+impl PartialEq for Contents {
+    fn eq(&self, other: &Self) -> bool {
+        self.shape == other.shape && self.rows == other.rows && self.columns == other.columns
+    }
 }
 impl AsRef<Arc<Contents>> for TestTable {
     fn as_ref(&self) -> &Arc<Contents> {
@@ -128,9 +135,13 @@ impl TestTable {
     pub(crate) fn vocabulary_words(&self) -> &[CellWord] {
         self.0.columns.first().map_or(&[], Vec::as_slice)
     }
+    /// The schema supplied when constructing this table.
+    pub(crate) fn shape(&self) -> &Shape {
+        &self.0.shape
+    }
     /// Column names in their original physical order.
     pub(crate) fn names(&self) -> impl Iterator<Item = &str> {
-        self.0.shape.as_ref().iter().map(|col| col.name.as_ref())
+        self.shape().as_ref().iter().map(|col| col.name.as_ref())
     }
     /// Build a fixture from complete rows, retaining the zero-width row count.
     pub(crate) fn from_rows(shape: &Shape, rows: &[&[u64]]) -> Self {
@@ -185,7 +196,7 @@ impl<const DIRECT: bool> ColumnRead for TestCursor<'_, DIRECT> {
     }
 }
 /// Reader passed straight to real operators.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TestReader<'a, const COUNTED: bool = false, const DIRECT: bool = false>(
     &'a Contents,
 );

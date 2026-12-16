@@ -1,7 +1,7 @@
 //! Hierarchy axis traversal over native syntax trees and materialized edge rows.
 use super::interface::AxisServicePort;
 use super::schema::{
-    AxisPlan, Domain, INITIAL_VISITED_SLOTS, Links, MAX_RETAINED_VISITED_SLOTS, NodeEncounter,
+    AxisLinks, AxisPlan, Domain, INITIAL_VISITED_SLOTS, MAX_RETAINED_VISITED_SLOTS, NodeEncounter,
     TreeDomainCoverage, VisitEpoch, VisitedCount, VisitedIndex, VisitedMask, VisitedNodes,
     VisitedSlot,
 };
@@ -11,11 +11,13 @@ use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{Direction, ExistsMark, ProbeMark, RowCondition};
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::BorrowedIndex;
-use crate::operator_catalog::concepts::columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
+use crate::operator_catalog::concepts::paired_columns::schema::{
+    BorrowedIndex, DeclaredFieldIndex,
+};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::constants::{AXIS_CHILD, AXIS_ID};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{AxisArguments, OperatorCall as Call};
@@ -24,7 +26,7 @@ use crate::prepare::types::{
     BoundNode, BoundSource, PreparedProgram, Producer, StepScope, TreeForm,
 };
 use crate::run::types::{NativeExtent, RunPhase};
-use crate::steps::types::NodeAddress;
+use crate::steps::schema::NodeAddress;
 use crate::steps::types::{RelationInput, SourceOrdinal};
 use instrumentation::Instruments;
 use rustc_hash::FxHasher;
@@ -350,7 +352,7 @@ impl<S: Tables, P: PlanInputsServicePort<S>, I, R, W> AxisPlanServicePort<S>
         let Some(dom_shape) = node.source_shapes.get(2) else {
             return TreeDomainCoverage::Filtered;
         };
-        if ColumnNumber::try_from(BorrowedIndex(dom_shape, AXIS_ID)).is_err() {
+        if DeclaredFieldIndex::try_from(BorrowedIndex(dom_shape, AXIS_ID)).is_err() {
             return TreeDomainCoverage::Filtered;
         }
         let Some(Producer::Node(dom_id)) = node.producers.get(2) else {
@@ -378,7 +380,9 @@ impl<S: Tables, P: PlanInputsServicePort<S>, I, R, W> AxisPlanServicePort<S>
         let BoundOperation::Select(selection) = &step.as_ref().data else {
             return TreeDomainCoverage::Filtered;
         };
-        let Ok(id_pos) = ColumnNumber::try_from(BorrowedIndex(&dom_node.shape, AXIS_ID)) else {
+        let Ok(id_pos) = DeclaredFieldIndex::try_from(BorrowedIndex(&dom_node.shape, AXIS_ID))
+            .map(ColumnNumber::from)
+        else {
             return TreeDomainCoverage::Filtered;
         };
         let Some(Scalar::Column(src, logical_col, CellKind::Node)) = selection
@@ -448,20 +452,22 @@ where
     P: PlanInputsServicePort<S>,
 {
     /// Resolve both column ordinals on the supplied edge reader.
-    fn row_links(shape: &Shape) -> Result<Links, OperatorFault> {
-        Ok(Links::Rows {
-            parent: ColumnNumber::try_from(BorrowedIndex(
+    fn row_links(shape: &Shape) -> Result<AxisLinks, OperatorFault> {
+        Ok(AxisLinks::Rows {
+            parent: ColumnNumber::from(DeclaredFieldIndex::try_from(BorrowedIndex(
                 shape,
                 <&str>::from(NameRef::PARENT).into(),
-            ))?,
-            child: ColumnNumber::try_from(BorrowedIndex(shape, AXIS_CHILD))?,
+            ))?),
+            child: ColumnNumber::from(DeclaredFieldIndex::try_from(BorrowedIndex(
+                shape, AXIS_CHILD,
+            ))?),
         })
     }
 
     /// Read one adjacency list lazily so existential walks never fetch the tail.
     fn neighbors(
         &self,
-        links: &Links,
+        links: &AxisLinks,
         node: NodeId,
         direction: Direction,
     ) -> Result<impl Iterator<Item = NodeId>, OperatorFault> {
@@ -470,7 +476,7 @@ where
         let mut ancestor = None;
         let mut children = None;
         match *links {
-            Links::Rows { parent, child } => {
+            AxisLinks::Rows { parent, child } => {
                 let source = self
                     .readers
                     .edges
@@ -488,7 +494,7 @@ where
                         .map(move |row| NodeId::from(u64::from(endpoint.at(row)))),
                 );
             }
-            Links::Tree(limit) => {
+            AxisLinks::Tree(limit) => {
                 if let Ok(position) = u32::try_from(u64::from(node))
                     && u64::from(position) < u64::from(limit)
                 {
@@ -519,7 +525,7 @@ where
     /// Push children in reverse order so the next pop descends into the first child.
     fn descendants(
         &self,
-        links: &Links,
+        links: &AxisLinks,
         node: NodeId,
         stack: &mut Vec<NodeId>,
     ) -> Result<(), OperatorFault> {
@@ -545,11 +551,11 @@ where
     /// Siblings belong to the source tree's ordered child list.
     fn sibling(
         &self,
-        links: &Links,
+        links: &AxisLinks,
         start: NodeId,
         direction: Direction,
     ) -> Result<Option<NodeId>, OperatorFault> {
-        let Links::Tree(limit) = links else {
+        let AxisLinks::Tree(limit) = links else {
             return Err(OperatorFault::WrongBinding);
         };
         let tree = self.inputs.tree();
@@ -594,13 +600,16 @@ where
         args: &AxisArguments,
         shape: &Shape,
         domain_shape: Option<&Shape>,
-        links: &Links,
+        links: &AxisLinks,
     ) -> Result<(), OperatorFault> {
         let Some(domain_shape) = domain_shape else {
             return self.traverse(args, shape, links, Domain::Universal);
         };
         let source = self.readers.domain.ok_or(OperatorFault::MissingInput)?;
-        let column = ColumnNumber::try_from(BorrowedIndex(domain_shape, AXIS_ID))?;
+        let column = ColumnNumber::from(DeclaredFieldIndex::try_from(BorrowedIndex(
+            domain_shape,
+            AXIS_ID,
+        ))?);
         let count = usize::from(source.rows());
         if count > SMALL_DOMAIN_SCAN_LIMIT {
             return self.traverse(args, shape, links, Domain::Indexed(column));
@@ -623,7 +632,7 @@ where
         self,
         args: &AxisArguments,
         shape: &Shape,
-        links: &Links,
+        links: &AxisLinks,
         domain: Domain<'_>,
     ) -> Result<(), OperatorFault> {
         let input = self.readers.input;
@@ -633,9 +642,11 @@ where
             readers: self.readers,
             writer: (),
         };
-        let src = input.column(ColumnNumber::try_from(BorrowedIndex(shape, AXIS_ID))?);
-        let access = column_access::new(input);
-        let output_columns = access.all_columns()?;
+        let src = input.column(ColumnNumber::from(DeclaredFieldIndex::try_from(
+            BorrowedIndex(shape, AXIS_ID),
+        )?));
+
+        let output_columns = input.all_columns()?;
         let mut seen = VisitedNodes::default();
         let mut stack = Vec::new();
         let mut queue = VecDeque::new();
@@ -643,12 +654,11 @@ where
             let start = NodeId::from(u64::from(src.at(row_number)));
             let mut emit = |candidate: NodeId| {
                 let node = CellWord::from(u64::from(candidate));
-                let row = access.with_field(&output_columns, row_number, CellKind::Node, node);
+                let row = ProjectedRow::from((&output_columns, row_number, CellKind::Node, node));
                 RowWriteServicePort::project_row(self.writer, row);
             };
             visited_clear(&mut seen);
             stack.clear();
-            stack.push(start);
             match args.direction {
                 Direction::NextSibling | Direction::PreviousSibling => {
                     if let Some(candidate) = graph.sibling(links, start, args.direction)?
@@ -675,14 +685,13 @@ where
                     }
                 }
                 Direction::Deep => {
-                    let Links::Tree(_) = links else {
+                    let AxisLinks::Tree(_) = links else {
                         return Err(OperatorFault::WrongOperation);
                     };
                     let tree = graph.inputs.tree();
                     let Ok(origin) = u32::try_from(u64::from(start)) else {
                         continue;
                     };
-                    stack.clear();
                     graph.descendants(links, start, &mut stack)?;
                     while let Some(candidate) = stack.pop() {
                         let position = u32::try_from(u64::from(candidate))
@@ -702,6 +711,7 @@ where
                 | Direction::Child
                 | Direction::Ancestor
                 | Direction::Descendant) => {
+                    stack.push(start);
                     let transitive =
                         matches!(direction, Direction::Ancestor | Direction::Descendant);
                     'walk: while let Some(candidate) = stack.pop() {
@@ -778,7 +788,7 @@ where
         let domain = filtered
             .then(|| shapes.get(2).ok_or(OperatorFault::MissingInput))
             .transpose()?;
-        let links = Links::Tree(NodeId::from(limit));
+        let links = AxisLinks::Tree(NodeId::from(limit));
         self.axis_run(args, shape, domain, &links)
     }
     fn run_filled(self, args: &AxisArguments, shapes: &[Shape]) -> Result<(), OperatorFault> {

@@ -3,6 +3,8 @@ use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 
 /// Row grouping shared by this worker's operators.
 pub trait GroupWorkerServicePort {
+    /// Grouping policy installed at worker construction.
+    type Groups: RowGroupsServicePort;
     /// Borrow the grouping policy selected for this worker.
-    fn row_groups(&self) -> &impl RowGroupsServicePort;
+    fn row_groups(&self) -> &Self::Groups;
 }

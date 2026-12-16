@@ -1,20 +1,20 @@
-//! Bind the worker to the caller's recursive driver, table store and recorder.
+//! Bind the worker to the caller's recursive driver, owned frame and recorder.
 use super::interface::RunServicePort;
 use super::service::RunService;
+use crate::frame_owner::interface::FrameOwnerServicePort;
 use crate::run_driver::interface::RunDriverServicePort;
-use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// Open one worker with the selected producer policy and worker-local store.
-pub fn new<S, D, I>(
+/// Bind the producer policy and ready frame. The frame supplies the
+/// composition root's observer for both publication and request measurements.
+pub fn new<S, D>(
     driver: D,
-    store: S,
-    instruments: I,
+    frame: impl FrameOwnerServicePort<Store = S>,
 ) -> impl RunServicePort<S, Prefix = D::Prefix>
 where
     S: Tables,
     D: RunDriverServicePort<S>,
-    I: Instruments,
 {
-    RunService::new(driver, store, instruments)
+    let instruments = frame.operation_observer().clone();
+    RunService::new(driver, frame, instruments)
 }

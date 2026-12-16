@@ -3,14 +3,15 @@ use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
-use crate::test_tables::Store;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
 
 #[test]
 fn shape_routing_observes_the_replacement_and_fallback() {
     let recorder = Recorder::default();
-    check(&super::super::super::factory::new::<Store, _, _>(
+    check(&super::super::super::factory::new(
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
         OperatorName::Project,
         crate::test_worker::kernels(ryo_symbols::factory::new(Off), Off),
@@ -24,16 +25,17 @@ fn shape_routing_observes_the_replacement_and_fallback() {
 
 fn check(service: &impl OperatorShapeServicePort<OperatorCall>) {
     let (input, project, union) = crate::kernels::service_test::unary();
-    let expected = input.clone();
-    assert_eq!(service.shape_of(&project, &[&input]), Ok(expected));
+    let expected = Shape::from(vec![ShapeColumn {
+        name: String::from("item").into(),
+        kind: CellKind::Number,
+    }]);
+    assert_eq!(input, expected);
+    assert_eq!(service.shape_of(&project, &[&input]), Ok(expected.clone()));
     assert_eq!(
         service.shape_of(&project, &[]),
         Err(OperatorFault::MissingInput)
     );
-    assert_eq!(
-        service.shape_of(&union, &[&input, &input]),
-        Ok(input.clone())
-    );
+    assert_eq!(service.shape_of(&union, &[&input, &input]), Ok(expected));
     assert_eq!(
         service.shape_of(&union, &[&input]),
         Err(OperatorFault::MissingInput)

@@ -1,19 +1,29 @@
-pub(crate) mod candidate_cursor;
-pub(crate) mod candidate_inputs;
+pub mod candidate_cursor;
+pub mod capture_dictionary;
+pub mod capture_walk;
 pub(crate) mod column_access;
-pub mod columns;
-/// Recorder ownership for measured operations.
-pub mod observation;
+pub(crate) mod line_fit;
+pub mod occurrence_sink;
+/// Built-in operator behavior and the contract for replacement collections.
+pub mod operator_bindings;
+/// Share a selected collection across catalog and worker calls.
+pub mod operator_selection;
 pub(crate) mod ordered_dfs_execution;
-pub(crate) mod ordered_dfs_kernel;
+/// Bind ordered traversal to an open pair and caller-owned storage.
+pub mod ordered_dfs_kernel;
 pub mod ordered_match_groups;
 /// Merge ordered key streams on the worker.
 pub mod ordered_match_keys;
 pub mod ordered_pair;
+pub mod output_binding;
+pub mod paired_columns;
 /// Row and column streams supplied to the selected output.
 pub mod row_write;
-pub(crate) mod select_execution;
-pub(crate) mod worklist_columns;
+/// Compile the candidate source for each predicate.
+pub mod select_execution;
+pub(crate) mod span_endpoints;
+pub(crate) mod span_interval;
+pub mod worklist_columns;
 pub(crate) mod worklist_execution;
-pub(crate) mod worklist_lattice;
-pub(crate) mod worklist_traversal;
+pub mod worklist_lattice;
+pub mod worklist_traversal;

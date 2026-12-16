@@ -1,21 +1,20 @@
 //! Catalog and execution behavior for the group-digest operator.
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort;
-use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::factory as column_access;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::schema::{
+use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, NamedField, SelectedFields,
 };
-use crate::operator_catalog::concepts::columns::schema::{InputShapes, RowNumbers};
-use crate::operator_catalog::concepts::observation::interface::ObservationServicePort as _;
+use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupDigestArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
+use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::{Group, Groups};
 use instrumentation::Instruments as _;
 use rustc_hash::{FxHashSet, FxHasher};
@@ -37,7 +36,10 @@ fn inputs(arguments: &GroupDigestArguments) -> StepInputs {
 /// Derive this operator’s output columns without reading any rows.
 fn shape(arguments: &GroupDigestArguments, shapes: &[&Shape]) -> Result<Shape, OperatorFault> {
     let source = <&Shape>::try_from(InputShapes(shapes))?;
-    let mut output = Vec::try_from(SelectedFields(source, &arguments.keys))?;
+    let mut output = Vec::from(SelectedFields::try_from((
+        source,
+        arguments.keys.as_slice(),
+    ))?);
     let _distinct_column = <&ShapeColumn>::try_from(NamedField(source, &arguments.distinct))?;
     output.extend([
         ShapeColumn {
@@ -79,12 +81,12 @@ where
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
-                let columns = Vec::try_from(DeclaredFieldIndices(shape, &arguments.keys))?;
-                let keys = column_access::new(source).cursors(&columns);
-                let at = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.distinct))?;
+                let columns = Vec::from(DeclaredFieldIndices::try_from((shape, arguments.keys.as_slice()))?);
+                let keys = source.cursors(&columns);
+                let at = ColumnNumber::from(DeclaredFieldIndex::try_from((shape, &arguments.distinct))?);
                 let distinct = source.column(at);
                 let kind = source.kind(at);
-                let projected = grouping.bind_columns(&keys);
+                let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &keys));
                 let mut groups = Groups::<FxHashSet<ValueDigest>>::default();
                 for index in RowNumbers::try_from(source.rows())? {
                     let word = distinct.at(index);
@@ -126,7 +128,7 @@ where
                         digest.write_u64(value.0);
                     }
 
-                    writer.project_row(column_access::new(source).with_count(
+                    writer.project_row(source.with_count(
                         first,
                         &columns,
                         &keys,

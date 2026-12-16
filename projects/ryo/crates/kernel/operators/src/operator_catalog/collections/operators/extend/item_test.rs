@@ -1,7 +1,10 @@
 //! Preserve input cells when a constant suffix is written to the worker's prefix writer.
 use crate::cases::Recipe;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
+use crate::kernels::schema::GraphScratch;
 use crate::prepare::types::PreparedNode;
+use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::interface::RunServicePort;
 use crate::run::types::NodeTable;
 use crate::test_tables::Store;
@@ -155,7 +158,7 @@ fn extend_refuses() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Extend, super::factory::new),
+        operator_sample!(Extend, super::factory::new),
         OperatorName::Extend,
         &[0],
         crate::cases::appended(&[("extra", CellKind::Symbol)]),
@@ -168,7 +171,7 @@ fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
     let recorder = Recorder::default();
     let dictionaries = ryo_symbols::factory::new(recorder.clone());
     let symbols = dictionaries.layer(&FrozenDictionary::default());
-    let worker = crate::test_kernels::worker(dictionaries, Off);
+    let worker = crate::kernels::concepts::unary_binding::service_test::worker(dictionaries, Off);
     let arguments = ExtendArguments {
         from: 0.into(),
         values: vec![ExtendedValue {
@@ -194,6 +197,11 @@ fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
         &source.reader(),
         &mut file,
         &mut writer,
+        UnaryScratch {
+            graph: &mut GraphScratch::default(),
+            projected: &mut DistinctRows::default(),
+            numbers: &mut Vec::new(),
+        },
     )
     .extend(&arguments)
     .expect("extension");

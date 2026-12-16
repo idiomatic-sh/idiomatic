@@ -11,12 +11,14 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall as Call, SelectArguments};
 use crate::prepare::concepts::predicates::schema::{GlobBudget, SourceColumn};
 use crate::prepare::schema::PatternBinding;
+use crate::prepare::types::PreparingGraph;
 use crate::prepare::types::{
     BoundSource, ColumnOrigin, ColumnSet, Demand, Gate, InputDemand, InputNumber, InputSet,
     LogicalProgram, PreparedProgram, Producer, RowFailure, RuleFault, StepScope, StepSummary,
     StepTest,
 };
-use crate::steps::types::{NodeAddress, PlanNodeId};
+use crate::steps::schema::NodeAddress;
+use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
 use ryo_symbols::intern::interface::InternServicePort;
@@ -64,7 +66,7 @@ impl<I: Instruments, W: InternServicePort> DemandsServicePort for DemandsService
         self.instruments.measure_result(
             concat!(module_path!(), stringify!(::collect_demands)).into(),
             || {
-                let graph = &mut graph.0;
+                let graph = PreparingGraph::from(graph).0;
                 let mut visited = vec![None; graph.nodes.len()];
                 let mut pending = Vec::new();
                 let mut global = FxHashMap::default();

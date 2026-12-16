@@ -2,19 +2,20 @@
 use super::interface::StepSnapshotServicePort;
 use super::types::{PoolEncoder, RestoredPools};
 use crate::compare::concepts::glob_pattern::types::{AuthoredGlob, GlobIndex, OwnedGlobText};
-use crate::operator_catalog::types::OperatorCall;
+use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::types::{
-    BoundNode, Consumers, Gate, NodeProfile, RowFailure, StepScope, StepSummary, StopDeps,
-    StopFlags, SubjectScope,
+    BoundNode, BoundSource, Consumers, Gate, NodeProfile, Producer, RowFailure, StepScope,
+    StepSummary, StopDeps, StopFlags, SubjectScope,
 };
+use crate::run::service_test::Calls;
 use crate::snapshot::schema::{GlobPoolId, RegexPoolId};
 use crate::snapshot::types::{
     BoundNodeSnapshot, CallPoolId, ConsumersSnapshot, FaultRiskSnapshot, FileDomainSnapshot,
     GlobByteOffset, GlobPoolEntry, InterpretedGlobSnapshot, MultiplicityBlindnessSnapshot,
     NodeProfileSnapshot, OptionalNodeFault, OptionalPreparedStep, PatternString,
-    PreparedRestoreFault, ProbeReachabilitySnapshot, RelationDepsMask, RelationOverflowSnapshot,
-    ScanSelectivitySnapshot, ShapePoolId, StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue,
-    TraversalCostSnapshot,
+    PreparedRestoreFault, ProbeReachabilitySnapshot, ProducerSnapshot, RelationDepsMask,
+    RelationOverflowSnapshot, ScanSelectivitySnapshot, ShapePoolId, StopDepsSnapshot,
+    StopFlagsBits, SubgraphWeightValue, TraversalCostSnapshot,
 };
 use crate::steps::types::RelationInput;
 use instrumentation::Off;
@@ -113,6 +114,23 @@ fn restored_pools(first: Shape, second: Shape) -> RestoredPools {
 #[test]
 fn pool_encoder_deduplicates_shapes_and_regexes_and_validates_glob_bounds() {
     check(&super::factory::new(Off));
+    let kit = Recorder::default();
+    check(&super::factory::new(kit.clone()));
+    // Encode one node and then a pair. Restore the pair with a full and a truncated pool.
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::step_snapshot::service::snapshot_nodes",
+            2
+        )
+    );
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::step_snapshot::service::restore_nodes",
+            2
+        )
+    );
 }
 
 /// Validate shared references against explicit pool positions and malformed entries.
@@ -211,6 +229,85 @@ fn check(service: &impl StepSnapshotServicePort) {
             .compile_glob_entry(bad)
             .map(|program| program.interpreted),
         Err(PreparedRestoreFault::InvalidGlobBounds)
+    );
+}
+
+#[test]
+fn byte_regex_matches_invalid_utf8_only_with_the_complete_suffix() {
+    check_binary(&super::factory::new(Off));
+    check_binary(&super::factory::new(Recorder::default()));
+}
+
+fn check_binary(service: &impl StepSnapshotServicePort) {
+    let binary = PatternString(r"(?-u:\A\xFF[0-9]{2}\z)".to_owned());
+    assert_eq!(
+        service.compile_regex(&binary).map(|regex| [
+            regex.is_match(b"\xff42"),
+            regex.is_match(b"\xff4"),
+            regex.is_match(b"\xff4x"),
+            regex.is_match(b"x\xff42"),
+            regex.is_match(b"\xff42\n"),
+        ]),
+        Ok([true, false, false, false, false])
+    );
+}
+
+#[test]
+fn restored_projection_requires_a_strictly_earlier_producer() {
+    check_projection(&super::factory::new(Off));
+    let kit = Recorder::default();
+    check_projection(&super::factory::new(kit.clone()));
+    // The selected recorder sees both the valid predecessor and the refused self-edge.
+    assert_eq!(
+        kit,
+        Calls(
+            "ryo_operators::prepare::concepts::step_snapshot::service::restore_nodes",
+            2
+        )
+    );
+}
+
+fn check_projection(service: &impl StepSnapshotServicePort) {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "id".to_owned().into(),
+        kind: CellKind::Node,
+    }]);
+    let mut pools = restored_pools(shape.clone(), Shape::from(Vec::new()));
+    let project = OperatorCall::Project(ProjectArguments {
+        from: 0.into(),
+        columns: vec!["id".to_owned().into()],
+    });
+    pools.calls.push(project.clone());
+    let mut input = stored_node();
+    input.consumer_class = ConsumersSnapshot::Single;
+    input.consumers_total = 1_usize.into();
+    let projection = |source| BoundNodeSnapshot {
+        call_id: CallPoolId(1),
+        node_inputs: vec![source],
+        node_sources: vec![BoundSource::Node(source)],
+        node_producers: vec![ProducerSnapshot::Node(source)],
+        input_shapes: vec![ShapePoolId(0)],
+        ..stored_node()
+    };
+    let nodes = service
+        .restore_nodes(vec![input.clone(), projection(0.into())], &pools)
+        .expect("the second node reads the first");
+    let [base, child] = nodes.as_slice() else {
+        panic!("the base and projection retain their ordinals");
+    };
+    assert_eq!(base.call, OperatorCall::Base(0.into()));
+    assert_eq!(child.call, project);
+    assert_eq!(child.inputs, [0.into()]);
+    assert_eq!(child.sources, [BoundSource::Node(0.into())]);
+    assert_eq!(child.source_shapes, [shape]);
+    assert!(matches!(child.producers.as_slice(), [Producer::Node(id)] if *id == 0.into()));
+
+    // All three references agree and the id is in range, but a self-edge is invalid.
+    assert_eq!(
+        service
+            .restore_nodes(vec![input, projection(1.into())], &pools)
+            .unwrap_err(),
+        PreparedRestoreFault::InvalidNodeIndex
     );
 }
 

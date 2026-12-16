@@ -1,5 +1,6 @@
 //! Verify binding retains the selected arguments and the terminal failure.
-use super::schema::{BindingReply, SelectBinder};
+use super::schema::{BindingReply, LiteralPatterns, SelectBinder};
+use crate::compare::types::{PlanConstant, PlanExpression, PlanNumber};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 
@@ -23,4 +24,16 @@ fn the_binder_borrows_the_original_select_arguments() {
     };
     let binder = SelectBinder::from(args);
     assert!(std::ptr::eq(binder.as_ref(), args));
+}
+
+#[test]
+fn a_number_literal_invalidates_the_entire_glob_list() {
+    let items = [
+        PlanExpression::Literal(PlanConstant::Text("*.rs".to_owned().into())),
+        PlanExpression::Literal(PlanConstant::Number(PlanNumber::Whole(7.into()))),
+    ];
+    assert!(matches!(
+        LiteralPatterns::try_from(items.as_slice()),
+        Err(OperatorFault::WrongBinding)
+    ));
 }

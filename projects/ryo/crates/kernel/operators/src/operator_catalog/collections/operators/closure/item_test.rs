@@ -1,7 +1,8 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
 use crate::cases::Recipe;
-use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
-use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphPublishServicePort as _;
+use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
 use crate::test_tables::{TestTable, TestWriter};
@@ -36,10 +37,8 @@ fn evaluate_at(
         EdgeKeys::Written(names) => names.as_slice(),
         EdgeKeys::Unwritten => &[],
     };
-    source
-        .reader()
+    graph_reads::index(&graph_reads::worker(), &source.reader(), &mut *scratch)
         .index_graph(
-            scratch,
             Endpoints {
                 start: &arguments.source,
                 end: &arguments.destination,
@@ -48,7 +47,10 @@ fn evaluate_at(
             input,
             Destinations::Reachable,
         )
-        .and_then(|columns| output.write_graph(scratch, &columns, Destinations::Reachable))?;
+        .and_then(|columns| {
+            graph_reads::publish(&graph_reads::worker(), scratch, &columns, &mut output)
+                .write_graph(Destinations::Reachable)
+        })?;
     Ok((result, output.finish().rows_as_words()))
 }
 
@@ -428,7 +430,7 @@ fn domain_physical_plan_collections_kernels_reach_item_test_succeeds() {
 fn operator_contract() {
     crate::cases::check_operator(
         &crate::cases::operator_calls(),
-        crate::cases::sample!(Closure, super::factory::new),
+        operator_sample!(Closure, super::factory::new),
         OperatorName::Closure,
         &[0],
         crate::cases::projected(&[("parent", CellKind::Node), ("child", CellKind::Node)]),

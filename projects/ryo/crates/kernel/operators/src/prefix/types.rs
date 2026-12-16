@@ -15,7 +15,7 @@ pub struct PrefixEpoch(pub u32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PrefixHitOffset(pub u32);
 
-/// Nesting depth of `with_restricted_frame` suspending prefix shortcuts.
+/// Nesting depth of `restricted_frame` suspending prefix shortcuts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PrefixSuspendDepth(pub u32);
 
@@ -95,7 +95,7 @@ pub struct PrefixScratch {
     pub(crate) evaluated_fingerprint: PrefixFingerprint,
     /// Active selection epoch (bumped in O(1) at each `begin_active_selection`).
     pub(crate) active_epoch: PrefixEpoch,
-    /// Nesting depth of `with_restricted_frame`; non-zero suspends all prefix shortcuts.
+    /// Nesting depth of `restricted_frame`; non-zero suspends all prefix shortcuts.
     pub(crate) suspended_depth: PrefixSuspendDepth,
     /// Per-matcher per-file evaluation states indexed by `PrefixMatcherId`.
     pub(crate) states: Vec<MatcherFileState>,
@@ -129,33 +129,6 @@ pub struct PrefixScratch {
     pub(crate) walk_visited: FxHashSet<PlanNodeId>,
 }
 
-impl Default for PrefixScratch {
-    fn default() -> Self {
-        Self {
-            file_epoch: PrefixEpoch::default(),
-            evaluated_fingerprint: PrefixFingerprint::default(),
-            // Zero is the unseen mark, including before the first explicit selection.
-            active_epoch: PrefixEpoch(1),
-            suspended_depth: PrefixSuspendDepth::default(),
-            states: Vec::default(),
-            active_marks: Vec::default(),
-            active_list: Vec::default(),
-            hit_positions: Vec::default(),
-            multi_hits: Vec::default(),
-            kind_active: Vec::default(),
-            pattern_active: Vec::default(),
-            union_active: Vec::default(),
-            span_epochs: SpanEpochs::default(),
-            desc_stack: Vec::default(),
-            dispatch_cache: PrefixKindDispatch::default(),
-            root_cache_fp: PrefixFingerprint::default(),
-            root_matchers: FxHashMap::default(),
-            walk_stack: Vec::default(),
-            walk_visited: FxHashSet::default(),
-        }
-    }
-}
-
 /// Validity epochs of the text spans observed at each syntax extent.
 #[derive(Debug, Default)]
 pub struct SpanEpochs {
@@ -184,13 +157,4 @@ pub enum PrefixResolution<T> {
     Ready(T),
     /// The ordinary kernel must evaluate this request.
     Fallback,
-}
-
-impl<T> From<PrefixResolution<T>> for Option<T> {
-    fn from(value: PrefixResolution<T>) -> Self {
-        match value {
-            PrefixResolution::Ready(answer) => Some(answer),
-            PrefixResolution::Fallback => None,
-        }
-    }
 }
