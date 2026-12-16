@@ -5,34 +5,33 @@ use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
 
 /// A selection strategy over one set of opened paths.
-pub(super) struct SelectionScanService<'a, I, P> {
+pub(super) struct SelectionScanService<'a, W: ObservationServicePort, P> {
     /// Recorder selected before the scan opened.
-    kit: &'a I,
+    kit: &'a W::Kit,
     /// Paths with shared state and file-local projection.
     paths: P,
 }
 
-impl<'a, I: Instruments, P> SelectionScanService<'a, I, P> {
+impl<'a, I: Instruments, W: ObservationServicePort<Kit = I>, P> SelectionScanService<'a, W, P> {
     /// Borrow the selected observer for exactly one set of open paths.
     pub(super) const fn new(kit: &'a I, paths: P) -> Self {
         Self { kit, paths }
     }
 }
 
-impl<'a, I: Instruments, B, P> From<(&'a SelectionBindingService<I, B>, P)>
-    for SelectionScanService<'a, I, P>
-{
-    fn from((binding, paths): (&'a SelectionBindingService<I, B>, P)) -> Self {
-        Self::new(&binding.kit, paths)
+impl<'a, W: ObservationServicePort, P> From<(&'a W, P)> for SelectionScanService<'a, W, P> {
+    fn from((binding, paths): (&'a W, P)) -> Self {
+        Self::new(binding.operation_observer(), paths)
     }
 }
 
-impl<'scan, I: Instruments, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
-    for SelectionScanService<'scan, I, P>
+impl<'scan, I: Instruments, B, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
+    for SelectionScanService<'scan, SelectionBindingService<I, B>, P>
 {
     type Kit = I;
     fn observer(&self) -> &'scan I {
@@ -68,6 +67,13 @@ impl<I: Instruments, B: BandBindingServicePort> SelectionBindingService<I, B> {
     }
 }
 
+impl<I: Instruments, B> ObservationServicePort for SelectionBindingService<I, B> {
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.kit
+    }
+}
+
 impl<I: Instruments, B: BandBindingServicePort> SelectionBindingServicePort
     for SelectionBindingService<I, B>
 {
@@ -76,7 +82,7 @@ impl<I: Instruments, B: BandBindingServicePort> SelectionBindingServicePort
         &self.bands
     }
     type Scan<'scan, P>
-        = SelectionScanService<'scan, I, P>
+        = SelectionScanService<'scan, Self, P>
     where
         Self: 'scan,
         P: SelectionPathsServicePort + 'scan;

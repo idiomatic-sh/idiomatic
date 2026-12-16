@@ -94,7 +94,7 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
         &self.instruments
     }
     type Rows<'a, S, P, R>
-        = NativeRowsService<'a, I, S, P, R>
+        = NativeRowsService<'a, Self, S, P, R>
     where
         Self: 'a,
         S: Tables + 'a,
@@ -103,9 +103,9 @@ impl<I: Instruments> NativeTablesServicePort for NativeTablesService<I> {
 }
 
 /// Retain one coherent set of tree, file and store borrows while reading native rows.
-pub(super) struct NativeRowsService<'a, I, S: Tables, P, R> {
+pub(super) struct NativeRowsService<'a, W: NativeTablesServicePort, S: Tables, P, R> {
     /// Borrow the worker selected for the whole evaluation.
-    instruments: &'a I,
+    instruments: &'a W::Kit,
     /// Store and reusable worker scratch.
     buffers: &'a mut FileBuffers<S>,
     /// Tree and bound native columns.
@@ -114,7 +114,9 @@ pub(super) struct NativeRowsService<'a, I, S: Tables, P, R> {
     resources: &'a mut R,
 }
 
-impl<'a, I: Instruments, S: Tables, P, R> NativeRowsService<'a, I, S, P, R> {
+impl<'a, I: Instruments, W: NativeTablesServicePort<Kit = I>, S: Tables, P, R>
+    NativeRowsService<'a, W, S, P, R>
+{
     /// Keep the worker's original observer and file state for a single read.
     pub(super) const fn new(
         instruments: &'a I,
@@ -131,8 +133,7 @@ impl<'a, I: Instruments, S: Tables, P, R> NativeRowsService<'a, I, S, P, R> {
     }
 }
 impl<'a, W: NativeTablesServicePort, S: Tables, P, R>
-    From<(&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R)>
-    for NativeRowsService<'a, W::Kit, S, P, R>
+    From<(&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R)> for NativeRowsService<'a, W, S, P, R>
 {
     fn from(
         (worker, buffers, inputs, resources): (&'a W, &'a mut FileBuffers<S>, &'a P, &'a mut R),
@@ -140,7 +141,7 @@ impl<'a, W: NativeTablesServicePort, S: Tables, P, R>
         Self::new(worker.observer(), buffers, inputs, resources)
     }
 }
-impl<I, S, P, R> NativeRowsServicePort for NativeRowsService<'_, I, S, P, R>
+impl<I, S, P, R> NativeRowsServicePort for NativeRowsService<'_, NativeTablesService<I>, S, P, R>
 where
     I: Instruments,
     S: Tables,
@@ -266,7 +267,7 @@ where
         )
     }
 }
-impl<'a, I, S, P, R> NativeRowsService<'a, I, S, P, R>
+impl<'a, W: NativeTablesServicePort, S, P, R> NativeRowsService<'a, W, S, P, R>
 where
     S: Tables,
     P: PlanInputsServicePort<S>,
