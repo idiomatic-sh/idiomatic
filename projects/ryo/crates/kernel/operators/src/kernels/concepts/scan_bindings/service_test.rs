@@ -234,6 +234,7 @@ fn selected_rows(binding: &impl SelectionBindingServicePort) -> Vec<Vec<u64>> {
     let state = &mut work.worker.frame_mut().scratch;
     let paths = crate::kernels::concepts::selection_paths::factory::new(
         &worker,
+        binding,
         &readers,
         &mut work.context,
         &mut writer,

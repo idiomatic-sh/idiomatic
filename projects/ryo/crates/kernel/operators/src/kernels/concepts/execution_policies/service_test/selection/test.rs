@@ -1,4 +1,8 @@
 //! Exercise both strategy choices over the same pair of tables.
+use crate::compare::concepts::evaluation_binding::interface::{
+    EvaluationBindingServicePort, EvaluatorConstructorServicePort,
+};
+use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{FunctionItems, Scalar, SourceAlias};
 use crate::kernels::concepts::band::interface::BandServicePort;
@@ -7,11 +11,12 @@ use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
 use crate::kernels::concepts::flat_eval;
 use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
+use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
-use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::kernels::concepts::{axis, band, select, select_uniqueness, selection_scan};
 use crate::kernels::schema::SelectScratch;
 use crate::kernels::service::KernelsService;
@@ -22,6 +27,7 @@ use crate::operator_catalog::collections::operators::select::types::{
 };
 use crate::operator_catalog::concepts::candidate_cursor;
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectArguments};
@@ -42,6 +48,7 @@ use ryo_table::{
     table::types::{CellWord, RowHit, RowNumber},
     table_read::interface::TableReadServicePort,
 };
+use std::cell::Cell;
 use std::sync::atomic::Ordering;
 
 #[derive(Clone)]
@@ -183,10 +190,49 @@ fn both_distinct_scans_use_the_unary_grouping_policy() {
     assert_eq!(calls.first_output_fields.load(Ordering::Relaxed), 6);
 }
 
+/// Count policy lookups independently of the cursor and compiler recorders.
+struct CountSelections<W>(W, Cell<usize>);
+impl<W: ObservationServicePort> ObservationServicePort for CountSelections<W> {
+    type Kit = W::Kit;
+    fn operation_observer(&self) -> &Self::Kit {
+        self.0.operation_observer()
+    }
+}
+impl<W: GroupWorkerServicePort> GroupWorkerServicePort for CountSelections<W> {
+    type Groups = W::Groups;
+    fn row_groups(&self) -> &Self::Groups {
+        self.0.row_groups()
+    }
+}
+impl<W: EvaluationBindingServicePort> EvaluationBindingServicePort for CountSelections<W> {
+    fn evaluation<'a, D>(&'a self) -> impl EvaluatorConstructorServicePort<'a, D>
+    where
+        D: ScalarWordsServicePort + 'a,
+    {
+        self.0.evaluation()
+    }
+}
+impl<W: SelectionWorkerServicePort> SelectionWorkerServicePort for CountSelections<W> {
+    type Binding = W::Binding;
+    fn selection(&self) -> &Self::Binding {
+        self.1.set(self.1.get() + 1);
+        self.0.selection()
+    }
+}
+
 fn select_rows(
     binding: impl SelectionBindingServicePort + Clone + Send + Sync,
     groups: impl RowGroupsServicePort + ProjectionBindingServicePort + Clone + Send + Sync,
     case: SelectionCase,
+) -> Result<Vec<Vec<u64>>, OperatorFault> {
+    scan_rows(binding, groups, case, &Cell::default())
+}
+
+fn scan_rows(
+    binding: impl SelectionBindingServicePort + Clone + Send + Sync,
+    groups: impl RowGroupsServicePort + ProjectionBindingServicePort + Clone + Send + Sync,
+    case: SelectionCase,
+    calls: &Cell<usize>,
 ) -> Result<Vec<Vec<u64>>, OperatorFault> {
     let policies = super::super::policies(
         crate::run::concepts::native_keyed::factory::new(
@@ -262,10 +308,13 @@ fn select_rows(
         seen: &mut state.projected,
         answers: &mut state.answers,
     };
+    let worker = CountSelections(worker, Cell::default());
+    let policy = worker.selection();
     crate::test_kernels::selection(
-        worker.selection(),
+        policy,
         crate::kernels::concepts::selection_paths::factory::new(
             &worker,
+            policy,
             selected_readers,
             &mut work.context,
             &mut writer,
@@ -273,6 +322,7 @@ fn select_rows(
         ),
     )
     .scan(spec)?;
+    calls.set(worker.1.get());
     Ok(writer.finish().rows_as_words())
 }
 
@@ -427,4 +477,28 @@ fn cursor_and_compiler_observe_their_own_worker_recorders() {
     assert_eq!(flat_points[compile].calls, 1);
     assert!(!cursor_points.contains_key(compile));
     assert!(!flat_points.contains_key(open));
+}
+
+#[test]
+fn general_cursor_reuses_the_policy_and_pair_dispatch_selects_its_own_band() {
+    let calls = Cell::default();
+    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let general = scan_rows(
+        GeneralOnly(super::super::selection_policy(), Off),
+        groups.clone(),
+        SelectionCase::Product,
+        &calls,
+    )
+    .unwrap();
+    assert_eq!(general, [[5, 9], [5, 3], [2, 9], [2, 3]]);
+    assert_eq!(calls.get(), 1);
+    let paired = scan_rows(
+        super::super::selection_policy(),
+        groups,
+        SelectionCase::Product,
+        &calls,
+    )
+    .unwrap();
+    assert_eq!(paired, general);
+    assert_eq!(calls.get(), 2);
 }

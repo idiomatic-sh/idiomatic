@@ -59,10 +59,12 @@ fn projects_the_bound_source_in_encounter_order() {
         seen: &mut state.projected,
         answers: &mut state.answers,
     };
+    let policy = worker.selection();
     let service = crate::test_kernels::selection(
-        worker.selection(),
+        policy,
         crate::kernels::concepts::selection_paths::factory::new(
             &worker,
+            policy,
             readers.as_slice(),
             &mut work.context,
             &mut writer,
@@ -80,9 +82,10 @@ fn projects_the_bound_source_in_encounter_order() {
         answers: &mut state.answers,
     };
     let empty_scan = crate::test_kernels::selection(
-        worker.selection(),
+        policy,
         crate::kernels::concepts::selection_paths::factory::new(
             &worker,
+            policy,
             empty_readers.as_slice(),
             &mut work.context,
             &mut empty_writer,
@@ -185,6 +188,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             &binding,
             crate::kernels::concepts::selection_paths::factory::new(
                 &worker,
+                &binding,
                 &readers,
                 &mut good.context,
                 &mut output,
@@ -198,6 +202,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             &binding,
             crate::kernels::concepts::selection_paths::factory::new(
                 &worker,
+                &binding,
                 &readers,
                 &mut bad.context,
                 &mut refused,
@@ -211,6 +216,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
             &binding,
             crate::kernels::concepts::selection_paths::factory::new(
                 &worker,
+                &binding,
                 &pair,
                 &mut vacant.context,
                 &mut skipped,

@@ -3,6 +3,7 @@ use super::interface::SelectionPathsServicePort;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::band::schema::{BandHandled, PairPhase};
 use crate::kernels::concepts::selection_scan::types::{ScanInputs, SelectSpec};
+use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort as _;
 use crate::kernels::schema::SelectScratch;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
@@ -93,6 +94,7 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
     check(
         &mut super::factory::new(
             &worker,
+            worker.selection(),
             &[table.reader()],
             &mut work.context,
             &mut writer,
@@ -103,6 +105,7 @@ fn a_declined_pair_and_failed_projection_do_not_publish_extra_rows() {
         ),
         &mut super::factory::new(
             &worker,
+            worker.selection(),
             &[table.reader()],
             &mut invalid.context,
             &mut rejected,
@@ -166,6 +169,7 @@ fn a_rejected_pair_emits_nothing_before_a_valid_cartesian_scan() {
     check_pair(
         &mut super::factory::new(
             &worker,
+            worker.selection(),
             &[left.reader(), right.reader()],
             &mut work.context,
             &mut writer,

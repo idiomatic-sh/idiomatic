@@ -590,24 +590,23 @@ where
                 seen: &mut state.projected,
                 answers: &mut state.answers,
             };
+            let policy = self.owner.selection();
             let paths = selection_paths::new(
                 self.owner,
+                policy,
                 next_readers.as_slice(),
                 self.run.resources,
                 &mut out,
                 scratch,
             );
-            let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
-                self.owner.selection(),
-                paths,
-            ))
-            .select_rows(SelectSpec {
-                select: selection,
-                args: selection_key.arguments,
-                bucketed: [None, None],
-                phase: PairPhase::SingleFile,
-                reaches: [KeyReach::EveryPiece; 2],
-            });
+            let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((policy, paths))
+                .select_rows(SelectSpec {
+                    select: selection,
+                    args: selection_key.arguments,
+                    bucketed: [None, None],
+                    phase: PairPhase::SingleFile,
+                    reaches: [KeyReach::EveryPiece; 2],
+                });
             out.finish_lazy_table(outcome)
         })();
         buffers.store.release(filtered);
@@ -658,19 +657,23 @@ where
                 seen: &mut state.projected,
                 answers: &mut state.answers,
             };
-            let paths =
-                selection_paths::new(self.owner, sources, self.run.resources, &mut out, scratch);
-            let answer = <O::Binding as SelectionBindingServicePort>::Scan::from((
-                self.owner.selection(),
-                paths,
-            ))
-            .select_rows(SelectSpec {
-                select,
-                args,
-                bucketed,
-                phase,
-                reaches,
-            });
+            let policy = self.owner.selection();
+            let paths = selection_paths::new(
+                self.owner,
+                policy,
+                sources,
+                self.run.resources,
+                &mut out,
+                scratch,
+            );
+            let answer = <O::Binding as SelectionBindingServicePort>::Scan::from((policy, paths))
+                .select_rows(SelectSpec {
+                    select,
+                    args,
+                    bucketed,
+                    phase,
+                    reaches,
+                });
             if let Some(start) = band {
                 self.kit.leave(start, &[]);
             }
@@ -944,18 +947,17 @@ where
             seen: &mut st.projected,
             answers: &mut st.answers,
         };
+        let policy = self.owner.selection();
         let paths = selection_paths::new(
             self.owner,
+            policy,
             readers.as_slice(),
             self.run.resources,
             &mut out,
             scratch,
         );
-        let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
-            self.owner.selection(),
-            paths,
-        ))
-        .select_rows(spec);
+        let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((policy, paths))
+            .select_rows(spec);
         out.finish_lazy_table(outcome)
     }
 
@@ -1230,18 +1232,17 @@ where
                 seen: &mut st.projected,
                 answers: &mut st.answers,
             };
+            let policy = self.owner.selection();
             let paths = selection_paths::new(
                 self.owner,
+                policy,
                 std::slice::from_ref(&filtered_read),
                 self.run.resources,
                 &mut out,
                 scratch,
             );
-            let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((
-                self.owner.selection(),
-                paths,
-            ))
-            .select_rows(spec);
+            let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((policy, paths))
+                .select_rows(spec);
             out.finish_lazy(outcome).map(Into::into)
         }
     }
