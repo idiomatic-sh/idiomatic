@@ -355,7 +355,7 @@ impl<
         active_nodes: &[PlanNodeId],
     ) {
         let prefix = &program.as_ref().prefix;
-        if prefix.matchers.is_empty() || active_nodes.is_empty() {
+        if prefix.matchers.is_empty() {
             return;
         }
         self.begin_active_selection(buffers);

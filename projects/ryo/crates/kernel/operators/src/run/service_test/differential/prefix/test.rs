@@ -21,6 +21,7 @@ use crate::operator_catalog::types::{
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
 use crate::prefix::interface::PrefixServicePort as _;
+use crate::prefix::types::PrefixResolution;
 use crate::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort;
@@ -38,7 +39,7 @@ use crate::relation_fill::interface::RelationFillServicePort;
 use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
-use crate::run::interface::RunServicePort as _;
+use crate::run::interface::RunServicePort;
 use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
     NodeRows, NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage,
@@ -1381,6 +1382,68 @@ fn build_coloring_tree() -> impl TreeReadServicePort {
 
     tree
 }
+fn coloring_worker(tree: &impl TreeReadServicePort) -> impl RunServicePort<Store> {
+    let prefix = builder::prefix(Off, tree);
+    crate::run::factory::new(
+        crate::run_driver::factory::new(
+            builder::kernels(ryo_symbols::factory::new(Off), Off),
+            crate::stops::factory::new(builder::evaluation(FunctionItems, &Off), prefix, Off),
+            crate::run::concepts::evaluate::factory::new(Off),
+            Off,
+        ),
+        Store::<false>::default(),
+        Off,
+    )
+}
+
+#[test]
+fn empty_selection_invalidates_previous_prefix_hits() {
+    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let kind_vocab = intern_kind_words(&mut dict);
+    let kind_words = kind_vocab.vocabulary_words();
+    let text_kinds = [TextCarriage::Carries; 6];
+    let tree = build_coloring_tree();
+    let (program, _, node) = prepare_coloring_test_program(kind_words, &mut dict);
+    let mut worker = coloring_worker(&tree);
+    let mut resources = SynthResources {
+        dictionaries: ryo_symbols::factory::new(Off),
+        source: b"eval exec".to_vec(),
+        symbols: dict,
+    };
+    let mut inputs = SynthInputs {
+        tree: &tree,
+        file: 1_u64.into(),
+        kind_words,
+        text_kinds: &text_kinds,
+        extent: NativeExtent::Own,
+        filled: Vec::new(),
+    };
+    let scan = PrefixPassInput {
+        tree: tree.as_ref(),
+        source: OpenFileBytes::from(b"eval exec".as_slice()),
+        kind_words,
+        field_words: &[],
+        text_kinds: &text_kinds,
+    };
+    prefix_pass::new(&mut worker, |_| NativeExtent::Own).run_prefix_pass(&program, &[node], &scan);
+    let PrefixResolution::Ready(NodeTable::Materialized(table)) =
+        file_run::new(&mut worker, &mut inputs, &mut resources)
+            .try_materialize(&program, node)
+            .unwrap()
+    else {
+        panic!("expected the singleton token to match")
+    };
+    assert_eq!(table.rows_as_words().len(), 1);
+    prefix_pass::new(&mut worker, |_| NativeExtent::Own).run_prefix_pass(&program, &[], &scan);
+    let resolution = file_run::new(&mut worker, &mut inputs, &mut resources)
+        .try_materialize(&program, node)
+        .unwrap();
+    assert!(
+        matches!(resolution, PrefixResolution::Fallback),
+        "empty selection reused an earlier match"
+    );
+}
+
 #[test]
 fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
@@ -1391,22 +1454,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
     let tree = build_coloring_tree();
     let (program, first_node, second_node) = prepare_coloring_test_program(kind_words, &mut dict);
     let frozen = ryo_symbols::factory::new(Off).freeze(dict);
-    let prefix = builder::prefix(Off, &tree);
-    let mut buffers = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            builder::kernels(ryo_symbols::factory::new(Off), Off),
-            crate::stops::factory::new(
-                builder::evaluation(FunctionItems, &Off),
-                prefix.clone(),
-                Off,
-            ),
-            crate::run::concepts::evaluate::factory::new(Off),
-            Off,
-        ),
-        Store::<false>::default(),
-        Off,
-    );
-
+    let mut buffers = coloring_worker(&tree);
     buffers.set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
         fingerprint: ColoringFingerprint(99_u64),
         node_to_slot: Box::from([FrameSlot(1), FrameSlot(0), FrameSlot(0)]),

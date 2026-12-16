@@ -643,9 +643,10 @@ impl<W: PrefixServicePort, T, P, F: FnMut(RelationInput) -> NativeExtent> Prefix
         active_nodes: &[PlanNodeId],
         input: &PrefixPassInput<'_>,
     ) {
-        if program.as_ref().prefix.matchers.is_empty() || active_nodes.is_empty() {
+        if program.as_ref().prefix.matchers.is_empty() {
             return;
         }
+        // A new selection must expire the previous hits even when it activates no nodes.
         self.prefix
             .activate_nodes(self.buffers, program, active_nodes);
         self.execute_active_pass(program, input);
