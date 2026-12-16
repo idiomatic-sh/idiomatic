@@ -52,3 +52,22 @@ fn set_alignment_obeys_declared_sides_and_rejects_incompatible_fields() {
     ]);
     assert_eq!(bind(&wide).unwrap_err(), OperatorFault::ShapeMismatch);
 }
+
+#[test]
+fn a_repeated_left_field_cannot_hide_an_unmatched_right_field() {
+    let arguments = SetArguments {
+        left: 1.into(),
+        right: 2.into(),
+        written_inputs: StepInputs(vec![1.into(), 2.into()]),
+    };
+    let column = |name: &str| ShapeColumn {
+        name: name.to_owned().into(),
+        kind: CellKind::Number,
+    };
+    let left = Shape::from(vec![column("p"), column("p")]);
+    let right = Shape::from(vec![column("p"), column("x")]);
+    assert_eq!(
+        SetAlignment::try_from((&arguments, [&left, &right].as_slice())).unwrap_err(),
+        OperatorFault::ShapeMismatch
+    );
+}

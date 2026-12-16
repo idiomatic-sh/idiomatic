@@ -14,7 +14,7 @@ impl From<SetAlignment> for BoundOperation {
     }
 }
 
-/// Resolve the first matching column for each left-hand field and verify both widths and kinds.
+/// Bind a one-to-one permutation of the right columns with matching names and kinds.
 impl TryFrom<(&SetArguments, &[&Shape])> for SetAlignment {
     type Error = OperatorFault;
     fn try_from((arguments, inputs): (&SetArguments, &[&Shape])) -> Result<Self, Self::Error> {
@@ -30,7 +30,16 @@ impl TryFrom<(&SetArguments, &[&Shape])> for SetAlignment {
         let right_fields = right.as_ref();
         let order = left_fields
             .iter()
-            .map(|field| DeclaredFieldIndex::try_from((right, &field.name)).map(ColumnNumber::from))
+            .enumerate()
+            .map(|(ordinal, field)| {
+                // Name lookup returns the first declaration. A repeated name would
+                // match the same right column twice and leave another unexamined.
+                let first = ColumnNumber::from(DeclaredFieldIndex::try_from((left, &field.name))?);
+                if usize::try_from(u32::from(first)) != Ok(ordinal) {
+                    return Err(OperatorFault::ShapeMismatch);
+                }
+                DeclaredFieldIndex::try_from((right, &field.name)).map(ColumnNumber::from)
+            })
             .collect::<Result<Vec<_>, _>>()?;
         if order.len() != right_fields.len()
             || left_fields.iter().zip(&order).any(|(field, &index)| {
