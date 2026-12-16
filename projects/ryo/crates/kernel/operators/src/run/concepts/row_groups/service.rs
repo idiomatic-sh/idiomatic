@@ -16,23 +16,28 @@ use std::hash::Hasher as _;
 
 /// Grouping strategy selected before opening input rows.
 #[derive(Clone)]
-pub(super) struct RowGroupsService<I> {
+pub(super) struct RowGroupsService<I, C> {
+    /// No row streams at setup. A projection borrows its exact ordered cursors.
+    columns: C,
     /// Recorder shared with the enclosing worker.
     instruments: I,
 }
-impl<I: Instruments> RowGroupsService<I> {
+impl<I: Instruments> RowGroupsService<I, ()> {
     /// Retain the caller's observer.
     pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            columns: (),
+        }
     }
 }
-impl<I: Instruments> ObservationServicePort for RowGroupsService<I> {
+impl<I: Instruments> ObservationServicePort for RowGroupsService<I, ()> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
-impl<I: Instruments> RowGroupsServicePort for RowGroupsService<I> {
+impl<I: Instruments> RowGroupsServicePort for RowGroupsService<I, ()> {
     /// Borrow the accumulator for a previously resolved group.
     ///
     /// # Errors
@@ -142,12 +147,11 @@ impl<I: Instruments> RowGroupsServicePort for RowGroupsService<I> {
             _ => first_wide_fields(keys, fields, active, row),
         }
     }
-    fn bind_columns<'a, C>(&'a self, columns: &'a [C]) -> impl GroupKeysServicePort + 'a
+    type Keys<'a, C>
+        = RowGroupsService<&'a I, &'a [C]>
     where
-        C: ColumnRead,
-    {
-        GroupKeysService::from((self, columns))
-    }
+        Self: 'a,
+        C: ColumnRead + 'a;
 }
 
 /// Counts are number cells. The portable aggregate preserves the signed maximum
@@ -161,26 +165,19 @@ impl From<AggregateCount> for CellWord {
     }
 }
 
-/// Borrow one immutable projection for the complete grouping loop.
-pub(super) struct GroupKeysService<'a, I, C> {
-    /// Observer chosen at worker construction.
-    instruments: &'a I,
-    /// Key columns retained in physical projection order.
-    columns: &'a [C],
-}
-impl<'a, I, C> From<(&'a RowGroupsService<I>, &'a [C])> for GroupKeysService<'a, I, C>
+impl<'a, I, C> From<(&'a RowGroupsService<I, ()>, &'a [C])> for RowGroupsService<&'a I, &'a [C]>
 where
     I: Instruments,
     C: ColumnRead,
 {
-    fn from((worker, columns): (&'a RowGroupsService<I>, &'a [C])) -> Self {
+    fn from((worker, columns): (&'a RowGroupsService<I, ()>, &'a [C])) -> Self {
         Self {
             instruments: worker.operation_observer(),
             columns,
         }
     }
 }
-impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for GroupKeysService<'_, I, C> {
+impl<I: Instruments, C: ColumnRead> GroupKeysServicePort for RowGroupsService<&I, &[C]> {
     /// Hash each column exactly once, then compare collisions against the original first rows.
     fn position<T>(&self, groups: &mut Groups<T>, row: RowNumber) -> GroupIndex
     where

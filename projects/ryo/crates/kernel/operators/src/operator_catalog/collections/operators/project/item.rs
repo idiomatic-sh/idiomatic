@@ -1,5 +1,6 @@
 //! Catalog and execution behavior for the project operator.
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
 use crate::kernels::concepts::project_kernel::interface::ProjectKernelServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::StepInputs;
@@ -11,7 +12,6 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use instrumentation::Instruments as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -69,10 +69,9 @@ impl<Owner: ObservationServicePort + GroupWorkerServicePort> ProjectKernelServic
         self.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),
             || {
-                let rows = self
-                    .row_groups()
-                    .bind_columns(&source.cursors(selected))
-                    .first_rows(seen, RowNumbers::try_from(source.rows())?, kept);
+                let rows =
+                    ProjectedKeys::<Owner, _>::from((self.row_groups(), &source.cursors(selected)))
+                        .first_rows(seen, RowNumbers::try_from(source.rows())?, kept);
                 writer.gather(source.gathered(rows, selected), rows.len().into());
                 Ok(())
             },

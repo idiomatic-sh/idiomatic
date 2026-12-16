@@ -151,8 +151,8 @@ where
         let right_columns = right.cursors(order);
 
         let left_columns = left.all_columns()?;
-        let stored = groups.bind_columns(&right_columns);
-        let projected = groups.bind_columns(left_columns.as_ref());
+        let stored = G::Keys::from((groups, &right_columns));
+        let projected = G::Keys::from((groups, left_columns.as_ref()));
         let mut members = DistinctRows::default();
         for row in RowNumbers::try_from(right.rows())? {
             let _new_member = stored.first(&mut members, row);

@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the group-count operator.
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
+use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{CountedRows, FileDomain, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -94,8 +95,8 @@ where
                     distinct_keys.push(value);
                 }
                 let mut distinct_count = 0;
-                let projected = grouping.bind_columns(&hash_keys);
-                let unique = grouping.bind_columns(&distinct_keys);
+                let projected = ProjectedKeys::<Session::Worker, _>::from((grouping, &hash_keys));
+                let unique = ProjectedKeys::<Session::Worker, _>::from((grouping, &distinct_keys));
                 for index in RowNumbers::try_from(source.rows())? {
                     if distinct.is_some() {
                         let group = unique.position(&mut distinct_rows, index);

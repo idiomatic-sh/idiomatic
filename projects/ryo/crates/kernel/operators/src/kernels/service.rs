@@ -54,7 +54,6 @@ use crate::run::concepts::input_reader::interface::InputReaderServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::InputCount;
 use crate::run::concepts::inputs::schema::RelationSource;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::types::Publication;
@@ -2710,7 +2709,9 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
     GroupWorkerServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
-    fn row_groups(&self) -> &impl RowGroupsServicePort {
+    type Groups =
+        <<Policies::Scans as ScanBindingsServicePort>::Unary as GroupWorkerServicePort>::Groups;
+    fn row_groups(&self) -> &Self::Groups {
         self.policies.scans().single_source().row_groups()
     }
 }

@@ -3,6 +3,7 @@ use super::types::{Key, SortBytes, SortText};
 use crate::compare::types::NaturalKey;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
+use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::operands::types::{OrderKind, SortDirection, StepInputs};
@@ -200,7 +201,7 @@ where
                 let rankings = std::iter::repeat_with(Ranking::default)
                     .take(length)
                     .collect::<Vec<_>>();
-                let projected = grouping.bind_columns(&keys);
+                let projected = ProjectedKeys::<Session::Worker, _>::from((grouping, &keys));
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
                 for (row, ranking) in RowNumbers::try_from(source.rows())?.zip(&rankings) {
                     let ordinal = projected.position(&mut partitions, row);

@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the group-ordinal operator.
 use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
+use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -70,8 +71,8 @@ where
                 let mut distinct = Groups::<()>::default();
                 let mut groups = Groups::<Vec<i64>>::default();
                 let mut emitted = Vec::new();
-                let projected = grouping.bind_columns(&key);
-                let unique = grouping.bind_columns(whole.as_ref());
+                let projected = ProjectedKeys::<Session::Worker, _>::from((grouping, &key));
+                let unique = ProjectedKeys::<Session::Worker, _>::from((grouping, whole.as_ref()));
                 for index in RowNumbers::try_from(source.rows())? {
                     if unique.position(&mut distinct, index).0 < emitted.len() {
                         continue;

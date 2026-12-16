@@ -64,7 +64,8 @@ impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort> UnaryBinding
 }
 
 impl<I, W, G: RowGroupsServicePort> GroupWorkerServicePort for UnaryBindingService<I, W, G> {
-    fn row_groups(&self) -> &impl RowGroupsServicePort {
+    type Groups = G;
+    fn row_groups(&self) -> &Self::Groups {
         &self.groups
     }
 }

@@ -194,7 +194,8 @@ impl<I: Instruments, M, P, G, S, R> ObservationServicePort
 impl<I, M, P, G: RowGroupsServicePort, S, R> GroupWorkerServicePort
     for PrefixWriterService<'_, I, M, P, G, S, R>
 {
-    fn row_groups(&self) -> &impl RowGroupsServicePort {
+    type Groups = G;
+    fn row_groups(&self) -> &Self::Groups {
         self.groups
     }
 }

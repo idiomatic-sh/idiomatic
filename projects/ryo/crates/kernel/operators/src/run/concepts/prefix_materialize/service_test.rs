@@ -18,12 +18,12 @@ use crate::prepare::concepts::prefix::types::{
 };
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PreparedProgram;
+use crate::run::concepts::group_keys::factory as projection;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::prefix_materialize::interface::{
     PrefixMaterializeServicePort, PrefixWriterServicePort,
 };
 use crate::run::concepts::prefix_materialize::types::HitColumns;
-use crate::run::concepts::row_groups::interface::RowGroupsServicePort as _;
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::run::interface::RunServicePort as _;
@@ -378,13 +378,10 @@ fn check_projection(
     let table = TestTable::from_rows(&shape, &[&[4], &[2], &[4], &[3], &[1]]);
     let reader = table.reader();
     let mut output = Vec::new();
-    let selected = writer
-        .row_groups()
-        .bind_columns(&[reader.column(0.into())])
-        .first_rows(
-            &mut DistinctRows::default(),
-            (0_u32..5).map(Into::into),
-            &mut output,
-        );
+    let selected = projection::new(writer.row_groups(), &[reader.column(0.into())]).first_rows(
+        &mut DistinctRows::default(),
+        (0_u32..5).map(Into::into),
+        &mut output,
+    );
     assert_eq!(selected, [0.into(), 1.into()]);
 }

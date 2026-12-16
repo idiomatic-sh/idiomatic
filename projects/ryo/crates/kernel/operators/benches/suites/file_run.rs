@@ -259,7 +259,7 @@ impl<G: RowGroupsServicePort + 'static> ReplayCase<RecordingKit, (RecordingKit, 
         for &column in &state.columns {
             columns.push(reader.column(column));
         }
-        let projected = state.service.bind_columns(&columns);
+        let projected = G::Keys::from((&state.service, &columns));
         let width = u32::try_from(usize::from(state.table.width()))
             .map_err(|_overflow| OperatorFault::NotRun)?;
         let mut fields = Vec::new();

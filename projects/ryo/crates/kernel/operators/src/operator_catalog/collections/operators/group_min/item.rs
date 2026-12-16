@@ -1,6 +1,7 @@
 //! Catalog and execution behavior for the group-min operator.
 use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
+use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -97,7 +98,7 @@ where
             shape,
             &arguments.order,
         ))?);
-        let projected = grouping.bind_columns(&keys);
+        let projected = ProjectedKeys::<Session::Worker, _>::from((grouping, &keys));
         let mut groups = Groups::<Option<i64>>::default();
         let mut selected = Vec::new();
         for number in RowNumbers::try_from(source.rows())? {

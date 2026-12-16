@@ -2,6 +2,7 @@
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
+use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
 use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -83,7 +84,7 @@ where
                 let at = ColumnNumber::try_from(DeclaredFieldIndex(shape, &arguments.distinct))?;
                 let distinct = source.column(at);
                 let kind = source.kind(at);
-                let projected = grouping.bind_columns(&keys);
+                let projected = ProjectedKeys::<Session::Worker, _>::from((grouping, &keys));
                 let mut groups = Groups::<FxHashSet<ValueDigest>>::default();
                 for index in RowNumbers::try_from(source.rows())? {
                     let word = distinct.at(index);

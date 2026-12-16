@@ -12,6 +12,7 @@ use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
 use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
 use crate::kernels::concepts::flat_eval::service as flat_eval;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::group_worker::interface::ProjectedKeys;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
@@ -433,7 +434,9 @@ where
             crate::operator_catalog::concepts::candidate_cursor::factory::new(self.kit, bound);
         let mut evaluator = self.owner.evaluation(resources);
         let groups = self.owner.row_groups();
-        let projected = unique.as_deref().map(|keys| groups.bind_columns(keys));
+        let projected = unique
+            .as_deref()
+            .map(|keys| ProjectedKeys::<O, _>::from((groups, keys)));
         let mut eval = |term: &Scalar, rows: &[RowNumber]| {
             evaluator.evaluate_row(term, &columns, rows, scratch.answers)
         };

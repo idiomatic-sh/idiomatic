@@ -12,9 +12,10 @@ use ryo_table::{
 /// Stable duplicate removal over worker-local buffers.
 pub trait RowGroupsServicePort: ObservationServicePort {
     /// Retain the same source columns for all rows of a group or membership index.
-    fn bind_columns<'a, C>(&'a self, columns: &'a [C]) -> impl GroupKeysServicePort + 'a
+    type Keys<'a, C>: GroupKeysServicePort + From<(&'a Self, &'a [C])> + 'a
     where
-        C: ColumnRead;
+        Self: 'a,
+        C: ColumnRead + 'a;
     /// Borrow the accumulator for a previously resolved group.
     ///
     /// # Errors

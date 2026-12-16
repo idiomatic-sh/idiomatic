@@ -24,7 +24,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 #[derive(Clone)]
 struct RefuseUnary<G>(Arc<AtomicUsize>, G);
 impl<G: RowGroupsServicePort> GroupWorkerServicePort for RefuseUnary<G> {
-    fn row_groups(&self) -> &impl RowGroupsServicePort {
+    type Groups = G;
+    fn row_groups(&self) -> &Self::Groups {
         &self.1
     }
 }
