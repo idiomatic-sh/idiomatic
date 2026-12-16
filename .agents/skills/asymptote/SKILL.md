@@ -38,7 +38,7 @@ Asymptote runs project checks against a checked-in baseline.
 ## Ratcheting the baseline
 
 - Run `asymptote down` after verifying which accepted findings have cleared.
-- A plain `asymptote check` tightens a performance baseline when the whole measured range improves.
+- A plain `asymptote check` tightens a performance baseline when the whole measured range improves. Review any resulting lockfile changes before committing.
 - Get explicit user approval before every `asymptote up --reason "<why>"`, including accepting a finding or creating or loosening a performance baseline.
 
 ## Where checks are defined
@@ -81,7 +81,7 @@ run = ["cargo", "test", "--locked"]
 
 - `asymptote` pins the CLI version shared across workspace members.
 - `members` lists the member directory patterns the workspace includes.
-- `[hooks]` maps Git hook names to groups, for example `pre-commit = ["local", "test"]`.
+- `[hooks]` maps Git hook names to groups, for example `pre-commit = ["no-compile"]`.
 
 ## Adding a check
 
