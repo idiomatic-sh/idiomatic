@@ -522,9 +522,8 @@ fn assert_multihop_parity_with_instruments(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
-                FunctionItems,
+                builder::evaluation(FunctionItems, &instruments),
                 prefix.clone(),
-                builder::globs(&instruments),
                 instruments.clone(),
             ),
             crate::run::concepts::evaluate::factory::new(instruments.clone()),
@@ -590,9 +589,8 @@ fn assert_multihop_parity_with_instruments(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
-                FunctionItems,
+                builder::evaluation(FunctionItems, &Off),
                 builder::prefix(Off, run.tree),
-                builder::globs(&Off),
                 Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),

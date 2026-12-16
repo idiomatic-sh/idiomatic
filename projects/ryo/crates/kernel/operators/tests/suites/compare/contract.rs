@@ -29,8 +29,9 @@ impl ScalarSelectionServicePort for Suffix {
 #[test]
 fn independent_workers_keep_their_selection_across_failed_binding() {
     let prefix =
-        ryo_operators::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
-    let suffix = ryo_operators::compare::factory::new(Suffix, crate::builder::globs(&Off), Off);
+        ryo_operators::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let suffix =
+        ryo_operators::compare::factory::new(crate::builder::evaluation(Suffix, &Off), Off);
     check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
     check(&suffix, PredicateOutcome::Fails, PredicateOutcome::Holds);
     check(&prefix, PredicateOutcome::Holds, PredicateOutcome::Fails);
@@ -102,7 +103,14 @@ impl<P: GlobPatternServicePort> GlobPatternServicePort for Paths<P> {
 fn single_and_list_bindings_use_both_selected_glob_services() {
     let paths = Paths(glob_pattern::factory::new(Off));
     let aliases = Aliases(glob_matching::factory::new(Off, paths));
-    let worker = ryo_operators::compare::factory::new(FunctionItems, aliases, Off);
+    let worker = ryo_operators::compare::factory::new(
+        ryo_operators::compare::concepts::evaluation_binding::factory::new(
+            FunctionItems,
+            aliases,
+            Off,
+        ),
+        Off,
+    );
     let single = worker
         .bind(Function::GlobAny, b"project".as_slice().into())
         .expect("alias");

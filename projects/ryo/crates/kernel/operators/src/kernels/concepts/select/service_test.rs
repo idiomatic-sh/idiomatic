@@ -210,7 +210,7 @@ fn the_worker_accepts_independent_candidate_and_duplicate_policies() {
     let node = Index::index(work.plan.as_ref(), work.node);
     let planner = KernelsService::new(
         &crate::operator_catalog::factory::new(OperatorItems, Off),
-        crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
+        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
         crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
         ScanOnly,

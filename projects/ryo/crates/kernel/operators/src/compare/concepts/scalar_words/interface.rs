@@ -5,7 +5,7 @@ use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::CellWord;
 
 /// Worker data read or written while evaluating a scalar expression.
-pub(crate) trait ScalarWordsServicePort {
+pub trait ScalarWordsServicePort {
     /// Read the current file's path bytes.
     fn path(&self, file: CellWord) -> TextBytes<'_>;
     /// Retain a spelling in the worker dictionary.

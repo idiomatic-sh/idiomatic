@@ -52,7 +52,7 @@ pub(crate) fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, m
     assert_eq!(PredicateMode::from(name), mode);
     let kit = Recorder::default();
     let binder =
-        crate::compare::factory::new(FunctionItems, crate::builder::globs(&kit), kit.clone());
+        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone());
     match case {
         ScalarCase::Predicate {
             right,
@@ -113,7 +113,7 @@ pub(crate) fn check_scalar_registration(name: Function, case: &ScalarCase<'_>, m
 fn binding_reports_the_compiler_call_to_the_root_recorder() {
     let kit = Recorder::default();
     let service =
-        crate::compare::factory::new(FunctionItems, crate::builder::globs(&kit), kit.clone());
+        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone());
     let compiled = service
         .bind(Function::Matches, b"^go$".as_slice().into())
         .expect("valid regex");

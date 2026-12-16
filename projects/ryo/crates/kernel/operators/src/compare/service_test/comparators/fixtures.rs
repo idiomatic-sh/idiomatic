@@ -1,9 +1,13 @@
 //! Shared worker fixture for comparator unit tests.
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
-use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
-use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
+use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Membership;
@@ -88,16 +92,33 @@ impl<Words: InternServicePort> FileResourcesServicePort for Worker<Words> {
 
 /// Reference evaluator for the unit tests, using the configured scalar bindings.
 pub(crate) struct PureComparison<B>(pub(crate) B);
-impl<B: ScalarDispatchServicePort + EvaluationBindingServicePort + GlobCompilerServicePort>
-    PureComparison<B>
+impl<B> PureComparison<B>
+where
+    B: ScalarBindingsServicePort
+        + ObservationServicePort
+        + ExpressionBindingServicePort
+        + GlobCompilerServicePort,
+    B::Selection: ScalarSelectionServicePort,
 {
+    fn values<'a>(
+        &'a self,
+        words: &'a mut impl ScalarWordsServicePort,
+    ) -> impl ScalarValuesServicePort + 'a {
+        crate::compare::concepts::scalar_evaluation::factory::new(
+            self.0.operation_observer(),
+            self.0.selected_functions(),
+            &self.0,
+            words,
+        )
+    }
+
     /// Evaluate one bound expression against row cursors using pure literal binding (for unit tests).
     fn evaluate_row_pure<C>(
         &self,
         term: &Scalar,
         columns: &[Vec<C>],
         rows: &[RowNumber],
-        res: &mut impl ScalarEvaluationServicePort,
+        res: &mut impl ScalarValuesServicePort,
     ) -> Result<ScalarCell, OperatorFault>
     where
         C: ColumnRead,
@@ -208,7 +229,7 @@ impl<B: ScalarDispatchServicePort + EvaluationBindingServicePort + GlobCompilerS
             predicate,
             columns,
             rows,
-            &mut self.0.evaluation(resources),
+            &mut self.values(resources),
         )?))
     }
     /// Evaluate one output expression into the worker's word domain in unit tests.
@@ -223,7 +244,7 @@ impl<B: ScalarDispatchServicePort + EvaluationBindingServicePort + GlobCompilerS
         C: ColumnRead,
     {
         Ok(self
-            .evaluate_row_pure(operand, columns, rows, &mut self.0.evaluation(resources))?
+            .evaluate_row_pure(operand, columns, rows, &mut self.values(resources))?
             .1)
     }
     /// Evaluate a dynamic `glob_any` or `matches` predicate with worker-local per-`TextId` caching.
@@ -235,8 +256,7 @@ impl<B: ScalarDispatchServicePort + EvaluationBindingServicePort + GlobCompilerS
         answers: &mut AnswerBank,
         res: &mut impl ScalarWordsServicePort,
     ) -> Result<ScalarCell, OperatorFault> {
-        self.0
-            .evaluation(res)
+        self.values(res)
             .evaluate_dynamic_pattern(function, left, right, answers)
     }
 }

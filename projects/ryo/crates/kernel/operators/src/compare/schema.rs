@@ -10,9 +10,8 @@ use ryo_table::table::types::{CellKind, CellWord};
 use std::borrow::{Borrow, Cow};
 
 /// A typed word read from a row or produced by a scalar call.
-#[derive(Clone, Copy)]
-#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
-pub(crate) struct ScalarCell(pub CellKind, pub CellWord);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScalarCell(pub CellKind, pub CellWord);
 
 /// The spelling of a rendered cell; dictionary and path bytes are borrowed whenever possible.
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]

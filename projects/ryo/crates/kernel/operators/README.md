@@ -38,10 +38,11 @@ impl ScalarSelectionServicePort for UseSuffix {
     }
 }
 
-use ryo_operators::compare::concepts::{glob_matching, glob_pattern};
+use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern};
 let patterns = glob_pattern::factory::new(instrumentation::Off);
 let compiler = glob_matching::factory::new(instrumentation::Off, patterns);
-let compare = ryo_operators::compare::factory::new(UseSuffix, compiler, instrumentation::Off);
+let evaluation = evaluation_binding::factory::new(UseSuffix, compiler, instrumentation::Off);
+let compare = ryo_operators::compare::factory::new(evaluation, instrumentation::Off);
 let test = compare.bind(Function::StartsWith, b".rs".as_slice().into()).unwrap();
 assert_eq!(
     compare.holds(&test, b"lib.rs".as_slice().into()),

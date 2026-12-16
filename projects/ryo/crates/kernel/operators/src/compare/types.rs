@@ -302,7 +302,7 @@ pub(crate) enum BoundPredicate {
 
 /// A column, scalar or predicate with all names and literal patterns bound before scanning.
 #[derive(Debug)]
-pub(crate) enum Scalar {
+pub enum Scalar {
     /// Read one typed column from a bound source.
     Column(SourceOrdinal, ColumnNumber, CellKind),
     /// A constant word in its declared cell domain.
@@ -329,7 +329,7 @@ pub(crate) enum Scalar {
 
 /// Whether the subject must occur in or outside the authored collection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Membership {
+pub enum Membership {
     /// Keep subjects in the collection.
     Inside,
     /// Keep subjects outside the collection (`not in`, admitting absent cells).
@@ -361,16 +361,16 @@ pub(crate) struct SymbolSetBlock {
 
 /// Sparse 64-bit word bitmask set for fast constant `IN` / `NOT IN` membership checks.
 #[derive(Clone, Debug)]
-pub(crate) struct SymbolSet {
+pub struct SymbolSet {
     /// Sorted blocks covering all distinct valid member words.
-    pub blocks: Arc<[SymbolSetBlock]>,
+    pub(crate) blocks: Arc<[SymbolSetBlock]>,
     /// Distinct valid member words retained for postings/bucket/stops inspection and mixed-kind fallback.
-    pub words: Arc<[LiteralWord]>,
+    pub(crate) words: Arc<[LiteralWord]>,
 }
 
 /// Only a bound test installed in a worker owns lookup results.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum AnswerScope {
+pub enum AnswerScope {
     /// Shared recipe and standalone evaluation keep no row history.
     #[default]
     Shared,
@@ -380,7 +380,7 @@ pub(crate) enum AnswerScope {
 
 /// Slot identifying one bound matcher's 2-bit answer pages inside a worker's `AnswerBank`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct AnswerSlot(pub usize);
+pub struct AnswerSlot(pub(crate) usize);
 
 /// 1-based page slot index inside [`PageSlab`]; `0` denotes an untouched 512-symbol page.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -463,24 +463,24 @@ pub(crate) struct CachedDynamicPattern {
 
 /// All worker-owned `AnswerPages` for a single worker thread (lock-free, zero `Mutex`).
 #[derive(Debug, Default)]
-pub(crate) struct AnswerBank {
+pub struct AnswerBank {
     /// Shared frozen base dictionary whose IDs `< base_count` remain valid across files.
-    pub base: Option<FrozenDictionary>,
+    pub(crate) base: Option<FrozenDictionary>,
     /// Exclusive upper bound of immutable base-dictionary IDs.
-    pub base_count: BaseSymbolCount,
+    pub(crate) base_count: BaseSymbolCount,
     /// Per-matcher answer pages indexed by `AnswerSlot`.
-    pub matchers: Vec<AnswerPages>,
+    pub(crate) matchers: Vec<AnswerPages>,
     /// Matcher slots touched with file-local IDs or file paths during the current file.
-    pub dirty_local: Vec<AnswerSlot>,
+    pub(crate) dirty_local: Vec<AnswerSlot>,
     /// Compiled dynamic `glob_any` / `matches` patterns for immutable base IDs (`< base_count`).
-    pub dynamic_base: FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
+    pub(crate) dynamic_base: FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
     /// Compiled dynamic `glob_any` / `matches` patterns for file-local / cross-file IDs (`>= base_count`).
-    pub dynamic_local: FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
+    pub(crate) dynamic_local: FxHashMap<DynamicPatternKey, CachedDynamicPattern>,
     /// Keys in `dynamic_base` whose `last_file` verdict was populated during the active file.
-    pub dirty_dynamic_base: Vec<DynamicPatternKey>,
+    pub(crate) dirty_dynamic_base: Vec<DynamicPatternKey>,
     /// Records actual dynamic pattern compilations in unit tests.
     #[cfg(test)]
-    pub dynamic_compilations: MatcherEvaluations,
+    pub(crate) dynamic_compilations: MatcherEvaluations,
 }
 
 /// Number of actual matcher evaluations observed by the worker's regression tests.

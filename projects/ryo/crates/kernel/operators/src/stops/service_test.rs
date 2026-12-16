@@ -1,20 +1,18 @@
 //! Compare file-decided stops with the actual prepared worker execution.
 use super::interface::StopsServicePort;
 use super::service::StopsService;
-use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
-use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
-use crate::compare::concepts::glob_pattern::types::GlobText;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort as _;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
+use crate::compare::schema::ScalarCell;
 use crate::compare::types::Comparator;
 use crate::compare::types::ExpressionColumn;
 use crate::compare::types::ExpressionPair;
+use crate::compare::types::FunctionItems;
 use crate::compare::types::PlanConstant;
 use crate::compare::types::PlanExpression;
 use crate::compare::types::RowComparison;
+use crate::compare::types::Scalar;
 use crate::compare::types::SourceAlias;
-use crate::compare::types::{Function, FunctionItems, PredicateOutcome};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operands::types::CountMark;
 use crate::operands::types::ProbeMark;
@@ -22,7 +20,6 @@ use crate::operands::types::RowCondition;
 use crate::operands::types::SelectSource;
 use crate::operands::types::SelectedColumns;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::operator_catalog::types::SelectArguments;
@@ -772,13 +769,12 @@ fn stop_fast_paths_handle_multi_word_kind_and_field_sets() {
 }
 
 #[test]
-fn selected_policy_binds_globs_and_records_file_stops() {
+fn selected_policy_evaluates_scalars_and_records_file_stops() {
     let tree = crate::builder::empty_tree();
     let kit = Recorder::default();
     let service = StopsService::new(
-        FunctionItems,
+        crate::builder::evaluation(FunctionItems, &kit),
         crate::builder::prefix(kit.clone(), &tree),
-        crate::builder::globs(&kit),
         kit,
     );
     check(&service);
@@ -788,9 +784,7 @@ fn check(
     service: &(
          impl StopsServicePort<Store>
          + SetsBindingServicePort<Store>
-         + ExpressionBindingServicePort
-         + GlobCompilerServicePort
-         + ScalarBindingsServicePort<Selection = FunctionItems>
+         + EvaluationBindingServicePort
          + ObservationServicePort<Kit = Recorder>
      ),
 ) {
@@ -809,32 +803,13 @@ fn check(
     )
     .unwrap();
     assert_eq!(service.prefix().has_matchers(&work.plan), Presence::Absent);
+    let value = Scalar::Value(CellKind::Number, 7.into());
     assert_eq!(
-        service.selected_functions().select(Function::GlobAny),
-        Function::GlobAny
+        service
+            .evaluation(&mut work.context)
+            .evaluate_file(&value, 1.into()),
+        Ok(ScalarCell(CellKind::Number, 7.into()))
     );
-    let matching = b"django/input.py".as_slice().into();
-    let other = b"other.py".as_slice().into();
-    let glob = service
-        .glob_compiler()
-        .compile_globs([GlobText("django/*")]);
-    assert_eq!(glob.holds(matching), PredicateOutcome::Holds);
-    assert_eq!(glob.holds(other), PredicateOutcome::Fails);
-    let bound = service
-        .bind_expression(Function::GlobAny, b"django/*".as_slice().into())
-        .expect("bound glob");
-    assert_eq!(
-        service.evaluate_bound(&bound, matching),
-        PredicateOutcome::Holds
-    );
-    assert_eq!(
-        service.evaluate_bound(&bound, other),
-        PredicateOutcome::Fails
-    );
-    assert!(matches!(
-        service.bind_expression(Function::Concat, other),
-        Err(OperatorFault::WrongTest)
-    ));
     work.input.fail_next_fill = true;
     let node = Index::index(work.plan.as_ref(), work.node);
     assert_eq!(

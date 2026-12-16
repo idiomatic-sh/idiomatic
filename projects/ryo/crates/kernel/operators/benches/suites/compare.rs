@@ -45,13 +45,20 @@ use std::path::Path;
 pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
-            op::compare::factory::new(FunctionItems, builder::globs(&Off), hint::black_box(Off))
+            op::compare::factory::new(
+                op::compare::concepts::evaluation_binding::factory::new(
+                    FunctionItems,
+                    builder::globs(&Off),
+                    hint::black_box(Off),
+                ),
+                hint::black_box(Off),
+            )
         });
     });
 }
 /// Compile the authored regular expression.
 pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(FunctionItems, builder::globs(&Off), Off);
+    let service = op::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off);
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
             fixtures::checked(
@@ -66,7 +73,7 @@ pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Bind two alternative file patterns.
 pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(FunctionItems, builder::globs(&Off), Off);
+    let service = op::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off);
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -82,7 +89,7 @@ pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Evaluate alternating paths against prebound patterns.
 pub(crate) fn compare_holds(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(FunctionItems, builder::globs(&Off), Off);
+    let service = op::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off);
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -474,7 +481,14 @@ where
     };
     let patterns = glob_pattern::factory::new(observer.clone());
     let compiler = glob_matching::factory::new(observer.clone(), patterns.clone());
-    let service = op::compare::factory::new(FunctionItems, compiler, observer);
+    let service = op::compare::factory::new(
+        op::compare::concepts::evaluation_binding::factory::new(
+            FunctionItems,
+            compiler,
+            observer.clone(),
+        ),
+        observer,
+    );
     (service, patterns)
 }
 
@@ -508,7 +522,7 @@ macro_rules! scalar_cases {
                 let observer = kit.at_batch_point(
                     "ryo_operators::compare::concepts::scalar_evaluation::service::matched",
                 );
-                (op::compare::factory::new(FunctionItems, builder::globs(&observer), observer), words)
+                (op::compare::factory::new(builder::evaluation(FunctionItems, &observer), observer), words)
             })?;
             suite.run_with::<PredicateReplay<InterpretedGlob>, _>(Capture::manifest(&root.join("glob_any")), |kit| predicate::<InterpretedGlob>(&kit))?;
             suite.run_with::<PredicateReplay<GlobCompiler>, _>(Capture::manifest(&root.join("glob_compiled")), |kit| predicate::<GlobCompiler>(&kit))?;

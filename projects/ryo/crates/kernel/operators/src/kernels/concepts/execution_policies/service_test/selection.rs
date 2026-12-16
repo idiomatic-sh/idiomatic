@@ -95,7 +95,7 @@ fn product(
     );
     let worker = KernelsService::new(
         &builder::operator_catalog(Off),
-        crate::compare::factory::new(FunctionItems, builder::globs(&Off), Off),
+        crate::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off),
         crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
         select::factory::new(Off),

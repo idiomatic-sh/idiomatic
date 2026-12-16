@@ -17,7 +17,8 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 ///
 /// let patterns = glob_pattern::factory::new(Off);
 /// let compiler = glob_matching::factory::new(Off, patterns);
-/// let worker = compare::factory::new(FunctionItems, compiler.clone(), Off);
+/// let evaluation = compare::concepts::evaluation_binding::factory::new(FunctionItems, compiler.clone(), Off);
+/// let worker = compare::factory::new(evaluation, Off);
 /// let member = glob_any::factory::new(&worker, compiler);
 /// let choices = ["part*".to_owned().into(), "entry[1-3]".to_owned().into()];
 /// let input = FunctionInput::Bind(PredicateInput::Alternatives(&choices));

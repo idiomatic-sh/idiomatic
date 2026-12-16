@@ -155,9 +155,8 @@ fn work_from_prepared(
             crate::run_driver::factory::new(
                 kernels,
                 crate::stops::factory::new(
-                    FunctionItems,
+                    crate::builder::evaluation(FunctionItems, &Off),
                     crate::builder::prefix(Off, &tree),
-                    crate::builder::globs(&Off),
                     Off,
                 ),
                 crate::run::concepts::evaluate::factory::new(Off),

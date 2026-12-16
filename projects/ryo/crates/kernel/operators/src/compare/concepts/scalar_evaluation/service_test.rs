@@ -2,6 +2,7 @@
 use super::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
+use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::schema::{
     DynamicPatternScope, DynamicPatternSlot, DynamicPatternState, ScalarCell, WordSpelling,
 };
@@ -42,10 +43,12 @@ fn evaluation_uses_the_borrowed_worker_dictionary_and_file_path() {
         rendered: BTreeMap::new(),
         bytes: vec![],
     };
-    let compiled = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off)
-        .bind(Function::StartsWith, b"django/".as_slice().into())
-        .expect("valid prefix");
-    let service = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
+    let compiled =
+        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off)
+            .bind(Function::StartsWith, b"django/".as_slice().into())
+            .expect("valid prefix");
+    let service =
+        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
     let file = CellKind::File;
     assert_eq!(
         service
@@ -124,7 +127,7 @@ fn check_file_rejection(
 }
 
 fn check(
-    service: &mut impl ScalarEvaluationServicePort,
+    service: &mut impl ScalarValuesServicePort,
     predicate: &BoundComparison,
     symbol: TextId,
     set: &SymbolSet,
@@ -254,8 +257,10 @@ fn file_gate_borrows_selection_and_recorder_from_the_active_worker() {
         ],
     );
     let kit = Recorder::default();
-    let worker = crate::compare::factory::new(Suffix, crate::builder::globs(&kit), kit.clone());
-    let ordinary = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
+    let worker =
+        crate::compare::factory::new(crate::builder::evaluation(Suffix, &kit), kit.clone());
+    let ordinary =
+        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
     let domain = FileDomain::SingleFileClean;
     assert!(
         ordinary
@@ -339,7 +344,7 @@ fn row_and_file_dispatch_use_the_injected_binder_for_the_entire_scan() {
         bytes: vec![],
     };
     let items = FunctionItems;
-    let worker = crate::compare::factory::new(items, crate::builder::globs(&Off), Off);
+    let worker = crate::compare::factory::new(crate::builder::evaluation(items, &Off), Off);
     let binder = RejectPrefix(Cell::new(0));
     let columns: &[Vec<TestCursor<'_>>] = &[];
     let mut answers = AnswerBank::default();

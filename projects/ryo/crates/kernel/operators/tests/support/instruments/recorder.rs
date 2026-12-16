@@ -77,7 +77,7 @@ pub(crate) fn operations_observed() {
 pub(crate) fn bindings_observed() {
     let kit = Recorder::default();
     let service =
-        ryo_operators::compare::factory::new(FunctionItems, builder::globs(&kit), kit.clone());
+        ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &kit), kit.clone());
     let mut expected = BTreeSet::new();
     for (function, word, predicate) in [
         (Function::Camel, "camel", false),

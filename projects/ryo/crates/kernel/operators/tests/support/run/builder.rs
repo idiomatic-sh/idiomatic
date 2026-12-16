@@ -1,6 +1,9 @@
 //! Program and input construction for executable worker examples.
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
+use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
+use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use ops::operator_catalog::collections::operators::interface::OperatorSelection;
@@ -127,6 +130,22 @@ where
     ops::compare::concepts::glob_matching::factory::new(kit.clone(), patterns)
 }
 
+/// Choose the native scalar evaluator for worker fixtures.
+pub(crate) fn evaluation<I, Fns>(
+    items: Fns,
+    kit: &I,
+) -> impl EvaluationBindingServicePort
++ ScalarBindingsServicePort<Selection = Fns>
++ GlobCompilerServicePort
++ Clone
++ use<I, Fns>
+where
+    I: Instruments,
+    Fns: ScalarSelectionServicePort + Clone,
+{
+    ops::compare::concepts::evaluation_binding::factory::new(items, globs(kit), kit.clone())
+}
+
 /// Inject the same observer into scalar comparison and kernel execution.
 pub(crate) fn kernels<I, Words>(
     dictionaries: Words,
@@ -138,7 +157,14 @@ where
 {
     ryo_operators::kernels::factory::new(
         &operator_catalog(kit.clone()),
-        ryo_operators::compare::factory::new(FunctionItems, globs(&kit), kit.clone()),
+        ryo_operators::compare::factory::new(
+            ryo_operators::compare::concepts::evaluation_binding::factory::new(
+                FunctionItems,
+                globs(&kit),
+                kit.clone(),
+            ),
+            kit.clone(),
+        ),
         ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
         ops::kernels::concepts::select::factory::new(kit.clone()),
@@ -446,43 +472,44 @@ where
     Words: InternServicePort,
 {
     let (file_tree, scan) = file_tree;
-    with_selection(
+    let selected = evaluation(FunctionItems, &kit);
+    with_evaluation(
         (file_tree, dictionaries, scan),
         steps,
         shapes,
         tables,
         kit,
         dictionary,
-        FunctionItems,
+        selected,
     )
 }
-/// Prepare and execute with the same configured scalar selection.
-pub(crate) fn with_selection<'plan, Tree, I, Fns, Words, Prefix>(
+/// Install one evaluator in the row scanner and file stop policy.
+pub(crate) fn with_evaluation<'plan, Tree, I, E, Words, Prefix>(
     (file_tree, dictionaries, prefix): (Tree, Words, Prefix),
     steps: &[(&'plan OperatorCall, &'plan [PlanInput<'plan>])],
     shapes: &[Shape],
     tables: Vec<TestTable>,
     kit: I,
     dictionary: Dictionary,
-    items: Fns,
+    evaluation: E,
 ) -> Result<
-    Work<
-        Tree,
-        Words,
-        impl RunServicePort<Store, Prefix = Prefix> + use<Tree, I, Words, Prefix, Fns>,
-    >,
+    Work<Tree, Words, impl RunServicePort<Store, Prefix = Prefix> + use<Tree, I, Words, Prefix, E>>,
     OperatorFault,
 >
 where
     Tree: TreeReadServicePort,
     I: Instruments,
-    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
+    E: EvaluationBindingServicePort
+        + ScalarBindingsServicePort
+        + GlobCompilerServicePort
+        + Clone
+        + Send
+        + Sync,
+    E::Selection: ScalarSelectionServicePort + Clone + Send + Sync,
     Prefix: PrefixServicePort,
     Words: InternServicePort,
 {
-    let compiler = globs(&kit);
-    let compare =
-        ryo_operators::compare::factory::new(items.clone(), compiler.clone(), kit.clone());
+    let compare = ops::compare::factory::new(evaluation.clone(), kit.clone());
     let kernels = ryo_operators::kernels::factory::new(
         &operator_catalog(kit.clone()),
         compare,
@@ -495,7 +522,7 @@ where
     let driver = ops::run::factory::new(
         ops::run_driver::factory::new(
             kernels.clone(),
-            ryo_operators::stops::factory::new(items, prefix, compiler, kit.clone()),
+            ryo_operators::stops::factory::new(evaluation, prefix, kit.clone()),
             ops::run::concepts::evaluate::factory::new(kit.clone()),
             kit.clone(),
         ),

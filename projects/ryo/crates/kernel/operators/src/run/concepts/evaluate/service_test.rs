@@ -127,9 +127,8 @@ fn releases_single_consumer_intermediate_tables_while_keeping_shared_and_protect
         crate::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(
-                FunctionItems,
+                crate::builder::evaluation(FunctionItems, &Off),
                 crate::builder::prefix(Off, &tree),
-                crate::builder::globs(&Off),
                 Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),
@@ -249,9 +248,8 @@ fn releases_cross_file_single_consumer_constants_unless_protected() {
         crate::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(
-                FunctionItems,
+                crate::builder::evaluation(FunctionItems, &Off),
                 crate::builder::prefix(Off, &tree),
-                crate::builder::globs(&Off),
                 Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),

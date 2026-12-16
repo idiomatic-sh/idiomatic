@@ -68,9 +68,8 @@ fn stop_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
         let (kit, words) = fixtures::bind_words(kit);
         let tree = builder::empty_tree();
         let policy = ryo_operators::stops::factory::new::<Store, _, _, _>(
-            FunctionItems,
+            builder::evaluation(FunctionItems, &recorder),
             builder::prefix(recorder.clone(), &tree),
-            builder::globs(&recorder),
             recorder,
         );
         (
@@ -119,7 +118,7 @@ fn replay() -> Result<(), ReplayError> {
     )?;
     compare::register(&mut suite, &manifest_dir.join("tests/fixtures/compare"))?;
     suite.run_with::<CompareReplay, _>(&scalar_manifest, |kit| {
-        ryo_operators::compare::factory::new(FunctionItems, builder::globs(&kit), kit)
+        ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &kit), kit)
     })?;
     suite.run_corpus_matrix_with::<CatalogReplay, _>(&run_dir, builder::operator_catalog)?;
     suite.run_corpus_matrix_with::<ReplacementReplay, _>(&run_dir, |kit| {

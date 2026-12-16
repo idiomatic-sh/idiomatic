@@ -235,7 +235,7 @@ fn run_configured(
     );
     let kernels = crate::kernels::factory::new(
         &builder::operator_catalog(Off),
-        crate::compare::factory::new(FunctionItems, builder::globs(&Off), Off),
+        crate::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off),
         crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
         crate::kernels::concepts::select::factory::new(Off),
@@ -246,9 +246,8 @@ fn run_configured(
         crate::run_driver::factory::new(
             kernels,
             crate::stops::factory::new(
-                FunctionItems,
+                builder::evaluation(FunctionItems, &Off),
                 builder::prefix(Off, &work.input.tree),
-                builder::globs(&Off),
                 Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),

@@ -5,6 +5,7 @@ use crate::compare::concepts::expression_binding::interface::ExpressionBindingSe
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::constants::DYNAMIC_PATTERN_CACHE_CAP;
 use crate::compare::constants::{FALSE, TRUE};
@@ -186,31 +187,6 @@ impl<
         })
     }
 
-    /// Evaluate a dynamic `glob_any` or `matches` predicate with worker-local per-`TextId` caching.
-    fn evaluate_dynamic_pattern(
-        &mut self,
-        function: Function,
-        left: ScalarCell,
-        right: ScalarCell,
-        answers: &mut AnswerBank,
-    ) -> Result<ScalarCell, OperatorFault> {
-        let Some(slot) = self.lookup_dynamic_pattern_slot(function, right, answers) else {
-            let test = self
-                .binder
-                .bind_expression(function, self.spelling(right).0.as_ref().into())?;
-            return Ok(ScalarCell::from(self.matched(left.0, left.1, &test)));
-        };
-        if slot.state == DynamicPatternState::Missing {
-            let compiled = self
-                .binder
-                .bind_expression(function, self.symbol(slot.key.symbol))?;
-            store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
-        }
-        // Even on eviction the chosen map must retain the just-resolved key.
-        self.eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left)
-            .ok_or(OperatorFault::UnboundKey)
-    }
-
     /// Evaluate one file-constant expression using `file` for every column and pure literal binding.
     fn evaluate_file(
         &mut self,
@@ -297,33 +273,6 @@ impl<
             }
         })
     }
-    fn symbol(&self, id: TextId) -> TextBytes<'_> {
-        TextBytes::from(&self.words.symbols()[id])
-    }
-    /// Apply a text-producing scalar function after all operands have been evaluated.
-    fn make_text(
-        &mut self,
-        selected: Function,
-        values: &[ScalarCell],
-    ) -> Result<ScalarCell, OperatorFault> {
-        let text = if let [value] = values[..] {
-            self.write(selected, &[self.spelling(value).0.as_ref().into()])?
-        } else {
-            let pieces = values
-                .iter()
-                .map(|value| self.spelling(*value).0.into_owned())
-                .collect::<Vec<_>>();
-            let inputs = pieces
-                .iter()
-                .map(|piece| piece.as_slice().into())
-                .collect::<Vec<_>>();
-            self.write(selected, &inputs)?
-        };
-        Ok(ScalarCell(
-            CellKind::Symbol,
-            u64::from(u32::from(self.words.intern_word(text.0.as_slice().into()))).into(),
-        ))
-    }
     /// File-constant conjuncts use the file's path word in every file column position when the
     /// step's `file_domain` guarantees every `CellKind::File` cell equals `file` (`SingleFileClean`).
     /// Under `General`, only column-free constant conjuncts may reject without reading rows.
@@ -357,6 +306,66 @@ impl<
             | Scalar::RejectedPattern(..)
             | Scalar::Call(..) => None,
         }
+    }
+}
+impl<
+    I: Instruments,
+    F: ScalarSelectionServicePort,
+    B: ExpressionBindingServicePort,
+    W: ScalarWordsServicePort,
+> ScalarValuesServicePort for ScalarEvaluationService<'_, I, F, B, W>
+{
+    /// Evaluate a dynamic `glob_any` or `matches` predicate with worker-local per-`TextId` caching.
+    fn evaluate_dynamic_pattern(
+        &mut self,
+        function: Function,
+        left: ScalarCell,
+        right: ScalarCell,
+        answers: &mut AnswerBank,
+    ) -> Result<ScalarCell, OperatorFault> {
+        let Some(slot) = self.lookup_dynamic_pattern_slot(function, right, answers) else {
+            let test = self
+                .binder
+                .bind_expression(function, self.spelling(right).0.as_ref().into())?;
+            return Ok(ScalarCell::from(self.matched(left.0, left.1, &test)));
+        };
+        if slot.state == DynamicPatternState::Missing {
+            let compiled = self
+                .binder
+                .bind_expression(function, self.symbol(slot.key.symbol))?;
+            store_dynamic_pattern(answers, slot.key, slot.scope, compiled);
+        }
+        // Even on eviction the chosen map must retain the just-resolved key.
+        self.eval_cached_dynamic_pattern(answers, slot.key, slot.scope, left)
+            .ok_or(OperatorFault::UnboundKey)
+    }
+
+    fn symbol(&self, id: TextId) -> TextBytes<'_> {
+        TextBytes::from(&self.words.symbols()[id])
+    }
+    /// Apply a text-producing scalar function after all operands have been evaluated.
+    fn make_text(
+        &mut self,
+        selected: Function,
+        values: &[ScalarCell],
+    ) -> Result<ScalarCell, OperatorFault> {
+        let text = if let [value] = values[..] {
+            self.write(selected, &[self.spelling(value).0.as_ref().into()])?
+        } else {
+            let pieces = values
+                .iter()
+                .map(|value| self.spelling(*value).0.into_owned())
+                .collect::<Vec<_>>();
+            let inputs = pieces
+                .iter()
+                .map(|piece| piece.as_slice().into())
+                .collect::<Vec<_>>();
+            self.write(selected, &inputs)?
+        };
+        Ok(ScalarCell(
+            CellKind::Symbol,
+            u64::from(u32::from(self.words.intern_word(text.0.as_slice().into()))).into(),
+        ))
     }
     fn compare_cells(
         &mut self,

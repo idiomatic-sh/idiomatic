@@ -40,9 +40,12 @@ pub(crate) fn stops_new(bencher: Bencher<'_, '_>, size: u32) {
                     _,
                     _,
                 >(
-                    FunctionItems,
+                    ryo_operators::compare::concepts::evaluation_binding::factory::new(
+                        FunctionItems,
+                        crate::builder::globs(&Off),
+                        std::hint::black_box(Off),
+                    ),
                     scan,
-                    crate::builder::globs(&Off),
                     std::hint::black_box(Off),
                 )));
             }

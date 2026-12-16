@@ -1,7 +1,8 @@
 //! Select the early-empty policy for one worker.
 use super::interface::StopsServicePort;
 use super::service::StopsService;
-use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
 use instrumentation::Instruments;
@@ -15,9 +16,12 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// use ryo_operators::stops::service::StopsService;
 /// ```
 pub fn new<S, Fns, Prefix, I>(
-    items: Fns,
+    evaluation: impl EvaluationBindingServicePort
+    + ScalarBindingsServicePort<Selection = Fns>
+    + Clone
+    + Send
+    + Sync,
     prefix: Prefix,
-    globs: impl GlobMatchingServicePort + Clone + Send + Sync,
     instruments: I,
 ) -> impl StopsServicePort<S, Prefix = Prefix, Selection = Fns> + Clone
 where
@@ -26,5 +30,5 @@ where
     Prefix: PrefixServicePort,
     I: Instruments,
 {
-    StopsService::new(items, prefix, globs, instruments)
+    StopsService::new(evaluation, prefix, instruments)
 }

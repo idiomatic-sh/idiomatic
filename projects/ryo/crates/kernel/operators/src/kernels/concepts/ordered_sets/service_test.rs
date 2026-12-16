@@ -133,9 +133,8 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
             crate::run_driver::factory::new(
                 crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
                 crate::stops::factory::new(
-                    FunctionItems,
+                    crate::builder::evaluation(FunctionItems, &Off),
                     crate::builder::prefix(Off, &work.input.tree),
-                    crate::builder::globs(&Off),
                     Off,
                 ),
                 crate::run::concepts::evaluate::factory::new(Off),

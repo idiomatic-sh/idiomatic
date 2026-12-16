@@ -16,7 +16,9 @@ use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingSe
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::FunctionItems;
@@ -2685,5 +2687,17 @@ where
                     }
                 }
             })
+    }
+}
+
+impl<Policies, Select, Uniqueness, C: EvaluationBindingServicePort, I, Binder, Ops, Fns>
+    EvaluationBindingServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+{
+    fn evaluation<'a>(
+        &'a self,
+        words: &'a mut impl ScalarWordsServicePort,
+    ) -> impl ScalarEvaluationServicePort + 'a {
+        self.compare.evaluation(words)
     }
 }

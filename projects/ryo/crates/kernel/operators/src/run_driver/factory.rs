@@ -23,7 +23,8 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 ///     use ryo_operators::compare::concepts::{glob_matching, glob_pattern};
 ///     let patterns = glob_pattern::factory::new(Off);
 ///     let compiler = glob_matching::factory::new(Off, patterns);
-///     let stops = ryo_operators::stops::factory::new::<Store, _, _, _>(FunctionItems, prefix, compiler, Off);
+///     let evaluation = ryo_operators::compare::concepts::evaluation_binding::factory::new(FunctionItems, compiler, Off);
+///     let stops = ryo_operators::stops::factory::new::<Store, _, _, _>(evaluation, prefix, Off);
 ///     let _ = ryo_operators::run_driver::factory::new::<Store,_,_,_,_>(
 ///         kernels, stops, ryo_operators::run::concepts::evaluate::factory::new(Off), Off,
 ///     );

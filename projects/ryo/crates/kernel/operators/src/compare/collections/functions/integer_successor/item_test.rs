@@ -12,7 +12,8 @@ use instrumentation::recording::Recorder;
 
 #[test]
 fn domain_comparing_collections_comparisons_numeric_item_test_rows() {
-    let compare = crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off);
+    let compare =
+        crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
     for (label, left, right, expected) in [
         (
             "a_whole_number_precedes_its_text_successor",
@@ -77,7 +78,7 @@ fn function_contract() {
     assert_eq!(output.0, b"unchanged");
     crate::cases::check_function(
         &item,
-        &crate::compare::factory::new(FunctionItems, crate::builder::globs(&kit), kit.clone()),
+        &crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &kit), kit.clone()),
         &kit,
         Function::IntegerSuccessor,
         &ScalarCase::Predicate {

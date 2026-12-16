@@ -370,9 +370,8 @@ where
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(kit.clone());
     let kernels = builder::kernels(dictionaries, kit.clone());
     let stops = ryo_operators::stops::factory::new(
-        FunctionItems,
+        builder::evaluation(FunctionItems, &kit),
         prefix,
-        builder::globs(&kit),
         kit.clone(),
     );
     let worker = op::run::factory::new(

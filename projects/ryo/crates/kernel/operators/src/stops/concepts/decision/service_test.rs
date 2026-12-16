@@ -27,9 +27,8 @@ fn unfilled_base_needs_execution_but_an_empty_result_stops_immediately() {
     )
     .unwrap();
     let policy = crate::stops::factory::new(
-        FunctionItems,
+        crate::builder::evaluation(FunctionItems, &Off),
         crate::builder::prefix(Off, &work.input.tree),
-        crate::builder::globs(&Off),
         Off,
     );
     work.input.fail_next_fill = true;

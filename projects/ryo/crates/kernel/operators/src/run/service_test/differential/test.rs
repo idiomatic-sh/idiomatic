@@ -1304,9 +1304,8 @@ fn run_real_plan(
         crate::run_driver::factory::new(
             builder::kernels(ryo_symbols::factory::new(Off), Off),
             crate::stops::factory::new(
-                FunctionItems,
+                builder::evaluation(FunctionItems, &Off),
                 builder::prefix(Off, &tree),
-                builder::globs(&Off),
                 Off,
             ),
             crate::run::concepts::evaluate::factory::new(Off),

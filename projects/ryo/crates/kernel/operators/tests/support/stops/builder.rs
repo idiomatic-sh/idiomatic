@@ -22,9 +22,8 @@ use ryo_table::table::types::{CellKind, ShapeColumn};
 pub(crate) fn file_equals(path: &str) -> impl FnMut(bool) -> StopAnswer + use<> {
     let tree = builder::empty_tree();
     let stops = factory::new(
-        FunctionItems,
+        builder::evaluation(FunctionItems, &Off),
         builder::prefix(Off, &tree),
-        builder::globs(&Off),
         Off,
     );
     let mut buffers = FileBuffers::from(Store::<false>::default());

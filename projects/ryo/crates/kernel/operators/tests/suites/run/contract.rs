@@ -5,6 +5,17 @@ use crate::projection::{ProjectionKit, SELECT};
 use crate::tables::{Store, TestTable};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};
+use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
+use ops::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
+use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+use ops::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
+use ops::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
+use ops::compare::schema::ScalarCell;
+use ops::compare::types::{AnswerBank, BoundComparison, PredicateOutcome, Scalar};
+use ops::match_binding::interface::MatchBindingServicePort as _;
+use ops::operands::types::FileDomain;
+use ops::scalar_match::interface::ScalarMatchServicePort;
 use ops::{
     compare::interface::CompareServicePort as _, compare::types::Function,
     operator_catalog::interface::OperatorCatalogServicePort as _,
@@ -38,8 +49,10 @@ use ryo_replay::{Capture, OperationId, RecordingKit};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table::types::{CellWord, RowNumber};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::path::Path;
 use std::sync::Arc;
@@ -201,14 +214,20 @@ fn observe_render(kit: &impl Instruments, inputs: &[Shape], tables: Vec<TestTabl
 
 /// Compare uses the same observer as the file worker.
 fn observe_compare(kit: &impl Instruments) {
-    let compare =
-        ryo_operators::compare::factory::new(FunctionItems, builder::globs(kit), kit.clone());
+    let compare = ryo_operators::compare::factory::new(
+        ryo_operators::compare::concepts::evaluation_binding::factory::new(
+            FunctionItems,
+            builder::globs(kit),
+            kit.clone(),
+        ),
+        kit.clone(),
+    );
     let starts = compare
         .bind(Function::StartsWith, b"d".as_slice().into())
         .unwrap();
     assert_eq!(
         compare.holds(&starts, b"django".as_slice().into()),
-        ops::compare::types::PredicateOutcome::Holds,
+        PredicateOutcome::Holds,
         "the bound prefix matches the input"
     );
 }
@@ -388,7 +407,7 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
         let catalog =
             ops::operator_catalog::factory::new(ReplacementOperators(Some(substitute)), Off);
         let compare =
-            ryo_operators::compare::factory::new(FunctionItems, builder::globs(&Off), Off);
+            ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off);
         ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
             &catalog,
             compare,
@@ -474,7 +493,7 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
 
     let mut work = crate::operations::workload(OperatorName::Rows, 1, Off).unwrap();
     let functions = FunctionItems;
-    let compare = ryo_operators::compare::factory::new(functions, builder::globs(&Off), Off);
+    let compare = ryo_operators::compare::factory::new(builder::evaluation(functions, &Off), Off);
     let kernels = ryo_operators::kernels::factory::new(
         &catalog,
         compare,
@@ -563,22 +582,15 @@ impl ScalarSelectionServicePort for SuffixInsteadOfPrefix {
 fn selected_scalar_implementation_changes_the_predicate_result() {
     let recorder = Recorder::default();
     let compare = ryo_operators::compare::factory::new(
-        replacement(),
-        builder::globs(&recorder),
+        builder::evaluation(replacement(), &recorder),
         recorder.clone(),
     );
     let predicate = compare
         .bind(Function::StartsWith, b"z".as_slice().into())
         .unwrap();
     let evaluate = |word: &[u8]| compare.holds(&predicate, word.into());
-    assert_eq!(
-        evaluate(b"az"),
-        ops::compare::types::PredicateOutcome::Holds
-    );
-    assert_eq!(
-        evaluate(b"za"),
-        ops::compare::types::PredicateOutcome::Fails
-    );
+    assert_eq!(evaluate(b"az"), PredicateOutcome::Holds);
+    assert_eq!(evaluate(b"za"), PredicateOutcome::Fails);
     let snapshot = recorder.snapshot().expect("balanced binder spans");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["operators.compare.bind.ends_with"].calls, 1);
@@ -599,8 +611,10 @@ impl ScalarSelectionServicePort for WrongKind {
 
 #[test]
 fn scalar_predicate_cannot_replace_a_text_maker_or_list_binder() {
-    let compare =
-        ryo_operators::compare::factory::new(WrongKind(FunctionItems), builder::globs(&Off), Off);
+    let compare = ryo_operators::compare::factory::new(
+        builder::evaluation(WrongKind(FunctionItems), &Off),
+        Off,
+    );
     assert!(matches!(
         compare.bind_globs(&[]),
         Err(OperatorFault::WrongBinding)
@@ -649,6 +663,25 @@ fn predicate_work<Fns>(
 where
     Fns: ScalarSelectionServicePort + Clone + Send + Sync,
 {
+    let evaluation = builder::evaluation(items, &Off);
+    evaluated_predicate(function, subject, right, evaluation)
+}
+
+fn evaluated_predicate<E>(
+    function: Function,
+    subject: PlanExpression,
+    right: PlanExpression,
+    evaluation: E,
+) -> Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>
+where
+    E: EvaluationBindingServicePort
+        + ScalarBindingsServicePort
+        + GlobCompilerServicePort
+        + Clone
+        + Send
+        + Sync,
+    E::Selection: ScalarSelectionServicePort + Clone + Send + Sync,
+{
     let fixture_words = ryo_symbols::factory::new(Off);
     let condition = PlanExpression::Call(FunctionCall {
         function,
@@ -675,14 +708,14 @@ where
     let table = TestTable::from_rows(&shape, &[&[word]]);
     let tree = builder::empty_tree();
     let prefix = builder::prefix(Off, &tree);
-    builder::with_selection(
+    builder::with_evaluation(
         (tree, ryo_symbols::factory::new(Off), prefix),
         &[(&call, &[PlanInput::Relation(0.into())])],
         &[shape],
         vec![table],
         Off,
         dict,
-        items,
+        evaluation,
     )
     .unwrap()
 }
@@ -774,7 +807,8 @@ fn dynamic_pattern_binds_the_requested_name_once() {
 fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let items = WrongKind(FunctionItems);
     let mut work = scalar_work(column(), literal("Z"), items.clone());
-    let compare = ryo_operators::compare::factory::new(items.clone(), builder::globs(&Off), Off);
+    let compare =
+        ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
     let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
         &ops::operator_catalog::factory::new(OperatorItems, Off),
         compare,
@@ -811,7 +845,8 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
 #[test]
 fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
     let items = PatternChain(FunctionItems, Arc::default());
-    let compare = ryo_operators::compare::factory::new(items.clone(), builder::globs(&Off), Off);
+    let compare =
+        ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
     assert!(matches!(
         compare.bind_globs(&[]),
         Err(OperatorFault::WrongBinding)
@@ -848,4 +883,123 @@ fn glob_list_binding_cannot_be_replaced_by_a_scalar_pattern() {
         compare.bind(Function::GlobAny, b"never".as_slice().into()),
         Err(OperatorFault::WrongBinding)
     ));
+}
+
+/// Leave the function mapping intact while replacing the scoped interpreter.
+#[derive(Clone)]
+struct AcceptPredicates<E>(E);
+impl<E: ScalarBindingsServicePort> ScalarBindingsServicePort for AcceptPredicates<E> {
+    type Selection = E::Selection;
+    fn selected_functions(&self) -> &Self::Selection {
+        self.0.selected_functions()
+    }
+}
+impl<E: GlobCompilerServicePort> GlobCompilerServicePort for AcceptPredicates<E> {
+    fn glob_compiler(&self) -> &impl GlobMatchingServicePort {
+        self.0.glob_compiler()
+    }
+}
+impl<E: EvaluationBindingServicePort> EvaluationBindingServicePort for AcceptPredicates<E> {
+    fn evaluation<'a>(
+        &'a self,
+        words: &'a mut impl ScalarWordsServicePort,
+    ) -> impl ScalarEvaluationServicePort + 'a {
+        AcceptPredicates(self.0.evaluation(words))
+    }
+}
+impl<E> ScalarMatchServicePort for AcceptPredicates<E> {
+    fn matched(&self, _: CellKind, _: CellWord, _: &BoundComparison) -> PredicateOutcome {
+        PredicateOutcome::Holds
+    }
+}
+impl<E: ScalarEvaluationServicePort> ScalarEvaluationServicePort for AcceptPredicates<E> {
+    fn evaluate_row<C>(
+        &mut self,
+        term: &Scalar,
+        columns: &[Vec<C>],
+        rows: &[RowNumber],
+        answers: &mut AnswerBank,
+    ) -> Result<ScalarCell, OperatorFault>
+    where
+        C: ColumnReadServicePort,
+    {
+        if matches!(term, Scalar::Call(Function::StartsWith, _)) {
+            return Ok(ScalarCell::from(true));
+        }
+        self.0.evaluate_row(term, columns, rows, answers)
+    }
+    fn evaluate_file(
+        &mut self,
+        term: &Scalar,
+        file: CellWord,
+    ) -> Result<ScalarCell, OperatorFault> {
+        if matches!(term, Scalar::Call(Function::StartsWith, _)) {
+            return Ok(ScalarCell::from(true));
+        }
+        self.0.evaluate_file(term, file)
+    }
+    fn file_rejection<'a>(
+        &mut self,
+        _: &'a Scalar,
+        _: CellWord,
+        _: FileDomain,
+    ) -> Option<&'a Scalar> {
+        None
+    }
+}
+
+#[test]
+fn selected_evaluator_reaches_file_matching_stops_and_row_scans() {
+    let native = builder::evaluation(FunctionItems, &Off);
+    let replacement = AcceptPredicates(native.clone());
+    let mut ordinary =
+        evaluated_predicate(Function::StartsWith, column(), lower("z"), native.clone());
+    let mut overridden = evaluated_predicate(
+        Function::StartsWith,
+        column(),
+        lower("z"),
+        replacement.clone(),
+    );
+    let comparison = ops::compare::factory::new(replacement.clone(), Off);
+    let test = comparison
+        .bind(Function::StartsWith, b"nonmatching/".as_slice().into())
+        .expect("prefix");
+    let original = ops::compare::factory::new(native.clone(), Off);
+    assert_eq!(
+        original
+            .matcher(&mut ordinary.context)
+            .matched(CellKind::File, 1.into(), &test),
+        PredicateOutcome::Fails
+    );
+    assert_eq!(
+        comparison
+            .matcher(&mut overridden.context)
+            .matched(CellKind::File, 1.into(), &test),
+        PredicateOutcome::Holds
+    );
+    assert!(matches!(
+        builder::execute(&mut ordinary).unwrap(),
+        NodeTable::Empty
+    ));
+    let NodeTable::Materialized(table) = builder::execute(&mut overridden).unwrap() else {
+        panic!("custom evaluator must keep the input row")
+    };
+    assert_eq!(table.rows_as_words().len(), 1);
+    let mut file = evaluated_predicate(Function::StartsWith, literal("aZ"), lower("z"), native);
+    assert_eq!(
+        file.worker
+            .stopped(&file.plan, file.node, &mut file.input, &mut file.context),
+        ops::stops::types::StopAnswer::Empty
+    );
+    let mut accepted =
+        evaluated_predicate(Function::StartsWith, literal("aZ"), lower("z"), replacement);
+    assert_eq!(
+        accepted.worker.stopped(
+            &accepted.plan,
+            accepted.node,
+            &mut accepted.input,
+            &mut accepted.context
+        ),
+        ops::stops::types::StopAnswer::Proceed
+    );
 }

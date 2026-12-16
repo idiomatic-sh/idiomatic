@@ -48,9 +48,8 @@ use std::path::Path;
 pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let stops = ryo_operators::stops::factory::new(
-        FunctionItems,
+        builder::evaluation(FunctionItems, &Off),
         builder::prefix(Off, &builder::empty_tree()),
-        builder::globs(&Off),
         Off,
     );
     bencher

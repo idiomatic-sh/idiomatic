@@ -53,7 +53,7 @@ fn rejects_absent_and_list_comparison_operands() {
     ] {
         let result = PureBinder::new(
             ryo_symbols::factory::new(Off),
-            crate::compare::factory::new(FunctionItems, crate::builder::globs(&Off), Off),
+            crate::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off),
         )
         .bind_pure(
             &PlanExpression::Literal(literal),
@@ -173,8 +173,7 @@ fn an_earlier_missing_operand_precedes_a_rejected_literal() {
     );
     assert_eq!(
         PureComparison(crate::compare::factory::new(
-            FunctionItems,
-            crate::builder::globs(&Off),
+            crate::builder::evaluation(FunctionItems, &Off),
             Off
         ))
         .selected_pure::<super::super::fixtures::Unread>(

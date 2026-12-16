@@ -1,9 +1,10 @@
 //! Literal predicate binding for plans that examine many words.
+use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::types::{BoundComparison, Function, LiteralText, PredicateOutcome};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_symbols::lookup::types::TextBytes;
 /// Compile the constant operand once for repeated tests.
-pub trait CompareServicePort {
+pub trait CompareServicePort: EvaluationBindingServicePort {
     /// Bind one literal as the right operand, refusing text makers.
     ///
     /// A caller selects a scalar function. Equality and ordering are typed expression operations.
@@ -11,27 +12,33 @@ pub trait CompareServicePort {
     /// ```
     /// use instrumentation::Off;
     /// use ryo_operators::{compare::interface::CompareServicePort, compare::types::Function};
-    /// use ryo_operators::compare::concepts::{glob_matching, glob_pattern};
+    /// use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern};
     /// let compiler = glob_matching::factory::new(Off, glob_pattern::factory::new(Off));
-    /// let compare = ryo_operators::compare::factory::new(ryo_operators::compare::types::FunctionItems, compiler, Off);
+    /// let items = ryo_operators::compare::types::FunctionItems;
+    /// let evaluation = evaluation_binding::factory::new(items, compiler, Off);
+    /// let compare = ryo_operators::compare::factory::new(evaluation, Off);
     /// assert!(compare.bind(Function::GlobAny, b"a*".as_slice().into()).is_ok());
     /// ```
     ///
     /// ```compile_fail,E0308
     /// use instrumentation::Off;
     /// use ryo_operators::{compare::types::Comparator, compare::interface::CompareServicePort};
-    /// use ryo_operators::compare::concepts::{glob_matching, glob_pattern};
+    /// use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern};
     /// let compiler = glob_matching::factory::new(Off, glob_pattern::factory::new(Off));
-    /// let compare = ryo_operators::compare::factory::new(ryo_operators::compare::types::FunctionItems, compiler, Off);
+    /// let items = ryo_operators::compare::types::FunctionItems;
+    /// let evaluation = evaluation_binding::factory::new(items, compiler, Off);
+    /// let compare = ryo_operators::compare::factory::new(evaluation, Off);
     /// let _ = compare.bind(Comparator::Equal, b"a".as_slice().into());
     /// ```
     ///
     /// ```compile_fail,E0308
     /// use instrumentation::Off;
     /// use ryo_operators::{compare::types::Comparator, compare::interface::CompareServicePort};
-    /// use ryo_operators::compare::concepts::{glob_matching, glob_pattern};
+    /// use ryo_operators::compare::concepts::{evaluation_binding, glob_matching, glob_pattern};
     /// let compiler = glob_matching::factory::new(Off, glob_pattern::factory::new(Off));
-    /// let compare = ryo_operators::compare::factory::new(ryo_operators::compare::types::FunctionItems, compiler, Off);
+    /// let items = ryo_operators::compare::types::FunctionItems;
+    /// let evaluation = evaluation_binding::factory::new(items, compiler, Off);
+    /// let compare = ryo_operators::compare::factory::new(evaluation, Off);
     /// let _ = compare.bind(Comparator::Less, b"a".as_slice().into());
     /// ```
     ///

@@ -5,6 +5,8 @@ use super::collections::functions::interface::{
 };
 use super::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use super::concepts::glob_pattern::types::TextGlobProgram;
+use super::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
+use super::concepts::scalar_words::interface::ScalarWordsServicePort;
 use super::types::FunctionItems;
 use crate::compare::schema::WorkerFork;
 
@@ -169,10 +171,13 @@ where
     where
         Self: GlobCompilerServicePort,
     {
-        self.prepare_predicate(
-            self.scalar_function(function)?,
-            PredicateInput::Single(bytes),
-        )
+        let item = self.scalar_function(function)?;
+        let start = self
+            .operation_observer()
+            .enter(OperatorsPoint::Bind(item).into());
+        let result = self.prepare_predicate(item, PredicateInput::Single(bytes));
+        self.operation_observer().leave(start, &[]);
+        result
     }
     /// Only predicates admit a fixed right operand.
     fn prepare_predicate(
@@ -208,71 +213,65 @@ where
 }
 /// Bind comparisons with a compiled literal side.
 #[derive(Clone, Debug)]
-pub(super) struct CompareService<I, Fns, G> {
-    /// Root-selected scalar bindings and instrumentation.
+pub(super) struct CompareService<I, E> {
+    /// Recorder for comparison operations.
     instruments: I,
-    /// Scalar selection supplied by the caller for this worker.
-    items: Fns,
-    /// Compiler selected for single and list patterns.
-    globs: G,
+    /// Evaluator selected at the caller's boundary.
+    evaluation: E,
 }
-impl<I: Instruments, Fns, G> ObservationServicePort for CompareService<I, Fns, G> {
+impl<I: Instruments, E> ObservationServicePort for CompareService<I, E> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.instruments
     }
 }
-
-impl<I, Fns, G: GlobMatchingServicePort> GlobCompilerServicePort for CompareService<I, Fns, G> {
+impl<I, E: GlobCompilerServicePort> GlobCompilerServicePort for CompareService<I, E> {
     fn glob_compiler(&self) -> &impl GlobMatchingServicePort {
-        &self.globs
+        self.evaluation.glob_compiler()
     }
 }
-
-impl<I, Fns, G> ScalarBindingsServicePort for CompareService<I, Fns, G> {
-    type Selection = Fns;
-    fn selected_functions(&self) -> &Fns {
-        &self.items
+impl<I, E: ScalarBindingsServicePort> ScalarBindingsServicePort for CompareService<I, E> {
+    type Selection = E::Selection;
+    fn selected_functions(&self) -> &Self::Selection {
+        self.evaluation.selected_functions()
     }
 }
-impl<I: Instruments, Fns: ScalarSelectionServicePort, G: GlobMatchingServicePort>
-    CompareService<I, Fns, G>
-{
-    /// Use the selected instrumentation for binding. Row evaluation remains unobserved.
-    pub(super) const fn new(items: Fns, globs: G, instruments: I) -> Self {
+impl<I: Instruments, E: EvaluationBindingServicePort> CompareService<I, E> {
+    /// Retain the installed evaluator for this worker.
+    pub(super) const fn new(evaluation: E, instruments: I) -> Self {
         Self {
             instruments,
-            items,
-            globs,
+            evaluation,
         }
     }
 }
-impl<I: Instruments, F: ScalarSelectionServicePort, G: GlobMatchingServicePort>
-    MatchBindingServicePort for CompareService<I, F, G>
-{
+impl<I, E: EvaluationBindingServicePort> EvaluationBindingServicePort for CompareService<I, E> {
+    fn evaluation<'a>(
+        &'a self,
+        words: &'a mut impl ScalarWordsServicePort,
+    ) -> impl ScalarEvaluationServicePort + 'a {
+        self.evaluation.evaluation(words)
+    }
+}
+impl<I, E: EvaluationBindingServicePort> MatchBindingServicePort for CompareService<I, E> {
     fn matcher<'a>(
         &'a self,
         file: &'a mut impl FileResourcesServicePort,
     ) -> impl ScalarMatchServicePort + 'a {
-        EvaluationBindingServicePort::evaluation(self, file)
+        self.evaluation.evaluation(file)
     }
 }
-
-impl<I: Instruments, Fns: ScalarSelectionServicePort, G: GlobMatchingServicePort> CompareServicePort
-    for CompareService<I, Fns, G>
+impl<I: Instruments, E> CompareServicePort for CompareService<I, E>
+where
+    E: EvaluationBindingServicePort + GlobCompilerServicePort + ScalarBindingsServicePort,
+    E::Selection: ScalarSelectionServicePort,
 {
     fn bind(
         &self,
         function: Function,
         right: TextBytes<'_>,
     ) -> Result<BoundComparison, OperatorFault> {
-        let item = self.scalar_function(function)?;
-        let start = self
-            .operation_observer()
-            .enter(OperatorsPoint::Bind(item).into());
-        let result = self.prepare_predicate(item, PredicateInput::Single(right));
-        self.operation_observer().leave(start, &[]);
-        result
+        self.bind_literal(function, right)
     }
     fn bind_globs(&self, patterns: &[LiteralText]) -> Result<BoundComparison, OperatorFault> {
         let item = self.scalar_function(Function::GlobAny)?;

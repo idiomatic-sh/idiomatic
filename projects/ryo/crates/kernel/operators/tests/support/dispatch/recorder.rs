@@ -273,9 +273,8 @@ where
 {
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let stops = ryo_operators::stops::factory::new(
-        FunctionItems,
+        crate::builder::evaluation(FunctionItems, &kit),
         worker.prefix().clone(),
-        crate::builder::globs(&kit),
         kit.clone(),
     );
     crate::run::factory::new(
