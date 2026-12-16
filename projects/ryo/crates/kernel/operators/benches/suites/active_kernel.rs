@@ -116,7 +116,12 @@ fn kernels(
             kit.clone(),
         ),
         Scan(
-            op::kernels::concepts::selection_scan::factory::new(services.clone(), bands),
+            op::kernels::concepts::selection_scan::factory::new(
+                services.clone(),
+                bands,
+                op::operator_catalog::concepts::candidate_cursor::factory::new(services.clone()),
+                op::kernels::concepts::flat_eval::factory::new(services.clone()),
+            ),
             kit.clone(),
         ),
     );

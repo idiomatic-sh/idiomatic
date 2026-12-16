@@ -80,7 +80,7 @@ pub(crate) struct BandShape<'a> {
 
 /// Whether a two-source select executes within a single file or across multiple files.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PairPhase {
+pub enum PairPhase {
     /// Per-file execution where every `CellKind::File` cell is guaranteed to equal the open file.
     SingleFileClean,
     /// Per-file execution where inputs may carry synthetic or project-scoped file values.

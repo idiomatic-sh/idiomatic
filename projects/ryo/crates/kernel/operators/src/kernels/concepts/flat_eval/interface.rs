@@ -1,16 +1,29 @@
 //! Compile predicate and projection expressions against already-open columns.
-use super::schema::{FlatCheck, FlatProj, FlatVerdict, SelectScanPlan};
+use super::schema::{FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::Scalar;
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort;
-use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::operator_catalog::errors::OperatorFault;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::Count;
+use instrumentation::Instruments;
+use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
 use ryo_table::table::types::{CellWord, RowNumber};
 
+/// Select a compiler once for all general and paired paths on this worker.
+pub trait FlatEvalServicePort {
+    /// Recorder shared by every compiler loan.
+    type Kit: Instruments;
+    /// The observer supplied by the caller.
+    fn observer(&self) -> &Self::Kit;
+    /// Compile against one set of columns without copying its readers.
+    type Compiler<'a, C: ColumnRead + 'a>: FlatCompilerServicePort<'a, C>
+        + From<(&'a Self, &'a [Vec<C>])>
+        + 'a
+    where
+        Self: 'a;
+}
+
 /// Compiled operations borrow the same column readers through the scan.
-pub(crate) trait FlatEvalServicePort<'a, C> {
+pub trait FlatCompilerServicePort<'a, C> {
     /// Compile the checks that remain after candidate selection.
     fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
     where
@@ -20,12 +33,7 @@ pub(crate) trait FlatEvalServicePort<'a, C> {
     where
         'a: 'expr;
     /// Skip constraints already enforced by a bucket or a candidate index.
-    fn plan_select_scan<'expr>(
-        &self,
-        select: &'expr Selection,
-        input_count: Count,
-        bucketed_first: Option<ColumnNumber>,
-    ) -> SelectScanPlan<'expr, C>
+    fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr, C>
     where
         'a: 'expr;
     /// Select a conjunction loan over the compiled readers and the active evaluator.
@@ -45,7 +53,7 @@ pub(crate) trait FlatEvalServicePort<'a, C> {
 }
 
 /// Bind a compiled program and its evaluator before observing row ordinals.
-pub(crate) trait FlatRowsConstructorServicePort<'row, Program: ?Sized + 'row, E: 'row, Value>:
+pub trait FlatRowsConstructorServicePort<'row, Program: ?Sized + 'row, E: 'row, Value>:
     FnOnce(&'row Program, &'row mut E) -> Self::Worker
 {
     /// One bound evaluator may be used for any number of rows.

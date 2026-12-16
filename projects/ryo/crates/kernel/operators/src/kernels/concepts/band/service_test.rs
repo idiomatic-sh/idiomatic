@@ -9,7 +9,8 @@ use crate::compare::types::{
 };
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
-use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
+use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
+use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort as _;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use crate::operands::types::{
@@ -56,7 +57,7 @@ where
     'cols: 'read,
     'read: 'scan,
     O: SelectionWorkerServicePort + ObservationServicePort,
-    P: FlatEvalServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
     S: TableReadServicePort + 'cols,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
@@ -560,6 +561,7 @@ fn run_no_rows_of_join(
     probe: &ProbeMark,
     reaches: [KeyReach; 2],
 ) -> Vec<(u32, u32)> {
+    let flat = crate::kernels::concepts::flat_eval::factory::new(Off);
     let select = Selection {
         admission: None,
         candidates: Candidates::Pair {
@@ -595,10 +597,7 @@ fn run_no_rows_of_join(
     assert_eq!(
         open_pair(
             &kernels,
-            &crate::kernels::concepts::flat_eval::factory::new(
-                kernels.operation_observer(),
-                &columns
-            ),
+            &flat_tests::open_compiler(&flat, &columns),
             Some([lhs, rhs]),
             ctx,
             eval,
@@ -718,6 +717,7 @@ fn cross_file_asymmetric_everypiece_equijoin_scans_large_partner_without_rows_of
 #[test]
 fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
     let kit = Recorder::default();
+    let flat = crate::kernels::concepts::flat_eval::factory::new(kit.clone());
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let table = TestTable::from_rows(&shape, &[&[3]]);
@@ -745,10 +745,7 @@ fn run_pair_keeps_fallback_distinct_from_invalid_sources_and_callback_errors() {
         };
         open_pair(
             &kernels,
-            &crate::kernels::concepts::flat_eval::factory::new(
-                kernels.operation_observer(),
-                &columns,
-            ),
+            &flat_tests::open_compiler(&flat, &columns),
             pair,
             ctx,
             |term, _| {
@@ -814,6 +811,7 @@ fn check_retry(worker: &mut impl BandServicePort) {
 #[test]
 fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced() {
     let kit = Recorder::default();
+    let flat = crate::kernels::concepts::flat_eval::factory::new(kit.clone());
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let shape = schema(&[("n", CellKind::Number)]);
     let left = TestTable::from_rows(&shape, &[&[8]]);
@@ -831,10 +829,7 @@ fn retry_uses_the_same_bound_evaluator_and_sink_and_keeps_the_recording_balanced
     let mut evaluated = 0_usize;
     let mut observed = Vec::new();
     {
-        let compiler = crate::kernels::concepts::flat_eval::factory::new(
-            kernels.operation_observer(),
-            &columns,
-        );
+        let compiler = flat_tests::open_compiler(&flat, &columns);
         let mut worker = open_pair(
             &kernels,
             &compiler,
@@ -883,6 +878,7 @@ fn check(binding: &impl BandBindingServicePort<Kit = Recorder>, paths: impl Band
 
 #[test]
 fn factory_retries_the_failed_row_before_advancing() {
+    let flat = crate::kernels::concepts::flat_eval::factory::new(Off);
     let shape = schema(&[("n", CellKind::Number)]);
     let left = TestTable::from_rows(&shape, &[&[5], &[6]]);
     let right = TestTable::from_rows(&shape, &[&[9]]);
@@ -903,7 +899,7 @@ fn factory_retries_the_failed_row_before_advancing() {
             &Off,
             Some(readers.each_ref()),
             ctx,
-            &crate::kernels::concepts::flat_eval::factory::new(&Off, ctx.columns),
+            &flat_tests::open_compiler(&flat, ctx.columns),
             |_, _| Ok(ScalarCell(CellKind::Flag, 1_u64.into())),
             |pair, _| {
                 observed.push(pair.map(u32::from));

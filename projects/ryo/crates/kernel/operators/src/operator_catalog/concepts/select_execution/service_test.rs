@@ -17,8 +17,9 @@ use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::collections::operators::select::types::{ProjectedColumn, Selection};
-use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
-use crate::operator_catalog::concepts::candidate_cursor::schema::{BoundScan, Request};
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRowsServicePort;
+use crate::operator_catalog::concepts::candidate_cursor::schema::{CandidatePlan, CandidateStep};
+use crate::operator_catalog::concepts::candidate_cursor::service_test as cursor_tests;
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
 use crate::prepare::types::PlanInput;
@@ -142,26 +143,29 @@ fn check_inputs<S>(inputs: &[S])
 where
     S: TableReadServicePort,
 {
+    let cursors = crate::operator_catalog::concepts::candidate_cursor::factory::new(Off);
     let pair = Candidates::Pair {
         left: 0.into(),
         right: 0.into(),
     };
-    let bound = BoundScan::try_from(Request {
+    let mut scan = cursor_tests::open_cursor(
+        &cursors,
         inputs,
-        candidates: &pair,
-        probe: &ProbeMark::Unmarked,
-        reaches: [KeyReach::EveryPiece; 2],
-        phase: PairPhase::SingleFile,
-    })
+        CandidatePlan {
+            candidates: &pair,
+            probe: &ProbeMark::Unmarked,
+            reaches: [KeyReach::EveryPiece; 2],
+            phase: PairPhase::SingleFile,
+        },
+    )
     .expect("open scan");
-    let mut scan = crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, bound);
     assert_eq!(visited_rows(&mut scan), vec![vec![1.into(), 0.into()]]);
 }
 
-fn visited_rows(scan: &mut impl CandidateCursorServicePort) -> Vec<Vec<RowNumber>> {
+fn visited_rows(scan: &mut impl CandidateRowsServicePort) -> Vec<Vec<RowNumber>> {
     let mut visited = Vec::new();
     let mut hit = RowHit::Miss;
-    while let Some(rows) = scan.next_candidate(hit) {
+    while let CandidateStep::Tuple(rows) = scan.next_candidate(hit) {
         visited.push(rows.to_vec());
         hit = RowHit::Hit;
     }
@@ -244,6 +248,7 @@ fn check(service: &impl SelectExecutionServicePort) {
 
 #[test]
 fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
+    let cursors = crate::operator_catalog::concepts::candidate_cursor::factory::new(Off);
     let kit = Recorder::default();
     check(&super::factory::new(kit.clone()));
     let snapshot = kit.snapshot().expect("all candidate decisions closed");
@@ -265,30 +270,32 @@ fn multi_conjunct_planning_skips_file_key_and_drives_smaller_side() {
         left: 0.into(),
         right: 0.into(),
     };
-    let bound = BoundScan::try_from(Request {
-        inputs: &inputs,
-        candidates: &pair,
-        probe: &ProbeMark::Unmarked,
-        reaches: [KeyReach::EveryPiece; 2],
-        phase: PairPhase::SingleFile,
-    })
+    let mut unmarked = cursor_tests::open_cursor(
+        &cursors,
+        &inputs,
+        CandidatePlan {
+            candidates: &pair,
+            probe: &ProbeMark::Unmarked,
+            reaches: [KeyReach::EveryPiece; 2],
+            phase: PairPhase::SingleFile,
+        },
+    )
     .expect("unmarked scan");
-    let mut unmarked =
-        crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, bound);
     assert_eq!(
         visited_rows(&mut unmarked),
         vec![vec![2.into(), 0.into()], vec![0.into(), 1.into()]]
     );
-    let probe_bound = BoundScan::try_from(Request {
-        inputs: &inputs,
-        candidates: &pair,
-        probe: &ProbeMark::Probed(1.into()),
-        reaches: [KeyReach::EveryPiece; 2],
-        phase: PairPhase::SingleFile,
-    })
+    let mut probed = cursor_tests::open_cursor(
+        &cursors,
+        &inputs,
+        CandidatePlan {
+            candidates: &pair,
+            probe: &ProbeMark::Probed(1.into()),
+            reaches: [KeyReach::EveryPiece; 2],
+            phase: PairPhase::SingleFile,
+        },
+    )
     .expect("probed scan");
-    let mut probed =
-        crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, probe_bound);
     assert_eq!(
         visited_rows(&mut probed),
         vec![vec![0.into(), 1.into()], vec![2.into(), 0.into()]]

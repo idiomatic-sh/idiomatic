@@ -1,4 +1,4 @@
-pub(crate) mod candidate_cursor;
+pub mod candidate_cursor;
 pub(crate) mod capture_dictionary;
 pub(crate) mod capture_walk;
 pub(crate) mod column_access;

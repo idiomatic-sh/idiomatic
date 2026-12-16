@@ -8,8 +8,10 @@ use crate::operator_catalog::concepts::select_execution::schema::{PairDirection,
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::RowNumber;
 use ryo_table::table::types::{CellWord, DirectSlice, KeyReach};
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
+
 /// Maximum contiguous partner row count scanned linearly in `Partner::Linear`.
 const SMALL_PAIR_PARTNER_LIMIT: usize = 4;
 
@@ -17,17 +19,16 @@ const SMALL_PAIR_PARTNER_LIMIT: usize = 4;
 const SMALL_PAIR_PRODUCT_LIMIT: usize = 64;
 
 /// Logical request prior to checking the source list.
-pub(crate) struct Request<'a, 'q, 'p, S> {
-    /// Caller-selected table readers.
-    pub(crate) inputs: &'a [S],
+#[derive(Debug, Clone, Copy)]
+pub struct CandidatePlan<'q> {
     /// Predicate from the query.
-    pub(crate) candidates: &'q Candidates,
+    pub candidates: &'q Candidates,
     /// Semijoin source, if one side may stop after the first hit.
-    pub(crate) probe: &'p ProbeMark,
+    pub probe: &'q ProbeMark,
     /// Lookup scope in source order.
-    pub(crate) reaches: [KeyReach; 2],
+    pub reaches: [KeyReach; 2],
     /// Which translations may be scanned linearly.
-    pub(crate) phase: PairPhase,
+    pub phase: PairPhase,
 }
 
 /// Single column whose keys may be merged from multiple posting lists.
@@ -78,17 +79,25 @@ pub(super) enum Path<'a, 'q, S: TableRead> {
     All(&'a [S], PairDirection),
 }
 
+/// One advance of the cursor, borrowing the tuple until its next advance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CandidateStep<'scan> {
+    /// Source row ordinals in authored order.
+    Tuple(&'scan [RowNumber]),
+    /// This scan has no further candidates.
+    Exhausted,
+}
+
 /// Only an arity-checked source choice can reach cursor construction.
-pub(crate) struct BoundScan<'a, 'q, S: TableRead> {
+pub(super) struct BoundScan<'a, 'q, S: TableRead> {
     /// Bound readers for this predicate.
     pub(super) path: Path<'a, 'q, S>,
     /// Whether to advance the driver after a hit.
     pub(super) mode: ProbeMode,
 }
-impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, '_, S>> for BoundScan<'a, 'q, S> {
+impl<'a, 'q, S: TableRead> TryFrom<(&'a [S], CandidatePlan<'q>)> for BoundScan<'a, 'q, S> {
     type Error = OperatorFault;
-    fn try_from(request: Request<'a, 'q, '_, S>) -> Result<Self, Self::Error> {
-        let inputs = request.inputs;
+    fn try_from((inputs, request): (&'a [S], CandidatePlan<'q>)) -> Result<Self, Self::Error> {
         let reaches = request.reaches;
         let phase = request.phase;
         // Drive a semijoin from the side whose rows are kept.

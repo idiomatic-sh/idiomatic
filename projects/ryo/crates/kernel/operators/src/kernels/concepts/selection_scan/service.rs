@@ -2,9 +2,11 @@
 use super::types::{ScanInputs, SelectSpec};
 use crate::kernels::concepts::band::schema::BandHandled;
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
@@ -53,33 +55,60 @@ impl<'scan, W: ObservationServicePort, P: SelectionPathsServicePort> SelectionSc
 
 /// A selection strategy shares its recorder and pair policy across requests.
 #[derive(Clone)]
-pub(super) struct SelectionBindingService<I, B> {
+pub(super) struct SelectionBindingService<I, B, C, F> {
     /// Observer selected by the composition root.
     kit: I,
     /// Chosen dispatch for two source readers.
     bands: B,
+    /// Reader paths selected by the caller.
+    candidates: C,
+    /// Compiler used by general and paired scans.
+    flat: F,
 }
 
-impl<I: Instruments, B: BandBindingServicePort> SelectionBindingService<I, B> {
+impl<
+    I: Instruments,
+    B: BandBindingServicePort,
+    C: CandidateCursorServicePort,
+    F: FlatEvalServicePort,
+> SelectionBindingService<I, B, C, F>
+{
     /// Retain the worker dependencies selected by the caller.
-    pub(super) const fn new(kit: I, bands: B) -> Self {
-        Self { kit, bands }
+    pub(super) const fn new(kit: I, bands: B, candidates: C, flat: F) -> Self {
+        Self {
+            kit,
+            bands,
+            candidates,
+            flat,
+        }
     }
 }
 
-impl<I: Instruments, B> ObservationServicePort for SelectionBindingService<I, B> {
+impl<I: Instruments, B, C, F> ObservationServicePort for SelectionBindingService<I, B, C, F> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
         &self.kit
     }
 }
 
-impl<I: Instruments, B: BandBindingServicePort> SelectionBindingServicePort
-    for SelectionBindingService<I, B>
+impl<
+    I: Instruments,
+    B: BandBindingServicePort,
+    C: CandidateCursorServicePort,
+    F: FlatEvalServicePort,
+> SelectionBindingServicePort for SelectionBindingService<I, B, C, F>
 {
     type Band = B;
     fn bands(&self) -> &B {
         &self.bands
+    }
+    type Candidates = C;
+    fn candidates(&self) -> &Self::Candidates {
+        &self.candidates
+    }
+    type Flat = F;
+    fn flat(&self) -> &Self::Flat {
+        &self.flat
     }
     type Scan<'scan, P>
         = SelectionScanService<'scan, Self, P>

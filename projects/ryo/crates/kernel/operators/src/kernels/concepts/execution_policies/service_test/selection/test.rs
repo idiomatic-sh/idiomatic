@@ -1,9 +1,12 @@
 //! Exercise both strategy choices over the same pair of tables.
+use crate::compare::schema::ScalarCell;
 use crate::compare::types::{FunctionItems, Scalar, SourceAlias};
 use crate::kernels::concepts::band::interface::BandServicePort;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairPhase};
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::interface::BandPathsServicePort;
+use crate::kernels::concepts::flat_eval;
+use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
@@ -17,6 +20,8 @@ use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, S
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
+use crate::operator_catalog::concepts::candidate_cursor;
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
 use crate::operator_catalog::concepts::projection_binding::interface::ProjectionBindingServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorName, SelectArguments};
@@ -25,9 +30,18 @@ use crate::run::concepts::row_groups::service_test::{self as grouping, Projectio
 use crate::run::interface::RunServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{builder, test_dispatch, test_operations};
+use candidate_cursor::{interface::CandidateRowsServicePort, schema::CandidateStep};
+use flat_eval::interface::{FlatCompilerServicePort, FlatRowsConstructorServicePort};
+use flat_eval::schema::{FlatCheck, FlatProj, FlatVerdict, ScanFilter, SelectScanPlan};
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::table::types::{CellKind, KeyReach};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_table::{
+    column_read::interface::ColumnReadServicePort,
+    table::types::{CellWord, RowHit, RowNumber},
+    table_read::interface::TableReadServicePort,
+};
 use std::sync::atomic::Ordering;
 
 #[derive(Clone)]
@@ -57,9 +71,17 @@ impl BandServicePort for &RejectPair {
 }
 
 #[derive(Clone)]
-struct GeneralOnly(Off);
+struct GeneralOnly<B>(B, Off);
 
-impl SelectionBindingServicePort for GeneralOnly {
+impl<B: SelectionBindingServicePort> SelectionBindingServicePort for GeneralOnly<B> {
+    type Flat = B::Flat;
+    fn flat(&self) -> &Self::Flat {
+        self.0.flat()
+    }
+    type Candidates = B::Candidates;
+    fn candidates(&self) -> &Self::Candidates {
+        self.0.candidates()
+    }
     type Band = RejectPair;
     fn bands(&self) -> &RejectPair {
         panic!("the general path must not request a band binding")
@@ -67,12 +89,13 @@ impl SelectionBindingServicePort for GeneralOnly {
     type Scan<'a, P>
         = GeneralScan<'a, P>
     where
-        P: SelectionPathsServicePort + 'a;
+        P: SelectionPathsServicePort + 'a,
+        Self: 'a;
 }
 
-impl<'a, P> From<(&'a GeneralOnly, P)> for GeneralScan<'a, P> {
-    fn from((binding, paths): (&'a GeneralOnly, P)) -> Self {
-        Self(&binding.0, paths)
+impl<'a, P, B> From<(&'a GeneralOnly<B>, P)> for GeneralScan<'a, P> {
+    fn from((binding, paths): (&'a GeneralOnly<B>, P)) -> Self {
+        Self(&binding.1, paths)
     }
 }
 
@@ -95,11 +118,25 @@ impl<'scan, P: SelectionPathsServicePort> SelectionScanServicePort<'scan>
 
 #[test]
 fn selection_and_nested_pair_strategy_can_be_replaced_independently() {
-    let normal = product(selection_scan::factory::new(Off, band::factory::new(Off))).unwrap();
+    let normal = product(selection_scan::factory::new(
+        Off,
+        band::factory::new(Off),
+        candidate_cursor::factory::new(Off),
+        flat_eval::factory::new(Off),
+    ))
+    .unwrap();
     assert_eq!(normal, [[5, 9], [5, 3], [2, 9], [2, 3]]);
-    let rejected = product(selection_scan::factory::new(Off, RejectPair));
+    let rejected = product(selection_scan::factory::new(
+        Off,
+        RejectPair,
+        candidate_cursor::factory::new(Off),
+        flat_eval::factory::new(Off),
+    ));
     assert_eq!(rejected, Err(OperatorFault::WrongBinding));
-    assert_eq!(product(GeneralOnly(Off)).unwrap(), normal);
+    assert_eq!(
+        product(GeneralOnly(super::super::selection_policy(), Off)).unwrap(),
+        normal
+    );
 }
 
 fn product(
@@ -124,7 +161,7 @@ fn both_distinct_scans_use_the_unary_grouping_policy() {
     let (groups, calls) = grouping::traced(Projection::All);
     assert_eq!(
         select_rows(
-            GeneralOnly(Off),
+            GeneralOnly(super::super::selection_policy(), Off),
             groups.clone(),
             SelectionCase::DistinctSingle
         )
@@ -134,7 +171,12 @@ fn both_distinct_scans_use_the_unary_grouping_policy() {
     assert_eq!(calls.first.load(Ordering::Relaxed), 3);
     assert_eq!(calls.first_output_fields.load(Ordering::Relaxed), 0);
     assert_eq!(
-        select_rows(GeneralOnly(Off), groups, SelectionCase::DistinctPair).unwrap(),
+        select_rows(
+            GeneralOnly(super::super::selection_policy(), Off),
+            groups,
+            SelectionCase::DistinctPair
+        )
+        .unwrap(),
         [[5, 9], [5, 3], [2, 9], [2, 3]]
     );
     assert_eq!(calls.first.load(Ordering::Relaxed), 3);
@@ -232,4 +274,157 @@ fn select_rows(
     )
     .scan(spec)?;
     Ok(writer.finish().rows_as_words())
+}
+
+#[derive(Clone)]
+struct SkipFirst<W>(W);
+
+impl<W: CandidateCursorServicePort> CandidateCursorServicePort for SkipFirst<W> {
+    type Kit = W::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.0.observer()
+    }
+    type Scan<'a, 'q, S: TableReadServicePort + 'a>
+        = W::Scan<'a, 'q, S>
+    where
+        Self: 'a;
+    type CandidateCursor<'a, S: TableReadServicePort + 'a>
+        = SkippingRows<'a, W, S>
+    where
+        Self: 'a;
+}
+
+impl<'a, 'q, W: CandidateCursorServicePort, S: TableReadServicePort + 'a>
+    From<(&'a SkipFirst<W>, W::Scan<'a, 'q, S>)> for SkippingRows<'a, W, S>
+{
+    fn from((worker, scan): (&'a SkipFirst<W>, W::Scan<'a, 'q, S>)) -> Self {
+        let mut cursor = W::CandidateCursor::from((&worker.0, scan));
+        let _first = cursor.next_candidate(RowHit::Miss);
+        Self(cursor)
+    }
+}
+
+struct SkippingRows<'a, W: CandidateCursorServicePort + 'a, S: TableReadServicePort + 'a>(
+    W::CandidateCursor<'a, S>,
+);
+impl<W: CandidateCursorServicePort, S: TableReadServicePort> CandidateRowsServicePort
+    for SkippingRows<'_, W, S>
+{
+    fn next_candidate(&mut self, previous_hit: RowHit) -> CandidateStep<'_> {
+        self.0.next_candidate(previous_hit)
+    }
+}
+
+#[derive(Clone)]
+struct Reversed<W>(W);
+
+impl<W: FlatEvalServicePort> FlatEvalServicePort for Reversed<W> {
+    type Kit = W::Kit;
+    fn observer(&self) -> &Self::Kit {
+        self.0.observer()
+    }
+    type Compiler<'a, C: ColumnReadServicePort + 'a>
+        = Reversed<W::Compiler<'a, C>>
+    where
+        Self: 'a;
+}
+
+impl<'a, W: FlatEvalServicePort, C: ColumnReadServicePort + 'a>
+    From<(&'a Reversed<W>, &'a [Vec<C>])> for Reversed<W::Compiler<'a, C>>
+{
+    fn from((worker, columns): (&'a Reversed<W>, &'a [Vec<C>])) -> Self {
+        Self(W::Compiler::from((&worker.0, columns)))
+    }
+}
+
+impl<'a, C, T: FlatCompilerServicePort<'a, C>> FlatCompilerServicePort<'a, C> for Reversed<T> {
+    fn compile_checks<'expr>(&self, preds: &[&'expr Scalar]) -> Vec<FlatCheck<'expr, C>>
+    where
+        'a: 'expr,
+    {
+        self.0.compile_checks(preds)
+    }
+    fn compile_projections<'expr>(&self, values: &'expr [Scalar]) -> Vec<FlatProj<'expr, C>>
+    where
+        'a: 'expr,
+    {
+        values.iter().rev().map(FlatProj::from).collect()
+    }
+    fn plan_select_scan<'expr>(&self, filter: ScanFilter<'expr>) -> SelectScanPlan<'expr, C>
+    where
+        'a: 'expr,
+    {
+        self.0.plan_select_scan(filter)
+    }
+    fn predicate<'row, E>(
+        &self,
+    ) -> impl FlatRowsConstructorServicePort<'row, [FlatCheck<'row, C>], E, FlatVerdict>
+    where
+        C: 'row,
+        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'row,
+    {
+        self.0.predicate()
+    }
+    fn projection<'row, E>(
+        &self,
+    ) -> impl FlatRowsConstructorServicePort<'row, FlatProj<'row, C>, E, CellWord>
+    where
+        C: 'row,
+        E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'row,
+    {
+        self.0.projection()
+    }
+}
+
+#[test]
+fn cursor_and_compiler_loans_are_independently_selected() {
+    let skipped = selection_scan::factory::new(
+        Off,
+        RejectPair,
+        SkipFirst(candidate_cursor::factory::new(Off)),
+        flat_eval::factory::new(Off),
+    );
+    assert_eq!(
+        product(GeneralOnly(skipped, Off)).unwrap(),
+        [[5, 3], [2, 9], [2, 3]]
+    );
+    let reversed = selection_scan::factory::new(
+        Off,
+        band::factory::new(Off),
+        candidate_cursor::factory::new(Off),
+        Reversed(flat_eval::factory::new(Off)),
+    );
+    let expected = [[9, 5], [3, 5], [9, 2], [3, 2]];
+    assert_eq!(
+        product(GeneralOnly(reversed.clone(), Off)).unwrap(),
+        expected
+    );
+    assert_eq!(product(reversed).unwrap(), expected);
+}
+
+#[test]
+fn cursor_and_compiler_observe_their_own_worker_recorders() {
+    let cursors = Recorder::default();
+    let flat = Recorder::default();
+    let binding = selection_scan::factory::new(
+        Off,
+        RejectPair,
+        candidate_cursor::factory::new(cursors.clone()),
+        flat_eval::factory::new(flat.clone()),
+    );
+    assert_eq!(
+        product(GeneralOnly(binding, Off)).unwrap(),
+        [[5, 9], [5, 3], [2, 9], [2, 3]]
+    );
+    let id = std::thread::current().id();
+    let opened = cursors.snapshot().unwrap();
+    let compiled = flat.snapshot().unwrap();
+    let cursor_points = &opened.threads[&id].points;
+    let flat_points = &compiled.threads[&id].points;
+    let open = "ryo_operators::operator_catalog::concepts::candidate_cursor::service::open";
+    let compile = "ryo_operators::kernels::concepts::flat_eval::service::compile_projections";
+    assert_eq!(cursor_points[open].calls, 1);
+    assert_eq!(flat_points[compile].calls, 1);
+    assert!(!cursor_points.contains_key(compile));
+    assert!(!flat_points.contains_key(open));
 }

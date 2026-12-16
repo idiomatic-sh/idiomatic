@@ -1,7 +1,9 @@
 //! Flat compiled inner-loop predicate and projection evaluators for hot select loops.
-pub(crate) mod factory;
-pub(crate) mod interface;
-pub(crate) mod schema;
+pub mod factory;
+pub mod interface;
+pub mod schema;
+#[cfg(test)]
+mod schema_test;
 mod service;
 #[cfg(test)]
-mod service_test;
+pub(crate) mod service_test;

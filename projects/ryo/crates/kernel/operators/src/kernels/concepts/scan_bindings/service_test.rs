@@ -104,6 +104,8 @@ fn scans_reach_the_independently_selected_policies() {
         crate::kernels::concepts::selection_scan::factory::new(
             selection.clone(),
             crate::kernels::concepts::band::factory::new(Off),
+            crate::operator_catalog::concepts::candidate_cursor::factory::new(Off),
+            crate::kernels::concepts::flat_eval::factory::new(Off),
         ),
         crate::kernels::concepts::partition_binding::factory::new(ScanRecorder {
             scope: "partitions",

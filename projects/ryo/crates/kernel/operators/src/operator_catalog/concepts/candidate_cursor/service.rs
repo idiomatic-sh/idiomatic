@@ -1,6 +1,6 @@
 //! Scan bound linear, indexed, piece-routed and Cartesian candidates.
-use super::interface::CandidateCursorServicePort;
-use super::schema::{BoundScan, MembershipCandidates, Path};
+use super::interface::{CandidateCursorServicePort, CandidateRowsServicePort};
+use super::schema::{BoundScan, CandidateStep, MembershipCandidates, Path};
 use super::types::{JoinCandidates, KeyRows, Partner};
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -287,8 +287,42 @@ enum Scan<'a, S: TableRead> {
     },
 }
 
+/// The selected worker opens all candidate paths on its own recorder.
+#[derive(Clone)]
+pub(super) struct CandidateCursorService<I> {
+    /// The caller's recording policy.
+    kit: I,
+}
+impl<I: Instruments> CandidateCursorService<I> {
+    /// Retain the recorder without retaining a scan.
+    pub(super) const fn new(kit: I) -> Self {
+        Self { kit }
+    }
+}
+impl<I: Instruments> CandidateCursorServicePort for CandidateCursorService<I> {
+    type Kit = I;
+    fn observer(&self) -> &Self::Kit {
+        &self.kit
+    }
+    type Scan<'a, 'q, S: TableRead + 'a>
+        = BoundScan<'a, 'q, S>
+    where
+        Self: 'a;
+    type CandidateCursor<'a, S: TableRead + 'a>
+        = CandidateRowsService<'a, S>
+    where
+        Self: 'a;
+}
+impl<'a, 'q, W: CandidateCursorServicePort, S: TableRead> From<(&'a W, BoundScan<'a, 'q, S>)>
+    for CandidateRowsService<'a, S>
+{
+    fn from((worker, scan): (&'a W, BoundScan<'a, 'q, S>)) -> Self {
+        Self::new(worker.observer(), scan)
+    }
+}
+
 /// One cursor retains the chosen readers, hit policy and reusable output tuple.
-pub(super) struct CandidateCursorService<'a, S: TableRead> {
+pub(super) struct CandidateRowsService<'a, S: TableRead> {
     /// Physical access path for these inputs.
     scan: Scan<'a, S>,
     /// Whether the previous hit ends the current driver row.
@@ -297,7 +331,7 @@ pub(super) struct CandidateCursorService<'a, S: TableRead> {
     current: [RowNumber; 2],
 }
 
-impl<'a, S: TableRead> CandidateCursorService<'a, S> {
+impl<'a, S: TableRead> CandidateRowsService<'a, S> {
     /// Bind all columns and choose the access path before the first row.
     pub(super) fn new<I>(kit: &I, bound: BoundScan<'a, '_, S>) -> Self
     where
@@ -376,27 +410,33 @@ impl<'a, S: TableRead> CandidateCursorService<'a, S> {
         }
     }
 }
-impl<S: TableRead> CandidateCursorServicePort for CandidateCursorService<'_, S> {
+impl<S: TableRead> CandidateRowsServicePort for CandidateRowsService<'_, S> {
     #[inline]
-    fn next_candidate(&mut self, previous_hit: RowHit) -> Option<&[RowNumber]> {
+    fn next_candidate(&mut self, previous_hit: RowHit) -> CandidateStep<'_> {
         let skip = self.mode == ProbeMode::StopOnFirst && previous_hit == RowHit::Hit;
         match &mut self.scan {
-            Scan::Empty => None,
+            Scan::Empty => CandidateStep::Exhausted,
             Scan::Postings { rows, index } => {
-                let &row = rows.get(usize::from(*index))?;
+                let Some(&row) = rows.get(usize::from(*index)) else {
+                    return CandidateStep::Exhausted;
+                };
                 *index = (usize::from(*index) + 1).into();
                 self.current[0] = row;
-                Some(&self.current[..1])
+                CandidateStep::Tuple(&self.current[..1])
             }
             Scan::Literal { rows, key } => {
-                let row = rows.next_literal(*key)?;
+                let Some(row) = rows.next_literal(*key) else {
+                    return CandidateStep::Exhausted;
+                };
                 self.current[0] = row;
-                Some(&self.current[..1])
+                CandidateStep::Tuple(&self.current[..1])
             }
             Scan::Pair(join) => {
-                let tuple = join.next_pair(self.mode, previous_hit)?;
+                let Some(tuple) = join.next_pair(self.mode, previous_hit) else {
+                    return CandidateStep::Exhausted;
+                };
                 self.current = tuple;
-                Some(&self.current)
+                CandidateStep::Tuple(&self.current)
             }
             Scan::All {
                 inputs,
@@ -405,10 +445,10 @@ impl<S: TableRead> CandidateCursorServicePort for CandidateCursorService<'_, S> 
                 phase,
             } => {
                 match *phase {
-                    ScanPhase::Exhausted => return None,
+                    ScanPhase::Exhausted => return CandidateStep::Exhausted,
                     ScanPhase::Initial => {
                         *phase = ScanPhase::Advancing;
-                        return Some(current.as_slice());
+                        return CandidateStep::Tuple(current.as_slice());
                     }
                     ScanPhase::Advancing => {}
                 }
@@ -426,13 +466,13 @@ impl<S: TableRead> CandidateCursorServicePort for CandidateCursorService<'_, S> 
                             .is_ok_and(|offset| offset < usize::from(source.rows()))
                     {
                         *position = following.into();
-                        return Some(current.as_slice());
+                        return CandidateStep::Tuple(current.as_slice());
                     }
                     skip_partner = false;
                     *position = 0.into();
                 }
                 *phase = ScanPhase::Exhausted;
-                None
+                CandidateStep::Exhausted
             }
         }
     }

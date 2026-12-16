@@ -17,7 +17,7 @@ use crate::kernels::concepts::band::schema::{
     BandBound, BandDomain, BandEq, BandHandled, BandRequest, BandShape, BandSide, PairContext,
     PairPhase, SplitPair,
 };
-use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
+use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
 use crate::kernels::concepts::flat_eval::schema::{FlatCheck, FlatVerdict};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::operands::types::ProbeMark;
@@ -851,7 +851,7 @@ impl<'scan, 'cols: 'read, 'read: 'scan, I: Instruments, S, E, F, P>
     BandPathsService<'scan, I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatEvalServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
@@ -879,7 +879,7 @@ impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
     BandAttempt<'_, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatEvalServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {
@@ -2078,7 +2078,7 @@ impl<'scan, 'cols: 'read, 'read: 'scan, I: Instruments, S, E, F, P> BandPathsSer
     for BandPathsService<'scan, I, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
 where
     S: TableRead + 'cols,
-    P: FlatEvalServicePort<'read, S::Cursor<'cols>>,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {

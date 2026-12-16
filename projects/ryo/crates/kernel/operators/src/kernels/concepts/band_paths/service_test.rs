@@ -6,6 +6,7 @@ use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::band::schema::BandSide;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
+use crate::kernels::concepts::flat_eval::service_test as flat_tests;
 use crate::operands::types::ProbeMark;
 use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
@@ -77,6 +78,7 @@ fn check(paths: &mut impl BandPathsServicePort) {
 
 #[test]
 fn both_paths_retry_the_first_failed_publication_and_preserve_pair_order() {
+    let flat = crate::kernels::concepts::flat_eval::factory::new(Off);
     let shape: Shape = vec![ShapeColumn {
         name: "n".to_owned().into(),
         kind: CellKind::Number,
@@ -99,7 +101,7 @@ fn both_paths_retry_the_first_failed_publication_and_preserve_pair_order() {
         &Off,
         Some(readers.each_ref()),
         ctx,
-        &crate::kernels::concepts::flat_eval::factory::new(&Off, &columns),
+        &flat_tests::open_compiler(&flat, &columns),
         |expr, rows| {
             if let Scalar::Value(CellKind::Flag, word) = expr {
                 return Ok(ScalarCell(CellKind::Flag, *word));
@@ -134,6 +136,7 @@ fn both_paths_retry_the_first_failed_publication_and_preserve_pair_order() {
 
 #[test]
 fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
+    let flat = crate::kernels::concepts::flat_eval::factory::new(Off);
     let shape: Shape = vec![ShapeColumn {
         name: "key".to_owned().into(),
         kind: CellKind::Number,
@@ -148,7 +151,7 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
     };
-    let compiler = crate::kernels::concepts::flat_eval::factory::new(&Off, &columns);
+    let compiler = flat_tests::open_compiler(&flat, &columns);
     let mut seen = Vec::new();
     {
         let mut paths = super::factory::new(
@@ -202,6 +205,7 @@ fn a_false_constant_stops_both_paths_before_the_next_operand_or_publication() {
 
 #[test]
 fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluation() {
+    let flat = crate::kernels::concepts::flat_eval::factory::new(Off);
     let shape: Shape = vec![ShapeColumn {
         name: "key".to_owned().into(),
         kind: CellKind::Number,
@@ -221,7 +225,7 @@ fn reversed_equijoin_retries_after_second_publication_without_resetting_evaluati
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
     };
-    let compiler = crate::kernels::concepts::flat_eval::factory::new(&Off, &columns);
+    let compiler = flat_tests::open_compiler(&flat, &columns);
     let select = Selection {
         admission: None,
         candidates: Candidates::Pair {

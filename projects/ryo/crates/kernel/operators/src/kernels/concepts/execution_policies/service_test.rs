@@ -471,6 +471,8 @@ fn selection_policy() -> impl SelectionBindingServicePort + Clone + Send + Sync 
     crate::kernels::concepts::selection_scan::factory::new(
         Off,
         crate::kernels::concepts::band::factory::new(Off),
+        crate::operator_catalog::concepts::candidate_cursor::factory::new(Off),
+        crate::kernels::concepts::flat_eval::factory::new(Off),
     )
 }
 

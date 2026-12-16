@@ -186,6 +186,14 @@ impl<B: SelectionBindingServicePort> SelectionBindingServicePort for Scan<B> {
         self.1
             .measure("operators.scan.bands".into(), || self.0.bands())
     }
+    type Candidates = B::Candidates;
+    fn candidates(&self) -> &Self::Candidates {
+        self.0.candidates()
+    }
+    type Flat = B::Flat;
+    fn flat(&self) -> &Self::Flat {
+        self.0.flat()
+    }
     type Scan<'a, P>
         = Selection<B::Scan<'a, Scan<P>>>
     where

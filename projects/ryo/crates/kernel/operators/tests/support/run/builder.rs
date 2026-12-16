@@ -138,7 +138,9 @@ pub(crate) fn execution(
         ops::kernels::concepts::axis::factory::new(kit.clone()),
         ops::kernels::concepts::selection_scan::factory::new(
             kit.clone(),
-            ops::kernels::concepts::band::factory::new(kit),
+            ops::kernels::concepts::band::factory::new(kit.clone()),
+            ops::operator_catalog::concepts::candidate_cursor::factory::new(kit.clone()),
+            ops::kernels::concepts::flat_eval::factory::new(kit),
         ),
     )
 }

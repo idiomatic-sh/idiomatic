@@ -6,9 +6,9 @@ use crate::kernels::concepts::band::interface::BandServicePort as _;
 use crate::kernels::concepts::band::schema::{BandHandled, BandRequest, PairContext, PairPhase};
 use crate::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use crate::kernels::concepts::band_paths::factory as band_paths;
-use crate::kernels::concepts::flat_eval::factory as flat_compiler;
-use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort as _;
-use crate::kernels::concepts::flat_eval::schema::FlatVerdict;
+use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort as _;
+use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
+use crate::kernels::concepts::flat_eval::schema::{FlatVerdict, ScanFilter};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
@@ -18,8 +18,9 @@ use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServic
 use crate::kernels::schema::SelectScratch;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
-use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
-use crate::operator_catalog::concepts::candidate_cursor::schema::{BoundScan, Request};
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort;
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRowsServicePort as _;
+use crate::operator_catalog::concepts::candidate_cursor::schema::{CandidatePlan, CandidateStep};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::select_execution::schema::Fallibility;
 use crate::operator_catalog::errors::OperatorFault;
@@ -36,6 +37,19 @@ use std::cell::OnceCell;
 /// Pair policy configured for the worker owning this scan.
 type PairPolicy<O> =
     <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Band;
+
+/// Compiler selected for both paired and general scans.
+type CompilerPolicy<O> =
+    <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Flat;
+/// Candidate policy selected for general scans.
+type CursorPolicy<O> =
+    <<O as SelectionWorkerServicePort>::Binding as SelectionBindingServicePort>::Candidates;
+
+/// Scan-scoped compiler borrowing the worker and the current columns.
+type Compiler<'a, O, C> = <CompilerPolicy<O> as FlatEvalServicePort>::Compiler<'a, C>;
+/// Scan-scoped cursor over the validated candidate path.
+type SelectedCursor<'a, O, S> =
+    <CursorPolicy<O> as CandidateCursorServicePort>::CandidateCursor<'a, S>;
 
 /// Whether an empty-width distinct select has already emitted its single empty row.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -227,7 +241,8 @@ where
             [left, right] => Some([left, right]),
             _ => None,
         };
-        let compiler = flat_compiler::new(self.kit, &columns);
+        let policies = self.owner.selection();
+        let compiler = Compiler::<O, _>::from((policies.flat(), columns.as_slice()));
         let paths = band_paths::new(self.kit, pair, ctx, &compiler, eval, |pair, eval_fn| {
             if width == 0 {
                 if empty_emit == EmptyEmit::Emitted {
@@ -263,7 +278,7 @@ where
             }
             Ok(())
         });
-        let binding = self.owner.selection().bands();
+        let binding = policies.bands();
         let outcome = <PairPolicy<O> as BandBindingServicePort>::Pair::from((binding, paths))
             .run_pair(BandRequest {
                 select,
@@ -335,7 +350,8 @@ where
                     [left, right] => Some([left, right]),
                     _ => None,
                 };
-                let compiler = flat_compiler::new(self.kit, &columns);
+                let policies = self.owner.selection();
+                let compiler = Compiler::<O, _>::from((policies.flat(), columns.as_slice()));
                 let paths =
                     band_paths::new(self.kit, pair, ctx, &compiler, eval, |pair, eval_fn| {
                         if width == 0 {
@@ -357,7 +373,7 @@ where
                         }
                         Ok(())
                     });
-                let binding = self.owner.selection().bands();
+                let binding = policies.bands();
                 let outcome =
                     <PairPolicy<O> as BandBindingServicePort>::Pair::from((binding, paths))
                         .run_pair(BandRequest {
@@ -396,17 +412,19 @@ where
         let (mut projections, mut fields, mut active_dedup_cols) = (None, Vec::new(), None);
         let reset = OnceCell::new();
         let (mut empty_emit, mut last_hit) = (EmptyEmit::NoneYet, RowHit::Miss);
-        let compiler = flat_compiler::new(self.kit, &columns);
-        let plan = compiler.plan_select_scan(select, inputs.len().into(), spec.bucketed[0]);
-        let bound = BoundScan::try_from(Request {
-            inputs,
+        let policies = self.owner.selection();
+        let compiler = Compiler::<O, _>::from((policies.flat(), columns.as_slice()));
+        let filter = ScanFilter::from((select, inputs.len().into(), spec.bucketed[0]));
+        let plan = compiler.plan_select_scan(filter);
+        let request = CandidatePlan {
             candidates: plan.candidates,
             probe: &spec.args.probe,
             reaches: spec.reaches,
             phase: spec.phase,
-        })?;
-        let mut scan =
-            crate::operator_catalog::concepts::candidate_cursor::factory::new(self.kit, bound);
+        };
+        let bound =
+            <CursorPolicy<O> as CandidateCursorServicePort>::Scan::try_from((inputs, request))?;
+        let mut scan = SelectedCursor::<O, _>::from((policies.candidates(), bound));
         let mut evaluator = self.owner.evaluation()(resources);
         let groups = self.owner.row_groups();
         let projected = unique
@@ -414,7 +432,7 @@ where
             .map(|keys| <O::Groups as RowGroupsServicePort>::Keys::from((groups, keys)));
         let mut eval = evaluator.row_evaluator()(&columns, scratch.answers);
         let outcome = (|| -> Result<(), OperatorFault> {
-            while let Some(current) = scan.next_candidate(last_hit) {
+            while let CandidateStep::Tuple(current) = scan.next_candidate(last_hit) {
                 if !plan.checks.is_empty()
                     && compiler.predicate()(&plan.checks, &mut eval).evaluate(current)?
                         == FlatVerdict::Fails

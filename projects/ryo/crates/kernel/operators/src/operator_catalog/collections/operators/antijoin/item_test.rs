@@ -9,8 +9,9 @@ use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbe
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
-use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
-use crate::operator_catalog::concepts::candidate_cursor::schema::{BoundScan, Request};
+use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateRowsServicePort as _;
+use crate::operator_catalog::concepts::candidate_cursor::schema::{CandidatePlan, CandidateStep};
+use crate::operator_catalog::concepts::candidate_cursor::service_test as cursor_tests;
 use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::test_tables::{Store, TestTable};
 use crate::{
@@ -474,6 +475,7 @@ impl TableReadServicePort for ZeroPostingsContigTable<'_> {
 #[test]
 fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
 -> Result<(), OperatorFault> {
+    let cursors = crate::operator_catalog::concepts::candidate_cursor::factory::new(Off);
     let shape = Shape::from(vec![ShapeColumn {
         name: "k".to_owned().into(),
         kind: CellKind::Node,
@@ -528,16 +530,18 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
         left: 0.into(),
         right: 0.into(),
     };
-    let bound = BoundScan::try_from(Request {
-        inputs: &inputs,
-        candidates: &predicate,
-        probe: &ProbeMark::Unmarked,
-        reaches: [KeyReach::EveryPiece; 2],
-        phase: PairPhase::SingleFile,
-    })?;
-    let mut scan = crate::operator_catalog::concepts::candidate_cursor::factory::new(&Off, bound);
+    let mut scan = cursor_tests::open_cursor(
+        &cursors,
+        &inputs,
+        CandidatePlan {
+            candidates: &predicate,
+            probe: &ProbeMark::Unmarked,
+            reaches: [KeyReach::EveryPiece; 2],
+            phase: PairPhase::SingleFile,
+        },
+    )?;
     let mut pairs = Vec::new();
-    while let Some(pair) = scan.next_candidate(RowHit::Miss) {
+    while let CandidateStep::Tuple(pair) = scan.next_candidate(RowHit::Miss) {
         assert!(pair.len() > 1);
         pairs.push((u32::from(pair[0]), u32::from(pair[1])));
     }

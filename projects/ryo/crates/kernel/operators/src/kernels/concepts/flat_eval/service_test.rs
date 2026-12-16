@@ -1,6 +1,7 @@
 //! Verify flat compiled predicates and projections match exact scalar and null semantics.
-use super::interface::FlatEvalServicePort;
-use super::schema::{FlatCheck, FlatCol, FlatProj, FlatVerdict};
+use super::interface::{FlatCompilerServicePort, FlatEvalServicePort};
+use super::schema::ScanFilter;
+use super::schema::{Check, FlatCheck, FlatCol, FlatProj, FlatProjection, FlatVerdict};
 use crate::compare::schema::ScalarCell;
 use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar, SymbolSet};
 use crate::kernels::concepts::flat_rows::interface::FlatRowsServicePort as _;
@@ -26,16 +27,25 @@ impl ColumnRead for SliceCol<'_> {
     }
 }
 
+/// Use the same compiler loan as the production selection worker.
+pub(crate) fn open_compiler<'a, W, C>(worker: &'a W, columns: &'a [Vec<C>]) -> W::Compiler<'a, C>
+where
+    W: FlatEvalServicePort,
+    C: ColumnRead,
+{
+    W::Compiler::from((worker, columns))
+}
 fn never_fallback(_: &Scalar, _: &[RowNumber]) -> Result<ScalarCell, OperatorFault> {
     panic!("compiled check must not invoke fallback")
 }
 
 #[test]
 fn compiled_checks_cover_equalities_and_nulls() {
+    let worker = super::factory::new(Off);
     let left_vals = [10_u64, 20, u64::MAX, (-5_i64).cast_unsigned()];
     let right_vals = [10_u64, 30, u64::MAX, 5];
     let columns = [vec![SliceCol(&left_vals), SliceCol(&right_vals)]];
-    let compiler = super::factory::new(&Off, &columns);
+    let compiler = open_compiler(&worker, &columns);
 
     let col_eq_col = Scalar::Compare(
         Comparator::Equal,
@@ -123,9 +133,10 @@ fn compiled_checks_cover_equalities_and_nulls() {
 
 #[test]
 fn compiled_checks_cover_member_sets() {
+    let worker = super::factory::new(Off);
     let left_vals = [10_u64, 20, u64::MAX, 30];
     let columns = [vec![SliceCol(&left_vals)]];
-    let compiler = super::factory::new(&Off, &columns);
+    let compiler = open_compiler(&worker, &columns);
     let set = [10, 20].into_iter().map(LiteralWord).collect::<SymbolSet>();
     let in_set = Scalar::MemberSet(
         Box::new(Scalar::Column(0.into(), 0.into(), CellKind::Symbol)),
@@ -182,17 +193,21 @@ fn compiled_checks_cover_member_sets() {
 }
 
 #[test]
-fn compiled_checks_cover_orderings_constants_and_projections() {
+fn compiled_checks_cover_orderings_and_constants() {
+    let worker = super::factory::new(Off);
     let left_vals = [10_u64, 20, u64::MAX, (-5_i64).cast_unsigned()];
     let right_vals = [10_u64, 30, u64::MAX, 5];
     let columns = [vec![SliceCol(&left_vals), SliceCol(&right_vals)]];
-    let compiler = super::factory::new(&Off, &columns);
+    let compiler = open_compiler(&worker, &columns);
 
     let always_true = Scalar::Value(CellKind::Flag, 1.into());
     let always_false = Scalar::Value(CellKind::Flag, 0.into());
     assert!(compiler.compile_checks(&[&always_true]).is_empty());
     let false_checks = compiler.compile_checks(&[&always_false]);
-    assert!(matches!(false_checks.as_slice(), [FlatCheck::AlwaysFails]));
+    assert!(matches!(
+        false_checks.as_slice(),
+        [FlatCheck(Check::AlwaysFails)]
+    ));
     assert_eq!(
         compiler.predicate()(&false_checks, &mut never_fallback)
             .evaluate(&[0.into()])
@@ -243,16 +258,21 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
             .expect("not gt"),
         FlatVerdict::Fails
     );
+}
 
+#[test]
+fn compiled_projections_preserve_values_and_propagate_faults() {
+    let columns = [vec![SliceCol(&[10, 20])]];
     let proj_exprs = vec![
         Scalar::Column(0.into(), 0.into(), CellKind::Node),
         Scalar::Value(CellKind::Number, 42.into()),
     ];
     let kit = Recorder::default();
-    let kernels = super::factory::new(&kit, &columns);
+    let recorded = super::factory::new(kit.clone());
+    let kernels = open_compiler(&recorded, &columns);
     let projs = kernels.compile_projections(&proj_exprs);
-    assert!(matches!(projs[0], FlatProj::Column { .. }));
-    assert!(matches!(projs[1], FlatProj::Value(_)));
+    assert!(matches!(projs[0].0, FlatProjection::Column { .. }));
+    assert!(matches!(projs[1].0, FlatProjection::Value(_)));
     assert_eq!(
         u64::from(
             kernels.projection()(&projs[0], &mut never_fallback)
@@ -275,7 +295,7 @@ fn compiled_checks_cover_orderings_constants_and_projections() {
     );
     let fallback = [Scalar::Column(4.into(), 0.into(), CellKind::Node)];
     let invalid = kernels.compile_projections(&fallback);
-    assert!(matches!(invalid[0], FlatProj::Fallback(_)));
+    assert!(matches!(invalid[0].0, FlatProjection::Fallback(_)));
     assert_eq!(
         kernels.projection()(&invalid[0], &mut |_: &Scalar, _: &[RowNumber]| Err(
             OperatorFault::WrongBinding
@@ -312,19 +332,19 @@ enum ExpectedCheck<'a> {
 
 impl PartialEq<ExpectedCheck<'_>> for FlatCheck<'_, DirectCol<'_>> {
     fn eq(&self, other: &ExpectedCheck<'_>) -> bool {
-        match (self, other) {
+        match (&self.0, other) {
             (
-                Self::EqCK {
+                Check::EqCK {
                     src,
                     col: FlatCol::Slice(words),
                     val,
                 },
                 ExpectedCheck::Equals(expected, key),
             ) => usize::from(*src) == 0 && words == expected && val == key,
-            (Self::Fallback(term), ExpectedCheck::Fallback(expected)) => {
+            (Check::Fallback(term), ExpectedCheck::Fallback(expected)) => {
                 std::ptr::eq(*term, *expected)
             }
-            (Self::AlwaysFails, ExpectedCheck::Reject) => true,
+            (Check::AlwaysFails, ExpectedCheck::Reject) => true,
             _ => false,
         }
     }
@@ -340,18 +360,20 @@ enum ExpectedProjection<'a> {
 
 impl PartialEq<ExpectedProjection<'_>> for FlatProj<'_, DirectCol<'_>> {
     fn eq(&self, other: &ExpectedProjection<'_>) -> bool {
-        match (self, other) {
+        match (&self.0, other) {
             (
-                Self::Column {
+                FlatProjection::Column {
                     src,
                     col: FlatCol::Slice(words),
                 },
                 ExpectedProjection::FirstColumn(expected),
             ) => usize::from(*src) == 0 && words == expected,
-            (Self::Fallback(term), ExpectedProjection::Fallback(expected)) => {
+            (FlatProjection::Fallback(term), ExpectedProjection::Fallback(expected)) => {
                 std::ptr::eq(*term, *expected)
             }
-            (Self::Value(word), ExpectedProjection::Literal(expected)) => word == expected,
+            (FlatProjection::Value(word), ExpectedProjection::Literal(expected)) => {
+                word == expected
+            }
             _ => false,
         }
     }
@@ -359,26 +381,28 @@ impl PartialEq<ExpectedProjection<'_>> for FlatProj<'_, DirectCol<'_>> {
 
 #[test]
 fn the_scan_uses_direct_columns_and_the_selected_fallback() {
+    let worker = super::factory::new(Off);
     let symbols = [10_u64, 20, 10].map(CellWord::from);
     let columns = [vec![DirectCol(&symbols)]];
-    check(&super::factory::new(&Off, &columns));
+    check(&open_compiler(&worker, &columns));
 }
 
 #[test]
 fn the_plan_checks_and_projections_borrow_the_original_column() {
+    let worker = super::factory::new(Off);
     let symbols = [10_u64, 20, 10].map(CellWord::from);
     let columns = [vec![DirectCol(&symbols)]];
-    let service = super::factory::new(&Off, &columns);
+    let service = open_compiler(&worker, &columns);
     let selection = selection();
-    let plan = service.plan_select_scan(&selection, 1_usize.into(), None);
+    let plan = service.plan_select_scan(ScanFilter::from((&selection, 1_usize.into(), None)));
     let checks = service.compile_checks(&[&selection.condition]);
     let projections = service.compile_projections(&selection.values);
     for compiled in [plan.checks.as_slice(), checks.as_slice()] {
         let [
-            FlatCheck::EqCK {
+            FlatCheck(Check::EqCK {
                 col: FlatCol::Slice(words),
                 ..
-            },
+            }),
         ] = compiled
         else {
             panic!("expected a direct equality check")
@@ -386,10 +410,10 @@ fn the_plan_checks_and_projections_borrow_the_original_column() {
         assert!(std::ptr::eq(words.as_ptr(), symbols.as_ptr()));
         assert_eq!(words.len(), symbols.len());
     }
-    let FlatProj::Column {
+    let FlatProjection::Column {
         col: FlatCol::Slice(words),
         ..
-    } = &projections[0]
+    } = &projections[0].0
     else {
         panic!("expected a direct projection")
     };
@@ -418,7 +442,7 @@ fn selection() -> Selection {
     }
 }
 
-fn check<'a>(service: &impl FlatEvalServicePort<'a, DirectCol<'a>>) {
+fn check<'a>(service: &impl FlatCompilerServicePort<'a, DirectCol<'a>>) {
     let selection = selection();
     let literal = &Candidates::Literal {
         column: 0.into(),
@@ -426,22 +450,15 @@ fn check<'a>(service: &impl FlatEvalServicePort<'a, DirectCol<'a>>) {
     };
     let all = &Candidates::All;
     let one = 1_usize.into();
-    let bucketed = Some(0.into());
-    assert_eq!(
-        service.plan_select_scan(&selection, one, None).candidates,
-        literal
-    );
-    assert_eq!(
-        service
-            .plan_select_scan(&selection, one, bucketed)
-            .candidates,
-        all
-    );
+    let full = ScanFilter::from((&selection, one, None));
+    let bucketed = ScanFilter::from((&selection, one, Some(0.into())));
+    assert_eq!(service.plan_select_scan(full).candidates, literal);
+    assert_eq!(service.plan_select_scan(bucketed).candidates, all);
     let symbols = [10_u64, 20, 10].map(CellWord::from);
     let equality = [ExpectedCheck::Equals(&symbols, 10.into())];
-    let direct = service.plan_select_scan(&selection, one, None);
+    let direct = service.plan_select_scan(full);
     assert_eq!(direct.checks, equality);
-    let bucket = service.plan_select_scan(&selection, one, bucketed);
+    let bucket = service.plan_select_scan(bucketed);
     assert!(bucket.checks.is_empty());
 
     let yes = Scalar::Value(CellKind::Flag, 1.into());

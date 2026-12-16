@@ -3,10 +3,13 @@ use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::types::RowNumber;
 
 /// A bound conjunction or projection shares the cursors chosen by the compiler.
-pub(crate) trait FlatRowsServicePort {
+pub trait FlatRowsServicePort {
     /// A conjunction returns a verdict and a projection returns one cell.
     type Output;
     /// Evaluate at the source row ordinals, in authored order.
+    ///
+    /// # Errors
+    /// Propagates missing input, column access and scalar evaluation failures.
     fn evaluate(&mut self, rows: &[RowNumber]) -> Result<Self::Output, OperatorFault>;
 }
 

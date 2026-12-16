@@ -9,7 +9,7 @@ use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 
 use super::interface::BandPathsServicePort;
 use super::service::BandPathsService;
-use crate::kernels::concepts::flat_eval::interface::FlatEvalServicePort;
+use crate::kernels::concepts::flat_eval::interface::FlatCompilerServicePort;
 
 /// Retain the opened columns used by both the evaluator and the output sink.
 pub(crate) fn new<'scan, 'read, 'cols, I, S, E, F, P>(
@@ -25,7 +25,7 @@ where
     'cols: 'read,
     'read: 'scan,
     S: TableRead + 'cols,
-    P: FlatEvalServicePort<'read, S::Cursor<'cols>> + 'scan,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>> + 'scan,
     E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
     F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
 {

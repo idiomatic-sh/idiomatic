@@ -1,6 +1,6 @@
 //! Verify the bound cursor against written row ordinals.
-use super::interface::CandidateCursorServicePort;
-use super::schema::{BoundScan, Path, Request};
+use super::interface::{CandidateCursorServicePort, CandidateRowsServicePort};
+use super::schema::{BoundScan, CandidatePlan, CandidateStep, Path};
 use super::types::Partner;
 use crate::compare::types::LiteralWord;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -13,23 +13,45 @@ use crate::test_tables::TestTable;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::types::{KeyReach, RowHit, RowNumber};
+use ryo_table::table_read::interface::TableReadServicePort;
 
-fn check(scan: &mut impl CandidateCursorServicePort) {
+/// Open the actual cursor loan chosen by the supplied worker.
+pub(crate) fn open_cursor<'a, W, S>(
+    worker: &'a W,
+    inputs: &'a [S],
+    plan: CandidatePlan<'_>,
+) -> Result<W::CandidateCursor<'a, S>, OperatorFault>
+where
+    W: CandidateCursorServicePort,
+    S: TableReadServicePort,
+{
+    let scan = W::Scan::try_from((inputs, plan))?;
+    Ok(W::CandidateCursor::from((worker, scan)))
+}
+
+fn check(scan: &mut impl CandidateRowsServicePort) {
     let first = [RowNumber::from(0), RowNumber::from(0)];
     let second = [RowNumber::from(0), RowNumber::from(1)];
     let next_driver = [RowNumber::from(1), RowNumber::from(0)];
-    assert_eq!(scan.next_candidate(RowHit::Miss), Some(first.as_slice()));
-    assert_eq!(scan.next_candidate(RowHit::Miss), Some(second.as_slice()));
+    assert_eq!(
+        scan.next_candidate(RowHit::Miss),
+        CandidateStep::Tuple(first.as_slice())
+    );
+    assert_eq!(
+        scan.next_candidate(RowHit::Miss),
+        CandidateStep::Tuple(second.as_slice())
+    );
     assert_eq!(
         scan.next_candidate(RowHit::Hit),
-        Some(next_driver.as_slice())
+        CandidateStep::Tuple(next_driver.as_slice())
     );
-    assert_eq!(scan.next_candidate(RowHit::Hit), None);
-    assert_eq!(scan.next_candidate(RowHit::Miss), None);
+    assert_eq!(scan.next_candidate(RowHit::Hit), CandidateStep::Exhausted);
+    assert_eq!(scan.next_candidate(RowHit::Miss), CandidateStep::Exhausted);
 }
 
 #[test]
 fn a_hit_after_a_miss_skips_only_the_remaining_partners() {
+    let worker = super::factory::new(Off);
     let shape = test_dispatch::numeric_shape(1);
     let left = TestTable::from_rows(&shape, &[&[7], &[7]]);
     let right = TestTable::from_rows(&shape, &[&[7], &[7], &[7]]);
@@ -38,25 +60,23 @@ fn a_hit_after_a_miss_skips_only_the_remaining_partners() {
         left: 0.into(),
         right: 0.into(),
     };
-    let request = Request {
-        inputs: &inputs,
+    let request = CandidatePlan {
         candidates: &pair,
         probe: &ProbeMark::Probed(1.into()),
         reaches: [KeyReach::EveryPiece; 2],
         phase: PairPhase::CrossFile,
     };
-    let all = Request {
+    let all = CandidatePlan {
         candidates: &Candidates::All,
         ..request
     };
-    let paired = BoundScan::try_from(request).unwrap();
-    let cartesian = BoundScan::try_from(all).unwrap();
-    check(&mut super::factory::new(&Off, paired));
-    check(&mut super::factory::new(&Off, cartesian));
+    check(&mut open_cursor(&worker, &inputs, request).unwrap());
+    check(&mut open_cursor(&worker, &inputs, all).unwrap());
 }
 
 #[test]
 fn piece_lookup_restarts_for_the_next_driver_after_a_hit() {
+    let worker = super::factory::new(Off);
     let shape = test_dispatch::numeric_shape(1);
     // The last driver has no partner. A stale piece cursor must not emit a third row.
     let left = TestTable::from_rows(&shape, &[&[7], &[7], &[8]]);
@@ -66,37 +86,39 @@ fn piece_lookup_restarts_for_the_next_driver_after_a_hit() {
         left: 0.into(),
         right: 0.into(),
     };
-    let scan = BoundScan::try_from(Request {
-        inputs: &inputs,
+    let scan = CandidatePlan {
         candidates: &pair,
         probe: &ProbeMark::Probed(1.into()),
         reaches: [KeyReach::EveryPiece, KeyReach::FilePieces],
         phase: PairPhase::CrossFile,
-    })
-    .unwrap();
+    };
     assert!(matches!(
-        scan.path,
+        BoundScan::try_from((inputs.as_slice(), scan)).unwrap().path,
         Path::Pair {
             partner: Partner::Pieces { .. },
             ..
         }
     ));
-    check(&mut super::factory::new(&Off, scan));
+    check(&mut open_cursor(&worker, &inputs, scan).unwrap());
 }
 
-fn check_rows(scan: &mut impl CandidateCursorServicePort, hit: RowHit, expected: &[&[u32]]) {
+fn check_rows(scan: &mut impl CandidateRowsServicePort, hit: RowHit, expected: &[&[u32]]) {
     let mut previous = RowHit::Miss;
     for &row in expected {
         let ordinals = row.iter().copied().map(RowNumber::from).collect::<Vec<_>>();
-        assert_eq!(scan.next_candidate(previous), Some(ordinals.as_slice()));
+        assert_eq!(
+            scan.next_candidate(previous),
+            CandidateStep::Tuple(ordinals.as_slice())
+        );
         previous = hit;
     }
-    assert_eq!(scan.next_candidate(previous), None);
-    assert_eq!(scan.next_candidate(RowHit::Miss), None);
+    assert_eq!(scan.next_candidate(previous), CandidateStep::Exhausted);
+    assert_eq!(scan.next_candidate(RowHit::Miss), CandidateStep::Exhausted);
 }
 
 #[test]
 fn pair_access_paths_preserve_order_and_only_stop_after_a_probe_hit() {
+    let worker = super::factory::new(Off);
     let shape = test_dispatch::numeric_shape(1);
     let driver = TestTable::from_rows(&shape, &[&[7], &[u64::MAX], &[3], &[7]]);
     let pair = Candidates::Pair {
@@ -125,62 +147,60 @@ fn pair_access_paths_preserve_order_and_only_stop_after_a_probe_hit() {
         let partner = TestTable::from_rows(&shape, &rows);
         let inputs = [driver.reader(), partner.reader()];
         let reversed = [partner.reader(), driver.reader()];
-        let scan = BoundScan::try_from(Request {
-            inputs: &inputs,
+        let scan = CandidatePlan {
             candidates: &pair,
             probe: &ProbeMark::Unmarked,
             reaches,
             phase,
-        })
-        .unwrap();
+        };
         match (phase, reaches[1]) {
             (PairPhase::CrossFile, _) => assert!(matches!(
-                scan.path,
+                BoundScan::try_from((inputs.as_slice(), scan)).unwrap().path,
                 Path::Pair {
                     partner: Partner::Linear { .. },
                     ..
                 }
             )),
             (_, KeyReach::EveryPiece) => assert!(matches!(
-                scan.path,
+                BoundScan::try_from((inputs.as_slice(), scan)).unwrap().path,
                 Path::Pair {
                     partner: Partner::Indexed { .. },
                     ..
                 }
             )),
             (_, KeyReach::FilePieces) => assert!(matches!(
-                scan.path,
+                BoundScan::try_from((inputs.as_slice(), scan)).unwrap().path,
                 Path::Pair {
                     partner: Partner::Pieces { .. },
                     ..
                 }
             )),
         }
-        let mut cursor = super::factory::new(&Off, scan);
+        let mut cursor = open_cursor(&worker, &inputs, scan).unwrap();
         check_rows(
             &mut cursor,
             RowHit::Hit,
             &[&[0, 0], &[0, 2], &[2, 3], &[3, 0], &[3, 2]],
         );
         for hit in [RowHit::Hit, RowHit::Miss] {
-            let probe = BoundScan::try_from(Request {
-                inputs: &reversed,
+            let probe = CandidatePlan {
                 candidates: &pair,
                 probe: &ProbeMark::Probed(0.into()),
                 reaches: [reaches[1], reaches[0]],
                 phase,
-            })
-            .unwrap();
+            };
             if reaches[1] == KeyReach::FilePieces {
                 assert!(matches!(
-                    probe.path,
+                    BoundScan::try_from((reversed.as_slice(), probe))
+                        .unwrap()
+                        .path,
                     Path::Pair {
                         partner: Partner::Pieces { .. },
                         ..
                     }
                 ));
             }
-            let mut probed_cursor = super::factory::new(&Off, probe);
+            let mut probed_cursor = open_cursor(&worker, &reversed, probe).unwrap();
             match hit {
                 RowHit::Hit => check_rows(&mut probed_cursor, hit, &[&[0, 0], &[3, 2], &[0, 3]]),
                 RowHit::Miss => check_rows(
@@ -195,6 +215,7 @@ fn pair_access_paths_preserve_order_and_only_stop_after_a_probe_hit() {
 
 #[test]
 fn literal_and_member_scans_emit_source_ordinals_only_once() {
+    let worker = super::factory::new(Off);
     let shape = test_dispatch::numeric_shape(1);
     for (size, phase, reach) in [
         (4, PairPhase::CrossFile, KeyReach::EveryPiece),
@@ -215,17 +236,17 @@ fn literal_and_member_scans_emit_source_ordinals_only_once() {
             keys: [LiteralWord(3), LiteralWord(7)].into(),
         };
         let open = |plan: &Candidates| {
-            super::factory::new(
-                &Off,
-                BoundScan::try_from(Request {
-                    inputs: &inputs,
+            open_cursor(
+                &worker,
+                &inputs,
+                CandidatePlan {
                     candidates: plan,
                     probe: &ProbeMark::Unmarked,
                     reaches: [reach; 2],
                     phase,
-                })
-                .unwrap(),
+                },
             )
+            .unwrap()
         };
         check_rows(&mut open(&literal), RowHit::Hit, &[&[0], &[2]]);
         check_rows(&mut open(&member), RowHit::Hit, &[&[0], &[1], &[2]]);
@@ -234,13 +255,16 @@ fn literal_and_member_scans_emit_source_ordinals_only_once() {
             right: 0.into(),
         };
         assert!(matches!(
-            BoundScan::try_from(Request {
-                inputs: &inputs,
-                candidates: &invalid,
-                probe: &ProbeMark::Unmarked,
-                reaches: [reach; 2],
-                phase
-            }),
+            open_cursor(
+                &worker,
+                &inputs,
+                CandidatePlan {
+                    candidates: &invalid,
+                    probe: &ProbeMark::Unmarked,
+                    reaches: [reach; 2],
+                    phase
+                }
+            ),
             Err(OperatorFault::ShapeMismatch)
         ));
     }
@@ -255,15 +279,14 @@ fn cartesian_hit_only_skips_the_selected_partner_and_keeps_authored_order() {
     let kit = Recorder::default();
     for (direction, source) in [(PairDirection::Forward, 1), (PairDirection::Reversed, 0)] {
         for hit in [RowHit::Hit, RowHit::Miss] {
-            let bound = BoundScan::try_from(Request {
-                inputs: &inputs,
+            let bound = CandidatePlan {
                 candidates: &Candidates::All,
                 probe: &ProbeMark::Probed(source.into()),
                 reaches: [KeyReach::EveryPiece; 2],
                 phase: PairPhase::SingleFile,
-            })
-            .expect("two Cartesian readers");
-            let mut cursor = super::factory::new(&kit, bound);
+            };
+            let recorded = super::factory::new(kit.clone());
+            let mut cursor = open_cursor(&recorded, &inputs, bound).expect("two Cartesian readers");
             let expected: &[&[u32]] = match (direction, hit) {
                 (PairDirection::Forward, RowHit::Hit) => &[&[0, 0], &[1, 0]],
                 (PairDirection::Reversed, RowHit::Hit) => &[&[0, 0], &[0, 1], &[0, 2]],
@@ -284,6 +307,7 @@ fn cartesian_hit_only_skips_the_selected_partner_and_keeps_authored_order() {
 
 #[test]
 fn cartesian_scan_with_an_empty_input_never_yields_a_phantom_row() {
+    let worker = super::factory::new(Off);
     let shape = test_dispatch::numeric_shape(1);
     let empty = TestTable::from_rows(&shape, &[]);
     let filled = TestTable::from_rows(&shape, &[&[5], &[7]]);
@@ -295,47 +319,51 @@ fn cartesian_scan_with_an_empty_input_never_yields_a_phantom_row() {
         &[filled, empty],
         &[filled, empty, filled],
     ] {
-        let scan = BoundScan::try_from(Request {
-            inputs,
+        let scan = CandidatePlan {
             candidates: &Candidates::All,
             probe: &ProbeMark::Unmarked,
             reaches: [KeyReach::EveryPiece; 2],
             phase: PairPhase::CrossFile,
-        })
-        .unwrap();
-        check_rows(&mut super::factory::new(&Off, scan), RowHit::Miss, &[]);
+        };
+        check_rows(
+            &mut open_cursor(&worker, inputs, scan).unwrap(),
+            RowHit::Miss,
+            &[],
+        );
     }
 }
 
 #[test]
 fn cartesian_scan_without_sources_yields_one_empty_tuple() {
+    let worker = super::factory::new(Off);
     let shape = test_dispatch::numeric_shape(1);
     let fixture = TestTable::from_rows(&shape, &[]);
     let tables = [fixture.reader()];
-    let scan = BoundScan::try_from(Request {
-        inputs: &tables[..0],
+    let scan = CandidatePlan {
         candidates: &Candidates::All,
         probe: &ProbeMark::Unmarked,
         reaches: [KeyReach::EveryPiece; 2],
         phase: PairPhase::CrossFile,
-    })
-    .unwrap();
-    check_rows(&mut super::factory::new(&Off, scan), RowHit::Miss, &[&[]]);
+    };
+    check_rows(
+        &mut open_cursor(&worker, &tables[..0], scan).unwrap(),
+        RowHit::Miss,
+        &[&[]],
+    );
 }
 
 #[test]
 fn cartesian_hit_cannot_skip_or_reverse_a_non_pair() {
+    let worker = super::factory::new(Off);
     let table = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[5], &[7]]);
     let sources = [table.reader(); 3];
     for inputs in [&sources[..1], &sources[..]] {
-        let scan = BoundScan::try_from(Request {
-            inputs,
+        let scan = CandidatePlan {
             candidates: &Candidates::All,
             probe: &ProbeMark::Probed(0.into()),
             reaches: [KeyReach::EveryPiece; 2],
             phase: PairPhase::CrossFile,
-        })
-        .unwrap();
+        };
         let expected: &[&[u32]] = if inputs.len() == 1 {
             &[&[0], &[1]]
         } else {
@@ -350,6 +378,10 @@ fn cartesian_hit_cannot_skip_or_reverse_a_non_pair() {
                 &[1, 1, 1],
             ]
         };
-        check_rows(&mut super::factory::new(&Off, scan), RowHit::Hit, expected);
+        check_rows(
+            &mut open_cursor(&worker, inputs, scan).unwrap(),
+            RowHit::Hit,
+            expected,
+        );
     }
 }
