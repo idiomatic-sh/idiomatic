@@ -1,6 +1,5 @@
 //! Verify selected policies through actual kernel dispatch.
 use super::interface::ExecutionPoliciesServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernels::concepts::axis::interface::AxisServicePort;
@@ -31,6 +30,7 @@ use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::types::NativeExtent;
 use crate::run::types::TestFrame;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::types::RelationInput;
 use crate::steps::types::SourceOrdinal;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;

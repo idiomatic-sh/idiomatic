@@ -10,7 +10,6 @@ use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
 use crate::compare::concepts::glob_pattern::types::GlobText;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort as _;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
@@ -26,6 +25,7 @@ use crate::operator_catalog::concepts::select_execution::interface::SelectExecut
 use crate::operator_catalog::errors::InvalidPatternFault;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::service_test::Calls;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_worker::Context;
 use crate::{
     operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,

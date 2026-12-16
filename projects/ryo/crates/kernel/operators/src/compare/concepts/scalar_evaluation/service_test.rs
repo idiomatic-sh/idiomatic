@@ -2,7 +2,6 @@
 use super::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort as _;
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
 use crate::compare::schema::FileDecision;
 use crate::compare::schema::ScalarCell;
@@ -15,6 +14,7 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::OperatorFault::WrongBinding;
 use crate::run::service_test::Calls;
 use crate::run::service_test::ScanRecorder;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::test_tables::{TestCursor, TestTable};
 use crate::test_worker::Context;
 use crate::{

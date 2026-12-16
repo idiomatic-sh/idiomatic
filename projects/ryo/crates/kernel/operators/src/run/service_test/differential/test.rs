@@ -1,7 +1,6 @@
 //! Deterministic seeded differential reference oracle comparing `PrepareService` + `RunService`
 //! against a straightforward naive nested-loop reference evaluator.
 #![cfg(test)]
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, PlanConstant, PlanExpression, PlanNumber,
     RowComparison, SourceAlias,
@@ -22,6 +21,7 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, ProbeReachability, StepScope,
 };
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs};

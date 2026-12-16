@@ -41,9 +41,9 @@ use crate::test_tables::Store;
 use crate::test_worker::Context;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
-    compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort,
     compare::concepts::scalar_selection::interface::ScalarSelectionServicePort,
     compare::types::Function, operator_catalog::errors::OperatorFault,
+    scalar_bindings::interface::ScalarBindingsServicePort,
 };
 use PredicateOutcome::{Fails, Holds};
 use instrumentation::Off;

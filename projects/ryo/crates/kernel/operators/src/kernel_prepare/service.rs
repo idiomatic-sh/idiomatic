@@ -1,7 +1,6 @@
 //! Route each operation to its selected binder and executor.
 use super::interface::{KernelPrepareServicePort, OperatorShapeServicePort};
 use crate::active_kernel::interface::ActiveKernelServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::{DispatchFrame, KernelOutcome, KernelRun, PreparedStep};
@@ -12,6 +11,7 @@ use crate::prepare::types::PreparedNode;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
 use ryo_symbols::intern::types::Dictionary;

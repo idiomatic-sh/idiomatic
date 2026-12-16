@@ -1,11 +1,11 @@
 //! Verify keyed antijoin probes and restricted as-of evaluation.
 use super::interface::KeyedServicePort;
 use super::schema::{PairEquijoinColumns, ProbeEligibility};
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::types::Scalar;
 use crate::operator_catalog::collections::operators::select::types::{Multiplicity, Selection};
 use crate::prepare::schema::PartitionRoot;
 use crate::prepare::types::StaticPartitionEntry;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 
 use crate::operands::types::{
     CountMark, ProbeMark, RowCondition, SelectItem, SelectSource, SelectedColumns, SharedItems,

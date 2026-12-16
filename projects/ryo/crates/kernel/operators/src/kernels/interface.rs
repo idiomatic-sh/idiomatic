@@ -1,12 +1,12 @@
 //! A kernel worker binds recipes and constructs the corresponding execution.
 use super::types::KernelRun;
 use crate::active_kernel::interface::ActiveKernelServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
 /// A complete worker must support both preparation and execution for the same store.

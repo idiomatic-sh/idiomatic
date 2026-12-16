@@ -1,7 +1,6 @@
 //! Deterministic seeded Shield A differential oracle for syntax prefix execution comparing
 //! fused single-pass prefix ON vs baseline `RunService` OFF over synthetic `FileTree` + UTF-8 inputs.
 #![cfg(test)]
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, PlanConstant,
     PlanExpression, RowComparison, SourceAlias,
@@ -41,6 +40,7 @@ use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
 use crate::run::interface::RunServicePort;
+use crate::run::service_test::prefix_worker;
 use crate::run::types::{
     ColoringFingerprint, FactRows, FieldWords, FrameColoring, FrameSlot, HeldRows, NativeExtent,
     NodeRows, NodeTable, PrefixPassInput, RunPhase, SlotColoring, TextCarriage,
@@ -605,26 +605,7 @@ fn assert_prefix_parity(
     run: &ParityRun<'_, impl TreeReadServicePort>,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(Off, run.tree);
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let functions = kernels.selected_functions().clone();
-    let mut buf_on = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            kernels,
-            crate::stops::factory::new(
-                crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(functions, &Off),
-                    crate::stops::concepts::sets::factory::new(Off),
-                    Off,
-                ),
-                prefix.clone(),
-                &Off,
-            ),
-            builder::evaluator(Off),
-            Off,
-        ),
-        Store::<false>::default(),
-        Off,
-    );
+    let mut buf_on = prefix_worker(prefix.clone(), Off);
     let shape = PreparedNode::from((run.program, run.root)).shape;
     let filled_vec = match run.antijoin_table {
         Some(tbl) => vec![TestTable::from_rows(&elements_shape(), &[]), tbl.clone()],
@@ -668,26 +649,7 @@ fn assert_prefix_parity(
     let out_on =
         out_on.map(|()| extract_decoded_rows(buf_on.table(run.root), shape, &res_on.symbols));
 
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let functions = kernels.selected_functions().clone();
-    let mut buf_off = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            kernels,
-            crate::stops::factory::new(
-                crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(functions, &Off),
-                    crate::stops::concepts::sets::factory::new(Off),
-                    Off,
-                ),
-                prefix.clone(),
-                &Off,
-            ),
-            builder::evaluator(Off),
-            Off,
-        ),
-        Store::<false>::default(),
-        Off,
-    );
+    let mut buf_off = prefix_worker(prefix.clone(), Off);
 
     let mut res_off = SynthResources {
         dictionaries: ryo_symbols::factory::new(Off),
@@ -1397,27 +1359,7 @@ fn build_coloring_tree() -> impl TreeReadServicePort {
     tree
 }
 fn coloring_worker(tree: &impl TreeReadServicePort) -> impl RunServicePort<Store> {
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let functions = kernels.selected_functions().clone();
-    let prefix = builder::prefix(Off, tree);
-    crate::run::factory::new(
-        crate::run_driver::factory::new(
-            kernels,
-            crate::stops::factory::new(
-                crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(functions, &Off),
-                    crate::stops::concepts::sets::factory::new(Off),
-                    Off,
-                ),
-                prefix,
-                &Off,
-            ),
-            builder::evaluator(Off),
-            Off,
-        ),
-        Store::<false>::default(),
-        Off,
-    )
+    prefix_worker(builder::prefix(Off, tree), Off)
 }
 
 #[test]

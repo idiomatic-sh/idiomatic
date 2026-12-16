@@ -10,7 +10,6 @@ use crate::compare::concepts::evaluation_binding::interface::{
 };
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::CompareServicePort;
@@ -35,6 +34,7 @@ use crate::operator_catalog::concepts::select_execution::interface::SelectExecut
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::FileBuffers;
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
 use crate::file_resources::interface::FileResourcesServicePort;

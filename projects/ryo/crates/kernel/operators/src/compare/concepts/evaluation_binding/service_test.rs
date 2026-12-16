@@ -4,7 +4,6 @@ use crate::compare::concepts::expression_binding::interface::ExpressionBindingSe
 use crate::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use crate::compare::concepts::glob_matching::interface::GlobMatchingServicePort as _;
 use crate::compare::concepts::glob_pattern::types::GlobText;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort as _;
 use crate::compare::schema::FileDecision;
@@ -15,6 +14,7 @@ use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::run::service_test::Calls;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::test_worker::Context;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

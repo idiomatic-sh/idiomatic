@@ -4,7 +4,6 @@ use instrumentation::{Instruments, Off};
 use ops::compare::concepts::binding::interface::BindingServicePort;
 use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
-use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
@@ -32,6 +31,7 @@ use ops::run::concepts::{
     prefix_union,
 };
 use ops::run::interface::RunServicePort;
+use ops::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::snapshot;
 use ryo_operators as ops;
 use ryo_operators::compare::concepts::glob_matching::interface::GlobMatchingServicePort;

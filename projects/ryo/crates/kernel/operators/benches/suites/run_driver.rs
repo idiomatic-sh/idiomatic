@@ -5,7 +5,6 @@ use crate::tables::TestWriter;
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
 use ryo_operators::active_kernel::interface::ActiveKernelServicePort;
-use ryo_operators::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernel_prepare::interface::OperatorShapeServicePort;
@@ -26,6 +25,7 @@ use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::{FileBuffers, NodeTable};
 use ryo_operators::run_driver::interface::RunDriverServicePort;
+use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,

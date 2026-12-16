@@ -1,6 +1,5 @@
 //! Deterministic seeded Shield A differential oracle for Wave C3c multi-hop tree-pattern prefix fusion.
 #![cfg(test)]
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant, PlanExpression,
     PlanNumber, RowComparison, SourceAlias,
@@ -41,6 +40,7 @@ use crate::render_rows::interface::RenderRowsServicePort;
 use crate::render_rows::types::RenderOutcome;
 use crate::render_rows::types::RenderRequest;
 use crate::run::interface::RunServicePort as _;
+use crate::run::service_test::prefix_worker;
 use crate::run::types::{
     FactRows, FieldWords, HeldRows, NativeExtent, NodeTable, PrefixPassInput, RunPhase,
     TextCarriage,
@@ -522,26 +522,7 @@ fn assert_multihop_parity_with_instruments(
     instruments: impl Instruments,
 ) -> Result<Vec<Vec<String>>, OperatorFault> {
     let prefix = builder::prefix(instruments.clone(), run.tree);
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let functions = kernels.selected_functions().clone();
-    let mut buf_on = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            kernels,
-            crate::stops::factory::new(
-                crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(functions, &instruments),
-                    crate::stops::concepts::sets::factory::new(instruments.clone()),
-                    instruments.clone(),
-                ),
-                prefix.clone(),
-                &instruments,
-            ),
-            builder::evaluator(instruments.clone()),
-            instruments.clone(),
-        ),
-        Store::<false>::default(),
-        instruments,
-    );
+    let mut buf_on = prefix_worker(prefix.clone(), instruments);
     let shape = PreparedNode::from((run.program, run.root)).shape;
 
     let mut res_on = MultiResources {
@@ -596,26 +577,7 @@ fn assert_multihop_parity_with_instruments(
         edge_extent: run.edge_extent,
         filled_edges: run.filled_edges.clone(),
     };
-    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
-    let functions = kernels.selected_functions().clone();
-    let mut buf_off = crate::run::factory::new(
-        crate::run_driver::factory::new(
-            kernels,
-            crate::stops::factory::new(
-                crate::stops::concepts::decision::factory::new(
-                    builder::evaluation(functions, &Off),
-                    crate::stops::concepts::sets::factory::new(Off),
-                    Off,
-                ),
-                builder::prefix(Off, run.tree),
-                &Off,
-            ),
-            builder::evaluator(Off),
-            Off,
-        ),
-        Store::<false>::default(),
-        Off,
-    );
+    let mut buf_off = prefix_worker(builder::prefix(Off, run.tree), Off);
     let out_off = file_run::new(&mut buf_off, &mut in_off, &mut res_off).run(run.program, run.root);
     let out_off =
         out_off.map(|()| extract_canonical_rows(buf_off.table(run.root), shape, &res_off.symbols));

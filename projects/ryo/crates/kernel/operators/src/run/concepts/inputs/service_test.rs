@@ -1,7 +1,6 @@
 //! The `inputs` service's behavior through its contract.
 
 use super::interface::InputsServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernels::types::Evaluation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -16,6 +15,7 @@ use crate::run::service_test::Recording;
 use crate::run::types::FileBuffers;
 use crate::run::types::RunPhase;
 use crate::run::types::TestFrame;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{

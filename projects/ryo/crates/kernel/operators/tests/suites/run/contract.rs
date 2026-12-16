@@ -11,7 +11,6 @@ use ops::compare::concepts::evaluation_binding::interface::{
 };
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use ops::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::compare::concepts::scalar_evaluation::interface::{
     RowConstructorServicePort, ScalarEvaluationServicePort,
 };
@@ -21,6 +20,7 @@ use ops::compare::schema::ScalarCell;
 use ops::compare::types::{BoundComparison, PredicateOutcome, Scalar};
 use ops::match_binding::interface::MatchBindingServicePort as _;
 use ops::operands::types::FileDomain;
+use ops::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::scalar_match::interface::ScalarMatchServicePort;
 use ops::{
     compare::interface::CompareServicePort as _, compare::types::Function,

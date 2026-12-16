@@ -1,5 +1,4 @@
 //! Check value resolution, comparison and cache transitions on a worker dictionary.
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
 use crate::compare::interface::CompareServicePort as _;
@@ -11,6 +10,7 @@ use crate::compare::types::{
     Membership, Scalar, SymbolSet,
 };
 use crate::operator_catalog::errors::OperatorFault;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_worker::Context;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;

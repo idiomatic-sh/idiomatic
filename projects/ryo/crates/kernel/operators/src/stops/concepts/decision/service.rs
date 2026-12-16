@@ -1,7 +1,6 @@
 //! Recursive emptiness decisions for one active file.
 use super::interface::DecisionServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::schema::FileDecision;
 use crate::compare::types::Scalar;
@@ -22,6 +21,7 @@ use crate::run::types::FileBuffers;
 use crate::run::types::{
     EmptyRelationMask, KnownStop, NodeTable, OverflowEpoch, RunPhase, StopEpoch,
 };
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::stop_file::interface::StopFileServicePort;

@@ -38,10 +38,10 @@ use ryo_operators::run::types::{FrameColoring, FrameSlot, SlotColoring, WordSlot
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _,
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
     operator_catalog::types::OperatorName, prepare::types::PlanInput, prepare::types::TreeForm,
     prepare::types::TreeInput, run::types::NativeExtent, run::types::NodeTable,
+    scalar_bindings::interface::ScalarBindingsServicePort as _,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{

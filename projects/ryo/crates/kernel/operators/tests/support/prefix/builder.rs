@@ -4,13 +4,13 @@ use crate::builder::{Context, Inputs};
 use crate::tables::{Store, TestTable};
 use instrumentation::Off;
 use ryo_operators as ops;
-use ryo_operators::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prefix_pass::interface::PrefixPassServicePort as _;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::run::interface::RunServicePort as _;
+use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::{
     compare::types::Comparator, compare::types::ExpressionColumn, compare::types::PlanConstant,

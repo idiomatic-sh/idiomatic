@@ -2,7 +2,6 @@
 use super::interface::{RowConstructorServicePort, ScalarEvaluationServicePort};
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort;
@@ -27,6 +26,7 @@ use crate::compare::types::{
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_match::interface::ScalarMatchServicePort;
 use crate::steps::types::SourceOrdinal;
 use instrumentation::Instruments;

@@ -1,13 +1,13 @@
 //! Exercise the internal transitions that the public file runner keeps private.
 use super::super::super::concepts::demand::interface::DemandServicePort;
 use super::super::super::service::{DemandService, RunDriverService};
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::types::{EmissionMode, PlanInput, PreparedProgram, StepScope};
 use crate::run::service_test::Calls;
 use crate::run::types::{FileBuffers, NodeTable};
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;

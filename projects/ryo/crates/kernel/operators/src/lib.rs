@@ -47,6 +47,8 @@ pub mod render_rows;
 pub mod run;
 /// Select recursive producer execution.
 pub mod run_driver;
+/// Share the configured scalar vocabulary with stops, kernels and comparisons.
+pub mod scalar_bindings;
 /// Test bound predicates using the current file dictionary.
 pub mod scalar_match;
 /// Persist and restore prepared graphs and their compiled syntax prefixes.

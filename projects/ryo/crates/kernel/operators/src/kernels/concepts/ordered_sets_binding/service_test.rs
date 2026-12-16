@@ -19,6 +19,7 @@ use crate::run::interface::RunServicePort;
 use crate::run::types::TestFrame;
 use crate::run::types::{FileBuffers, TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::TestTable;
 use crate::test_tables::{PORTS, PortCall, Store};
@@ -132,12 +133,14 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let address = Arc::as_ptr(right.as_ref()).addr();
         let left = work.input.tables[0].clone();
         let expected = left.rows_as_words();
+        let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+        let functions = kernels.selected_functions().clone();
         let mut paired = crate::run::factory::new(
             crate::run_driver::factory::new(
-                crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+                kernels,
                 crate::stops::factory::new(
                     crate::stops::concepts::decision::factory::new(
-                        crate::builder::native_evaluation(&Off),
+                        crate::builder::evaluation(functions, &Off),
                         crate::stops::concepts::sets::factory::new(Off),
                         Off,
                     ),

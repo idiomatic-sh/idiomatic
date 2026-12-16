@@ -8,7 +8,6 @@ use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
@@ -54,6 +53,7 @@ use crate::run::types::TestFrame;
 use crate::run::types::{FileBuffers, NodeTable};
 use crate::run::types::{TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{PORTS, PortCall, Store, TestReader, TestTable};
 use crate::test_worker;
@@ -86,7 +86,7 @@ pub(crate) fn recipe_worker(
 pub(crate) fn worker<I, Words>(
     dictionaries: Words,
     kit: I,
-) -> impl KernelsServicePort<Store>
+) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>
 + KernelsServicePort<Store<true>>
 + RecipeServicePort<OperatorCall>
 + SelectionCompilerServicePort
@@ -96,7 +96,6 @@ pub(crate) fn worker<I, Words>(
 + KernelBindingServicePort
 + BindingWordsServicePort<Words = Words>
 + SelectionWorkerServicePort<Kit = I>
-+ ScalarBindingsServicePort<Selection: ScalarSelectionServicePort + Clone + Send + Sync>
 where
     I: Instruments,
     Words: InternServicePort,

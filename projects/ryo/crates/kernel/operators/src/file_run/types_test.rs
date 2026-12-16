@@ -1,10 +1,10 @@
 //! The worker's observer and the selected driver's observer keep separate scopes.
 use super::interface::FileRunServicePort as _;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Calls;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_operations;
 use crate::test_tables::Store;
 use crate::test_worker;

@@ -1,10 +1,9 @@
 //! Observe the actual worker's early exits and request/file frame boundaries.
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::types::OperatorName;
-use crate::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort as _};
+use crate::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort};
 use crate::prefix::types::PrefixEpoch;
 use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::types::StepScope;
@@ -15,6 +14,7 @@ use crate::run::types::WordSlot;
 use crate::run::types::{
     ColoringFingerprint, FrameColoring, FrameSlot, NodeTable, SlotColoring, TableHandle,
 };
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::test_streams::all_selected;
 use crate::test_tables::Store;
@@ -877,25 +877,38 @@ fn request_ended_prevents_prepared_shape_aliasing_across_programs() {
     );
 }
 
-#[test]
-fn executes_only_the_requested_operation_in_the_requested_frame() {
-    let tree = builder::empty_tree();
+/// Assemble the same worker for the baseline and fused prefix paths.
+fn prefix_worker(
+    prefix: impl PrefixServicePort,
+    instruments: impl Instruments,
+) -> impl RunServicePort<Store> {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let functions = kernels.selected_functions().clone();
     let stops = crate::stops::factory::new(
         crate::stops::concepts::decision::factory::new(
-            builder::evaluation(functions, &Off),
-            crate::stops::concepts::sets::factory::new(Off),
-            Off,
+            builder::evaluation(functions, &instruments),
+            crate::stops::concepts::sets::factory::new(instruments.clone()),
+            instruments.clone(),
         ),
-        builder::prefix(Off, &tree),
-        &Off,
+        prefix,
+        &instruments,
     );
-    check(&mut super::factory::new(
-        crate::run_driver::factory::new(kernels, stops, builder::evaluator(Off), Off),
+    crate::run::factory::new(
+        crate::run_driver::factory::new(
+            kernels,
+            stops,
+            builder::evaluator(instruments.clone()),
+            instruments.clone(),
+        ),
         Store::<false>::default(),
-        Off,
-    ));
+        instruments,
+    )
+}
+
+#[test]
+fn executes_only_the_requested_operation_in_the_requested_frame() {
+    let tree = builder::empty_tree();
+    check(&mut prefix_worker(builder::prefix(Off, &tree), Off));
 }
 
 fn check(service: &mut impl RunServicePort<Store>) {

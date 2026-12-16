@@ -26,7 +26,7 @@ use ryo_table::table::schema::Shape;
 /// #         self.0.prepare(p, n, shapes, kinds, words)
 /// #     }
 /// # }
-/// # use ryo_operators::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
+/// # use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort;
 /// # impl<K: ScalarBindingsServicePort> ScalarBindingsServicePort for MissingKernel<K> {
 /// #     type Selection = K::Selection;
 /// #     fn selected_functions(&self) -> &Self::Selection { self.0.selected_functions() }

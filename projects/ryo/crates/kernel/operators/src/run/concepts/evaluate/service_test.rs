@@ -1,6 +1,5 @@
 //! Verify demanded node evaluation helpers and step counts.
 use super::interface::EvaluateServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
@@ -22,6 +21,7 @@ use crate::run::types::{FileBuffers, KnownStop, NativeExtent, Publication, StopE
 use crate::run::types::{
     FrameSlot, NodeRows, NodeTable, RunPhase, SlotDirty, TableHandle, WorkerStorage,
 };
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::types::PlanNodeId;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
@@ -467,11 +467,12 @@ fn check_rollover(evaluator: &impl EvaluateServicePort) {
     }
 }
 
-fn stop_policy<Tree, F: ScalarSelectionServicePort + Clone + Send + Sync>(
+fn stop_policy<Tree, F>(
     tree: &Tree,
     functions: F,
 ) -> impl StopsServicePort<Store, Selection = F> + Clone + use<Tree, F>
 where
+    F: ScalarSelectionServicePort + Clone + Send + Sync,
     Tree: TreeReadServicePort,
 {
     crate::stops::factory::new(

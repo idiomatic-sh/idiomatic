@@ -20,6 +20,8 @@ impl<I: Instruments> ScalarSelectionService<I> {
 impl<I: Instruments> ScalarSelectionServicePort for ScalarSelectionService<I> {
     fn select(&self, function: Function) -> Function {
         self.kit
-            .measure_leaf(concat!(module_path!(), "::select").into(), || function)
+            .measure_leaf(concat!(module_path!(), stringify!(::select)).into(), || {
+                function
+            })
     }
 }

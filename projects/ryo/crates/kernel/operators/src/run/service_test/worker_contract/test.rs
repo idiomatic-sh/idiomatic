@@ -1,12 +1,12 @@
 //! Compare the ordinary worker with an independent, always-proceeding stop policy.
 #![cfg(test)]
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::types::ProjectArguments;
 use crate::prepare::types::PreparedNode;
 use crate::run::interface::RunServicePort;
 use crate::run::types::{ColoringFingerprint, FrameColoring, FrameSlot, SlotColoring};
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::stops::types::StopAnswer;
 use crate::test_dispatch::Proceed;
 use crate::test_tables::{PORTS, PortCall, Store, TestTable};

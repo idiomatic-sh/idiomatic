@@ -1,6 +1,5 @@
 //! Shared recipe checks use the worker and store selected by the caller.
 use super::interface::WorkerRecipeServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::types::PreparedStep;
@@ -14,6 +13,7 @@ use crate::run::service_test::Calls;
 use crate::run::service_test::ScanRecorder;
 use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
 use crate::run_driver::interface::RunDriverServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};

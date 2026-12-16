@@ -1,8 +1,8 @@
 //! Choose the predicates and scalar vocabulary used for early emptiness.
 use super::service::DecisionService;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::stops::concepts::decision::interface::DecisionServicePort;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use instrumentation::Instruments;

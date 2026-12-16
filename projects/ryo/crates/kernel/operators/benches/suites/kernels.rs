@@ -8,7 +8,7 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use op::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
+use op::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use ryo_operators as op;
 use ryo_operators::compare::types::{Comparator, SharedExpression, SourceAlias};
 use ryo_operators::file_resources::interface::FileResourcesServicePort;

@@ -2,7 +2,6 @@
 use super::interface::SelectUniquenessServicePort;
 use super::schema::BoundProjectionFacts;
 use super::types::{KeyUniqueness, ProjectionFacts, RowDelivery};
-use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::compare::types::{Comparator, Scalar};
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operands::types::{
@@ -17,6 +16,7 @@ use crate::prepare::types::{
     LogicalNode, MultiplicityBlindness, PlanInput, PlanInputList, StepScope, TreeForm, TreeInput,
 };
 use crate::run::interface::RunServicePort;
+use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{Context, Inputs, Work};
 use crate::{
