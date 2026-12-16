@@ -20,6 +20,7 @@ sha256 = "ea25919aa7300a39ff163061206a9474ae0d23e04353d5a04e08feb01ab68a8e"
 "run.select-bucket" = "src/run/concepts/native_keyed/service.rs"
 
 [operations]
+"run.materialize-bucket" = 1
 "stop.exclude-kinds" = 1
 "run.select-bucket" = 1
 
@@ -37,6 +38,13 @@ calls = 1
 counts = {}
 outcomes = { Proceed = 1 }
 
+[[points]]
+operation = "run.materialize-bucket"
+point = "operators.native.kind-bucket"
+calls = 1
+counts = { rows_in = 6 }
+
 [expected_outputs]
+"run.materialize-bucket" = ["filtered-kind-column", "logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "stop.exclude-kinds" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]
 "run.select-bucket" = ["logical-row-count", "ordered-output-names", "ordered-cell-words"]

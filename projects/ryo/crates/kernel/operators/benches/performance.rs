@@ -1,7 +1,7 @@
 //! Run the authenticated single-file operator workloads.
 use divan::Divan;
 use fixtures::DirectKernel;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, Off};
 use ordered_study::Study;
 use ryo_operators::compare::types::FunctionItems;
 use ryo_operators::worker::interface::WorkerServicePort as _;
@@ -32,8 +32,8 @@ use suites::prepare::{
     Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay, StopMetadata,
 };
 use suites::run::{
-    BoundItemReplay, KindReplay, NestedAnti, PartitionReplay, PlacesReplay, Probe, Restrict,
-    UnionReplay, WorkerFrameReplay, WorkerWriteReplay,
+    BoundItemReplay, KindBucketReplay, KindReplay, NestedAnti, PartitionReplay, PlacesReplay,
+    Probe, Restrict, UnionReplay, WorkerFrameReplay, WorkerWriteReplay,
 };
 use suites::run_driver::RunDriverReplay;
 use suites::snapshot::SnapshotReplay;
@@ -84,6 +84,18 @@ fn stop_replays(suite: &mut Suite, run_dir: &Path) -> Result<(), ReplayError> {
     Ok(())
 }
 
+/// Project the captured kind index with the worker's physical table policy.
+fn bucket_replay(suite: &mut Suite, manifest: &Path) -> Result<(), ReplayError> {
+    suite.run_with::<KindBucketReplay, _>(manifest, |kit| {
+        fixtures::bind_scan(
+            builder::empty_tree(),
+            fixtures::bind_words(kit),
+            ryo_operators::run::concepts::native_tables::factory::new(Off),
+        )
+    })?;
+    Ok(())
+}
+
 /// Restore and check the measured service and hot-operator boundaries.
 fn replay() -> Result<(), ReplayError> {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -109,6 +121,7 @@ fn replay() -> Result<(), ReplayError> {
     };
     syntax_replays(&mut suite, &kernels_dir)?;
     let native_kind = Capture::manifest(&kernels_dir.join("native-kind"));
+    bucket_replay(&mut suite, &native_kind)?;
     suite.run_with::<KindReplay<false>, _>(&native_kind, bind_scan)?;
     suite.run_with::<KindReplay<true>, _>(&native_kind, bind_scan)?;
     suite.run_with::<PlacesReplay, _>(
