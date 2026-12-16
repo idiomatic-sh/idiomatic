@@ -11,7 +11,7 @@ fn ordered_loan_resumes_the_borrowed_walk() {
     walk.ordered.push(root);
     let columns = [root, child];
     let loan = OrderedLoanService::from((&columns, &mut walk));
-    assert!(std::ptr::eq(loan.columns, &columns));
+    assert!(std::ptr::eq(loan.columns, &raw const columns));
     assert_eq!(loan.walk.ordered, [root]);
     loan.walk.ordered.push(loan.columns[1]);
     assert_eq!(walk.ordered, [root, child]);
@@ -25,8 +25,8 @@ fn queue_loan_keeps_lattice_and_column_sources_distinct() {
     let columns = [edge];
     let lattice = [transition];
     let loan = QueueLoanService::from((&columns, &lattice, &mut queue));
-    assert!(std::ptr::eq(loan.columns, &columns));
-    assert!(std::ptr::eq(loan.lattice, &lattice));
+    assert!(std::ptr::eq(loan.columns, &raw const columns));
+    assert!(std::ptr::eq(loan.lattice, &raw const lattice));
     assert_eq!(loan.queue.walk.roots, [root]);
     loan.queue.walk.edges.push(loan.columns[0]);
     assert_eq!(queue.walk.edges, [edge]);

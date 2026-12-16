@@ -61,6 +61,34 @@ fn a_hit_after_a_miss_skips_only_the_remaining_partners() {
     check(&mut super::factory::new(&Off, cartesian));
 }
 
+#[test]
+fn piece_lookup_restarts_for_the_next_driver_after_a_hit() {
+    let shape = test_dispatch::numeric_shape(1);
+    let left = TestTable::from_rows(&shape, &[&[7], &[7]]);
+    let right = TestTable::from_rows(&shape, &[&[7][..]; 65]);
+    let inputs = [left.reader(), right.reader()];
+    let pair = Candidates::Pair {
+        left: 0.into(),
+        right: 0.into(),
+    };
+    let scan = BoundScan::try_from(Request {
+        inputs: &inputs,
+        candidates: &pair,
+        probe: &ProbeMark::Probed(1.into()),
+        reaches: [KeyReach::EveryPiece, KeyReach::FilePieces],
+        phase: PairPhase::CrossFile,
+    })
+    .unwrap();
+    assert!(matches!(
+        scan.path,
+        Path::Pair {
+            partner: Partner::Pieces { .. },
+            ..
+        }
+    ));
+    check(&mut super::factory::new(&Off, scan));
+}
+
 fn check_rows(scan: &mut impl CandidateCursorServicePort, hit: RowHit, expected: &[&[u32]]) {
     let mut previous = RowHit::Miss;
     for &row in expected {

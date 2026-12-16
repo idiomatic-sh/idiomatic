@@ -199,17 +199,9 @@ where
             || {
                 let scratch = &mut *self.rows;
                 let lattice = &mut self.lattice;
-                let Some(bottom) = lattice.read_lattice(
-                    ColumnNumber::from(DeclaredFieldIndex::try_from((
-                        lattice_shape,
-                        &arguments.lower,
-                    ))?),
-                    ColumnNumber::from(DeclaredFieldIndex::try_from((
-                        lattice_shape,
-                        &arguments.upper,
-                    ))?),
-                )?
-                else {
+                let lower = DeclaredFieldIndex::try_from((lattice_shape, &arguments.lower))?;
+                let upper = DeclaredFieldIndex::try_from((lattice_shape, &arguments.upper))?;
+                let Some(bottom) = lattice.read_lattice(lower.into(), upper.into())? else {
                     let pair = self.columns.pair().active_pair();
                     return empty_lattice(pair.left.rows(), pair.right.rows());
                 };

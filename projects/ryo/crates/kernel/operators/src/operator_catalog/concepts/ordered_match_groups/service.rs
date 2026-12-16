@@ -26,6 +26,7 @@ use rustc_hash::FxHashMap;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextCount};
 use ryo_table::column_read::interface::ColumnReadServicePort;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::ShapeColumn;
 use ryo_table::table::types::{CellKind, CellWord, ColumnName};
@@ -323,39 +324,9 @@ struct PairProjection<'w, W, C> {
 }
 
 impl<'w, W: RowWriteServicePort, C> PairProjection<'w, W, C> {
-    /// Bind projection order and its writer before the merger yields rows.
-    pub(super) fn new<'a, 'scan, I: Instruments, R: TableColumns<Cursor<'scan> = C>>(
-        kit: &I,
-        writer: &'w mut W,
-        lhs: &mut OrderedSource<'a, 'scan, R>,
-        rhs: &mut OrderedSource<'a, 'scan, R>,
-        output: &[OutputColumn],
-    ) -> Result<Self, OperatorFault> {
-        let picks = kit.measure_result(
-            concat!(module_path!(), stringify!(::bind_projection)).into(),
-            || {
-                let mut picks = Vec::with_capacity(output.len());
-                for column in output {
-                    let selected = match column.side {
-                        Side::Left => &mut *lhs,
-                        Side::Right => &mut *rhs,
-                    };
-                    let at = ColumnNumber::from(DeclaredFieldIndex::try_from((
-                        selected.input.shape,
-                        &column.column,
-                    ))?);
-                    let kind = selected.rows.kind(at);
-                    let cursor = selected.rows.open_column(selected.opened, at);
-                    let source = match column.side {
-                        Side::Left => Pick::Left(cursor),
-                        Side::Right => Pick::Right(cursor),
-                    };
-                    picks.push(ProjectedColumn { kind, source });
-                }
-                Ok::<_, OperatorFault>(picks)
-            },
-        )?;
-        Ok(Self { writer, picks })
+    /// Keep validated projection columns in the requested order alongside their writer.
+    pub(super) const fn with(writer: &'w mut W, picks: Vec<ProjectedColumn<C>>) -> Self {
+        Self { writer, picks }
     }
 }
 impl<W: RowWriteServicePort, C: ColumnReadServicePort> Extend<OrderedMatchRows>
@@ -431,7 +402,31 @@ where
         let active = self.session.active_pair();
         let mut lhs = OrderedSource::with(active.left, left, &mut left_opened);
         let mut rhs = OrderedSource::with(active.right, right, &mut right_opened);
-        let mut projection = PairProjection::new(kit, active.writer, &mut lhs, &mut rhs, output)?;
+        let picks = kit.measure_result(
+            concat!(module_path!(), stringify!(::bind_projection)).into(),
+            || {
+                let mut picks = Vec::with_capacity(output.len());
+                for column in output {
+                    let selected = match column.side {
+                        Side::Left => &mut lhs,
+                        Side::Right => &mut rhs,
+                    };
+                    let at = ColumnNumber::from(DeclaredFieldIndex::try_from((
+                        selected.input.shape,
+                        &column.column,
+                    ))?);
+                    let kind = selected.rows.kind(at);
+                    let cursor = selected.rows.open_column(selected.opened, at);
+                    let source = match column.side {
+                        Side::Left => Pick::Left(cursor),
+                        Side::Right => Pick::Right(cursor),
+                    };
+                    picks.push(ProjectedColumn { kind, source });
+                }
+                Ok::<_, OperatorFault>(picks)
+            },
+        )?;
+        let mut projection = PairProjection::with(active.writer, picks);
         match pairing {
             Pairing::Consume(dictionary) => self.instruments.measure_result(
                 concat!(module_path!(), stringify!(::consume_inputs)).into(),

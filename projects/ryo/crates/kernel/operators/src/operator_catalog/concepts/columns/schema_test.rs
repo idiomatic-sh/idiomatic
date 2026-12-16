@@ -155,8 +155,12 @@ fn side_selects_the_kind_and_the_schema_reported_on_failure() {
             side: Side::Left,
         },
     ];
-    let bind = |inputs: &[&Shape], output: &[OutputColumn]| {
-        OutputShape::try_from(SidedOutput { inputs, output }).map(Shape::from)
+    let bind = |inputs: &[&Shape], projections: &[OutputColumn]| {
+        OutputShape::try_from(SidedOutput {
+            inputs,
+            output: projections,
+        })
+        .map(Shape::from)
     };
     assert_eq!(
         bind(&[&left, &right], &output),

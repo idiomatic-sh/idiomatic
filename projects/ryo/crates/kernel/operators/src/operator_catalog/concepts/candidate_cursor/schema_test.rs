@@ -17,7 +17,7 @@ use ryo_table::table::types::KeyReach;
 #[cfg(target_pointer_width = "64")]
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 #[cfg(target_pointer_width = "64")]
-use std::iter;
+use std::iter::{self, Empty};
 
 fn pair() -> Candidates {
     Candidates::Pair {
@@ -63,9 +63,10 @@ fn probe_pins_the_driver_at_both_linear_scan_limits() {
         else {
             panic!("expected a linear partner")
         };
-        assert!(std::ptr::eq(source, &inputs[0]));
+        assert!(std::ptr::eq(source, &raw const inputs[0]));
         assert_eq!(driving, PairDirection::Forward);
         assert_eq!(usize::from(rows.len), partner_count);
+        // The partner starts exhausted until the first driver opens a scan.
         assert_eq!(usize::try_from(u32::from(rows.row)).unwrap(), partner_count);
     }
 }
@@ -85,6 +86,7 @@ fn beyond_both_limits_the_probed_side_selects_the_index_scope() {
             ..request(&inputs, &predicate)
         })
         .unwrap();
+        assert!(scan.mode == ProbeMode::StopOnFirst);
         let Path::Pair {
             source,
             driving,
@@ -94,8 +96,8 @@ fn beyond_both_limits_the_probed_side_selects_the_index_scope() {
         else {
             panic!("expected piece-local lookups")
         };
-        assert!(std::ptr::eq(source, &inputs[1]));
-        assert!(std::ptr::eq(reader, &inputs[0]));
+        assert!(std::ptr::eq(source, &raw const inputs[1]));
+        assert!(std::ptr::eq(reader, &raw const inputs[0]));
         assert_eq!(driving, PairDirection::Reversed);
     }
 }
@@ -128,8 +130,8 @@ fn rejects_a_driver_wider_than_the_row_ordinal_before_opening_its_key() {
     // A zero-column table represents a large cardinality without allocating rows.
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(0));
     writer.append(
-        iter::empty::<iter::Empty<CellWord>>(),
-        (1_usize << 32).into(),
+        iter::empty::<Empty<CellWord>>(),
+        (1_usize << u32::BITS).into(),
     );
     let oversized = writer.finish();
     let small = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[1]]);

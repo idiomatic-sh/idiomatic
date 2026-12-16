@@ -340,7 +340,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         let mut current = start;
         let mut pending = None;
         let mut done = Presence::Absent;
-        let stack = Descendants::new(desc_stack);
+        let stack = Descendants::with(desc_stack);
         let mut remaining = match direction {
             AxisPatternDir::Ancestor | AxisPatternDir::NearestAncestor => {
                 usize::from(FileSummary::from(tree).elements).max(1)
@@ -701,7 +701,8 @@ struct Descendants<'a> {
     desc_stack: &'a mut Vec<Position>,
 }
 impl<'a> Descendants<'a> {
-    pub(super) fn new(desc_stack: &'a mut Vec<Position>) -> Self {
+    /// Remember the outer traversal depth so nested walks restore it on drop.
+    pub(super) fn with(desc_stack: &'a mut Vec<Position>) -> Self {
         Self {
             base: Count::from(desc_stack.len()),
             desc_stack,
