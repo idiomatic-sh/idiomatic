@@ -11,7 +11,7 @@ use crate::compare::concepts::evaluation_binding::interface::{
 use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 
-use super::constants::DYNAMIC_PATTERN_CACHE_CAP;
+use super::constants::{DYNAMIC_PATTERN_CACHE_CAP, SOFT_CAP_DYNAMIC_LOCAL};
 use super::schema::MembershipHit;
 use super::schema::ScalarCell;
 use super::types::{BoundPredicate, MadeText};
@@ -1041,6 +1041,8 @@ fn a_changed_dictionary_cannot_leave_an_oversized_empty_pattern_cache_after_file
         assert_eq!(PredicateOutcome::from(found), Fails);
     }
     let peak = bank.dynamic_local.capacity();
+    assert_eq!(bank.dynamic_local.len(), 256);
+    assert!(peak > SOFT_CAP_DYNAMIC_LOCAL);
     let mut base = words.dictionaries.layer(&FrozenDictionary::default());
     let id = words
         .dictionaries
@@ -1054,6 +1056,7 @@ fn a_changed_dictionary_cannot_leave_an_oversized_empty_pattern_cache_after_file
     assert!(bank.dynamic_local.is_empty());
     frame.ended();
     let retained = frame.scratch.answers.dynamic_local.capacity();
+    assert!(retained >= SOFT_CAP_DYNAMIC_LOCAL);
     assert!(
         retained < peak,
         "empty cache retained {retained} of {peak} slots"
