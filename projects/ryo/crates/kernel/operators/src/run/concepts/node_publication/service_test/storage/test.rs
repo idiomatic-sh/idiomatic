@@ -17,9 +17,11 @@ fn retirement_returns_owned_tables_and_preserves_other_nodes() {
     assert_eq!(buffers.store.pooled_tables(), 3);
 }
 
-fn check_storage(
-    store: &mut (impl FrameStorageServicePort<Table = TestTable> + BorrowMut<FileBuffers<Store<false>>>),
-) {
+fn check_storage<F>(store: &mut F)
+where
+    F: BorrowMut<FileBuffers<Store<false>>>,
+    for<'a> &'a mut F: FrameStorageServicePort<Table = TestTable>,
+{
     let shape = test_dispatch::numeric_shape(1);
     let owned = |value| {
         NodeTable::Materialized(TableHandle::Owned(TestTable::from_rows(
@@ -69,9 +71,11 @@ fn check_storage(
     check_retirement(store);
 }
 
-fn check_retirement(
-    store: &mut (impl FrameStorageServicePort<Table = TestTable> + BorrowMut<FileBuffers<Store<false>>>),
-) {
+fn check_retirement<F>(store: &mut F)
+where
+    F: BorrowMut<FileBuffers<Store<false>>>,
+    for<'a> &'a mut F: FrameStorageServicePort<Table = TestTable>,
+{
     let node = 0.into();
     let other = 1.into();
     let slot = FrameSlot(0);
@@ -113,9 +117,11 @@ fn repeated_runs_count_once_and_only_restricted_nodes_are_invalidated() {
     check_accounting(&mut buffers);
 }
 
-fn check_accounting(
-    store: &mut (impl FrameAccountingServicePort + BorrowMut<FileBuffers<Store<false>>>),
-) {
+fn check_accounting<F>(store: &mut F)
+where
+    F: BorrowMut<FileBuffers<Store<false>>>,
+    for<'a> &'a mut F: FrameAccountingServicePort,
+{
     store.count_run(1.into());
     store.count_run(0.into());
     store.count_run(1.into());

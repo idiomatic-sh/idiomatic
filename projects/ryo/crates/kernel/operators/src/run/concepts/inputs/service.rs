@@ -290,10 +290,10 @@ impl<S: Tables> InputStoreServicePort for S {
     }
 }
 
-impl<S: Tables> FillAccountingServicePort for FileBuffers<S> {
+impl<S: Tables> FillAccountingServicePort for &mut FileBuffers<S> {
     type Store = S;
     fn read_new_fact<'t>(
-        &mut self,
+        self,
         source: FactSource<'_>,
         slot: &'t OnceCell<S::Table>,
         facts: FactRows<S::Table>,

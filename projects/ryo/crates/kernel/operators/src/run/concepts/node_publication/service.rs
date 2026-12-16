@@ -104,8 +104,8 @@ impl<I: Instruments, S: Tables> PublicationSessionServicePort<S>
     }
 }
 
-impl<S: Tables> FrameAccountingServicePort for FileBuffers<S> {
-    fn count_run(&mut self, node: PlanNodeId) {
+impl<S: Tables> FrameAccountingServicePort for &mut FileBuffers<S> {
+    fn count_run(self, node: PlanNodeId) {
         let state = &mut self.scratch;
         let ordinal = NodeAddress::from(node).0;
         let first_run = if let Some(made) = state.made.get_mut(ordinal) {
@@ -121,7 +121,7 @@ impl<S: Tables> FrameAccountingServicePort for FileBuffers<S> {
         state.counts.step_runs = (u64::from(state.counts.step_runs) + 1).into();
     }
 
-    fn clear_temporary_subgraph(&mut self, nodes: &[PlanNodeId]) {
+    fn clear_temporary_subgraph(self, nodes: &[PlanNodeId]) {
         for &node in nodes {
             self.release_frame_slot(node);
             let state = &mut self.scratch;
@@ -131,9 +131,9 @@ impl<S: Tables> FrameAccountingServicePort for FileBuffers<S> {
         }
     }
 }
-impl<S: Tables> FrameStorageServicePort for FileBuffers<S> {
+impl<S: Tables> FrameStorageServicePort for &mut FileBuffers<S> {
     type Table = S::Table;
-    fn clear_known(&mut self) {
+    fn clear_known(self) {
         let state = &mut self.scratch;
         let epoch = &mut state.known_epoch;
         let known = &mut state.known;
@@ -148,7 +148,7 @@ impl<S: Tables> FrameStorageServicePort for FileBuffers<S> {
         }
     }
 
-    fn release_frame_slot(&mut self, node: PlanNodeId) {
+    fn release_frame_slot(self, node: PlanNodeId) {
         let FileBuffers {
             store,
             scratch: state,
@@ -167,7 +167,7 @@ impl<S: Tables> FrameStorageServicePort for FileBuffers<S> {
             }
         }
     }
-    fn clear_dirty(&mut self) {
+    fn clear_dirty(self) {
         let FileBuffers {
             store,
             scratch: state,
@@ -187,7 +187,7 @@ impl<S: Tables> FrameStorageServicePort for FileBuffers<S> {
             }
         }
     }
-    fn clear_constants(&mut self) {
+    fn clear_constants(self) {
         let FileBuffers {
             store,
             scratch: state,
@@ -199,7 +199,7 @@ impl<S: Tables> FrameStorageServicePort for FileBuffers<S> {
         }
     }
     fn replace_frame(
-        &mut self,
+        self,
         slot: FrameSlot,
         node: PlanNodeId,
         value: NodeTable<TableHandle<S::Table>>,
@@ -256,7 +256,7 @@ impl<S: Tables> FrameStorageServicePort for FileBuffers<S> {
         }
     }
     fn replace_constant(
-        &mut self,
+        self,
         node: PlanNodeId,
         value: NodeTable<TableHandle<S::Table>>,
     ) -> SlotReplacement {

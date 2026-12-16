@@ -12,7 +12,7 @@ pub(in crate::run) trait FillAccountingServicePort {
     type Store: WorkerTablesServicePort;
     /// Record a successful fill and invalidate stale empty-dependency checks as needed.
     fn read_new_fact<'t>(
-        &mut self,
+        self,
         source: FactSource<'_>,
         slot: &'t OnceCell<<Self::Store as PackTablesServicePort>::Table>,
         facts: FactRows<<Self::Store as PackTablesServicePort>::Table>,

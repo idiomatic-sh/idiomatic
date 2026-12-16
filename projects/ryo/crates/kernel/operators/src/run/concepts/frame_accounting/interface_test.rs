@@ -15,13 +15,11 @@ fn clearing_a_restricted_result_keeps_its_sibling_and_execution_history() {
     check(&mut frame);
 }
 
-fn check(
-    service: &mut (
-             impl FrameAccountingServicePort
-             + FrameStorageServicePort<Table = TestTable>
-             + BorrowMut<FileBuffers<Store<true>>>
-         ),
-) {
+fn check<F>(service: &mut F)
+where
+    F: BorrowMut<FileBuffers<Store<true>>>,
+    for<'a> &'a mut F: FrameAccountingServicePort + FrameStorageServicePort<Table = TestTable>,
+{
     let sibling = 0.into();
     let target = 2.into();
     service.count_run(target);
