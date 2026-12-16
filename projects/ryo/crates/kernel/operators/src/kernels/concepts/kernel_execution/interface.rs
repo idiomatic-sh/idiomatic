@@ -1,9 +1,9 @@
 //! A single execution retains exclusive access to the worker up to publication or rollback.
 use crate::file_resources::interface::FileResourcesServicePort;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::PreparedStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -24,7 +24,7 @@ pub(crate) trait KernelExecutionServicePort<'scope, 'frame> {
     type File: FileResourcesServicePort + 'frame;
     /// Selected implementations available to the physical operators.
     type Worker: ObservationServicePort
-        + ExecutionBindingServicePort
+        + WorkerPoliciesServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + 'scope;

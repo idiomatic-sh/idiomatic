@@ -3,8 +3,10 @@ use super::interface::OrderedSetsServicePort;
 use crate::compare::types::FunctionItems;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort as _;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types::PreparedStep;
 use crate::operands::types::{OutputColumn, Side};
@@ -587,7 +589,7 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
     let mark = frame.buffers.scratch.temporaries.len();
     let literal = &frame.program.as_ref()[frame.node];
     check(
-        &mut super::factory::new(&worker, &worker, worker.writers(), &mut frame),
+        &mut super::factory::new(&worker, &worker, worker.policies().writers(), &mut frame),
         literal,
         &step,
     );

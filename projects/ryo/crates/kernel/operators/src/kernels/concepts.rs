@@ -87,3 +87,6 @@ pub mod unary_dispatch;
 pub(crate) mod union_kernel;
 pub(crate) mod words_kernel;
 pub(crate) mod worklist_kernel;
+
+/// Retained worker policies.
+pub(crate) mod worker_policies;

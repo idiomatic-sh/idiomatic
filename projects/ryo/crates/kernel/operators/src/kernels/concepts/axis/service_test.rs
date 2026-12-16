@@ -4,7 +4,9 @@ use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort as _;
 use crate::operands::types::{SelectItem, SelectedColumns};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
@@ -89,7 +91,7 @@ fn run_filled_reports_malformed_inputs_and_tree_only_directions() {
         call.direction = direction;
         let mut out = TestWriter::new(&bound.shape);
         let result = open(
-            kernels.hierarchy(),
+            kernels.policies().scans().hierarchy(),
             &tables[0].reader(),
             Some(&tables[2].reader()).into(),
             Some(tables[1].reader()).into(),
@@ -244,7 +246,7 @@ fn direct_and_dispatched_walks_agree_on_materialized_edges() {
     let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
     let mut dispatched = TestWriter::new(&node.shape);
     open(
-        kernels.hierarchy(),
+        kernels.policies().scans().hierarchy(),
         &input,
         Some(&domain).into(),
         Some(tables[1].reader()).into(),

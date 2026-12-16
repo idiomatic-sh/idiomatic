@@ -3,18 +3,15 @@ use super::interface::KernelExecutionServicePort;
 use super::service::KernelExecutionService;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::evaluate::interface::EvaluateServicePort;
-use crate::run::concepts::inputs::interface::InputsServicePort;
-use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run_driver::interface::RunDriverServicePort;
 use instrumentation::Instruments;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -22,10 +19,6 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Borrow one frame for a complete invocation, including recursive producer requests.
 pub(crate) fn new<'scope, 'r, I, O, D, Store, P, R>(
     owner: &'scope O,
-    evaluator: &'scope impl EvaluateServicePort,
-    resolver: &'scope impl InputsServicePort,
-    native: &'scope impl NativeKeyedServicePort,
-    order: &'scope impl SelectOrderServicePort,
     run: &'scope mut Evaluation<'r, D, Store, P, R>,
 ) -> impl KernelExecutionServicePort<'scope, 'r, Store = Store>
 + KernelProjectionServicePort<Store>
@@ -34,7 +27,7 @@ where
     I: Instruments,
     O: ObservationServicePort<Kit = I>
         + KernelPrepareServicePort
-        + ExecutionBindingServicePort
+        + WorkerPoliciesServicePort
         + OrderedSetsBindingServicePort
         + PairedBindingServicePort
         + SelectionWorkerServicePort,
@@ -44,5 +37,14 @@ where
     R: FileResourcesServicePort,
 {
     let kit = owner.operation_observer();
-    KernelExecutionService::new(kit, owner, evaluator, resolver, native, order, run)
+    let policies = owner.policies();
+    KernelExecutionService::new(
+        kit,
+        owner,
+        policies.evaluator(),
+        policies.resolver(),
+        policies.native(),
+        policies.order(),
+        run,
+    )
 }

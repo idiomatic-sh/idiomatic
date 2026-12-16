@@ -27,6 +27,7 @@ use crate::kernels::concepts::select_uniqueness::{
 };
 use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use crate::kernels::concepts::selection_paths::service::SelectionPathsService;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::operator_catalog::collections::operators::select::types::Multiplicity;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::prepare::types::PreparedProgram;
@@ -389,6 +390,16 @@ where
 }
 
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
+    WorkerPoliciesServicePort
+    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+{
+    type Policies = Policies;
+    fn policies(&self) -> &Policies {
+        &self.policies
+    }
+}
+
+impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     ExecutionBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 where
@@ -398,19 +409,6 @@ where
         + PairedBindingServicePort
         + SelectionWorkerServicePort,
 {
-    type Writers = Policies::Writers;
-    fn writers(&self) -> &Self::Writers {
-        self.policies.writers()
-    }
-    type Hierarchy = <Policies::Scans as ScanBindingsServicePort>::Axis;
-    fn hierarchy(&self) -> &Self::Hierarchy {
-        self.policies.scans().hierarchy()
-    }
-    type Unary = <Policies::Scans as ScanBindingsServicePort>::Unary;
-    fn unary(&self) -> &Self::Unary {
-        self.policies.scans().single_source()
-    }
-
     fn execution<'scope, 'r, D, Store, P, R>(
         &'scope self,
         run: &'scope mut Evaluation<'r, D, Store, P, R>,
@@ -423,16 +421,7 @@ where
     {
         self.operation_observer().measure_leaf(
             concat!(module_path!(), stringify!(::execution)).into(),
-            || {
-                crate::kernels::concepts::kernel_execution::factory::new(
-                    self,
-                    self.policies.evaluator(),
-                    self.policies.resolver(),
-                    self.policies.native(),
-                    self.policies.order(),
-                    run,
-                )
-            },
+            || crate::kernels::concepts::kernel_execution::factory::new(self, run),
         )
     }
 }

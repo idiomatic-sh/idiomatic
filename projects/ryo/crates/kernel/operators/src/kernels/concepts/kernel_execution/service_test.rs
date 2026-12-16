@@ -1,6 +1,5 @@
 //! A step can publish only to the execution frame with a prepared output.
 use super::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::service_test;
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::errors::OperatorFault;
@@ -70,25 +69,10 @@ fn only_the_prepared_worker_publishes_its_rows() {
         output: NodeTable::Absent,
     };
     let words = ryo_symbols::factory::new(Off);
-    let owner = service_test::worker(words.clone(), Off);
-    let policies = crate::builder::execution(Off, words);
+    let owner = service_test::worker(words, Off);
     check(
-        super::factory::new(
-            &owner,
-            policies.evaluator(),
-            policies.resolver(),
-            policies.native(),
-            policies.order(),
-            &mut first,
-        ),
-        super::factory::new(
-            &owner,
-            policies.evaluator(),
-            policies.resolver(),
-            policies.native(),
-            policies.order(),
-            &mut second,
-        ),
+        super::factory::new(&owner, &mut first),
+        super::factory::new(&owner, &mut second),
     );
     let NodeTable::Materialized(TableHandle::Owned(rows)) = first.output else {
         panic!("the prepared worker must publish the selected rows")

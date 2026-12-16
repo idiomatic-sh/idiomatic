@@ -1,5 +1,4 @@
 //! Run the real dispatch boundary with one swapped operation.
-use super::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use super::concepts::group_worker::interface::GroupWorkerServicePort;
 use super::concepts::paired_binding::interface::PairedBindingServicePort;
 use super::concepts::selection_compiler::interface::SelectionCompilerServicePort;
@@ -585,7 +584,7 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
         Off,
         crate::kernels::concepts::select::factory::new(Off),
         crate::kernels::concepts::select_uniqueness::factory::new(Off),
-        policies.clone(),
+        policies,
     );
     let mut traced = crate::test_dispatch::traced(&work.worker, Off);
     let (driver, buffers) = traced.split_frame();
@@ -624,14 +623,7 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
     };
     let _prior = PriorTrace(PORTS.replace(Some(Vec::new())));
     let (result, calls) = {
-        let mut execution = super::concepts::kernel_execution::factory::new(
-            &owner,
-            policies.evaluator(),
-            policies.resolver(),
-            policies.native(),
-            policies.order(),
-            &mut frame,
-        );
+        let mut execution = super::concepts::kernel_execution::factory::new(&owner, &mut frame);
         let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
         (result, PORTS.take().expect("traced gather"))
     };

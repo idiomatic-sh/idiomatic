@@ -5,14 +5,17 @@ use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
 use crate::kernels::concepts::execute::interface::ExecuteServicePort;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as ExecutionBinding;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::traversal;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort as _;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort as _;
+use crate::kernels::concepts::worker_policies::types::{Hierarchy, Unary, WorkerWriters};
 use crate::kernels::types::PreparedStep;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -39,16 +42,9 @@ use ryo_table::table::types::RowHit;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
-/// The worker's physical hierarchy selection.
-type Hierarchy<Worker> = <Worker as ExecutionBinding>::Hierarchy;
 /// The worker selects the dispatch type before a table is opened.
 type UnaryDispatch<'a, Worker, Source, File, Writer> =
-    <<Worker as ExecutionBinding>::Unary as UnaryBindingServicePort>::Dispatch<
-        'a,
-        Source,
-        File,
-        Writer,
-    >;
+    <Unary<Worker> as UnaryBindingServicePort>::Dispatch<'a, Source, File, Writer>;
 
 /// Writer allocation mode for a single-input unary operator.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -295,7 +291,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     .store
                     .writer(&mut run.buffers.scratch, run.node, source.rows())?;
             UnaryDispatch::<T::Worker, _, _, _>::from((
-                worker.unary(),
+                worker.policies().scans().single_source(),
                 source,
                 run.resources,
                 &mut out,
@@ -323,33 +319,35 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
     {
         let worker = self.worker();
         let run = self.frame();
-        let result =
-            {
-                let prepared = run
-                    .buffers
-                    .store
-                    .prepared_shape(&run.buffers.scratch, run.node)?;
-                let mut out = <<T::Worker as ExecutionBinding>::Writers as Writers>::Writer::from(
-                    (worker.writers(), &mut run.buffers.store, prepared, 0.into()),
-                );
-                let outcome = <Hierarchy<T::Worker> as AxisBindingServicePort>::Walk::<
-                    '_,
-                    '_,
-                    '_,
-                    S,
-                    _,
-                    _,
-                >::from((
-                    worker.hierarchy(),
-                    source,
-                    domain.as_ref().into(),
-                    edge_rows.into(),
-                    &*run.inputs,
-                    &mut out,
-                ))
-                .run_axis(axis_plan, node, args);
-                out.finish_lazy(outcome)?.into()
-            };
+        let result = {
+            let prepared = run
+                .buffers
+                .store
+                .prepared_shape(&run.buffers.scratch, run.node)?;
+            let mut out = <WorkerWriters<T::Worker> as Writers>::Writer::from((
+                worker.policies().writers(),
+                &mut run.buffers.store,
+                prepared,
+                0.into(),
+            ));
+            let outcome = <Hierarchy<T::Worker> as AxisBindingServicePort>::Walk::<
+                '_,
+                '_,
+                '_,
+                S,
+                _,
+                _,
+            >::from((
+                worker.policies().scans().hierarchy(),
+                source,
+                domain.as_ref().into(),
+                edge_rows.into(),
+                &*run.inputs,
+                &mut out,
+            ))
+            .run_axis(axis_plan, node, args);
+            out.finish_lazy(outcome)?.into()
+        };
         run.output = run.buffers.store.publish_output(result);
         Ok(())
     }
@@ -401,7 +399,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                         run.buffers.store.writer(state, run.node, source.rows())?
                     };
                     UnaryDispatch::<T::Worker, _, _, _>::from((
-                        worker.unary(),
+                        worker.policies().scans().single_source(),
                         source,
                         run.resources,
                         &mut out,
@@ -423,13 +421,12 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                     let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                         return Err(OperatorFault::NotRun);
                     };
-                    let mut out =
-                        <<T::Worker as ExecutionBinding>::Writers as Writers>::Writer::from((
-                            worker.writers(),
-                            &mut run.buffers.store,
-                            prepared,
-                            lazy_room(&node.call, source.rows()),
-                        ));
+                    let mut out = <WorkerWriters<T::Worker> as Writers>::Writer::from((
+                        worker.policies().writers(),
+                        &mut run.buffers.store,
+                        prepared,
+                        lazy_room(&node.call, source.rows()),
+                    ));
                     let ctx = UnaryContext {
                         shape,
                         phase,
@@ -441,7 +438,7 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
                         numbers: &mut state.numbers,
                     };
                     let outcome = UnaryDispatch::<T::Worker, _, _, _>::from((
-                        worker.unary(),
+                        worker.policies().scans().single_source(),
                         source,
                         run.resources,
                         &mut out,
