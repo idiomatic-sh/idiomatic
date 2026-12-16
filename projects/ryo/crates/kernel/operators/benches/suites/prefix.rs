@@ -8,6 +8,7 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
+use ryo_operators::prefix::interface::PrefixSelectionServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
 use ryo_operators::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
@@ -158,9 +159,10 @@ where
 pub(super) fn activate_prefix(
     work: &mut Work<impl TreeReadServicePort, impl InternServicePort, impl RunServicePort<Store>>,
 ) {
-    work.worker.begin_active_selection();
-    work.worker.activate_root(&work.plan, work.node);
-    prefix_pass::new(&mut work.worker, |_| NativeExtent::Own).execute_active_pass(
+    let mut selection = work.worker.selection();
+    selection.begin_active_selection();
+    selection.activate_root(&work.plan, work.node);
+    prefix_pass::new(selection, |_| NativeExtent::Own).execute_active_pass(
         &work.plan,
         &PrefixPassInput {
             tree: work.input.tree.as_ref(),
@@ -323,7 +325,7 @@ impl<
                     "expected one matcher bound to the single selection",
                 ));
             }
-            prefix_pass::new(&mut work.worker, |_| NativeExtent::Own).run_prefix_pass(
+            prefix_pass::new(work.worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
                 &work.plan,
                 &[work.node],
                 &PrefixPassInput {

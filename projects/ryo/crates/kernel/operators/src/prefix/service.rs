@@ -1,17 +1,19 @@
 //! Public and internal orchestration entry points for fused single-pass syntax prefix execution.
 use super::constants::{SOFT_CAP_PREFIX_ACTIVE, SOFT_CAP_PREFIX_HITS};
-use super::interface::PrefixServicePort;
+use super::interface::{PrefixSelectionServicePort, PrefixServicePort};
 use super::types::{MatcherEvalStatus, PrefixEpoch, PrefixKindDispatch, PrefixScratch};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix_file::interface::PrefixFileServicePort;
+use crate::prefix_pass::interface::PrefixPassServicePort;
 use crate::prepare::concepts::prefix::types::{
     MatcherPlan, PrefixFingerprint, PrefixMatcherId, PrefixMaterializeMode, SyntaxPrefixProgram,
 };
 use crate::prepare::types::{Gate, PreparedProgram, Producer};
 use crate::run::concepts::prefix_eval;
+use crate::run::concepts::prefix_eval::interface::ActivePassServicePort as _;
 use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
 use crate::run::concepts::prefix_materialize::interface::{
     PrefixMaterializeServicePort, PrefixWriterServicePort as _,
@@ -28,6 +30,7 @@ use crate::run::types::{
 };
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::RelationInput;
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
 use ryo_table::table::types::Count;
@@ -288,9 +291,54 @@ impl<
         )
     }
 
+    type Selection<'a, T: 'a, Prepared: 'a>
+        = PrefixSelectionService<'a, A, T, Prepared>
+    where
+        Self: 'a;
+    type File<'a, S, D, R>
+        = PrefixFile<'a, Self, S, D, R>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        D: PlanInputsServicePort<S> + 'a,
+        R: FileResourcesServicePort + 'a;
+}
+
+/// The scanner and matcher state belong to the same worker for an entire selection.
+pub(super) struct PrefixSelectionService<'a, A, T, P> {
+    /// Fused pass implementation installed by the composition root.
+    scan: &'a A,
+    /// Lazy matcher state in the worker frame.
+    buffers: &'a mut WorkerStorage<T, P>,
+}
+impl<'a, I, A, B, C, D, T, P>
+    From<(
+        &'a PrefixService<I, A, B, C, D>,
+        &'a mut WorkerStorage<T, P>,
+    )> for PrefixSelectionService<'a, A, T, P>
+{
+    fn from(
+        (owner, buffers): (
+            &'a PrefixService<I, A, B, C, D>,
+            &'a mut WorkerStorage<T, P>,
+        ),
+    ) -> Self {
+        Self {
+            scan: &owner.scan,
+            buffers,
+        }
+    }
+}
+impl<A: PrefixEvalServicePort, T, P> PrefixSelectionServicePort
+    for PrefixSelectionService<'_, A, T, P>
+{
+    type Pass<F>
+        = PrefixPassService<Self, F>
+    where
+        F: FnMut(RelationInput) -> NativeExtent;
     /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
-    fn begin_active_selection<T, Prepared>(&self, buffers: &mut WorkerStorage<T, Prepared>) {
-        let Some(scratch) = buffers.prefix.as_deref_mut() else {
+    fn begin_active_selection(&mut self) {
+        let Some(scratch) = self.buffers.prefix.as_deref_mut() else {
             return;
         };
         let next = scratch.active_epoch.0.wrapping_add(1);
@@ -303,17 +351,12 @@ impl<
         scratch.active_list.clear();
     }
     /// Activate all `Gate`-reachable frontier syntax prefix matchers for `root` (cached per worker).
-    fn activate_root<T, Prepared>(
-        &self,
-        buffers: &mut WorkerStorage<T, Prepared>,
-        program: &PreparedProgram,
-        root: PlanNodeId,
-    ) {
+    fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId) {
         let prefix = &program.as_ref().prefix;
         if prefix.matchers.is_empty() {
             return;
         }
-        let scratch = buffers.prefix_mut();
+        let scratch = self.buffers.prefix_mut();
         if scratch.root_cache_fp != prefix.fingerprint {
             scratch.root_matchers.clear();
             scratch.root_cache_fp = prefix.fingerprint;
@@ -345,22 +388,13 @@ impl<
         }
         let _old = scratch.root_matchers.insert(root, discovered);
     }
-    type Eval = A;
-    fn evaluation(&self) -> &A {
-        &self.scan
-    }
-    fn activate_nodes<T, Prepared>(
-        &self,
-        buffers: &mut WorkerStorage<T, Prepared>,
-        program: &PreparedProgram,
-        active_nodes: &[PlanNodeId],
-    ) {
+    fn activate_nodes(&mut self, program: &PreparedProgram, active_nodes: &[PlanNodeId]) {
         let prefix = &program.as_ref().prefix;
         if prefix.matchers.is_empty() {
             return;
         }
-        self.begin_active_selection(buffers);
-        let scratch = buffers.prefix_mut();
+        self.begin_active_selection();
+        let scratch = self.buffers.prefix_mut();
         for &node in active_nodes {
             if let Some(mid) = prefix
                 .node_to_matcher
@@ -377,15 +411,44 @@ impl<
             }
         }
     }
-    type File<'a, S, D, R>
-        = PrefixFile<'a, Self, S, D, R>
-    where
-        Self: 'a,
-        S: Tables + 'a,
-        D: PlanInputsServicePort<S> + 'a,
-        R: FileResourcesServicePort + 'a;
 }
-
+/// Consume the resolver exactly once with its selection.
+pub(super) struct PrefixPassService<S, F> {
+    /// Matcher state selected by the active worker.
+    selection: S,
+    /// Resolves which syntax extent each relation sees.
+    resolve: F,
+}
+impl<S, F> From<(S, F)> for PrefixPassService<S, F> {
+    fn from((selection, resolve): (S, F)) -> Self {
+        Self { selection, resolve }
+    }
+}
+impl<A: PrefixEvalServicePort, T, P, F: FnMut(RelationInput) -> NativeExtent> PrefixPassServicePort
+    for PrefixPassService<PrefixSelectionService<'_, A, T, P>, F>
+{
+    fn execute_active_pass(self, program: &PreparedProgram, input: &PrefixPassInput<'_>) {
+        if program.as_ref().prefix.matchers.is_empty() {
+            return;
+        }
+        A::Active::from((
+            self.selection.scan,
+            self.selection.buffers.prefix_mut(),
+            self.resolve,
+        ))
+        .run_active_pass(&program.as_ref().prefix, input);
+    }
+    fn run_prefix_pass(
+        mut self,
+        program: &PreparedProgram,
+        active_nodes: &[PlanNodeId],
+        input: &PrefixPassInput<'_>,
+    ) {
+        // The empty selection must expire any matches from the previous pass.
+        self.selection.activate_nodes(program, active_nodes);
+        self.execute_active_pass(program, input);
+    }
+}
 /// A file loan retaining the policy, table store and the dictionary supplying its words.
 pub(super) struct PrefixFile<'a, W, S: Tables, D, R> {
     /// Components selected for this worker.

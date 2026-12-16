@@ -180,7 +180,7 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
     };
     move || {
         worker.clear_file_memo();
-        prefix_pass::new(&mut worker, |_| NativeExtent::Own).run_prefix_pass(
+        prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
             &plan,
             &[node],
             &PrefixPassInput {

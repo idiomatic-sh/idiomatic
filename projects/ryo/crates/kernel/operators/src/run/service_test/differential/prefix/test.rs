@@ -20,6 +20,7 @@ use crate::operator_catalog::types::{
 };
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prefix::constants::SOFT_CAP_PREFIX_HITS;
+use crate::prefix::interface::PrefixSelectionServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prefix::types::PrefixResolution;
 use crate::prefix_pass::{factory as prefix_pass, interface::PrefixPassServicePort as _};
@@ -637,9 +638,10 @@ fn assert_prefix_parity(
         extent: run.extent,
         filled: filled_vec.clone(),
     };
-    buf_on.begin_active_selection();
-    buf_on.activate_root(run.program, run.root);
-    prefix_pass::new(&mut buf_on, |rel| {
+    let mut selection = buf_on.selection();
+    selection.begin_active_selection();
+    selection.activate_root(run.program, run.root);
+    prefix_pass::new(selection, |rel| {
         if u32::from(rel) == 0 {
             run.extent
         } else {
@@ -1425,7 +1427,11 @@ fn empty_selection_invalidates_previous_prefix_hits() {
         field_words: &[],
         text_kinds: &text_kinds,
     };
-    prefix_pass::new(&mut worker, |_| NativeExtent::Own).run_prefix_pass(&program, &[node], &scan);
+    prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
+        &program,
+        &[node],
+        &scan,
+    );
     let PrefixResolution::Ready(NodeTable::Materialized(table)) =
         file_run::new(&mut worker, &mut inputs, &mut resources)
             .try_materialize(&program, node)
@@ -1434,7 +1440,11 @@ fn empty_selection_invalidates_previous_prefix_hits() {
         panic!("expected the singleton token to match")
     };
     assert_eq!(table.rows_as_words().len(), 1);
-    prefix_pass::new(&mut worker, |_| NativeExtent::Own).run_prefix_pass(&program, &[], &scan);
+    prefix_pass::new(worker.selection(), |_| NativeExtent::Own).run_prefix_pass(
+        &program,
+        &[],
+        &scan,
+    );
     let resolution = file_run::new(&mut worker, &mut inputs, &mut resources)
         .try_materialize(&program, node)
         .unwrap();
@@ -1460,7 +1470,7 @@ fn prefix_respects_frame_coloring_restricted_frame_and_shrink_caps() {
         node_to_slot: Box::from([FrameSlot(1), FrameSlot(0), FrameSlot(0)]),
         slot_count: Count::from(2_usize),
     })));
-    prefix_pass::new(&mut buffers, |_| NativeExtent::Own).run_prefix_pass(
+    prefix_pass::new(buffers.selection(), |_| NativeExtent::Own).run_prefix_pass(
         &program,
         &[first_node, second_node],
         &PrefixPassInput {

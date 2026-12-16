@@ -6,9 +6,11 @@ use crate::prefix_file::interface::PrefixFileServicePort;
 use crate::prepare::types::PreparedProgram;
 use crate::run::types::WorkerStorage;
 
-use crate::run::concepts::prefix_eval::interface::PrefixEvalServicePort;
+use crate::prefix_pass::interface::PrefixPassServicePort;
 use crate::run::types::FileBuffers;
+use crate::run::types::NativeExtent;
 use crate::steps::types::PlanNodeId;
+use crate::steps::types::RelationInput;
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
@@ -26,26 +28,12 @@ pub trait PrefixServicePort: Clone + Send + Sync {
     #[must_use = "Inspect compiled prefix node count for diagnostics or verification."]
     fn compiled_node_count(&self, program: &PreparedProgram) -> Count;
 
-    /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
-    fn begin_active_selection<T, Prepared>(&self, buffers: &mut WorkerStorage<T, Prepared>);
-    /// Activate all `Gate`-reachable frontier syntax prefix matchers for `root` (cached per worker).
-    fn activate_root<T, Prepared>(
-        &self,
-        buffers: &mut WorkerStorage<T, Prepared>,
-        program: &PreparedProgram,
-        root: PlanNodeId,
-    );
-    /// Select explicit matchers for the next syntax pass.
-    fn activate_nodes<T, Prepared>(
-        &self,
-        buffers: &mut WorkerStorage<T, Prepared>,
-        program: &PreparedProgram,
-        active_nodes: &[PlanNodeId],
-    );
-    /// Selected fused scanner.
-    type Eval: PrefixEvalServicePort;
-    /// Borrow the scanner sharing this worker's matcher and union policies.
-    fn evaluation(&self) -> &Self::Eval;
+    /// Borrow the prefix policy with this worker's matcher state.
+    type Selection<'a, T: 'a, P: 'a>: PrefixSelectionServicePort
+        + From<(&'a Self, &'a mut WorkerStorage<T, P>)>
+        + 'a
+    where
+        Self: 'a;
 
     /// Select the file implementation before probing or publishing any node.
     type File<'a, S, D, R>: PrefixFileServicePort<Table = S::Table>
@@ -56,4 +44,18 @@ pub trait PrefixServicePort: Clone + Send + Sync {
         S: Tables + 'a,
         D: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
+}
+
+/// Select roots on a single worker and consume the selection in one pass.
+pub trait PrefixSelectionServicePort: Sized {
+    /// Reset the active roots without clearing the per-program matcher cache.
+    fn begin_active_selection(&mut self);
+    /// Activate the matchers reachable from this root.
+    fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId);
+    /// Supply just the active node list for this pass.
+    fn activate_nodes(&mut self, program: &PreparedProgram, active_nodes: &[PlanNodeId]);
+    /// The pass owns its resolver until the scan finishes.
+    type Pass<F>: PrefixPassServicePort + From<(Self, F)>
+    where
+        F: FnMut(RelationInput) -> NativeExtent;
 }

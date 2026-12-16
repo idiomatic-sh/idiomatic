@@ -2,15 +2,12 @@
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::prefix_pass::interface::PrefixPassServicePort;
-use crate::prepare::types::PreparedProgram;
 #[cfg(test)]
 use crate::run::types::FileBuffers;
-use crate::run::types::NativeExtent;
 #[cfg(test)]
 use crate::run_driver::interface::RunDriverServicePort;
-use crate::steps::types::{PlanNodeId, RelationInput};
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
@@ -89,17 +86,8 @@ pub trait RunServicePort<S: WorkerTablesServicePort>: WorkerFrameServicePort<S> 
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
-    /// Advance `active_epoch` and reset `active_list` in O(1) before collecting surviving rule roots.
-    fn begin_active_selection(&mut self);
-    /// Activate all `Gate`-reachable frontier syntax prefix matchers for `root` (cached per worker).
-    fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId);
-    /// Bind the active selection and file-specific extent lookup for a single pass.
-    type Pass<'a, F>: PrefixPassServicePort + From<(&'a mut Self, F)> + 'a
-    where
-        Self: 'a,
-        S: 'a,
-        F: FnMut(RelationInput) -> NativeExtent + 'a;
-
+    /// Borrow the selected scanner and this worker's matcher state together.
+    fn selection(&mut self) -> impl PrefixSelectionServicePort + '_;
     /// Inspect the active frame from unit tests within this crate.
     #[cfg(test)]
     fn frame(&self) -> &FileBuffers<S>;

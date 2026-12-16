@@ -2,7 +2,6 @@
 use super::interface::RunServicePort;
 use super::schema::FrameLoan;
 use super::types::{EmptyRelationMask, OverflowEpoch, SourceSpelling, StopEpoch, WorkerStorage};
-use super::types::{NativeExtent, PrefixPassInput};
 use crate::compare::types::AnswerBank;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::service::FileRunService;
@@ -11,15 +10,11 @@ use crate::kernels::types::Evaluation;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix::interface::PrefixSelectionServicePort;
 use crate::prefix::interface::PrefixServicePort;
-use crate::prefix_pass::interface::PrefixPassServicePort;
-use crate::prepare::types::PreparedProgram;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::inputs::service as inputs;
 use crate::run::concepts::inputs::service::absent_slot_entry;
-use crate::run::concepts::prefix_eval::interface::{
-    ActivePassServicePort as _, PrefixEvalServicePort,
-};
 use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::constants::{
     SOFT_CAP_FRAME_DIRTY, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH_ADJ, SOFT_CAP_GRAPH_EDGES, SOFT_CAP_LINES,
@@ -31,7 +26,6 @@ use crate::run::types::{
 };
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::PlanNodeId;
-use crate::steps::types::RelationInput;
 use crate::worker_frame::interface::WorkerFrameServicePort;
 use crate::worker_write::interface::WorkerWriteServicePort;
 use instrumentation::Instruments;
@@ -479,22 +473,12 @@ where
         S: 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
-    fn begin_active_selection(&mut self) {
-        self.driver
-            .prefix()
-            .begin_active_selection(&mut self.frame.scratch);
+    fn selection(&mut self) -> impl PrefixSelectionServicePort + '_ {
+        <D::Prefix as PrefixServicePort>::Selection::from((
+            self.driver.prefix(),
+            &mut self.frame.scratch,
+        ))
     }
-    fn activate_root(&mut self, program: &PreparedProgram, root: PlanNodeId) {
-        self.driver
-            .prefix()
-            .activate_root(&mut self.frame.scratch, program, root);
-    }
-    type Pass<'a, F>
-        = PrefixPassService<'a, D::Prefix, S::Table, S::Prepared, F>
-    where
-        Self: 'a,
-        S: 'a,
-        F: FnMut(RelationInput) -> NativeExtent + 'a;
     #[cfg(test)]
     fn frame(&self) -> &FileBuffers<S> {
         &self.frame
@@ -597,58 +581,5 @@ where
     ) -> Self {
         let demand = D::Demand::from((&worker.driver, &mut worker.frame, inputs, resources));
         Self::new(&worker.instruments, demand)
-    }
-}
-
-/// One selection remains borrowed until its extent provider has been consumed.
-pub(super) struct PrefixPassService<'a, W, T, P, F> {
-    /// Configured worker prefix policy.
-    prefix: &'a W,
-    /// Worker-owned active selection and matcher results.
-    buffers: &'a mut WorkerStorage<T, P>,
-    /// Resolver selected for this input.
-    resolve: F,
-}
-impl<'a, D, S, I, F> From<(&'a mut RunService<D, S, I>, F)>
-    for PrefixPassService<'a, D::Prefix, S::Table, S::Prepared, F>
-where
-    S: Tables,
-    D: RunDriverServicePort<S>,
-{
-    fn from((worker, resolve): (&'a mut RunService<D, S, I>, F)) -> Self {
-        Self {
-            prefix: worker.driver.prefix(),
-            buffers: &mut worker.frame.scratch,
-            resolve,
-        }
-    }
-}
-impl<W: PrefixServicePort, T, P, F: FnMut(RelationInput) -> NativeExtent> PrefixPassServicePort
-    for PrefixPassService<'_, W, T, P, F>
-{
-    fn execute_active_pass(self, program: &PreparedProgram, input: &PrefixPassInput<'_>) {
-        if program.as_ref().prefix.matchers.is_empty() {
-            return;
-        }
-        <W::Eval as PrefixEvalServicePort>::Active::from((
-            self.prefix.evaluation(),
-            self.buffers.prefix_mut(),
-            self.resolve,
-        ))
-        .run_active_pass(&program.as_ref().prefix, input);
-    }
-    fn run_prefix_pass(
-        self,
-        program: &PreparedProgram,
-        active_nodes: &[PlanNodeId],
-        input: &PrefixPassInput<'_>,
-    ) {
-        if program.as_ref().prefix.matchers.is_empty() {
-            return;
-        }
-        // A new selection must expire the previous hits even when it activates no nodes.
-        self.prefix
-            .activate_nodes(self.buffers, program, active_nodes);
-        self.execute_active_pass(program, input);
     }
 }

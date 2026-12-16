@@ -1,6 +1,6 @@
 //! Unit proofs for `run::concepts::prefix::service` lifecycle and shrinking.
 #![cfg(test)]
-use super::interface::PrefixServicePort as _;
+use super::interface::{PrefixSelectionServicePort as _, PrefixServicePort};
 use super::service;
 use super::types::{MatcherEvalStatus, MatcherFileState, PrefixHitOffset, PrefixSuspendDepth};
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
@@ -26,6 +26,13 @@ use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::Presence;
 
+fn reset<W>(prefix: &W, buffers: &mut FileBuffers<Store>)
+where
+    W: PrefixServicePort,
+{
+    W::Selection::from((prefix, &mut buffers.scratch)).begin_active_selection();
+}
+
 #[test]
 fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     let prefix = crate::builder::prefix(Off, &crate::builder::empty_tree());
@@ -38,7 +45,7 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     assert_eq!(usize::from(prefix.compiled_node_count(&program)), 0_usize);
 
     let mut buffers = FileBuffers::from(Store::<false>::default());
-    prefix.begin_active_selection(&mut buffers.scratch);
+    reset(&prefix, &mut buffers);
     let scratch = buffers.scratch.prefix_mut();
     scratch
         .hit_positions
