@@ -1452,6 +1452,34 @@ fn empty_selection_invalidates_previous_prefix_hits() {
         matches!(resolution, PrefixResolution::Fallback),
         "empty selection reused an earlier match"
     );
+
+    // A selected matcher with zero hits is conclusive. It must never retry the ordinary kernel.
+    let miss = b"eval none".as_slice();
+    resources.source = miss.to_vec();
+    for extent in [NativeExtent::Own, NativeExtent::Whole] {
+        inputs.extent = extent;
+        prefix_pass::new(worker.selection(), |_| extent).run_prefix_pass(
+            &program,
+            &[node],
+            &PrefixPassInput {
+                tree: tree.as_ref(),
+                source: OpenFileBytes::from(miss),
+                kind_words,
+                field_words: &[],
+                text_kinds: &text_kinds,
+            },
+        );
+        let mut file = file_run::new(&mut worker, &mut inputs, &mut resources);
+        assert_eq!(file.is_known_empty(&program, node), Presence::Present);
+        assert!(
+            matches!(
+                file.try_materialize(&program, node).unwrap(),
+                PrefixResolution::Ready(NodeTable::Empty)
+            ),
+            "a proven miss must not fall back, extent {extent:?}"
+        );
+    }
+    assert!(inputs.filled.is_empty());
 }
 
 #[test]
