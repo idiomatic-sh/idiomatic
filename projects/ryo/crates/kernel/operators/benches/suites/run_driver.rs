@@ -5,6 +5,7 @@ use crate::tables::TestWriter;
 use crate::tables::{Store, TestTable};
 use instrumentation::Instruments;
 use ryo_operators::active_kernel::interface::ActiveKernelServicePort;
+use ryo_operators::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernel_prepare::interface::OperatorShapeServicePort;
@@ -109,10 +110,15 @@ impl<I: Instruments, K: KernelPrepareServicePort> KernelPrepareServicePort for D
         self.0.prepare(program, node, inputs, kind_words, symbols)
     }
 }
+impl<K: ScalarBindingsServicePort, I> ScalarBindingsServicePort for DirectKernel<K, I> {
+    type Selection = K::Selection;
+    fn selected_functions(&self) -> &Self::Selection {
+        self.0.selected_functions()
+    }
+}
 impl<I: Instruments, S: WorkerTablesServicePort, K: KernelsServicePort<S>> KernelsServicePort<S>
     for DirectKernel<K, I>
 {
-    type Selection = K::Selection;
     type Active<'a, D, P, R>
         = DirectKernel<K::Active<'a, D, P, R>, I>
     where

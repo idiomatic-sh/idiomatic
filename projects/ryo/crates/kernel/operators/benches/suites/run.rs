@@ -38,10 +38,10 @@ use ryo_operators::run::types::{FrameColoring, FrameSlot, SlotColoring, WordSlot
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_operators::{
-    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
-    prepare::types::PlanInput, prepare::types::TreeForm, prepare::types::TreeInput,
-    run::types::NativeExtent, run::types::NodeTable,
+    compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::OperatorName, prepare::types::PlanInput, prepare::types::TreeForm,
+    prepare::types::TreeInput, run::types::NativeExtent, run::types::NodeTable,
 };
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
@@ -79,7 +79,7 @@ pub(crate) fn run_new(bencher: Bencher<'_, '_>, size: u32) {
     let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
     let stops = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            builder::evaluation(FunctionItems, &Off),
+            builder::evaluation(kernels.selected_functions().clone(), &Off),
             ryo_operators::stops::concepts::sets::factory::new(Off),
             Off,
         ),

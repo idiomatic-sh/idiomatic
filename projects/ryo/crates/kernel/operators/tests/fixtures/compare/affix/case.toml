@@ -20,15 +20,18 @@ roles = ["expected"]
 sha256 = "aeb547d9655ca7d37d293854a84a78e77f876286c1541a7a2453e4889b6316bf"
 
 [components]
+"compare.select-function" = "src/compare/concepts/scalar_selection/service.rs"
 compare-prefix = "src/compare/service.rs"
 "compare.match-cell" = "src/compare/concepts/scalar_evaluation/service.rs"
 "compare.evaluate-cell" = "src/compare/concepts/evaluation_binding/service.rs"
 
 [batch_clocks]
+"compare.select-function" = "ryo_operators::compare::concepts::scalar_selection::service::select"
 "compare.match-cell" = "ryo_operators::compare::concepts::scalar_evaluation::service::matched"
 "compare.evaluate-cell" = "ryo_operators::compare::concepts::evaluation_binding::service::evaluation"
 
 [operations]
+"compare.select-function" = 2
 "compare.file-rejection" = 4
 compare-prefix = 2
 "compare.match-cell" = 2
@@ -65,7 +68,14 @@ calls = 4
 counts = {}
 outcomes = { Proceed = 3, Rejected = 1 }
 
+[[points]]
+operation = "compare.select-function"
+point = "ryo_operators::compare::concepts::scalar_selection::service::select"
+calls = 2
+counts = {}
+
 [expected_outputs]
+"compare.select-function" = ["function-identities"]
 "compare-prefix" = ["original-answer-count", "a_text_starts_with_its_prefix", "a_text_does_not_start_with_another_text"]
 "compare.match-cell" = ["original-answer-count", "a_text_starts_with_its_prefix", "a_text_does_not_start_with_another_text"]
 "compare.evaluate-cell" = ["original-answer-count", "a_text_starts_with_its_prefix", "a_text_does_not_start_with_another_text"]

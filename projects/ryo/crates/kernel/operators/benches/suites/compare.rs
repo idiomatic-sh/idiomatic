@@ -12,7 +12,8 @@ use instrumentation::Off;
 use op::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use op::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use op::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServicePort as _;
-use op::compare::concepts::{glob_matching, glob_pattern};
+use op::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
+use op::compare::concepts::{glob_matching, glob_pattern, scalar_selection};
 use op::compare::schema::FileDecision;
 use op::compare::types::{AnswerBank, AnswerScope, Scalar};
 use op::match_binding::interface::MatchBindingServicePort;
@@ -24,12 +25,11 @@ use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgram
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
     compare::interface::CompareServicePort, compare::types::BoundComparison,
-    compare::types::ExpressionColumn, compare::types::Function, compare::types::FunctionItems,
-    compare::types::PlanExpression, compare::types::PredicateOutcome, compare::types::SourceAlias,
-    operands::types::CountMark, operands::types::ProbeMark, operands::types::RowCondition,
-    operands::types::SelectedColumns, operator_catalog::errors::OperatorFault,
-    operator_catalog::types::OperatorCall, operator_catalog::types::SelectArguments,
-    prepare::types::PlanInput, run::types::NodeTable,
+    compare::types::ExpressionColumn, compare::types::Function, compare::types::PlanExpression,
+    compare::types::PredicateOutcome, compare::types::SourceAlias, operands::types::CountMark,
+    operands::types::ProbeMark, operands::types::RowCondition, operands::types::SelectedColumns,
+    operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorCall,
+    operator_catalog::types::SelectArguments, prepare::types::PlanInput, run::types::NodeTable,
 };
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -52,7 +52,7 @@ pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
         fixtures::repeat(size, || {
             op::compare::factory::new(
                 op::compare::concepts::evaluation_binding::factory::new(
-                    FunctionItems,
+                    scalar_selection::factory::new(Off),
                     builder::globs(&Off),
                     hint::black_box(Off),
                 ),
@@ -63,7 +63,10 @@ pub(crate) fn compare_new(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Compile the authored regular expression.
 pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off);
+    let service = op::compare::factory::new(
+        builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        Off,
+    );
     bencher.bench_local(|| {
         fixtures::repeat(size, || {
             fixtures::checked(
@@ -78,7 +81,10 @@ pub(crate) fn compare_bind(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Bind two alternative file patterns.
 pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off);
+    let service = op::compare::factory::new(
+        builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        Off,
+    );
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -94,7 +100,10 @@ pub(crate) fn compare_bind_globs(bencher: Bencher<'_, '_>, size: u32) {
 }
 /// Evaluate alternating paths against prebound patterns.
 pub(crate) fn compare_holds(bencher: Bencher<'_, '_>, size: u32) {
-    let service = op::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off);
+    let service = op::compare::factory::new(
+        builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        Off,
+    );
     let patterns = [
         "django/{db,utils}/**".to_owned().into(),
         "*/tests/*.py".to_owned().into(),
@@ -227,6 +236,80 @@ impl<C: CompareServicePort + 'static> ReplayCase<RecordingKit, C> for CompareRep
                 }
             }
         }
+    }
+}
+
+/// Select the authored affix function once for each historical predicate.
+struct SelectionReplay;
+
+impl Counterexample<SelectionReplay> for Function {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        *self = if *self == Function::EndsWith {
+            Function::StartsWith
+        } else {
+            Function::EndsWith
+        };
+        Ok(())
+    }
+}
+
+impl<S: ScalarSelectionServicePort + 'static> ReplayCase<RecordingKit, S> for SelectionReplay {
+    const OPERATION: OperationId = OperationId::new("compare.select-function");
+    type Prepared = (S, Vec<Function>);
+    type Expected = Vec<Function>;
+    type Output<'a> = Vec<Function>;
+
+    fn prepare(
+        capture: &Capture,
+        selection: S,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let (rows, answers) =
+            prefix_inputs(capture, <Self as ReplayCase<RecordingKit, S>>::OPERATION)?;
+        // Each saved answer distinguishes prefix from suffix on the same two spellings.
+        let expected = rows
+            .iter()
+            .zip(answers)
+            .map(|([name, left, right], answer)| {
+                if name != &answer.name {
+                    return Err(fixtures::err("mismatched historical affix assertion"));
+                }
+                match (
+                    left.starts_with(right) == answer.holds,
+                    left.ends_with(right) == answer.holds,
+                ) {
+                    (true, false) => Ok(Function::StartsWith),
+                    (false, true) => Ok(Function::EndsWith),
+                    _ => Err(fixtures::err("ambiguous historical affix identity")),
+                }
+            })
+            .collect::<Result<_, _>>()?;
+        Ok(Preparation {
+            prepared: (selection, vec![StartsWith::FUNCTION; rows.len()]),
+            expected,
+        })
+    }
+
+    fn run((selection, functions): &mut Self::Prepared) -> Self::Output<'_> {
+        functions
+            .iter()
+            .map(|&function| selection.select(function))
+            .collect()
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        checks.check(
+            "function-identities",
+            if &actual == expected {
+                Ok(())
+            } else {
+                Err(fixtures::err(format!(
+                    "expected {expected:?}, got {actual:?}"
+                )))
+            },
+        );
     }
 }
 
@@ -497,7 +580,7 @@ where
     let compiler = glob_matching::factory::new(observer.clone(), patterns.clone());
     let service = op::compare::factory::new(
         op::compare::concepts::evaluation_binding::factory::new(
-            FunctionItems,
+            scalar_selection::factory::new(observer.clone()),
             compiler,
             observer.clone(),
         ),
@@ -531,19 +614,24 @@ macro_rules! scalar_cases {
             const OPERATION: OperationId = OperationId::new(concat!("scalar.", stringify!($directory), ".", stringify!($action)));
         })+
         pub(crate) fn register(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
+            suite.run_with::<SelectionReplay,_>(&Capture::manifest(&root.join("affix")), |kit| {
+                scalar_selection::factory::new(kit.at_batch_point(
+                    "ryo_operators::compare::concepts::scalar_selection::service::select",
+                ))
+            })?;
             suite.run_with::<CellReplay,_>(&Capture::manifest(&root.join("affix")), |kit| {
                 let (kit, words) = fixtures::bind_words(kit);
                 let observer = kit.at_batch_point(
                     "ryo_operators::compare::concepts::scalar_evaluation::service::matched",
                 );
-                (op::compare::factory::new(builder::evaluation(FunctionItems, &observer), observer), words)
+                (op::compare::factory::new(builder::evaluation(scalar_selection::factory::new(observer.clone()), &observer), observer), words)
             })?;
             suite.run_with::<EvaluationReplay,_>(&Capture::manifest(&root.join("affix")), |kit| {
                 let (kit, words) = fixtures::bind_words(kit);
                 let observer = kit.at_batch_point(
                     "ryo_operators::compare::concepts::evaluation_binding::service::evaluation",
                 );
-                (op::compare::factory::new(builder::evaluation(FunctionItems, &observer), observer), words)
+                (op::compare::factory::new(builder::evaluation(scalar_selection::factory::new(observer.clone()), &observer), observer), words)
             })?;
             suite.run_with::<PredicateReplay<InterpretedGlob>, _>(Capture::manifest(&root.join("glob_any")), |kit| predicate::<InterpretedGlob>(&kit))?;
             suite.run_with::<PredicateReplay<GlobCompiler>, _>(Capture::manifest(&root.join("glob_compiled")), |kit| predicate::<GlobCompiler>(&kit))?;

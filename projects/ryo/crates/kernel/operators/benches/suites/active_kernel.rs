@@ -13,7 +13,8 @@ use instrumentation::Off;
 use op::compare::concepts::binding::interface::BindingServicePort;
 use op::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use op::compare::concepts::binding_words::interface::BindingWordsServicePort;
-use op::compare::types::FunctionItems;
+use op::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
+use op::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use op::file_resources::interface::FileResourcesServicePort;
 use op::kernel_prepare::interface::KernelPrepareServicePort;
 use op::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
@@ -87,7 +88,7 @@ fn kernels(
     words: impl InternServicePort,
     services: impl Instruments,
     kit: RecordingKit,
-) -> impl KernelsServicePort<Store, Selection = FunctionItems> {
+) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync> {
     let bands = Scan(
         op::kernels::concepts::band::factory::new(services.clone()),
         kit.clone(),
@@ -536,11 +537,13 @@ where
     Tree: TreeReadServicePort,
     Words: InternServicePort,
 {
-    fixtures::with_stops(
-        Off,
-        DirectKernel(kernels(dictionaries, Off, kit.clone()), kit.clone()),
-        stops::observed(builder::prefix(Off, tree), kit),
-    )
+    let kernels = kernels(dictionaries, Off, kit.clone());
+    let stops = stops::observed(
+        builder::prefix(Off, tree),
+        kernels.selected_functions().clone(),
+        kit.clone(),
+    );
+    fixtures::with_stops(Off, DirectKernel(kernels, kit), stops)
 }
 /// Trace the probe and twelve set operations in the heavy graph.
 pub(crate) struct OrderedPolicies;

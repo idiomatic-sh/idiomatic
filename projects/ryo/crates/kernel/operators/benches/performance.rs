@@ -2,7 +2,7 @@
 use divan::Divan;
 use instrumentation::{Instruments, Off};
 use ordered_study::Study;
-use ryo_operators::compare::types::FunctionItems;
+use ryo_operators::compare::concepts::scalar_selection;
 use ryo_operators::operator_catalog::concepts::operator_bindings;
 use ryo_operators::run::concepts::{row_groups, writers};
 use ryo_operators::worker::interface::WorkerServicePort as _;
@@ -90,7 +90,7 @@ fn stop_replay<const POLICY: bool>(suite: &mut Suite, run_dir: &Path) -> Result<
         let tree = builder::empty_tree();
         let selected = (
             ryo_operators::stops::concepts::decision::factory::new(
-                builder::evaluation(FunctionItems, &recorder),
+                builder::evaluation(scalar_selection::factory::new(recorder.clone()), &recorder),
                 ryo_operators::stops::concepts::sets::factory::new(recorder.clone()),
                 recorder.clone(),
             ),
@@ -158,13 +158,19 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_with::<FileGateReplay, _>(&scalar_manifest, |kit| {
         let (kit, words) = fixtures::bind_words(kit);
         (
-            ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &Off), Off),
+            ryo_operators::compare::factory::new(
+                builder::evaluation(scalar_selection::factory::new(Off), &Off),
+                Off,
+            ),
             words,
             kit,
         )
     })?;
     suite.run_with::<CompareReplay, _>(&scalar_manifest, |kit| {
-        ryo_operators::compare::factory::new(builder::evaluation(FunctionItems, &kit), kit)
+        ryo_operators::compare::factory::new(
+            builder::evaluation(scalar_selection::factory::new(kit.clone()), &kit),
+            kit,
+        )
     })?;
     suite.run_corpus_matrix_with::<CatalogReplay, _>(&run_dir, builder::operator_catalog)?;
     suite.run_corpus_matrix_with::<BindingsReplay, _>(&run_dir, |kit| {

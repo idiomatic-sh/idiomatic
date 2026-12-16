@@ -8,8 +8,9 @@ use crate::tables::{Store, TestTable};
 use crate::{builder, fixtures};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
+use op::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use ryo_operators as op;
-use ryo_operators::compare::types::{Comparator, FunctionItems, SharedExpression, SourceAlias};
+use ryo_operators::compare::types::{Comparator, SharedExpression, SourceAlias};
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
@@ -829,12 +830,14 @@ pub(crate) fn measure(bencher: Bencher<'_, '_>, size: u32, kind: OperatorName) {
     );
     drop(check);
     work.worker.ended();
+    let kernels = builder::kernels(ryo_symbols::factory::new(Off), Off);
+    let selection = kernels.selected_functions().clone();
     let mut wrapped = ryo_operators::run::factory::new(
         ryo_operators::run_driver::factory::new(
-            DirectKernel(builder::kernels(ryo_symbols::factory::new(Off), Off), Off),
+            DirectKernel(kernels, Off),
             ryo_operators::stops::factory::new(
                 ryo_operators::stops::concepts::decision::factory::new(
-                    builder::evaluation(FunctionItems, &Off),
+                    builder::evaluation(selection, &Off),
                     ryo_operators::stops::concepts::sets::factory::new(Off),
                     Off,
                 ),

@@ -6,10 +6,10 @@ use instrumentation::{Instruments, Off};
 use op::prepare::interface::PrepareServicePort as _;
 use op::prepare::types::PlanInput::Node;
 use ryo_operators as op;
+use ryo_operators::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::ExpressionPair;
-use ryo_operators::compare::types::FunctionItems;
 use ryo_operators::compare::types::PlanExpression;
 use ryo_operators::compare::types::PlanNumber;
 use ryo_operators::compare::types::RowComparison;
@@ -363,7 +363,7 @@ where
 pub(crate) fn configured(
     kit: impl Instruments,
     prefix: impl PrefixServicePort,
-    kernels: impl KernelsServicePort<Store, Selection = FunctionItems>,
+    kernels: impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>,
 ) -> Services<
     impl KernelPrepareServicePort,
     impl RunServicePort<Store>,
@@ -371,7 +371,7 @@ pub(crate) fn configured(
 > {
     let stops = ryo_operators::stops::factory::new(
         ryo_operators::stops::concepts::decision::factory::new(
-            builder::evaluation(FunctionItems, &kit),
+            builder::evaluation(kernels.selected_functions().clone(), &kit),
             ryo_operators::stops::concepts::sets::factory::new(kit.clone()),
             kit.clone(),
         ),
@@ -381,10 +381,10 @@ pub(crate) fn configured(
     with_stops(kit, kernels, stops)
 }
 /// Preserve the caller's choice of observed or ordinary stop decisions.
-pub(crate) fn with_stops(
+pub(crate) fn with_stops<K: KernelsServicePort<Store>>(
     kit: impl Instruments,
-    kernels: impl KernelsServicePort<Store, Selection = FunctionItems>,
-    stops: impl StopsServicePort<Store, Selection = FunctionItems>,
+    kernels: K,
+    stops: impl StopsServicePort<Store, Selection = K::Selection>,
 ) -> Services<
     impl KernelPrepareServicePort,
     impl RunServicePort<Store>,

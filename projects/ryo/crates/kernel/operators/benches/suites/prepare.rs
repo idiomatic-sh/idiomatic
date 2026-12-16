@@ -17,7 +17,7 @@ use ryo_operators::prepare::types::RuleDemands;
 use ryo_operators::prepare::types::{LogicalCapacity, LogicalProgram, SubjectScope};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::{
-    compare::types::FunctionItems, operator_catalog::errors::OperatorFault,
+    compare::concepts::scalar_selection, operator_catalog::errors::OperatorFault,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
     operator_catalog::types::ProjectArguments, prepare::interface::PrepareServicePort,
     prepare::types::Demand, prepare::types::LogicalNode, prepare::types::PlanInput,
@@ -64,8 +64,10 @@ pub(crate) fn prepare_new(bencher: Bencher<'_, '_>, size: u32) {
 /// Construct the kernel service with its comparison service.
 pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let dictionaries = ryo_symbols::factory::new(Off);
-    let compare =
-        ryo_operators::compare::factory::new(crate::builder::evaluation(FunctionItems, &Off), Off);
+    let compare = ryo_operators::compare::factory::new(
+        crate::builder::evaluation(scalar_selection::factory::new(Off), &Off),
+        Off,
+    );
     let planner = ops::operator_catalog::concepts::select_execution::factory::new(Off);
     let select = ops::kernels::concepts::select::factory::new(Off);
     let uniqueness = ops::kernels::concepts::select_uniqueness::factory::new(Off);
