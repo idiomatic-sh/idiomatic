@@ -55,6 +55,13 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · file execution, native reads and graph kernels** · 2026-12-16
+
+- Focused Tastemaker fell from 1,200 to 1,103 findings at [bd61b0daa](https://github.com/idiomatic-sh/idiomatic/commit/bd61b0daa). Three suppressions remain. The separate full-workspace scan is running at this revision.
+- Outer and recursive execution share one file contract. A shared check rejects invalid requests and verifies reuse, exact projected rows and one materialization. Native table reads, keyed probes, ordered DFS and band selection now use bound collaborators. Opus flagged the lost distinction between a declined prefix and an absent output. The interface preserves both. A new regression reproduced a native projection beyond its file extent before the fix.
+- Local verification passed 826 unit, 19 allocation, 32 contract, 6 positive and 39 negative doc tests with the expected diagnostics. Strict Clippy, rustdoc and Asymptote formatting passed. Moving the measured worker entry caused four fixture failures. After correcting those paths all 2,773 replay checks passed, including the new native, DFS and pair paths. Remote CI for this batch remains unverified.
+- Remaining work includes 315 shared contract test findings, 220 dependency parameters, 79 replay call paths and 55 collaborator fields. Continue the recursive worker, row groups, prefix paths and review follow-ups. Caller crates remain untouched.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · Worker output and replay verification** · 2026-12-16
 
 - Full workspace at [cda971e1d](https://github.com/idiomatic-sh/idiomatic/commit/cda971e1d) fell from 7,081 to 6,872 findings and from 28 to 27 suppressions. Operators fell from 1,466 to 1,254. Relations remains at zero. Three duplicate names reached Plan, RyoQL and Go. Renamed the Operators types in eb2d2239b. Workspace confirmation pending.
