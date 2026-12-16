@@ -311,10 +311,11 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
     );
 }
 
-fn check<'a, 'm: 'a, M>(
+fn check<'a, 'm, M>(
     columns: &mut impl ColumnsServicePort<'a, 0, Matcher = &'m M, Kit = M::Kit>,
     matcher: &'m M,
 ) where
+    'm: 'a,
     M: ObservationServicePort,
 {
     assert!(std::ptr::eq(*columns.matcher(), matcher));
