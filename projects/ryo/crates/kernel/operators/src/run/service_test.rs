@@ -6,6 +6,7 @@ use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort
 use crate::operator_catalog::types::OperatorName;
 use crate::prefix::interface::{PrefixSelectionServicePort as _, PrefixServicePort as _};
 use crate::prefix::types::PrefixEpoch;
+use crate::prepare::concepts::prefix::types::PrefixMatcherId;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::interface::RunServicePort;
@@ -538,6 +539,7 @@ mod ordered_existence;
 
 #[cfg(test)]
 mod worker_contract;
+mod worker_frame;
 
 #[test]
 fn slot_coloring_reuses_slots_and_clears_empty_on_release() {
@@ -828,6 +830,7 @@ fn check(service: &mut impl RunServicePort<Store>) {
             .run(&project.plan, u32::MAX.into()),
         Err(OperatorFault::NotRun)
     );
+    assert!(matches!(service.table(project.node), NodeTable::Absent));
     assert_eq!(
         service.prefix().has_matchers(&project.plan),
         Presence::Absent
@@ -843,17 +846,15 @@ fn check(service: &mut impl RunServicePort<Store>) {
     assert!(service.frame().scratch.prefix.is_none());
     let scratch = service.frame_mut().scratch.prefix.get_or_insert_default();
     scratch.active_epoch = PrefixEpoch(3);
+    scratch.active_marks = vec![PrefixEpoch(3)];
+    scratch.active_list.push(PrefixMatcherId(0));
+    scratch.file_epoch = PrefixEpoch(12);
     service.selection().begin_active_selection();
-    assert_eq!(
-        service
-            .frame()
-            .scratch
-            .prefix
-            .as_ref()
-            .unwrap()
-            .active_epoch,
-        PrefixEpoch(4)
-    );
+    let selected = service.frame().scratch.prefix.as_ref().unwrap();
+    assert_eq!(selected.active_epoch, PrefixEpoch(4));
+    assert!(selected.active_list.is_empty());
+    assert_eq!(selected.active_marks, [PrefixEpoch(3)]);
+    assert_eq!(selected.file_epoch, PrefixEpoch(12));
     assert_eq!(
         file_run::new(service, &mut project.input, &mut project.context)
             .run(&project.plan, project.node),
@@ -861,6 +862,10 @@ fn check(service: &mut impl RunServicePort<Store>) {
     );
     assert_eq!(service.counts().step_runs, 1_u64.into());
     assert_eq!(service.counts().nodes_made, 1_u64.into());
+    let NodeTable::Materialized(projected) = service.table(project.node) else {
+        panic!("projection must publish both rows")
+    };
+    assert_eq!(projected.rows_as_words(), [[0, 0], [0, 1]]);
     service.request_ended();
     let mut ordered = test_operations::workload(OperatorName::AsOf, 3, Off).unwrap();
     assert_eq!(
