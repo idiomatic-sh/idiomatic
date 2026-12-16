@@ -12,6 +12,7 @@ use crate::operator_catalog::types::{RowsArguments, SelectedRecipe, SharedRows};
 use crate::run::types::NodeTable;
 use crate::test_worker;
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextLookup};
@@ -73,6 +74,7 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
         ],
     );
     let call = OperatorCall::Rows(arguments);
+    let recorder = Recorder::default();
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
@@ -80,11 +82,17 @@ fn literal_rows_lend_ordered_symbol_identities_to_the_store() -> Result<(), Oper
         [],
         &[],
         Vec::new(),
-        Off,
+        recorder.clone(),
     )?;
     let NodeTable::Materialized(table) = test_worker::execute(&mut work)? else {
         return Err(OperatorFault::NotRun);
     };
+    let snapshot = recorder.snapshot().expect("worker measurements");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::operator_catalog::collections::operators::rows::item::run"].calls,
+        1
+    );
     assert!(table.names().eq(["path", "resource"]));
     let symbols = work.context.symbols();
     let id = |word: &[u8]| match fixture_words.find(&*symbols, word.into()) {

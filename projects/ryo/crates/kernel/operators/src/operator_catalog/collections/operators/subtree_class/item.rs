@@ -1,5 +1,7 @@
 //! Catalog and execution behavior for the subtree-class operator.
-use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort;
+use crate::kernels::concepts::subtree_class_kernel::interface::{
+    SubtreeClassKernelServicePort, SubtreeSignaturesServicePort,
+};
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::{ColumnsServicePort, PairIo};
@@ -81,82 +83,6 @@ struct Representative<'a> {
     class: CellWord,
 }
 
-/// Enumerate the original class signature lazily. Within each family the label and edge widths
-/// are fixed by the schema. A missing child class makes the entire signature incomplete.
-fn signature<'a, C>(
-    member: &'a Member,
-    fields: &'a Fields<'_, C>,
-    classes: &'a FxHashMap<NodeId, Option<CellWord>>,
-) -> Option<impl Iterator<Item = Option<CellWord>> + Clone + 'a>
-where
-    C: ColumnRead,
-{
-    let (family, labels, at, children) = match member {
-        Member::Inner(at, rows) => (0_u64, fields.node, *at, rows.as_slice()),
-        Member::Leaf(at) => (1_u64, fields.leaf, *at, &[][..]),
-        Member::Unknown => return None,
-    };
-    let label = labels.iter().map(move |cursor| Some(cursor.at(at)));
-    let edges = children.iter().flat_map(move |&row| {
-        let id = NodeId::from(u64::from(fields.child.at(row)));
-        fields
-            .steps
-            .iter()
-            .map(move |column| Some(column.at(row)))
-            .chain(std::iter::once(classes.get(&id).copied().flatten()))
-    });
-    Some(
-        std::iter::once(Some(family.into()))
-            .chain(label)
-            .chain(edges),
-    )
-}
-
-/// Assign the first encountered class to an equivalent complete signature. A full-hash collision
-/// always compares both member signatures, including every edge field and child class.
-fn intern<'a, C>(
-    member: &'a Member,
-    fields: &Fields<'_, C>,
-    classes: &FxHashMap<NodeId, Option<CellWord>>,
-    index: &mut HashTable<Representative<'a>>,
-) -> Result<Option<CellWord>, OperatorFault>
-where
-    C: ColumnRead,
-{
-    let Some(words) = signature(member, fields, classes) else {
-        return Ok(None);
-    };
-    let mut hash = FxHasher::default();
-    for word in words.clone() {
-        let Some(word) = word else {
-            return Ok(None);
-        };
-        hash.write_u64(u64::from(word));
-    }
-    let hash = SignatureHash(hash.finish());
-    let next = u64::try_from(index.len())
-        .map_err(|_overflow| OperatorFault::ShapeMismatch)?
-        .into();
-    let class = index
-        .entry(
-            hash.0,
-            |known| {
-                known.hash == hash
-                    && signature(known.member, fields, classes)
-                        .is_some_and(|candidate| candidate.eq(words.clone()))
-            },
-            |known| known.hash.0,
-        )
-        .or_insert_with(|| Representative {
-            hash,
-            member,
-            class: next,
-        })
-        .get()
-        .class;
-    Ok(Some(class))
-}
-
 /// One suspended bottom-up classification frame borrows its remaining child ordinals.
 enum Visit<'a> {
     /// Start or reuse the class of this node.
@@ -164,75 +90,138 @@ enum Visit<'a> {
     /// Process remaining children in the original reverse-stack order.
     Children(NodeId, &'a [RowNumber]),
 }
-/// Assign classes bottom-up. A class key contains every label and edge field, so an
-/// ordinary hash collision cannot identify different subtrees as equivalent.
-fn classify<C>(
-    order: &[NodeId],
-    members: &FxHashMap<NodeId, Member>,
-    fields: &Fields<'_, C>,
-) -> Result<FxHashMap<NodeId, Option<CellWord>>, OperatorFault>
-where
-    C: ColumnRead,
-{
-    let mut index = HashTable::new();
-    let mut classes = FxHashMap::default();
-    let mut visiting = FxHashSet::default();
-    let mut stack = Vec::new();
-    for &root in order {
-        stack.push(Visit::Open(root));
-        while let Some(frame) = stack.pop() {
-            let node = match frame {
-                Visit::Open(node) | Visit::Children(node, _) => node,
+
+impl<C: ColumnRead> SubtreeSignaturesServicePort for Fields<'_, C> {
+    type Member = Member;
+    type Index<'a> = HashTable<Representative<'a>>;
+    /// Enumerate the original class signature lazily. Within each family the label and edge widths
+    /// are fixed by the schema. A missing child class makes the entire signature incomplete.
+    fn signature<'a>(
+        &'a self,
+        member: &'a Member,
+        classes: &'a FxHashMap<NodeId, Option<CellWord>>,
+    ) -> Option<impl Iterator<Item = Option<CellWord>> + Clone + 'a> {
+        let (family, labels, at, children) = match member {
+            Member::Inner(at, rows) => (0_u64, self.node, *at, rows.as_slice()),
+            Member::Leaf(at) => (1_u64, self.leaf, *at, &[][..]),
+            Member::Unknown => return None,
+        };
+        let label = labels.iter().map(move |cursor| Some(cursor.at(at)));
+        let edges = children.iter().flat_map(move |&row| {
+            let id = NodeId::from(u64::from(self.child.at(row)));
+            self.steps
+                .iter()
+                .map(move |column| Some(column.at(row)))
+                .chain(std::iter::once(classes.get(&id).copied().flatten()))
+        });
+        Some(
+            std::iter::once(Some(family.into()))
+                .chain(label)
+                .chain(edges),
+        )
+    }
+
+    /// Assign the first encountered class to an equivalent complete signature. A full-hash collision
+    /// always compares both member signatures, including every edge field and child class.
+    fn intern<'a>(
+        &self,
+        member: &'a Member,
+        classes: &FxHashMap<NodeId, Option<CellWord>>,
+        index: &mut HashTable<Representative<'a>>,
+    ) -> Result<Option<CellWord>, OperatorFault> {
+        let Some(words) = self.signature(member, classes) else {
+            return Ok(None);
+        };
+        let mut hash = FxHasher::default();
+        for word in words.clone() {
+            let Some(word) = word else {
+                return Ok(None);
             };
-            if classes.contains_key(&node) {
-                continue;
-            }
-            let Some(member) = members.get(&node) else {
-                return Err(OperatorFault::MissingInput);
-            };
-            let children = match member {
-                Member::Inner(_, rows) => rows.as_slice(),
-                Member::Leaf(_) => &[],
-                Member::Unknown => {
-                    let _previous = classes.insert(node, None);
+            hash.write_u64(u64::from(word));
+        }
+        let hash = SignatureHash(hash.finish());
+        let next = u64::try_from(index.len())
+            .map_err(|_overflow| OperatorFault::ShapeMismatch)?
+            .into();
+        let class = index
+            .entry(
+                hash.0,
+                |known| {
+                    known.hash == hash
+                        && self
+                            .signature(known.member, classes)
+                            .is_some_and(|candidate| candidate.eq(words.clone()))
+                },
+                |known| known.hash.0,
+            )
+            .or_insert_with(|| Representative {
+                hash,
+                member,
+                class: next,
+            })
+            .get()
+            .class;
+        Ok(Some(class))
+    }
+
+    /// Assign classes bottom-up. A class key contains every label and edge field, so an
+    /// ordinary hash collision cannot identify different subtrees as equivalent.
+    fn classify(
+        &self,
+        order: &[NodeId],
+        members: &FxHashMap<NodeId, Member>,
+    ) -> Result<FxHashMap<NodeId, Option<CellWord>>, OperatorFault> {
+        let mut index = HashTable::new();
+        let mut classes = FxHashMap::default();
+        let mut visiting = FxHashSet::default();
+        let mut stack = Vec::new();
+        for &root in order {
+            stack.push(Visit::Open(root));
+            while let Some(frame) = stack.pop() {
+                let node = match frame {
+                    Visit::Open(node) | Visit::Children(node, _) => node,
+                };
+                if classes.contains_key(&node) {
                     continue;
                 }
-            };
-            match frame {
-                Visit::Open(_) => {
-                    if !visiting.insert(node) {
+                let Some(member) = members.get(&node) else {
+                    return Err(OperatorFault::MissingInput);
+                };
+                let children = match member {
+                    Member::Inner(_, rows) => rows.as_slice(),
+                    Member::Leaf(_) => &[],
+                    Member::Unknown => {
                         let _previous = classes.insert(node, None);
                         continue;
                     }
-                    stack.push(Visit::Children(node, children));
-                    continue;
-                }
-                Visit::Children(_, remaining) => {
-                    if let Some((&last, previous)) = remaining.split_last() {
-                        stack.push(Visit::Children(node, previous));
-                        let child = NodeId::from(u64::from(fields.child.at(last)));
-                        if !classes.contains_key(&child) {
-                            stack.push(Visit::Open(child));
+                };
+                match frame {
+                    Visit::Open(_) => {
+                        if !visiting.insert(node) {
+                            let _previous = classes.insert(node, None);
+                            continue;
                         }
+                        stack.push(Visit::Children(node, children));
                         continue;
                     }
+                    Visit::Children(_, remaining) => {
+                        if let Some((&last, previous)) = remaining.split_last() {
+                            stack.push(Visit::Children(node, previous));
+                            let child = NodeId::from(u64::from(self.child.at(last)));
+                            if !classes.contains_key(&child) {
+                                stack.push(Visit::Open(child));
+                            }
+                            continue;
+                        }
+                    }
                 }
+                let _was_visiting = visiting.remove(&node);
+                let class = self.intern(member, &classes, &mut index)?;
+                let _previous = classes.insert(node, class);
             }
-            let _was_visiting = visiting.remove(&node);
-            let class = intern(member, fields, &classes, &mut index)?;
-            let _previous = classes.insert(node, class);
         }
+        Ok(classes)
     }
-    Ok(classes)
-}
-
-/// Return the first row matching `(column, key)` via `find` so piece-routable tables stay zero-copy.
-fn first_matching_row(
-    table: &impl TableRead,
-    column: ColumnNumber,
-    key: CellWord,
-) -> Option<RowNumber> {
-    table.find(column, key).next()
 }
 
 item!(SubtreeClassItem, SubtreeClass, SubtreeClassArguments);
@@ -303,11 +292,10 @@ where
                             continue;
                         };
                         let member = if let Some(at) =
-                            first_matching_row(leaves, leaf_id, u64::from(root).into())
+                            leaves.find(leaf_id, u64::from(root).into()).next()
                         {
                             Member::Leaf(at)
-                        } else if let Some(at) =
-                            first_matching_row(nodes, node_id, u64::from(root).into())
+                        } else if let Some(at) = nodes.find(node_id, u64::from(root).into()).next()
                         {
                             let mut children = Vec::new();
                             edges.matching(parent, u64::from(root).into(), &mut children);
@@ -336,7 +324,7 @@ where
                     steps: &steps,
                     child,
                 };
-                let classes = classify(&order, &members, &fields)?;
+                let classes = fields.classify(&order, &members)?;
 
                 let output_columns = input.all_columns()?;
                 for at in RowNumbers::try_from(input.rows())? {

@@ -314,10 +314,8 @@ impl<
         let dedup_res = {
             let state = &mut *buffers;
             let reader = self.store.read(&raw_table);
-            self.project(
-                &reader,
+            (&*self, &reader, &mut dedup_out).project(
                 &selected,
-                &mut dedup_out,
                 &mut state.projected,
                 &mut state.numbers,
             )

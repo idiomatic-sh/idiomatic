@@ -241,10 +241,8 @@ where
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
-        self.owner.project(
-            self.source,
+        (self.owner, self.source, &mut *self.writer).project(
             columns,
-            self.writer,
             self.scratch.projected,
             self.scratch.numbers,
         )

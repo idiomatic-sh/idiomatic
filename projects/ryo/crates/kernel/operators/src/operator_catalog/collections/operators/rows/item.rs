@@ -40,10 +40,15 @@ impl OperatorsItem for RowsItem<'_> {
     }
 }
 
-impl<Owner: ObservationServicePort> RowsKernelServicePort for Owner {
+impl<Owner, Writer> RowsKernelServicePort for (&Owner, &mut Writer)
+where
+    Owner: ObservationServicePort,
+    Writer: RowWriteServicePort,
+{
     /// Write a bound table of symbol literals.
-    fn write_rows(&self, rows: &[Box<[TextId]>], out: &mut impl RowWriteServicePort) {
-        self.operation_observer().measure(
+    fn write_rows(self, rows: &[Box<[TextId]>]) {
+        let (owner, out) = self;
+        owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
             || {
                 for row in rows {

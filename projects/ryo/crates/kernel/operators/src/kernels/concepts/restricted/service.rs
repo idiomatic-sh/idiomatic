@@ -211,10 +211,8 @@ impl<
                                 reader: self.buffers.store.read(&right),
                             },
                         ];
-                        self.owner.union(
-                            &mut self.buffers.store,
+                        (self.owner, &mut self.buffers.store, sources.as_slice()).union(
                             prepared,
-                            &sources,
                             UnionColumns::Restricted(mapping),
                             &mut state.numbers,
                         )

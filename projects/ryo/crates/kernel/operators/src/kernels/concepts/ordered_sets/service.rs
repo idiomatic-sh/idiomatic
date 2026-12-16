@@ -198,7 +198,7 @@ where
                 run.buffers
                     .store
                     .writer(&mut run.buffers.scratch, run.node, rows.len().into())?;
-            worker.write_rows(rows, &mut out);
+            (worker, &mut out).write_rows(rows);
             out.finish()
         };
         run.output = run.buffers.store.publish_output(Some(result));
@@ -256,10 +256,8 @@ where
         let Some(prepared) = state.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let result = worker.union(
-            &mut run.buffers.store,
+        let result = (worker, &mut run.buffers.store, sources).union(
             prepared,
-            sources,
             UnionColumns::Authored { width, columns },
             &mut state.numbers,
         )?;

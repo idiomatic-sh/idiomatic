@@ -53,24 +53,25 @@ fn bind_recipe(
     })
 }
 
-impl<Owner: ObservationServicePort + GroupWorkerServicePort> ProjectKernelServicePort for Owner {
+impl<Owner, Source, Writer> ProjectKernelServicePort for (&Owner, &Source, &mut Writer)
+where
+    Owner: ObservationServicePort + GroupWorkerServicePort,
+    Source: TableColumnsServicePort,
+    Writer: RowWriteServicePort,
+{
     /// Emit the first occurrence of each projection using one store gather in input order.
-    fn project<W>(
-        &self,
-        source: &impl TableColumnsServicePort,
+    fn project(
+        self,
         selected: &[ColumnNumber],
-        writer: &mut W,
         seen: &mut DistinctRows,
         kept: &mut Vec<RowNumber>,
-    ) -> Result<(), OperatorFault>
-    where
-        W: RowWriteServicePort,
-    {
-        self.operation_observer().measure(
+    ) -> Result<(), OperatorFault> {
+        let (owner, source, writer) = self;
+        owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::project)).into(),
             || {
                 let rows = <Owner::Groups as RowGroupsServicePort>::Keys::from((
-                    self.row_groups(),
+                    owner.row_groups(),
                     &source.cursors(selected),
                 ))
                 .first_rows(seen, RowNumbers::try_from(source.rows())?, kept);

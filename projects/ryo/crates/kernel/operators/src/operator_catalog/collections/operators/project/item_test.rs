@@ -13,6 +13,7 @@ use crate::{
     test_dispatch, test_worker,
 };
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, RowNumber, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -37,6 +38,7 @@ fn project(ordinals: &[u32]) -> Result<Vec<Vec<u64>>, OperatorFault> {
             .map(|number| number.to_string().into())
             .collect(),
     });
+    let recorder = Recorder::default();
     let mut work = test_worker::restore(
         crate::builder::empty_tree(),
         ryo_symbols::factory::new(Off),
@@ -44,11 +46,18 @@ fn project(ordinals: &[u32]) -> Result<Vec<Vec<u64>>, OperatorFault> {
         [PlanInput::Relation(0.into())],
         &[shape],
         vec![table],
-        Off,
+        recorder.clone(),
     )?;
     let NodeTable::Materialized(projected) = test_worker::execute(&mut work)? else {
         panic!("expected one projected row")
     };
+    let snapshot = recorder.snapshot().expect("worker measurements");
+    let points = &snapshot.threads[&std::thread::current().id()].points;
+    assert_eq!(
+        points["ryo_operators::operator_catalog::collections::operators::project::item::project"]
+            .calls,
+        1
+    );
     Ok(projected.rows_as_words())
 }
 #[test]
