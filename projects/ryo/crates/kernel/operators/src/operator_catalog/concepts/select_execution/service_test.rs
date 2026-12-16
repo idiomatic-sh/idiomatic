@@ -161,7 +161,7 @@ where
 fn visited_rows(scan: &mut impl CandidateCursorServicePort) -> Vec<Vec<RowNumber>> {
     let mut visited = Vec::new();
     let mut hit = RowHit::Miss;
-    while let Some(rows) = scan.next_candidate(hit).expect("candidate scan") {
+    while let Some(rows) = scan.next_candidate(hit) {
         visited.push(rows.to_vec());
         hit = RowHit::Hit;
     }

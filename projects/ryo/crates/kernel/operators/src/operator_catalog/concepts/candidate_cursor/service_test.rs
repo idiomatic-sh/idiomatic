@@ -18,20 +18,14 @@ fn check(scan: &mut impl CandidateCursorServicePort) {
     let first = [RowNumber::from(0), RowNumber::from(0)];
     let second = [RowNumber::from(0), RowNumber::from(1)];
     let next_driver = [RowNumber::from(1), RowNumber::from(0)];
-    assert_eq!(
-        scan.next_candidate(RowHit::Miss),
-        Ok(Some(first.as_slice()))
-    );
-    assert_eq!(
-        scan.next_candidate(RowHit::Miss),
-        Ok(Some(second.as_slice()))
-    );
+    assert_eq!(scan.next_candidate(RowHit::Miss), Some(first.as_slice()));
+    assert_eq!(scan.next_candidate(RowHit::Miss), Some(second.as_slice()));
     assert_eq!(
         scan.next_candidate(RowHit::Hit),
-        Ok(Some(next_driver.as_slice()))
+        Some(next_driver.as_slice())
     );
-    assert_eq!(scan.next_candidate(RowHit::Hit), Ok(None));
-    assert_eq!(scan.next_candidate(RowHit::Miss), Ok(None));
+    assert_eq!(scan.next_candidate(RowHit::Hit), None);
+    assert_eq!(scan.next_candidate(RowHit::Miss), None);
 }
 
 #[test]
@@ -94,11 +88,11 @@ fn check_rows(scan: &mut impl CandidateCursorServicePort, hit: RowHit, expected:
     let mut previous = RowHit::Miss;
     for &row in expected {
         let ordinals = row.iter().copied().map(RowNumber::from).collect::<Vec<_>>();
-        assert_eq!(scan.next_candidate(previous), Ok(Some(ordinals.as_slice())));
+        assert_eq!(scan.next_candidate(previous), Some(ordinals.as_slice()));
         previous = hit;
     }
-    assert_eq!(scan.next_candidate(previous), Ok(None));
-    assert_eq!(scan.next_candidate(RowHit::Miss), Ok(None));
+    assert_eq!(scan.next_candidate(previous), None);
+    assert_eq!(scan.next_candidate(RowHit::Miss), None);
 }
 
 #[test]
@@ -286,4 +280,76 @@ fn cartesian_hit_only_skips_the_selected_partner_and_keeps_authored_order() {
     let snapshot = kit.snapshot().expect("closed scans");
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::operator_catalog::concepts::candidate_cursor::service::open"];
     assert_eq!(point.calls, 4);
+}
+
+#[test]
+fn cartesian_scan_with_an_empty_input_never_yields_a_phantom_row() {
+    let shape = test_dispatch::numeric_shape(1);
+    let empty = TestTable::from_rows(&shape, &[]);
+    let filled = TestTable::from_rows(&shape, &[&[5], &[7]]);
+    let empty = empty.reader();
+    let filled = filled.reader();
+    for inputs in [
+        &[empty][..],
+        &[empty, filled],
+        &[filled, empty],
+        &[filled, empty, filled],
+    ] {
+        let scan = BoundScan::try_from(Request {
+            inputs,
+            candidates: &Candidates::All,
+            probe: &ProbeMark::Unmarked,
+            reaches: [KeyReach::EveryPiece; 2],
+            phase: PairPhase::CrossFile,
+        })
+        .unwrap();
+        check_rows(&mut super::factory::new(&Off, scan), RowHit::Miss, &[]);
+    }
+}
+
+#[test]
+fn cartesian_scan_without_sources_yields_one_empty_tuple() {
+    let shape = test_dispatch::numeric_shape(1);
+    let fixture = TestTable::from_rows(&shape, &[]);
+    let tables = [fixture.reader()];
+    let scan = BoundScan::try_from(Request {
+        inputs: &tables[..0],
+        candidates: &Candidates::All,
+        probe: &ProbeMark::Unmarked,
+        reaches: [KeyReach::EveryPiece; 2],
+        phase: PairPhase::CrossFile,
+    })
+    .unwrap();
+    check_rows(&mut super::factory::new(&Off, scan), RowHit::Miss, &[&[]]);
+}
+
+#[test]
+fn cartesian_hit_cannot_skip_or_reverse_a_non_pair() {
+    let table = TestTable::from_rows(&test_dispatch::numeric_shape(1), &[&[5], &[7]]);
+    let sources = [table.reader(); 3];
+    for inputs in [&sources[..1], &sources[..]] {
+        let scan = BoundScan::try_from(Request {
+            inputs,
+            candidates: &Candidates::All,
+            probe: &ProbeMark::Probed(0.into()),
+            reaches: [KeyReach::EveryPiece; 2],
+            phase: PairPhase::CrossFile,
+        })
+        .unwrap();
+        let expected: &[&[u32]] = if inputs.len() == 1 {
+            &[&[0], &[1]]
+        } else {
+            &[
+                &[0, 0, 0],
+                &[0, 0, 1],
+                &[0, 1, 0],
+                &[0, 1, 1],
+                &[1, 0, 0],
+                &[1, 0, 1],
+                &[1, 1, 0],
+                &[1, 1, 1],
+            ]
+        };
+        check_rows(&mut super::factory::new(&Off, scan), RowHit::Hit, expected);
+    }
 }

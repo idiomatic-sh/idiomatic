@@ -144,3 +144,34 @@ fn rejects_a_driver_wider_than_the_row_ordinal_before_opening_its_key() {
         Err(OperatorFault::ShapeMismatch)
     ));
 }
+
+#[cfg(target_pointer_width = "64")]
+#[test]
+fn cartesian_scan_rejects_an_unrepresentable_last_row_before_yielding() {
+    let zero_width = |count: usize| {
+        let mut writer = TestWriter::new(&test_dispatch::numeric_shape(0));
+        writer.append(iter::empty::<Empty<CellWord>>(), count.into());
+        writer.finish()
+    };
+    let limit = 1_usize << u32::BITS;
+    let largest = zero_width(limit);
+    let too_large = zero_width(limit + 1);
+    let sources = [largest.reader()];
+    let bound = BoundScan::try_from(request(&sources, &Candidates::All)).unwrap();
+    assert!(matches!(bound.path, Path::All(_, PairDirection::Forward)));
+    assert!(matches!(
+        BoundScan::try_from(request(
+            &[largest.reader(), too_large.reader()],
+            &Candidates::All
+        )),
+        Err(OperatorFault::ShapeMismatch)
+    ));
+    let empty = zero_width(0);
+    for sources in [
+        [empty.reader(), too_large.reader()],
+        [too_large.reader(), empty.reader()],
+    ] {
+        let scan = BoundScan::try_from(request(&sources, &Candidates::All)).unwrap();
+        assert!(matches!(scan.path, Path::Empty));
+    }
+}

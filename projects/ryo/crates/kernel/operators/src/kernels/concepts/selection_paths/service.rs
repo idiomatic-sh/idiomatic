@@ -420,7 +420,7 @@ where
             evaluator.evaluate_row(term, &columns, rows, scratch.answers)
         };
         let outcome = (|| -> Result<(), OperatorFault> {
-            while let Some(current) = scan.next_candidate(last_hit)? {
+            while let Some(current) = scan.next_candidate(last_hit) {
                 if !plan.checks.is_empty()
                     && compiler.predicate()(&plan.checks, &mut eval).evaluate(current)?
                         == FlatVerdict::Fails

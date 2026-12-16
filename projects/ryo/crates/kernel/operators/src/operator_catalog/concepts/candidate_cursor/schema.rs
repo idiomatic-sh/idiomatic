@@ -46,6 +46,8 @@ pub(super) struct MembershipCandidates<'a, 'q, S> {
 
 /// Physical source selection with the validated number of readers for each predicate.
 pub(super) enum Path<'a, 'q, S: TableRead> {
+    /// A Cartesian source has no rows, so no tuple is possible.
+    Empty,
     /// An equality on exactly one reader.
     Literal {
         /// Reader for this predicate.
@@ -183,8 +185,26 @@ impl<'a, 'q, S: TableRead> TryFrom<Request<'a, 'q, '_, S>> for BoundScan<'a, 'q,
                     driving,
                 }
             }
-            Candidates::All => Path::All(inputs, direction),
+            Candidates::All => Path::try_from((inputs, direction))?,
         };
         Ok(Self { path, mode })
+    }
+}
+
+/// Bind an unrestricted product. No sources yield one empty tuple. An empty
+/// source yields none, even if another input is wider than the row ordinal.
+impl<'a, S: TableRead> TryFrom<(&'a [S], PairDirection)> for Path<'a, '_, S> {
+    type Error = OperatorFault;
+    fn try_from((inputs, direction): (&'a [S], PairDirection)) -> Result<Self, Self::Error> {
+        let mut largest = 0;
+        for source in inputs {
+            let Some(last) = usize::from(source.rows()).checked_sub(1) else {
+                return Ok(Self::Empty);
+            };
+            largest = largest.max(last);
+        }
+        // The odometer only needs to represent the last row, never one past it.
+        let _checked = u32::try_from(largest).map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+        Ok(Self::All(inputs, direction))
     }
 }
