@@ -9,26 +9,45 @@ description: Run Asymptote checks and ratchet the project's checked-in baseline 
 
 Install the pinned CLI with `uv run --script tools/install.py --profile pull-request`. Use the tool IDs and groups in the project manifest. Repeat `--tool` to focus on several checks during development.
 
-During a [Tastemaker migration](../enforce-with-tools/SKILL.md#fast-local-checks-and-full-verification), repeat the fast checks across related edits before compiling one package. Inspect `asymptote.toml` before choosing a tool.
+### Ryo checks during a migration
+
+**Stay out of the compiler until the crate has zero TM findings and suppressions.** Run from the repository root. For TM alone, select one tool. For individual rule edits, use [focused TM validation](../enforce-with-tools/SKILL.md#fast-local-checks-and-full-verification).
 
 ```sh
-# No compilation. Pair formatting with focused TM checks.
-asymptote check --root projects/ryo --tool cargo-fmt
-
-# PR Clippy. Check workspace libraries, binaries, tests and examples.
-asymptote check --root projects/ryo --tool cargo-clippy-pr
-
-# Full Clippy. Check all targets including benchmarks.
-asymptote check --root projects/ryo --tool cargo-clippy
+asymptote check --root projects/ryo --tool tastemaker
 ```
 
-Choose the Clippy scope needed at the checkpoint. Both invoke the compiler with all features. `--no-deps` limits linting and can still build dependencies. The PR group separately selects `clippy-benches` for benchmark changes. The release group also checks default features.
+TM scans the workspace. Check the crate’s actual findings even when the baseline passes. Compile early at your discretion only for a concrete blocker, such as confirming a lifetime before repeating a pattern or reproducing a defect. Explain why, run the smallest relevant check and return to TM.
 
-For a stacked PR, set `PR_BASE` to the PR's base branch. Start with a clean working tree to reproduce CI. Ryo's `--tool tastemaker` scans the workspace.
+| Group | Compiles Rust? | Scope |
+|---|---|---|
+| `no-compile` | No | Formatting, TM, unused dependencies and dependency policy. Also tagged `lint`. |
+| `pr-clippy` | Yes | Libraries, binaries, tests and examples. |
+| `pr-test` | Yes | Affected tests, changed benchmarks, replays, resource checks and API boundaries. |
+| `pr` | Yes | All three groups together. CI runs this on every PR. |
+
+At the crate checkpoint, set `PR_BASE` to the PR’s actual base branch. Run both stages on the same clean revision. Repeat the first stage if the code changes.
 
 ```sh
 git fetch origin "$PR_BASE"
-asymptote check --root projects/ryo --groups pr --diff "origin/$PR_BASE" --format github
+asymptote check --root projects/ryo --groups no-compile
+# Once TM is clear, run the remaining PR checks.
+GITHUB_BASE_REF="$PR_BASE" asymptote check --root projects/ryo --groups pr-clippy,pr-test --diff "origin/$PR_BASE"
+```
+
+To reproduce CI in one pass, use the combined group instead. `GITHUB_BASE_REF` selects the base for affected tests.
+
+```sh
+GITHUB_BASE_REF="$PR_BASE" asymptote check --root projects/ryo --groups pr --diff "origin/$PR_BASE" --format github
+```
+
+Both Clippy scopes use all features and invoke the compiler. `--no-deps` skips linting dependencies and can still build them. Release checks also cover default features.
+
+```sh
+# PR scope
+asymptote check --root projects/ryo --tool cargo-clippy-pr
+# All targets including benchmarks
+asymptote check --root projects/ryo --tool cargo-clippy
 ```
 
 Within the selected groups, `--diff "origin/$PR_BASE"` includes tools whose targets changed from the merge base to `HEAD`, tools whose lock records changed from the merge base to the working tree, and tools without targets. It judges results against the working-tree lock. Add `--plan` to inspect selection.

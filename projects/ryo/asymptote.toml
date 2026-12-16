@@ -1,13 +1,13 @@
 [[tools]]
 id = "cargo-fmt"
-groups = ["lint", "pr"]
+groups = ["no-compile", "lint", "pr"]
 run = ["cargo", "fmt", "--all", "--", "--check"]
 fix = ["cargo", "fmt", "--all"]
 timeout-seconds = 300
 
 [[tools]]
 id = "tastemaker"
-groups = ["lint", "pr"]
+groups = ["no-compile", "lint", "pr"]
 # Prebuilt `tm` checks the product workspace and every Tastemaker lock in the repository.
 run = ["tm", "check", "--format", "sarif"]
 output = "sarif"
@@ -15,7 +15,7 @@ timeout-seconds = 1800
 
 [[tools]]
 id = "cargo-machete"
-groups = ["lint", "pr"]
+groups = ["no-compile", "lint", "pr"]
 # Every member's unused dependencies, as asymptote's lint group finds theirs. Without `--with-metadata`: with it,
 # cargo-machete 0.9.2 reports the `dhat` of every language's harness-less allocation test and a crate's own fixtures
 # dev-dependency as unused, which the source names. `idiomatic-sh-ryo-engine` and `idiomatic-sh-ryo-language` import workspace
@@ -25,7 +25,7 @@ timeout-seconds = 1800
 
 [[tools]]
 id = "cargo-deny"
-groups = ["lint", "pr"]
+groups = ["no-compile", "lint", "pr"]
 run = ["cargo-deny", "check", "bans", "licenses", "sources"]
 timeout-seconds = 1800
 

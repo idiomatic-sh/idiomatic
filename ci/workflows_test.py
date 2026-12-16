@@ -954,12 +954,27 @@ def test_a_linux_job_that_builds_rust_without_mold_is_refused() -> None:
 def test_documented_ryo_checks_are_selectable() -> None:
     """The documented focused and stacked PR commands must select declared tools and groups."""
     skill = (ROOT / ".agents/skills/asymptote/SKILL.md").read_text()
-    commands = [line for line in skill.splitlines() if line.startswith("asymptote check --root projects/ryo ")]
+    commands = [line for line in skill.splitlines() if "asymptote check --root projects/ryo " in line]
     examples = "\n".join(commands)
     tools = set(re.findall(r"--tool(?:=| )(\S+)", examples))
     groups = {group for names in re.findall(r"--groups(?:=| )(\S+)", examples) for group in names.split(",")}
     declared = tomllib.loads((ROOT / "projects/ryo/asymptote.toml").read_text())["tools"]
-    assert tools
-    assert groups
+    assert "tastemaker" in tools
+    assert {"no-compile", "pr-clippy", "pr-test", "pr"} <= groups
     assert tools <= {tool["id"] for tool in declared}
     assert groups <= {group for tool in declared for group in tool["groups"]}
+
+
+def test_ryo_no_compile_group_covers_lint_and_keeps_the_pr_gate_intact() -> None:
+    """The local migration loop must include TM and leave compiler-backed work for the second pass."""
+    tools = tomllib.loads(read(ROOT / "projects/ryo/asymptote.toml"))["tools"]
+
+    def members(*groups: str) -> set[str]:
+        return {tool["id"] for tool in tools if set(groups).intersection(tool["groups"])}
+
+    fast = members("no-compile")
+    later = members("pr-clippy", "pr-test")
+    assert fast == {"cargo-fmt", "tastemaker", "cargo-machete", "cargo-deny"}
+    assert fast == members("lint")
+    assert fast.isdisjoint(later)
+    assert fast | later == members("pr")

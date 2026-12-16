@@ -29,17 +29,17 @@ Generalize by default. Write each asset for every instance of the design, even w
 
 ## Fast local checks and full verification
 
-**Run several fast cycles before compiling.** Group findings by cause. Split independent work across worktrees with one owner per change. Keep editing while slower checks run. A progress commit does not restart the full suite.
+**Stay in the no-compile loop until TM is clear for the crate.** Group findings by cause. Split independent work across worktrees with one owner per change. Keep editing while slower checks run. A progress commit does not restart the full suite.
 
 | When | Run from the product root |
 |---|---|
 | Rule or template edit | `tm validate rule/<name>@ spec/<owner>@` or `tm validate template/<name>@ spec/<owner>@`. Include affected parents explicitly. Select the owning spec for nested assets. |
 | Implementation edits | Check the affected roles in a verified reduced TM workspace. Compare new and resolved findings. Repeat across related instances. Use `asymptote check --tool cargo-fmt` for formatting in Ryo. |
-| After several cycles | Compile the affected package and run its focused tests. Check earlier for a specific type question or to reproduce a defect before fixing it. |
-| Crate checkpoint | One owner runs `tm --json check` on a clean, fixed commit. Record the SHA, tool version, exit status, findings, suppressions and delta. Run the complete crate checks, Clippy, replays, allocation checks and review on that revision. |
+| While findings remain | Select [TM alone or the no-compile group](../asymptote/SKILL.md#ryo-checks-during-a-migration). Compile early only to resolve a specific blocker. Explain why and scope that check narrowly. |
+| Crate checkpoint | One owner runs `tm --json check` on a clean, fixed commit. Record the SHA, tool version, exit status, findings, suppressions and delta. Once the crate has zero findings and suppressions, run its complete checks, Clippy, replays, allocation checks and review on that revision. |
 | Every PR | Validate all definitions with `tm validate` before publishing asset changes. Run matching local and remote checks. Confirm CI runs full TM (Ryo’s `pr` group). Report pending or failed checks. Require a full scan and green CI on the same head for compliance. |
 
-**While the scan runs**, leave its worktree untouched. Run tests, replays and review in parallel elsewhere, using separate build directories for concurrent builds. Share results by commit. Split failures for diagnosis, recheck changed inputs and include fixes in the next integrated scan.
+**While the scan runs**, leave its worktree untouched. Continue independent work elsewhere. Use separate target directories for concurrent builds at the crate checkpoint. Share results by commit. Split failures for diagnosis, recheck changed inputs and include fixes in the next integrated scan.
 
 **Check the selection.** Validation filters match substrings of `<package>/<kind>/<name>@<version>`. In Ryo, `tm validate spec/language@` selects only that spec. Add `spec/language-crate@` for its parent. Check version counts and use full IDs to disambiguate. Report cached proofs (“kept from an earlier run”) separately from fresh ones.
 
