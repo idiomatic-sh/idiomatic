@@ -1,6 +1,6 @@
 //! Exercise a recursive driver independently from the worker's normal stop policy.
-use super::factory;
 use super::interface::RunDriverServicePort;
+use crate::compare::service_test::Calls;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::run::interface::RunServicePort;
@@ -13,6 +13,7 @@ use crate::{
     run::types::NodeTable, stops::types::StopAnswer, test_operations, test_worker,
 };
 use instrumentation::Off;
+use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::Presence;
@@ -23,26 +24,48 @@ use std::sync::Arc;
 fn driver_preserves_frame_for_a_valid_request_after_rejecting_an_exclusion()
 -> Result<(), OperatorFault> {
     let mut work = test_operations::workload(OperatorName::Project, 3, Off)?;
-    let driver = factory::new(
-        test_worker::kernels(ryo_symbols::factory::new(Off), Off),
-        crate::stops::factory::new(
-            crate::stops::concepts::decision::factory::new(
-                crate::builder::evaluation(FunctionItems, &Off),
-                crate::stops::concepts::sets::factory::new(Off),
-                Off,
+    let kit = Recorder::default();
+    check(
+        &super::factory::new(
+            test_worker::kernels(ryo_symbols::factory::new(Off), Off),
+            crate::stops::factory::new(
+                crate::stops::concepts::decision::factory::new(
+                    crate::builder::evaluation(FunctionItems, &Off),
+                    crate::stops::concepts::sets::factory::new(Off),
+                    Off,
+                ),
+                work.worker.prefix().clone(),
+                &Off,
             ),
-            work.worker.prefix().clone(),
-            &Off,
+            crate::run::concepts::evaluate::factory::new(Off),
+            kit.clone(),
         ),
-        crate::run::concepts::evaluate::factory::new(Off),
-        Off,
-    );
-    check(&driver, &mut work)
+        &mut work,
+        &kit,
+    )
 }
 
-fn check<D, Tree, Words, W>(
+fn check<Tree, Words, W>(
+    driver: &impl RunDriverServicePort<Store>,
+    work: &mut Work<Tree, Words, W>,
+    kit: &Recorder,
+) -> Result<(), OperatorFault>
+where
+    Tree: TreeReadServicePort,
+    Words: InternServicePort,
+    W: RunServicePort<Store>,
+{
+    assert_eq!(kit, &Calls("operators.run", 0));
+    assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Absent);
+    exercise_frame(driver, work, kit)?;
+    assert_eq!(kit, &Calls("operators.run", 4));
+    Ok(())
+}
+
+fn exercise_frame<D, Tree, Words, W>(
     driver: &D,
     work: &mut Work<Tree, Words, W>,
+    kit: &Recorder,
 ) -> Result<(), OperatorFault>
 where
     D: RunDriverServicePort<Store>,
@@ -50,13 +73,14 @@ where
     Words: InternServicePort,
     W: RunServicePort<Store>,
 {
-    assert_eq!(driver.prefix().has_matchers(&work.plan), Presence::Absent);
     let frame = &mut FileBuffers::from(Store::<false>::default());
     crate::file_run::service_test::check(
         &mut D::Demand::from((driver, &mut *frame, &mut work.input, &mut work.context)),
         &work.plan,
         work.node,
     );
+    // The rejection, evaluation and cache hit all close a demand.
+    assert_eq!(kit, &Calls("operators.run", 3));
     let NodeTable::Materialized(original) = frame.table(work.node) else {
         panic!("projected rows were not published")
     };

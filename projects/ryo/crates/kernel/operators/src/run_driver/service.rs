@@ -1,16 +1,18 @@
 //! Evaluate demanded producers in dependency order.
-use super::interface::{DemandSteps, RunDriverServicePort};
-use crate::active_kernel;
+use super::concepts::demand::interface::DemandServicePort;
+use super::interface::RunDriverServicePort;
 use crate::active_kernel::interface::ActiveKernelServicePort as _;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort;
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::plan_inputs::interface::PlanInputsServicePort;
+use crate::prefix::interface::PrefixServicePort;
 use crate::prefix::types::PrefixResolution;
-use crate::prefix_file::{factory as prefix_file, interface::PrefixFileServicePort as _};
+use crate::prefix_file::interface::PrefixFileServicePort as _;
 use crate::prepare::schema::FrameGate;
 use crate::prepare::types::BoundNode;
 use crate::prepare::types::Producer;
@@ -21,12 +23,10 @@ use crate::run::concepts::fact_reader::interface::FactReaderServicePort as _;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort;
 use crate::run::concepts::inputs::schema::RelationSource;
+use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::schema::NodePhase;
 use crate::run::types::FrameSlot;
 use crate::run::types::OperatorsPoint;
-use std::cell::OnceCell;
-
-use crate::run::concepts::worker_recipe::interface::WorkerRecipeServicePort as _;
 use crate::run::types::Publication;
 use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, TableHandle};
@@ -44,6 +44,8 @@ use ryo_table::table::types::Count;
 use ryo_table::table::types::{CellWord, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
+use std::cell::OnceCell;
+
 /// Immutable collaborators shared by every demanded node.
 pub(super) struct RunDriverService<K, T, E, I> {
     /// Bind and execute prepared operations.
@@ -80,6 +82,12 @@ fn rows_out_count(count: RowCount) -> [MeasurementCount; 1] {
 /// single-consumer intermediates so caller-side small-node reuse memos can still inspect them.
 const CROSS_FILE_RELEASE_MIN_CELLS: usize = 128;
 
+impl<K, T, E, I: Instruments> ObservationServicePort for RunDriverService<K, T, E, I> {
+    type Kit = I;
+    fn operation_observer(&self) -> &I {
+        &self.instruments
+    }
+}
 impl<Store, K, T, E, I> RunDriverServicePort<Store> for RunDriverService<K, T, E, I>
 where
     Store: Tables,
@@ -102,7 +110,9 @@ where
 }
 
 /// The active driver holds the exclusive worker frame for a complete demand chain.
-pub(super) struct DemandService<'a, D, S: Tables, P, R> {
+pub(super) struct DemandService<'a, D: ObservationServicePort, S: Tables, P, R> {
+    /// Observer selected for the entire worker.
+    instruments: &'a D::Kit,
     /// Policies shared by recursive requests.
     driver: &'a D,
     /// Output slots and reusable kernel scratch.
@@ -112,18 +122,50 @@ pub(super) struct DemandService<'a, D, S: Tables, P, R> {
     /// Symbols and other file resources.
     resources: &'a mut R,
 }
-impl<'a, D, S: Tables, P, R> From<(&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R)>
-    for DemandService<'a, D, S, P, R>
+impl<
+    'a,
+    I: Instruments,
+    D: RunDriverServicePort<S> + ObservationServicePort<Kit = I>,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+> DemandService<'a, D, S, P, R>
 {
-    fn from(
-        (driver, buffers, inputs, resources): (&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R),
+    /// Retain the worker's observer and file borrows for this demand chain.
+    pub(super) fn new(
+        instruments: &'a I,
+        driver: &'a D,
+        buffers: &'a mut FileBuffers<S>,
+        inputs: &'a mut P,
+        resources: &'a mut R,
     ) -> Self {
         Self {
+            instruments,
             driver,
             buffers,
             inputs,
             resources,
         }
+    }
+}
+impl<
+    'a,
+    D: RunDriverServicePort<S> + ObservationServicePort,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+> From<(&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R)> for DemandService<'a, D, S, P, R>
+{
+    fn from(
+        (driver, buffers, inputs, resources): (&'a D, &'a mut FileBuffers<S>, &'a mut P, &'a mut R),
+    ) -> Self {
+        Self::new(
+            driver.operation_observer(),
+            driver,
+            buffers,
+            inputs,
+            resources,
+        )
     }
 }
 impl<Store, K, T, E, I, P, R> FileRunServicePort
@@ -169,12 +211,12 @@ where
     }
 
     fn is_known_empty(&mut self, program: &PreparedProgram, node: PlanNodeId) -> Presence {
-        prefix_file::new(
+        <T::Prefix as PrefixServicePort>::File::from((
             self.driver.stops.prefix(),
-            self.buffers,
+            &mut *self.buffers,
             &*self.inputs,
-            self.resources,
-        )
+            &mut *self.resources,
+        ))
         .probe_active_matcher(program, node)
     }
     fn try_materialize(
@@ -182,17 +224,17 @@ where
         program: &PreparedProgram,
         node: PlanNodeId,
     ) -> Result<PrefixResolution<NodeTable<Self::Table>>, OperatorFault> {
-        prefix_file::new(
+        <T::Prefix as PrefixServicePort>::File::from((
             self.driver.stops.prefix(),
-            self.buffers,
+            &mut *self.buffers,
             &*self.inputs,
-            self.resources,
-        )
+            &mut *self.resources,
+        ))
         .materialize_active_matcher(program, node)
     }
 }
 
-impl<Store, K, T, E, I, P, R> DemandSteps<Store>
+impl<Store, K, T, E, I, P, R> DemandServicePort<Store>
     for DemandService<'_, RunDriverService<K, T, E, I>, Store, P, R>
 where
     Store: Tables,
@@ -210,10 +252,7 @@ where
         node: PlanNodeId,
         excluded: Option<&[CellWord]>,
     ) -> Result<(), OperatorFault> {
-        let start = self
-            .driver
-            .instruments
-            .enter(crate::run::constants::RUN.into());
+        let start = self.instruments.enter(crate::run::constants::RUN.into());
         let mark = Count::from(self.buffers.scratch.temporaries.len());
         let cached = excluded.is_none()
             && !matches!(
@@ -235,7 +274,7 @@ where
             (true, NodeRows::Materialized(reader)) => reader.rows(),
             _ => 0.into(),
         };
-        self.driver.instruments.leave(start, &rows_out_count(count));
+        self.instruments.leave(start, &rows_out_count(count));
         outcome
     }
     /// Reject invalid nodes before consulting file state or preparing the physical step.
@@ -298,7 +337,7 @@ where
             &self.inputs.phase(),
         )) {
             <Store as InputStoreServicePort>::Facts::from((
-                &self.driver.instruments,
+                self.instruments,
                 &mut *self.buffers,
                 &mut *self.inputs,
                 &mut *self.resources,
@@ -364,7 +403,6 @@ where
                 .store_recipe(&mut self.buffers.scratch, node, bound, built)?
         };
         let kernel_start = self
-            .driver
             .instruments
             .enter(OperatorsPoint::Kernel(step.as_ref().as_ref().name).into());
         let run = KernelRun {
@@ -377,15 +415,15 @@ where
             rows_in: 0_u64.into(),
             output: NodeTable::Absent,
         };
-        let result = active_kernel::factory::new(
+        let result = K::Active::from((
             &self.driver.kernels,
             self.driver,
-            self.inputs,
-            self.resources,
-        )
+            &mut *self.inputs,
+            &mut *self.resources,
+        ))
         .kernel(&step, run);
         let rows_out = self.buffers.store.output_rows(&result.output);
-        self.driver.instruments.leave(
+        self.instruments.leave(
             kernel_start,
             &[
                 MeasurementCount {
