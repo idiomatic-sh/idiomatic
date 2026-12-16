@@ -6,7 +6,6 @@ pub(crate) mod kernel_prepare;
 pub(crate) mod kernels;
 pub(crate) mod operator_catalog;
 pub(crate) mod prefix;
-pub(crate) mod prefix_pass;
 pub(crate) mod prepare;
 pub(crate) mod run;
 pub(crate) mod run_driver;

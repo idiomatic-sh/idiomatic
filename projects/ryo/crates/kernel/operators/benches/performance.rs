@@ -30,8 +30,7 @@ use suites::kernels::{
     SelectionPair, SelectionScan, SortedBand,
 };
 use suites::operator_catalog::CatalogReplay;
-use suites::prefix::{PrefixTarget, StagesReplay};
-use suites::prefix_pass::{HitReplay, PrefixMatchReplay, PrefixReplay};
+use suites::prefix::{HitReplay, PrefixMatchReplay, PrefixReplay, PrefixTarget, StagesReplay};
 use suites::prepare::{
     BandPolicies, BindingReplay, Candidates, CaptureLogicalReplay, DemandReplay, Expressions,
     Graph, Multiplicity, Partitions, PrepareReplay, Project, Selection, SelectionPlanReplay,
@@ -53,8 +52,6 @@ use tables::Store;
 mod builder;
 #[path = "../tests/support/function_file/builder.rs"]
 mod function_file;
-#[path = "../tests/support/prefix/fixtures.rs"]
-mod prefix_query;
 #[path = "../tests/support/projection/recorder.rs"]
 mod projection;
 #[path = "../tests/support/tables/fake.rs"]
@@ -513,7 +510,7 @@ fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError
         aliases,
         "run.materialize-prefix",
         "ryo_operators::run::concepts::prefix::service::try_materialize",
-        |kit| fixtures::bind_scan(builder::empty_tree(), fixtures::bind_words(kit), suites::prefix_pass::observed_worker)
+        |kit| fixtures::bind_scan(builder::empty_tree(), fixtures::bind_words(kit), suites::prefix::observed_worker)
     );
     struct ProbeUnion;
     impl PrefixTarget for ProbeUnion {
@@ -525,7 +522,7 @@ fn syntax_replays(suite: &mut Suite, directory: &Path) -> Result<(), ReplayError
         fixtures::bind_scan(
             builder::empty_tree(),
             fixtures::bind_words(kit),
-            suites::prefix_pass::observed_worker,
+            suites::prefix::observed_worker,
         )
     })?;
     syntax_case!(suite;

@@ -137,7 +137,7 @@ impl<
             };
         let saved = snapshots.snapshot_prepared(&work.plan);
         work.plan = snapshots.restore_prepared(saved)?;
-        super::prefix_pass::activate_prefix(&mut work);
+        prefix::activate_prefix(&mut work);
         Ok(crate::builder::execute(&mut work))
     }
 
