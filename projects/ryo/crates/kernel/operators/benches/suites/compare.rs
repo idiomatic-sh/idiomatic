@@ -261,7 +261,7 @@ impl<S: ScalarSelectionServicePort + 'static> ReplayCase<RecordingKit, S> for Se
 
     fn prepare(
         capture: &Capture,
-        selection: S,
+        kit: S,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let (rows, answers) =
             prefix_inputs(capture, <Self as ReplayCase<RecordingKit, S>>::OPERATION)?;
@@ -284,7 +284,7 @@ impl<S: ScalarSelectionServicePort + 'static> ReplayCase<RecordingKit, S> for Se
             })
             .collect::<Result<_, _>>()?;
         Ok(Preparation {
-            prepared: (selection, vec![StartsWith::FUNCTION; rows.len()]),
+            prepared: (kit, vec![StartsWith::FUNCTION; rows.len()]),
             expected,
         })
     }

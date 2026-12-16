@@ -354,11 +354,14 @@ impl<const POLICY: bool> Counterexample<StopBindingReplay<POLICY>> for StopAnswe
 #[derive(Clone)]
 struct Admission<T>(T, RecordingKit);
 /// Share the syntax worker while observing the decision and exclusion checks.
-pub(super) fn observed<F: ScalarSelectionServicePort + Clone + Send + Sync>(
+pub(super) fn observed<F>(
     prefix: impl PrefixServicePort,
     selection: F,
     kit: RecordingKit,
-) -> impl StopsServicePort<Store, Selection = F> {
+) -> impl StopsServicePort<Store, Selection = F>
+where
+    F: ScalarSelectionServicePort + Clone + Send + Sync,
+{
     let sets = Admission(
         ryo_operators::stops::concepts::sets::factory::new(Off),
         kit.clone(),

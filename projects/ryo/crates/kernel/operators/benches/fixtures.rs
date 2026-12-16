@@ -381,7 +381,7 @@ pub(crate) fn configured(
     with_stops(kit, kernels, stops)
 }
 /// Preserve the caller's choice of observed or ordinary stop decisions.
-pub(crate) fn with_stops<K: KernelsServicePort<Store>>(
+pub(crate) fn with_stops<K>(
     kit: impl Instruments,
     kernels: K,
     stops: impl StopsServicePort<Store, Selection = K::Selection>,
@@ -389,7 +389,10 @@ pub(crate) fn with_stops<K: KernelsServicePort<Store>>(
     impl KernelPrepareServicePort,
     impl RunServicePort<Store>,
     impl LogicalProgramServicePort,
-> {
+>
+where
+    K: KernelsServicePort<Store>,
+{
     let builder = ryo_operators::prepare::concepts::logical_program::factory::new(kit.clone());
     let worker = op::run::factory::new(
         op::run_driver::factory::new(
