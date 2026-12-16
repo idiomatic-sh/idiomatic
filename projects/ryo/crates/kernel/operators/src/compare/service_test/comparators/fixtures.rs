@@ -41,10 +41,9 @@ impl ColumnRead for Unread {
 impl RenderRowsServicePort for Unread {
     fn render<'a>(
         &mut self,
-        _requests: impl Iterator<Item = RenderRequest<'a>>,
-        _each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        match *self {}
+        requests: impl Iterator<Item = RenderRequest<'a>>,
+    ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>> {
+        requests.map(move |_| match *self {})
     }
 }
 /// A worker that supplies the real symbol spelling for every interned word.

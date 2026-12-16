@@ -110,12 +110,8 @@ impl RenderRowsServicePort for NoopRender {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
-        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        for _ in requests {
-            each(RenderOutcome::NotApplicable)?;
-        }
-        Ok(())
+    ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>> {
+        requests.map(|_| Ok(RenderOutcome::NotApplicable))
     }
 }
 

@@ -80,7 +80,8 @@ where
                         node: LowOrdinal::from(nodes.at(row_number)).0.into(),
                         context: &context,
                     });
-                resources.renderer().render(requests, |result| {
+                for outcome in resources.renderer().render(requests) {
+                    let result = outcome?;
                     let Some(at) = results.next() else {
                         return Err(OperatorFault::WrongBinding);
                     };
@@ -106,8 +107,7 @@ where
                             )));
                         }
                     }
-                    Ok(())
-                })?;
+                }
                 if results.next().is_some() {
                     return Err(OperatorFault::MissingInput);
                 }

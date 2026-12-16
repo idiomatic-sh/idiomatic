@@ -422,9 +422,8 @@ impl<Words: InternServicePort> RenderRowsServicePort for &mut Context<Words> {
     fn render<'a>(
         &mut self,
         requests: impl Iterator<Item = RenderRequest<'a>>,
-        mut each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        for request in requests {
+    ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>> {
+        requests.map(move |request| {
             let text = self
                 .rendered
                 .get(request.context.as_ref())
@@ -436,9 +435,8 @@ impl<Words: InternServicePort> RenderRowsServicePort for &mut Context<Words> {
                         .intern(&mut self.dictionary, word.as_bytes().into()),
                 )
             });
-            each(outcome)?;
-        }
-        Ok(())
+            Ok(outcome)
+        })
     }
 }
 impl<Words: InternServicePort> FileResourcesServicePort for Context<Words> {
