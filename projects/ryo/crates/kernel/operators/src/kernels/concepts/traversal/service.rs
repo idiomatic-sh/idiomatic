@@ -4,9 +4,6 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
-use crate::kernels::concepts::graph_traversal::interface::{
-    GraphTraversalService, GraphTraversalServicePort,
-};
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
 use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
@@ -15,7 +12,6 @@ use crate::kernels::concepts::storage::schema::{
     VisitMark,
 };
 use crate::kernels::concepts::subtree_class_kernel::interface::SubtreeClassKernelServicePort as _;
-use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
 use crate::kernels::types::Evaluation;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -534,46 +530,6 @@ impl From<GraphFault> for OperatorFault {
         }
     }
 }
-impl<'a, Session> From<(&'a mut Session, &'a mut GraphScratch)>
-    for GraphTraversalService<'a, Session>
-{
-    fn from((session, scratch): (&'a mut Session, &'a mut GraphScratch)) -> Self {
-        Self { session, scratch }
-    }
-}
-impl<'scan, Session: UnaryServicePort<'scan>> GraphTraversalServicePort
-    for GraphTraversalService<'_, Session>
-{
-    fn reach(
-        &mut self,
-        endpoints: Endpoints<'_>,
-        partitions: &[ColumnName],
-        shape: &Shape,
-        destinations: Destinations,
-    ) -> Result<(), OperatorFault> {
-        let io = self.session.active_io();
-        let scratch = &mut *self.scratch;
-        let columns = io
-            .source
-            .index_graph(scratch, endpoints, partitions, shape, destinations)?;
-        io.writer
-            .write_graph(scratch, &columns, destinations)
-            .map_err(OperatorFault::from)
-    }
-    fn cyclic_vertices(
-        &mut self,
-        endpoints: Endpoints<'_>,
-        shape: &Shape,
-    ) -> Result<(), OperatorFault> {
-        let io = self.session.active_io();
-        let scratch = &mut *self.scratch;
-        let edges = io.source.component_edges(endpoints, shape)?;
-        io.writer
-            .emit_components(&mut scratch.components, edges)
-            .map_err(OperatorFault::from)
-    }
-}
-
 impl<T: TableColumns> GraphIndexServicePort for T {
     /// Open and index the declared partition and endpoint columns in encounter order.
     fn index_graph(

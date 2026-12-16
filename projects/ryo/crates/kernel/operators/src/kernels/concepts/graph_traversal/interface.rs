@@ -1,16 +1,8 @@
 //! Graph traversal implemented by the worker over its reusable adjacency and search storage.
-use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
+use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operator_catalog::errors::OperatorFault;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
-
-/// A unary invocation borrowing the worker's graph buffers for one operation.
-pub(crate) struct GraphTraversalService<'a, Session> {
-    /// Already-selected unary source, writer, and instrumentation.
-    pub(crate) session: &'a mut Session,
-    /// Exclusive graph storage until the item finishes.
-    pub(crate) scratch: &'a mut GraphScratch,
-}
 
 /// Graph traversal implemented by the worker over its reusable adjacency and search storage.
 pub(crate) trait GraphTraversalServicePort {

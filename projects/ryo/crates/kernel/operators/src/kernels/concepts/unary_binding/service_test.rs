@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone)]
-struct RefuseUnary<G>(Arc<AtomicUsize>, G);
+struct RefuseUnary<G>(Arc<AtomicUsize>, G, OperatorName);
 impl<G: RowGroupsServicePort> GroupWorkerServicePort for RefuseUnary<G> {
     type Groups = G;
     fn row_groups(&self) -> &Self::Groups {
@@ -30,7 +30,7 @@ impl<G: RowGroupsServicePort> GroupWorkerServicePort for RefuseUnary<G> {
     }
 }
 
-struct Refusal<W>(PhantomData<W>);
+struct Refusal<W>(OperatorName, PhantomData<W>);
 impl<G: RowGroupsServicePort> UnaryBindingServicePort for RefuseUnary<G> {
     type Dispatch<'scan, Source, File, Writer>
         = Refusal<Writer>
@@ -60,7 +60,7 @@ impl<'scan, Source, File, W, G>
         ),
     ) -> Self {
         assert_eq!(selection.0.fetch_add(1, Ordering::Relaxed), 0);
-        Self(PhantomData)
+        Self(selection.2, PhantomData)
     }
 }
 
@@ -83,7 +83,13 @@ impl<W: RowWriteServicePort> UnaryDispatchServicePort for Refusal<W> {
         Err(OperatorFault::WrongBinding)
     }
     fn rows(self, step: UnaryStep<'_>, _: &UnaryContext<'_>) -> Result<(), OperatorFault> {
-        assert!(matches!(step.operation, OperatorCall::Project(_)));
+        assert!(matches!(
+            (self.0, step.operation),
+            (OperatorName::Project, OperatorCall::Project(_))
+                | (OperatorName::Closure, OperatorCall::Closure(_))
+                | (OperatorName::Follow, OperatorCall::Follow(_))
+                | (OperatorName::Cycles, OperatorCall::Cycles(_))
+        ));
         Err(OperatorFault::WrongBinding)
     }
 }
@@ -137,7 +143,8 @@ fn selected_unary_controls_lazy_columnar_reordered_and_rendered_output() {
                     kind,
                     RefuseUnary(
                         Arc::clone(&calls),
-                        crate::run::concepts::row_groups::factory::new(Off)
+                        crate::run::concepts::row_groups::factory::new(Off),
+                        kind
                     )
                 ),
                 Err(OperatorFault::WrongBinding)
@@ -175,4 +182,25 @@ fn aggregate_partitions_use_the_installed_grouping_policy() {
     // Four distinct-key probes and one accumulator lookup for each of the two groups.
     assert_eq!(calls.position.load(Ordering::Relaxed), 6);
     assert_eq!(calls.data.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn graph_items_use_the_selected_dispatch_once_and_propagate_its_refusal() {
+    for kind in [
+        OperatorName::Closure,
+        OperatorName::Follow,
+        OperatorName::Cycles,
+    ] {
+        let calls = Arc::new(AtomicUsize::default());
+        let selection = RefuseUnary(
+            Arc::clone(&calls),
+            crate::run::concepts::row_groups::factory::new(Off),
+            kind,
+        );
+        assert!(
+            matches!(run(kind, selection), Err(OperatorFault::WrongBinding)),
+            "{kind:?}"
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+    }
 }

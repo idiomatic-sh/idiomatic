@@ -1,7 +1,10 @@
 //! Preserve input cells when a constant suffix is written to the worker's prefix writer.
 use crate::cases::Recipe;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
+use crate::kernels::schema::GraphScratch;
 use crate::prepare::types::PreparedNode;
+use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::interface::RunServicePort;
 use crate::run::types::NodeTable;
 use crate::test_tables::Store;
@@ -194,6 +197,11 @@ fn extended_text_uses_the_installed_dictionary_service_and_the_current_file() {
         &source.reader(),
         &mut file,
         &mut writer,
+        UnaryScratch {
+            graph: &mut GraphScratch::default(),
+            projected: &mut DistinctRows::default(),
+            numbers: &mut Vec::new(),
+        },
     )
     .extend(&arguments)
     .expect("extension");

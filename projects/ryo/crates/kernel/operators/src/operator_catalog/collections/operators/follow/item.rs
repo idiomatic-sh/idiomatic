@@ -1,8 +1,6 @@
 //! Operations for follow calls.
 use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort;
-use crate::kernels::concepts::graph_traversal::interface::{
-    GraphTraversalService, GraphTraversalServicePort as _,
-};
+use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operands::types::{EdgeKeys, StepInputs};
@@ -36,14 +34,14 @@ fn shape(arguments: &EdgeArguments, shapes: &[&Shape]) -> Result<Shape, Operator
 
 item!(FollowItem, Follow, EdgeArguments);
 
-impl<'scan, Session> FollowKernelServicePort for GraphTraversalService<'_, Session>
+impl<'scan, Session> FollowKernelServicePort for Session
 where
-    Session: UnaryServicePort<'scan>,
+    Session: UnaryServicePort<'scan> + GraphTraversalServicePort,
 {
     type Arguments = EdgeArguments;
     /// Emit reachable fixed points per graph partition.
     fn follow(&mut self, arguments: &EdgeArguments, shape: &Shape) -> Result<(), OperatorFault> {
-        let owner = self.session.worker();
+        let owner = self.worker();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),

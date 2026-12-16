@@ -47,18 +47,23 @@ fn direct_projection_and_extension_recover_on_the_same_writer() {
     let source = table.reader();
     let mut writer = TestWriter::new(&extended);
     check(
-        &mut super::super::super::factory::new(&owner, &source, &mut file, &mut writer),
+        &mut super::super::super::factory::new(
+            &owner,
+            &source,
+            &mut file,
+            &mut writer,
+            UnaryScratch {
+                graph: &mut GraphScratch::default(),
+                projected: &mut DistinctRows::default(),
+                numbers: &mut Vec::new(),
+            },
+        ),
         &shape,
     );
     assert_eq!(writer.finish().rows_as_words(), [[7, 42], [8, 42], [4, 42]]);
 }
 
 fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>, shape: &Shape) {
-    let mut scratch = UnaryScratch {
-        graph: &mut GraphScratch::default(),
-        projected: &mut DistinctRows::default(),
-        numbers: &mut Vec::new(),
-    };
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
         columns: vec!["key".to_owned().into()],
@@ -73,11 +78,8 @@ fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>,
         data: BoundOperation::Columns(vec![0.into()].into()),
         scope: RecipeScope::Graph,
     };
-    assert_eq!(
-        service.project_bound(&missing, &mut scratch),
-        Err(OperatorFault::Unbound)
-    );
-    assert_eq!(service.project_bound(&compiled, &mut scratch), Ok(()));
+    assert_eq!(service.project_bound(&missing), Err(OperatorFault::Unbound));
+    assert_eq!(service.project_bound(&compiled), Ok(()));
     assert_eq!(
         service.execute_eager_unary(&project, &compiled, shape),
         Err(OperatorFault::WrongOperation)

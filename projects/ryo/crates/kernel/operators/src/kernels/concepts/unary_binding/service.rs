@@ -3,7 +3,7 @@ use super::interface::UnaryBindingServicePort;
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::kernels::concepts::unary::service::UnaryDispatchService;
+use crate::kernels::concepts::unary::service::UnaryService;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -55,7 +55,7 @@ impl<I: Instruments, W: InternServicePort, G: RowGroupsServicePort> UnaryBinding
     for UnaryBindingService<I, W, G>
 {
     type Dispatch<'scan, Source, File, Writer>
-        = UnaryDispatchService<'scan, Self, Source, File, Writer>
+        = UnaryService<'scan, I, Self, Source, File, Writer>
     where
         Self: 'scan,
         Source: TableReadServicePort + 'scan,

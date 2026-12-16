@@ -1,11 +1,15 @@
 //! Verify unary relational, aggregation, and text kernels execute on worker buffers.
 use super::interface::UnaryServicePort;
+use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
 use crate::kernels::schema::GraphScratch;
+use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operands::types::FileDomain;
+use crate::operator_catalog::errors::NoColumnNamedFault;
 use crate::run::concepts::row_groups::schema::DistinctRows;
-use crate::test_tables::{TestTable, TestWriter};
+use crate::run::types::FileBuffers;
+use crate::test_tables::{Store, TestTable, TestWriter};
 use crate::test_worker::Context;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
@@ -112,10 +116,22 @@ fn bound_project_keeps_first_rows_and_refuses_incompatible_modes() {
     let kit = Recorder::default();
     let owner = crate::test_kernels::worker(dictionaries, kit.clone());
     let mut writer = TestWriter::new(&shape);
+    let mut numbers = Vec::new();
     check(
-        &mut super::factory::new(&owner, &table.reader(), &mut file, &mut writer),
+        &mut super::factory::new(
+            &owner,
+            &table.reader(),
+            &mut file,
+            &mut writer,
+            UnaryScratch {
+                graph: &mut GraphScratch::default(),
+                projected: &mut DistinctRows::default(),
+                numbers: &mut numbers,
+            },
+        ),
         &shape,
     );
+    assert_eq!(numbers.as_slice(), &[0.into(), 2.into()]);
     assert_eq!(writer.finish().rows_as_words(), vec![vec![7], vec![4]]);
     let snapshot = kit.snapshot().expect("all spans completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -137,11 +153,6 @@ fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>,
         shape,
         phase: RunPhase::File(1_u64.into()),
         file_domain: FileDomain::General,
-    };
-    let mut scratch = UnaryScratch {
-        graph: &mut GraphScratch::default(),
-        projected: &mut DistinctRows::default(),
-        numbers: &mut Vec::new(),
     };
     let project = OperatorCall::Project(ProjectArguments {
         from: 0.into(),
@@ -165,17 +176,61 @@ fn check<'scan>(service: &mut impl UnaryServicePort<'scan, Writer = TestWriter>,
         service.transform(&ctx, &project, &compiled),
         Err(OperatorFault::WrongOperation)
     );
+    assert_eq!(service.project_bound(&missing), Err(OperatorFault::Unbound));
     assert_eq!(
-        service.project_bound(&missing, &mut scratch),
+        service.execute_unary(&ctx, &project, &missing),
         Err(OperatorFault::Unbound)
     );
+    assert_eq!(service.execute_unary(&ctx, &project, &compiled), Ok(()));
+}
+
+fn check_graph(service: &mut impl GraphTraversalServicePort, shape: &Shape) {
+    let start = "0".to_owned().into();
+    let end = "1".to_owned().into();
+    let absent = "missing".to_owned().into();
+    let endpoints = Endpoints {
+        start: &start,
+        end: &end,
+    };
+    let invalid = Endpoints {
+        start: &start,
+        end: &absent,
+    };
+    let missing = OperatorFault::NoColumnNamed(Box::new(NoColumnNamedFault {
+        name: absent.clone(),
+        shape: shape.clone(),
+    }));
     assert_eq!(
-        service.execute_unary(&ctx, &mut scratch, &project, &missing),
-        Err(OperatorFault::Unbound)
+        service.reach(invalid, &[], shape, Destinations::Fixed),
+        Err(missing.clone())
     );
+    assert_eq!(service.cyclic_vertices(invalid, shape), Err(missing));
     assert_eq!(
-        service.execute_unary(&ctx, &mut scratch, &project, &compiled),
+        service.reach(endpoints, &[], shape, Destinations::Reachable),
         Ok(())
     );
-    assert_eq!(scratch.numbers.as_slice(), &[0.into(), 2.into()]);
+    assert_eq!(service.cyclic_vertices(endpoints, shape), Ok(()));
+}
+
+#[test]
+fn graph_invocations_recover_after_invalid_endpoints_without_partial_rows() {
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let table = TestTable::from_rows(&shape, &[&[1, 2], &[2, 2]]);
+    let mut file = test_operations::workload(OperatorName::Closure, 2, Off)
+        .unwrap()
+        .context;
+    let owner = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let mut writer = TestWriter::new(&shape);
+    let mut worker = FileBuffers::from(Store::<false>::default());
+    check_graph(
+        &mut super::factory::new(
+            &owner,
+            &table.reader(),
+            &mut file,
+            &mut writer,
+            UnaryScratch::from(&mut worker.scratch),
+        ),
+        &shape,
+    );
+    assert_eq!(writer.finish().rows_as_words(), [[1, 2], [2, 2], [2, 2]]);
 }

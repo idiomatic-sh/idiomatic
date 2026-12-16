@@ -3,6 +3,9 @@ use super::item;
 use super::item::{LineFit, LineWidth};
 use crate::cases::Recipe;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
+use crate::kernels::schema::GraphScratch;
+use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::test_worker::Context;
 use crate::{
@@ -107,6 +110,11 @@ fn source_not_text_before_rows() {
         &source.reader(),
         &mut file,
         &mut writer,
+        UnaryScratch {
+            graph: &mut GraphScratch::default(),
+            projected: &mut DistinctRows::default(),
+            numbers: &mut Vec::new(),
+        },
     )
     .fits_rendered(&arguments, &shape);
     assert_eq!(actual, Err(OperatorFault::SourceNotText));

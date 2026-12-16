@@ -2,11 +2,14 @@
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::concepts::unary_binding::types::UnaryContext;
+use crate::kernels::concepts::unary_binding::types::UnaryScratch;
+use crate::kernels::schema::GraphScratch;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::{
     errors::OperatorFault,
     types::{OperatorCall, OperatorName, ProjectArguments},
 };
+use crate::run::concepts::row_groups::schema::DistinctRows;
 use crate::run::types::RunPhase;
 use crate::test_operations;
 use crate::test_tables::TestWriter;
@@ -21,7 +24,17 @@ fn direct_transform_recovers_after_a_non_transform_call() {
     let mut writer = TestWriter::new(&node.shape);
     let reader = work.input.tables[0].reader();
     check(
-        &mut super::super::super::factory::new(&owner, &reader, &mut work.context, &mut writer),
+        &mut super::super::super::factory::new(
+            &owner,
+            &reader,
+            &mut work.context,
+            &mut writer,
+            UnaryScratch {
+                graph: &mut GraphScratch::default(),
+                projected: &mut DistinctRows::default(),
+                numbers: &mut Vec::new(),
+            },
+        ),
         &node.source_shapes[0],
         &node.call,
     );

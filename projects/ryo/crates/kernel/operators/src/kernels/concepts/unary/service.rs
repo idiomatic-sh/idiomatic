@@ -7,7 +7,9 @@ use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort 
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
 use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort as _;
-use crate::kernels::concepts::graph_traversal::interface::GraphTraversalService;
+use crate::kernels::concepts::graph_index::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
+use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort as _;
 use crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelServicePort as _;
@@ -28,6 +30,7 @@ use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
+use crate::kernels::schema::{Destinations, Endpoints};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
@@ -38,6 +41,7 @@ use instrumentation::Instruments;
 use regex::bytes::Regex;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnName;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
@@ -69,6 +73,8 @@ pub(crate) struct UnaryService<'a, I, Worker, Source, File, Writer> {
     file: &'a mut File,
     /// Writer tied to this result.
     writer: &'a mut Writer,
+    /// Exclusive worker buffers for projection and traversal.
+    scratch: UnaryScratch<'a>,
 }
 impl<'a, I: Instruments, Worker, Source, File, Writer>
     UnaryService<'a, I, Worker, Source, File, Writer>
@@ -80,6 +86,7 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
         source: &'a Source,
         file: &'a mut File,
         writer: &'a mut Writer,
+        scratch: UnaryScratch<'a>,
     ) -> Self {
         Self {
             kit,
@@ -87,6 +94,7 @@ impl<'a, I: Instruments, Worker, Source, File, Writer>
             source,
             file,
             writer,
+            scratch,
         }
     }
 }
@@ -99,10 +107,6 @@ where
     File: FileResourcesServicePort,
     Writer: RowWriteServicePort,
 {
-    type Graph<'a>
-        = GraphTraversalService<'a, Self>
-    where
-        Self: 'a;
     type Worker = Worker;
     type Source = Source;
     type File = File;
@@ -171,7 +175,6 @@ where
     fn execute_unary(
         &mut self,
         ctx: &UnaryContext<'_>,
-        scratch: &mut UnaryScratch<'_>,
         operation: &Call,
         step: &StepRecipe,
     ) -> Result<(), OperatorFault> {
@@ -180,15 +183,10 @@ where
             || {
                 let shape = ctx.shape;
                 match operation {
-                    Call::Project(_) => self.project_bound(step, scratch),
-                    Call::Closure(arguments) => {
-                        Self::Graph::from((&mut *self, &mut *scratch.graph))
-                            .closure(arguments, shape)
-                    }
-                    Call::Follow(arguments) => Self::Graph::from((&mut *self, &mut *scratch.graph))
-                        .follow(arguments, shape),
-                    Call::Cycles(arguments) => Self::Graph::from((&mut *self, &mut *scratch.graph))
-                        .cycles(arguments, shape),
+                    Call::Project(_) => self.project_bound(step),
+                    Call::Closure(arguments) => self.closure(arguments, shape),
+                    Call::Follow(arguments) => self.follow(arguments, shape),
+                    Call::Cycles(arguments) => self.cycles(arguments, shape),
                     Call::GroupCount(arguments) => {
                         self.group_count(shape, arguments, ctx.file_domain)
                     }
@@ -228,11 +226,7 @@ where
         )
     }
     /// Use the worker’s project scratch for the bound source columns.
-    fn project_bound(
-        &mut self,
-        step: &StepRecipe,
-        scratch: &mut UnaryScratch<'_>,
-    ) -> Result<(), OperatorFault> {
+    fn project_bound(&mut self, step: &StepRecipe) -> Result<(), OperatorFault> {
         let BoundOperation::Columns(columns) = &step.data else {
             return Err(OperatorFault::Unbound);
         };
@@ -240,8 +234,8 @@ where
             self.source,
             columns,
             self.writer,
-            scratch.projected,
-            scratch.numbers,
+            self.scratch.projected,
+            self.scratch.numbers,
         )
     }
     /// Evaluate row-emitting unary field and spelling transforms against their borrowed input.
@@ -300,15 +294,44 @@ where
     }
 }
 
-/// An active unary kernel and its disjoint worker scratch.
-pub(crate) struct UnaryDispatchService<'a, Worker: ObservationServicePort, Source, File, Writer> {
-    /// Reader, file and output bound to the configured worker.
-    pub(super) kernel: UnaryService<'a, Worker::Kit, Worker, Source, File, Writer>,
-    /// Reusable buffers for row-oriented output.
-    pub(super) scratch: UnaryScratch<'a>,
+impl<I: Instruments, Worker, Source, File, Writer> GraphTraversalServicePort
+    for UnaryService<'_, I, Worker, Source, File, Writer>
+where
+    Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
+    Source: TableReadServicePort,
+    File: FileResourcesServicePort,
+    Writer: RowWriteServicePort,
+{
+    fn reach(
+        &mut self,
+        endpoints: Endpoints<'_>,
+        partitions: &[ColumnName],
+        shape: &Shape,
+        destinations: Destinations,
+    ) -> Result<(), OperatorFault> {
+        let scratch = &mut *self.scratch.graph;
+        let columns =
+            self.source
+                .index_graph(scratch, endpoints, partitions, shape, destinations)?;
+        self.writer
+            .write_graph(scratch, &columns, destinations)
+            .map_err(OperatorFault::from)
+    }
+    fn cyclic_vertices(
+        &mut self,
+        endpoints: Endpoints<'_>,
+        shape: &Shape,
+    ) -> Result<(), OperatorFault> {
+        let scratch = &mut *self.scratch.graph;
+        let edges = self.source.component_edges(endpoints, shape)?;
+        self.writer
+            .emit_components(&mut scratch.components, edges)
+            .map_err(OperatorFault::from)
+    }
 }
-impl<Worker, Source, File, Writer> UnaryDispatchServicePort
-    for UnaryDispatchService<'_, Worker, Source, File, Writer>
+
+impl<I: Instruments, Worker, Source, File, Writer> UnaryDispatchServicePort
+    for UnaryService<'_, I, Worker, Source, File, Writer>
 where
     Worker: ObservationServicePort + BindingWordsServicePort + GroupWorkerServicePort,
     Source: TableReadServicePort,
@@ -320,25 +343,19 @@ where
     where
         Writer: TableWriteServicePort,
     {
-        self.kernel.render_syntax(args, shape)
+        self.render_syntax(args, shape)
     }
     fn columns(mut self, step: UnaryStep<'_>, shape: &Shape) -> Result<(), OperatorFault>
     where
         Writer: TableWriteServicePort,
     {
-        self.kernel
-            .execute_eager_unary(step.operation, step.recipe.as_ref(), shape)
+        self.execute_eager_unary(step.operation, step.recipe.as_ref(), shape)
     }
     fn rows(
         mut self,
         step: UnaryStep<'_>,
         context: &UnaryContext<'_>,
     ) -> Result<(), OperatorFault> {
-        self.kernel.execute_unary(
-            context,
-            &mut self.scratch,
-            step.operation,
-            step.recipe.as_ref(),
-        )
+        self.execute_unary(context, step.operation, step.recipe.as_ref())
     }
 }
