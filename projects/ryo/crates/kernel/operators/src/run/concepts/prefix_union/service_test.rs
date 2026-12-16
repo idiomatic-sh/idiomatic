@@ -2,6 +2,7 @@
 use super::interface::{PrefixUnionServicePort, PrefixUnionWriterServicePort};
 use super::types::UnionMaterialize;
 use crate::compare::types::LiteralWord;
+use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
@@ -22,12 +23,16 @@ use crate::run::types::FileBuffers;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::PrefixPassInput;
+use crate::run::types::TextCarriage;
 use crate::run::types::WorkerStorage;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Context;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::Presence;
 
@@ -248,6 +253,86 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["Failed"], 1);
     assert_eq!(point.outcomes["Succeeded"], 1);
+}
+
+#[test]
+fn hits_own_text_uses_the_active_file_dictionary_for_the_union_cell() {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: String::from("text").into(),
+        kind: CellKind::Symbol,
+    }]);
+    let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[(
+            &OperatorCall::Base(0.into()),
+            &[PlanInput::Relation(0.into())],
+        )],
+        &[shape],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    let tree = work.input.tree.writer(2.into());
+    tree.enter_node(0.into(), 0.into(), 0.into());
+    tree.token(1.into(), 0.into(), 1.into(), 5.into());
+    tree.leave_node(6.into());
+    let _done = tree.finished();
+    work.context.bytes = b"[name]".to_vec();
+    for prior in ["prior", "padding"] {
+        let _word = work.context.intern_word(prior.as_bytes().into());
+    }
+    assert_eq!(
+        work.context.find_word(b"name".as_slice().into()),
+        TextLookup::Missing
+    );
+    work.plan.0.prefix = alternatives();
+    let branches = [UnionBranch {
+        matcher: PrefixMatcherId(0),
+        output: Box::from([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Text)]),
+        dedup: PrefixDedup::None,
+    }];
+    let ctx = UnionMaterialize {
+        program: &work.plan,
+        node: work.node,
+        branches: &branches,
+        extent: NativeExtent::Own,
+        file: 0.into(),
+    };
+    let columns = HitColumns {
+        tree: work.input.tree(),
+        kind_words: &[0.into(), 10.into()],
+        text_kinds: &[TextCarriage::Omitted, TextCarriage::Carries],
+        field_words: &[],
+    };
+    let worker = work.worker.frame_mut();
+    let scratch = worker.scratch.prefix_mut();
+    scratch.evaluated_fingerprint = work.plan.0.prefix.fingerprint;
+    scratch.hit_positions.push(1.into());
+    scratch.states.push(MatcherFileState {
+        epoch: scratch.file_epoch,
+        status: MatcherEvalStatus::HitsOwn,
+        hit_end: PrefixHitOffset(1),
+        ..Default::default()
+    });
+    let pass =
+        crate::run::concepts::prefix_match::factory::new(Off, work.input.tree_reader().clone());
+    let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
+    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
+    let tables =
+        crate::run::concepts::prefix_materialize::factory::new(Off, pass, patterns.clone());
+    let owner = super::factory::new(Off, patterns, tables);
+    let result = owner
+        .writer(&mut worker.store, &mut work.context)
+        .materialize_union(&ctx, &mut worker.scratch, &columns)
+        .unwrap();
+    let PrefixResolution::Ready(NodeTable::Materialized(table)) = result else {
+        panic!("expected the matched token's spelling")
+    };
+    let TextLookup::Found(id) = work.context.find_word(b"name".as_slice().into()) else {
+        panic!("the union writer did not intern the matched spelling in the active dictionary")
+    };
+    assert_eq!(table.rows_as_words(), [vec![u64::from(u32::from(id))]]);
 }
 
 fn alternatives() -> SyntaxPrefixProgram {

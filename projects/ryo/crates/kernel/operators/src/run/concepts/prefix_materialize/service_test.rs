@@ -192,16 +192,24 @@ fn check(service: &impl PrefixMaterializeServicePort) {
         TextLookup::Missing
     );
     let buffers = work.worker.frame_mut();
+    assert_eq!(buffers.store.pooled_tables(), 0);
     let projected = check_writer(
         &mut service.writer(&mut buffers.store, &mut work.context),
         &mut buffers.scratch,
         work.input.tree(),
         work.node,
     );
+    // The intermediate source must return to the store before another writer opens.
+    assert_eq!(buffers.store.pooled_tables(), 1);
     let TextLookup::Found(id) = work.context.find_word(b"z".as_slice().into()) else {
         panic!("the selected file dictionary did not receive the spelling")
     };
     assert_eq!(u64::from(projected), u64::from(u32::from(id)));
+    check_deduplication(
+        &mut service.writer(&mut buffers.store, &mut work.context),
+        &mut buffers.scratch,
+        work.node,
+    );
 }
 
 fn check_writer(
@@ -223,7 +231,7 @@ fn check_writer(
         output: &[PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)],
         child_counts: &[],
         stride: 1.into(),
-        dedup: PrefixDedup::None,
+        dedup: PrefixDedup::Distinct,
         validate_base_text: Presence::Present,
         extent: NativeExtent::Own,
         file: 0.into(),
@@ -255,16 +263,10 @@ fn check_writer(
             &mut scratch.spelling,
         )
         .unwrap();
-    let Ok(NodeTable::Materialized(raw)) =
+    let Ok(NodeTable::Materialized(distinct)) =
         service.write_hit_tuples(scratch, &columns, &spec, &[1.into(), 1.into()])
     else {
-        panic!("expected two hits")
-    };
-    assert_eq!(raw.rows_as_words(), [vec![1], vec![1]]);
-    let Ok(NodeTable::Materialized(distinct)) =
-        service.deduplicate_table(scratch, &spec, raw, 2.into())
-    else {
-        panic!("expected a distinct hit")
+        panic!("expected the distinct projection of two identical hits")
     };
     assert_eq!(distinct.rows_as_words(), [vec![1]]);
     assert!(matches!(
@@ -282,4 +284,32 @@ fn check_writer(
         Ok(PrefixResolution::Fallback)
     ));
     projected
+}
+
+/// The union finisher also calls deduplication directly on a prebuilt source table.
+fn check_deduplication(
+    service: &mut impl PrefixWriterServicePort<Store>,
+    scratch: &mut WorkerStorage<TestTable, Shape>,
+    node: PlanNodeId,
+) {
+    let spec = WriteSpec {
+        program: &SyntaxPrefixProgram::default(),
+        node,
+        shape: &crate::test_dispatch::numeric_shape(1),
+        output: &[PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)],
+        child_counts: &[],
+        stride: 1.into(),
+        dedup: PrefixDedup::Distinct,
+        validate_base_text: Presence::Absent,
+        extent: NativeExtent::Own,
+        file: 0.into(),
+    };
+    let raw = TestTable::from_rows(spec.shape, &[&[2], &[1], &[2]]);
+    assert_eq!(raw.rows_as_words(), [vec![2], vec![1], vec![2]]);
+    let Ok(NodeTable::Materialized(distinct)) =
+        service.deduplicate_table(scratch, &spec, raw, 3.into())
+    else {
+        panic!("expected a distinct hit for each position")
+    };
+    assert_eq!(distinct.rows_as_words(), [vec![2], vec![1]]);
 }
