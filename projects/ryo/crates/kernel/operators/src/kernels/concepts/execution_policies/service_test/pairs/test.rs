@@ -2,6 +2,7 @@
 use super::super::CountingOutputs;
 use crate::builder;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::operands::types::OutputColumn;
@@ -217,6 +218,7 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         Off,
         RefuseGroups(Off),
         crate::run::concepts::row_groups::factory::new(Off),
+        CompositeProbeReader::default(),
     );
     let calls = Arc::new(AtomicUsize::default());
     let loans = Recorder::default();

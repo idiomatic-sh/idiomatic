@@ -2,6 +2,9 @@
 
 use super::interface::ColumnsServicePort;
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
+use crate::kernels::concepts::composite_probe::interface::CompositeProbeServicePort as _;
+use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
+use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbeBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::operands::types::{AsOfBound, OutputColumn, Side, StepInputs};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
@@ -328,7 +331,8 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
                         )
                     )
                 ),
-                crate::run::concepts::row_groups::factory::new(Off)
+                crate::run::concepts::row_groups::factory::new(Off),
+                CompositeProbeReader::default()
             ),
             &left.reader(),
             &right.reader(),
@@ -377,6 +381,7 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
             },
             &matcher,
             crate::run::concepts::row_groups::factory::new(Off),
+            CompositeProbeReader::default(),
         ),
         &matcher,
         &left,
@@ -424,18 +429,26 @@ fn check<'m, M>(
     }
 }
 
-fn check_columns<'a, 'm, M>(
-    columns: &mut impl ColumnsServicePort<'a, 0, Matcher = &'m M, Kit = ScanRecorder>,
-    matcher: &'m M,
-    recorder: &ScanRecorder,
-) where
+fn check_columns<'a, 'm, M, S>(columns: &mut S, matcher: &'m M, recorder: &ScanRecorder)
+where
     'm: 'a,
+    S: ColumnsServicePort<'a, 0, Matcher = &'m M, Kit = ScanRecorder>,
     M: ObservationServicePort<Kit = Recorder>,
 {
     assert!(std::ptr::eq(*columns.matcher(), matcher));
     assert!(std::ptr::eq(columns.recorder(), recorder));
     assert_eq!(columns.recorder().scope, "membership");
+    let probes = columns.probes();
     let active = columns.active_pair();
+    let left = [active.left.column(0.into()), active.left.column(1.into())];
+    let right = [active.right.column(1.into()), active.right.column(0.into())];
+    let probe = <S::Probes as CompositeProbeBindingServicePort>::Reader::from((
+        probes,
+        left.as_slice(),
+        right.as_slice(),
+    ));
+    assert_eq!(probe.key_match(0.into(), 0.into()), RowHit::Miss);
+    assert_eq!(probe.key_match(1.into(), 0.into()), RowHit::Hit);
     assert_eq!(active.left.column(0.into()).at(0.into()), 13.into());
     assert_eq!(active.right.column(0.into()).at(0.into()), 11.into());
     let _span = columns.recorder().span("columns.contract".into());

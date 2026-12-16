@@ -18,6 +18,7 @@ use ryo_operators::kernels::concepts::band::interface::BandServicePort;
 use ryo_operators::kernels::concepts::band::schema::{BandHandled, BandRequest};
 use ryo_operators::kernels::concepts::band_binding::interface::BandBindingServicePort;
 use ryo_operators::kernels::concepts::band_paths::interface::BandPathsServicePort;
+use ryo_operators::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use ryo_operators::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
 use ryo_operators::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
@@ -405,6 +406,7 @@ pub(super) fn paired(
             services.clone(),
             Scan(matcher, kit.clone()),
             ryo_operators::run::concepts::row_groups::factory::new(services),
+            CompositeProbeReader::default(),
         ),
         kit,
     )
@@ -444,6 +446,10 @@ impl<
 }
 impl<'a, T: ColumnsServicePort<'a, N>, const N: usize> ColumnsServicePort<'a, N> for Scan<T> {
     type Kit = T::Kit;
+    type Probes = T::Probes;
+    fn probes(&self) -> &'a T::Probes {
+        self.0.probes()
+    }
     type Left = T::Left;
     type Right = T::Right;
     type Writer = T::Writer;

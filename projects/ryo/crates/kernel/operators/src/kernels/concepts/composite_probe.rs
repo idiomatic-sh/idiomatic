@@ -1,2 +1,5 @@
-//! Compare ordered composite key projections.
-pub(crate) mod interface;
+//! Select and compare borrowed composite key projections.
+pub mod interface;
+pub mod types;
+#[cfg(test)]
+mod types_test;

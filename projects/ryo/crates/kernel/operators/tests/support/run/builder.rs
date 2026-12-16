@@ -40,6 +40,7 @@ use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_resources::types::OpenFileBytes;
 use ryo_operators::file_run::{factory as file_run, interface::FileRunServicePort as _};
+use ryo_operators::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::SelectionPolicies;
 use ryo_operators::operator_catalog::errors::OperatorFault;
@@ -112,6 +113,7 @@ pub(crate) fn paired_columns(
         kit.clone(),
         matcher,
         ops::run::concepts::row_groups::factory::new(kit),
+        CompositeProbeReader::default(),
     )
 }
 

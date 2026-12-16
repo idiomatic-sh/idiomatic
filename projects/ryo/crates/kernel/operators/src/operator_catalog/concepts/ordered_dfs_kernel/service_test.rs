@@ -1,5 +1,6 @@
 //! Check the selected recorder and worker scratch on retries.
 use super::interface::OrderedDfsKernelServicePort;
+use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::columns::service_test::{self as pairs, ScanRecorder};
@@ -57,6 +58,7 @@ fn reuses_the_open_pair_after_a_missing_root() {
             crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
         ),
         crate::run::concepts::row_groups::factory::new(Off),
+        CompositeProbeReader::default(),
     );
     let root_table = TestTable::from_rows(&roots, &[&[9]]);
     let edge_table = TestTable::from_rows(&edges, &[&[9, 8, 7, 1]]);

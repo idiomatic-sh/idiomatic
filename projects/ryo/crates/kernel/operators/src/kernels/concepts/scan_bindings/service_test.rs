@@ -5,6 +5,7 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::concepts::axis::interface::AxisServicePort as _;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
+use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
@@ -152,7 +153,12 @@ fn paired_membership_uses_the_selected_policy_for_build_probe_and_deduplication(
         Off,
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
     );
-    let paired = crate::operator_catalog::concepts::columns::factory::new(Off, matcher, groups);
+    let paired = crate::operator_catalog::concepts::columns::factory::new(
+        Off,
+        matcher,
+        groups,
+        CompositeProbeReader::default(),
+    );
     assert_eq!(membership(&paired, RowHit::Hit), [[7], [3]]);
     assert_eq!(calls.membership.load(Ordering::Relaxed), 4);
     assert_eq!(calls.first.load(Ordering::Relaxed), 5);

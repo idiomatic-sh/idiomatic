@@ -1,9 +1,11 @@
 //! Observe the operation through its real file-worker and store ports.
-use super::types::{AntijoinKey, AntijoinShapes, CompositeProbeReader, KeyHash};
+use super::types::{AntijoinKey, AntijoinShapes, KeyHash};
 use crate::cases::Recipe;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::composite_probe::interface::CompositeProbeServicePort as _;
+use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
+use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbeBindingServicePort;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
@@ -830,7 +832,12 @@ fn both_composite_indexes_preserve_the_prefix_and_colliding_suffix() -> Result<(
         let first = AntijoinKey(&fields, 3.into());
         let second = AntijoinKey(&fields, 4.into());
         assert_eq!(
-            CompositeProbeReader(fields.as_slice(), fields.as_slice()).key_match(first.1, second.1),
+            compare(
+                &CompositeProbeReader::default(),
+                fields.as_slice(),
+                first.1,
+                second.1
+            ),
             RowHit::Miss
         );
         assert_eq!(KeyHash::from(first).0, KeyHash::from(second).0);
@@ -851,4 +858,84 @@ fn both_composite_indexes_preserve_the_prefix_and_colliding_suffix() -> Result<(
         assert_eq!(writer.finish().rows_as_words(), expected);
     }
     Ok(())
+}
+
+/// A caller that treats a chosen suffix word as null, incomparable even to itself.
+#[derive(Clone, Copy)]
+struct DistinctNulls(CellWord);
+
+impl CompositeProbeBindingServicePort for DistinctNulls {
+    type Reader<'a, L, R>
+        = CompositeProbeReader<(&'a Self, &'a [L], &'a [R])>
+    where
+        L: ColumnReadServicePort + 'a,
+        R: ColumnReadServicePort + 'a;
+    fn word_match(&self, left: CellWord, right: CellWord) -> RowHit {
+        if left != self.0 && left == right {
+            RowHit::Hit
+        } else {
+            RowHit::Miss
+        }
+    }
+}
+#[test]
+fn selected_reader_controls_composite_matches_and_skew_fallback() -> Result<(), OperatorFault> {
+    let shape = crate::test_dispatch::numeric_shape(2);
+    let args = AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["0".to_owned().into(), "1".to_owned().into()],
+        right_on: vec!["0".to_owned().into(), "1".to_owned().into()],
+    };
+    let matcher = crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+        Off,
+        crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
+    );
+    let groups = crate::run::concepts::row_groups::factory::new(Off);
+    let exact = crate::operator_catalog::concepts::columns::factory::new(
+        Off,
+        &matcher,
+        groups.clone(),
+        CompositeProbeReader::default(),
+    );
+    let distinct = crate::operator_catalog::concepts::columns::factory::new(
+        Off,
+        &matcher,
+        groups,
+        DistinctNulls(u64::MAX.into()),
+    );
+    let mut store = Store::<false>::default();
+    let prepared = store.prepare(&shape);
+    // Tiny scan, postings, then the two possible index directions on a skewed bucket.
+    for (left_count, right_count) in [(1, 1), (5, 16), (32, 80), (96, 80)] {
+        let key = [7, u64::MAX];
+        let left = TestTable::from_rows(&shape, &vec![key.as_slice(); left_count]);
+        let right = TestTable::from_rows(&shape, &vec![key.as_slice(); right_count]);
+        let context = AntijoinContext {
+            file_domain: FileDomain::General,
+            phase: PairPhase::CrossFile,
+            right_reaches: &[],
+        };
+        let shapes = AntijoinShapes {
+            left: &shape,
+            right: &shape,
+        };
+        let mut native = store.write(&prepared, left_count.into());
+        pairs::open(&exact, &left.reader(), &right.reader(), [], &mut native)
+            .antijoin(&args, shapes, context)?;
+        assert_eq!(native.finish().rows_as_words(), Vec::<Vec<u64>>::new());
+        let mut custom = store.write(&prepared, left_count.into());
+        pairs::open(&distinct, &left.reader(), &right.reader(), [], &mut custom)
+            .antijoin(&args, shapes, context)?;
+        assert_eq!(custom.finish().rows_as_words(), vec![key; left_count]);
+    }
+    Ok(())
+}
+
+fn compare<P, C>(probes: &P, fields: &[C], left: RowNumber, right: RowNumber) -> RowHit
+where
+    P: CompositeProbeBindingServicePort,
+    C: ColumnReadServicePort,
+{
+    P::Reader::from((probes, fields, fields)).key_match(left, right)
 }

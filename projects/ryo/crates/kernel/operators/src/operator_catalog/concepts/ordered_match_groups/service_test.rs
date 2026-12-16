@@ -1,5 +1,6 @@
 //! Compare distinct spelling identities and the full signed range of compound keys.
 use super::interface::OrderedMatchGroupsServicePort;
+use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::item_test::outcomes;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
@@ -135,7 +136,12 @@ where
         column: "id".to_owned().into(),
     });
     let groups = crate::run::concepts::row_groups::factory::new(Off);
-    let binding = crate::operator_catalog::concepts::columns::factory::new(Off, owner, groups);
+    let binding = crate::operator_catalog::concepts::columns::factory::new(
+        Off,
+        owner,
+        groups,
+        CompositeProbeReader::default(),
+    );
     let mut matched = TestWriter::new(&crate::test_dispatch::numeric_shape(2));
     {
         let mut session = pairs::open(&binding, &left_reader, &right_reader, [], &mut matched);
@@ -215,6 +221,7 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
             pair_kit.clone(),
             &owner,
             groups,
+            CompositeProbeReader::default(),
         );
         let mut writer = TestWriter::new(&Shape::from(Vec::new()));
         let left_reader = left.reader();
@@ -363,7 +370,12 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
     let keys = crate::operator_catalog::concepts::ordered_match_keys::factory::new(kit.clone());
     let owner = super::factory::new(Off, FirstMatch(keys));
     let groups = crate::run::concepts::row_groups::factory::new(Off);
-    let binding = crate::operator_catalog::concepts::columns::factory::new(Off, &owner, groups);
+    let binding = crate::operator_catalog::concepts::columns::factory::new(
+        Off,
+        &owner,
+        groups,
+        CompositeProbeReader::default(),
+    );
     let mut writer = TestWriter::new(&shape);
     {
         let lhs = left.reader();

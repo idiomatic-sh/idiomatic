@@ -1,5 +1,6 @@
 //! The `columns` contract.
 
+use crate::kernels::concepts::composite_probe_binding::interface::CompositeProbeBindingServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use instrumentation::Instruments;
@@ -33,6 +34,10 @@ pub trait ColumnsServicePort<'scan, const N: usize> {
     type Kit: Instruments + 'scan;
     /// Selected ordered pairing strategy.
     type Matcher: 'scan;
+    /// Composite antijoin policy installed before opening either reader.
+    type Probes: CompositeProbeBindingServicePort + 'scan;
+    /// Borrow the worker policy independently of the mutable writer.
+    fn probes(&self) -> &'scan Self::Probes;
     /// Outer input.
     type Left: TableColumnsServicePort + 'scan;
     /// Lookup input.

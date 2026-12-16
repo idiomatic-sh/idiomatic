@@ -166,17 +166,3 @@ pub(crate) struct AntijoinShapes<'a> {
     /// Shape of the right input.
     pub right: &'a Shape,
 }
-
-/// Compare composite keys in the planned probe order without copying their cells.
-pub(crate) struct CompositeProbeReader<'a, L, R>(
-    /// Key columns for the left row.
-    pub(super) &'a [L],
-    /// Corresponding key columns for the right row.
-    pub(super) &'a [R],
-);
-
-impl<'a, L, R> From<(&'a [L], &'a [R])> for CompositeProbeReader<'a, L, R> {
-    fn from((left, right): (&'a [L], &'a [R])) -> Self {
-        Self(left, right)
-    }
-}
