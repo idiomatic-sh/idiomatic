@@ -8,6 +8,7 @@ use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Recording;
 use crate::run::types::{PreparedShapeId, TextCarriage, WriterSlot};
 use crate::test_tables::TestTable;
+use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
     prepare::types::TreeForm, run::types::NativeExtent, run::types::NodeTable, test_operations,
@@ -16,6 +17,7 @@ use crate::{
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use instrumentation::recording::{PointSnapshot, Snapshot, ThreadSnapshot};
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::types::{ByteSpan, CellKind};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
@@ -410,7 +412,10 @@ fn token_spellings_and_byte_coordinates_share_the_open_file() {
     check_tokens(&super::factory::new(Off));
 }
 
-fn check_tokens<T: NativeTablesServicePort>(tables: &T) {
+fn check_tokens<T>(tables: &T)
+where
+    T: NativeTablesServicePort,
+{
     let mut work = test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     work.context.bytes = "x\r\nβ\rZ".as_bytes().to_vec();
     work.input.text_policy = vec![TextCarriage::Omitted, TextCarriage::Carries];
@@ -421,29 +426,28 @@ fn check_tokens<T: NativeTablesServicePort>(tables: &T) {
     writer.leave_node(7.into());
     let _root = writer.finished();
 
-    let expected = ["", "β", "decoded"].map(|text| {
-        [u64::from(u32::from(
-            work.context.intern_word(text.as_bytes().into()),
-        ))]
-    });
     let projection = NativeProjection {
         writer: WriterSlot::Source,
         shape: &crate::test_dispatch::numeric_shape(1),
         form: TreeForm::Elements,
         columns: &[2.into()],
     };
-    assert_eq!(
-        T::Rows::from((
-            tables,
-            work.worker.frame_mut(),
-            &work.input,
-            &mut work.context
-        ))
-        .materialize(projection, NativeExtent::Whole, 0.into())
-        .unwrap()
-        .rows_as_words(),
-        expected
-    );
+    let actual = T::Rows::from((
+        tables,
+        work.worker.frame_mut(),
+        &work.input,
+        &mut work.context,
+    ))
+    .materialize(projection, NativeExtent::Whole, 0.into())
+    .unwrap()
+    .rows_as_words();
+    let expected = ["", "β", "decoded"].map(|text| {
+        let TextLookup::Found(id) = work.context.find_word(text.as_bytes().into()) else {
+            panic!("missing interned spelling {text:?}");
+        };
+        [u64::from(u32::from(id))]
+    });
+    assert_eq!(actual, expected);
     let places = NativeProjection {
         shape: &crate::test_dispatch::numeric_shape(4),
         form: TreeForm::Places,
@@ -462,4 +466,34 @@ fn check_tokens<T: NativeTablesServicePort>(tables: &T) {
         .rows_as_words(),
         [[3, 3, 0, 1], [2, 2, 0, 2]]
     );
+
+    // Reuse the same byte offsets on another file without any line breaks.
+    work.worker.ended();
+    work.context.bytes = b"abcdefg".to_vec();
+    assert_eq!(
+        T::Rows::from((
+            tables,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context
+        ))
+        .project(places, NativeExtent::Whole, 0.into(), &[2.into(), 1.into()])
+        .unwrap()
+        .rows_as_words(),
+        [[1, 1, 6, 7], [1, 1, 3, 5]]
+    );
+    work.worker.ended();
+    work.context.bytes.truncate(4);
+    let before = work.worker.frame().scratch.temporaries.len();
+    for invalid in [places, projection] {
+        let result = T::Rows::from((
+            tables,
+            work.worker.frame_mut(),
+            &work.input,
+            &mut work.context,
+        ))
+        .project(invalid, NativeExtent::Whole, 0.into(), &[1.into()]);
+        assert!(matches!(result, Err(OperatorFault::InvalidSpan)));
+        assert_eq!(work.worker.frame().scratch.temporaries.len(), before);
+    }
 }
