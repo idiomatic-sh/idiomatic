@@ -1,7 +1,6 @@
 //! Unit proofs for `run::concepts::prefix_materialize::service` suspension and empty guards.
 #![cfg(test)]
 use super::types::{KindPositions, MatchSource, PendingMatcher, WriteSpec};
-use crate::compare::service_test::Calls;
 use crate::compare::types::LiteralWord;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
@@ -36,6 +35,7 @@ use crate::run::types::WorkerStorage;
 use crate::run::types::{FieldWords, NativeExtent};
 use crate::steps::types::PlanNodeId;
 use crate::test_dispatch;
+use crate::test_observed::Calls;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker as builder;
 use crate::test_worker::{Context, Inputs};

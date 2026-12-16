@@ -2,7 +2,6 @@
 use super::interface::{RowConstructorServicePort, ScalarEvaluationServicePort};
 use crate::compare::collections::functions::interface::{FunctionKind, PredicateMode};
 use crate::compare::concepts::expression_binding::interface::ExpressionBindingServicePort;
-use crate::compare::concepts::row_evaluation::interface::RowEvaluationServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServicePort;
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort;
@@ -94,7 +93,7 @@ impl<
         C: ColumnRead + 'a,
     {
         move |columns, answers| {
-            let mut scan = RowEvaluationService::new(self.kit, self.binder, self, columns, answers);
+            let mut scan = RowScan::new(self.kit, self.binder, self, columns, answers);
             move |term: &Scalar, rows: &[RowNumber]| scan.evaluate_row(term, rows)
         }
     }
@@ -622,7 +621,7 @@ impl<
 }
 
 /// Retain the open readers and cache for all expressions on a scan.
-struct RowEvaluationService<'a, B, S, C> {
+struct RowScan<'a, B, S, C> {
     /// Use the same binder for row and file expressions.
     binder: &'a B,
     /// Worker holding the file dictionary and scalar choices.
@@ -632,7 +631,7 @@ struct RowEvaluationService<'a, B, S, C> {
     /// Shared predicate results for this worker.
     answers: &'a mut AnswerBank,
 }
-impl<'a, B, S, C> RowEvaluationService<'a, B, S, C> {
+impl<'a, B, S, C> RowScan<'a, B, S, C> {
     /// Borrow the resources together before visiting a row.
     pub(super) fn new<I>(
         kit: &I,
@@ -644,22 +643,19 @@ impl<'a, B, S, C> RowEvaluationService<'a, B, S, C> {
     where
         I: Instruments,
     {
-        kit.measure_leaf(
-            concat!(module_path!(), stringify!(::row_evaluator)).into(),
-            || Self {
-                binder,
-                scan,
-                columns,
-                answers,
-            },
-        )
+        kit.measure_leaf(concat!(module_path!(), "::row_evaluator").into(), || Self {
+            binder,
+            scan,
+            columns,
+            answers,
+        })
     }
 }
 impl<
     B: ExpressionBindingServicePort,
     S: ScalarValuesServicePort + ScalarDispatchServicePort,
     C: ColumnRead,
-> RowEvaluationService<'_, B, S, C>
+> RowScan<'_, B, S, C>
 {
     /// Resolve the selected source and column before reading the supplied position.
     fn column(
@@ -680,13 +676,6 @@ impl<
         let row = *rows.get(table).ok_or(OperatorFault::MissingInput)?;
         Ok(ScalarCell(kind, cursor.at(row)))
     }
-}
-impl<
-    B: ExpressionBindingServicePort,
-    S: ScalarValuesServicePort + ScalarDispatchServicePort,
-    C: ColumnRead,
-> RowEvaluationServicePort for RowEvaluationService<'_, B, S, C>
-{
     /// Evaluate one bound expression, preserving left-to-right short circuiting.
     fn evaluate_row(
         &mut self,

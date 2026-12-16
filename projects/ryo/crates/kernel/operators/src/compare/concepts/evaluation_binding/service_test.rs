@@ -9,11 +9,12 @@ use crate::compare::concepts::scalar_evaluation::interface::ScalarEvaluationServ
 use crate::compare::concepts::scalar_selection::interface::ScalarSelectionServicePort as _;
 use crate::compare::schema::FileDecision;
 use crate::compare::schema::ScalarCell;
-use crate::compare::service_test::{Calls, Remap};
+use crate::compare::service_test::Remap;
 use crate::compare::types::{Function, PredicateOutcome, Scalar};
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::test_observed::Calls;
 use crate::test_worker::Context;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

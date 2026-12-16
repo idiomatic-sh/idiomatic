@@ -8,7 +8,6 @@ pub mod glob_matching;
 /// Pattern data for prepared comparisons.
 pub mod glob_pattern;
 pub(crate) mod kernel_binding;
-pub(crate) mod row_evaluation;
 /// Scalar bindings used by evaluators.
 pub mod scalar_bindings;
 pub(crate) mod scalar_dispatch;

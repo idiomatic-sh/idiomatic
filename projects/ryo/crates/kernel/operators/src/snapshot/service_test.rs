@@ -12,7 +12,6 @@ use super::types::{
     SelectionSnapshot, ShapePoolId, StopDepsSnapshot, StopFlagsBits, SubgraphWeightValue,
     TraversalCostSnapshot,
 };
-use crate::compare::service_test::Calls;
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, LiteralText,
     PlanConstant, PlanExpression, RowComparison, SourceAlias,
@@ -39,6 +38,7 @@ use crate::snapshot::schema::{
     SnapshotWord, SyntaxPrefixSnapshot, TreePatternSnapshot, UnionBranchSnapshot,
 };
 use crate::steps::types::{PlanNodeId, RelationInput, StepNumber};
+use crate::test_observed::Calls;
 use crate::worker::interface::WorkerServicePort as _;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, Off};

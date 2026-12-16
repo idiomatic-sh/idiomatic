@@ -1,17 +1,17 @@
 //! A second worker must never pick up the first worker's policies.
 use super::super::availability;
 use crate::builder;
-use crate::compare::service_test::Calls;
 use crate::kernels::concepts::execution_policies::factory;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::select_order;
-use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
 use crate::run::concepts::{inputs, native_keyed, native_tables, writers};
 use crate::run::types::{FileBuffers, NodeTable, Publication};
+use crate::test_observed::Calls;
+use crate::test_observed::ScanRecorder;
 use crate::test_tables::Store;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use instrumentation::Off;

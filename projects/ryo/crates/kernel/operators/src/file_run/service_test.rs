@@ -1,6 +1,5 @@
 //! Exercise the same file contract on the outer worker and nested producer.
 use super::interface::FileRunServicePort;
-use crate::compare::service_test::Calls;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
@@ -18,6 +17,7 @@ use crate::run::types::NodeTable;
 use crate::run::types::{NativeExtent, TextCarriage};
 use crate::steps::types::PlanNodeId;
 use crate::stops::types::StopAnswer;
+use crate::test_observed::Calls;
 use crate::test_operations;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::{self, Work};

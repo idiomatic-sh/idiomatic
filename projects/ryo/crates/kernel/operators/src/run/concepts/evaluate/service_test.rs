@@ -1,11 +1,9 @@
 //! Verify demanded node evaluation helpers and step counts.
 use super::interface::EvaluateServicePort;
-use crate::compare::service_test::Calls;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
-use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::{OperatorCall, ProjectArguments};
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
@@ -24,6 +22,8 @@ use crate::run::types::{
 use crate::steps::types::PlanNodeId;
 use crate::stops::interface::StopsServicePort;
 use crate::stops::types::StopAnswer;
+use crate::test_observed::Calls;
+use crate::test_observed::ScanRecorder;
 use crate::test_operations;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker;

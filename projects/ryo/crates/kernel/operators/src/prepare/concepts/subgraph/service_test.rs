@@ -3,7 +3,6 @@ use super::interface::SubgraphServicePort;
 use crate::prepare::schema::PartitionRoot;
 use crate::prepare::types::StaticPartitionEntry;
 
-use crate::compare::service_test::Calls;
 use crate::operands::types::{
     CountMark, OrderComparison, OrderKind, ProbeMark, RowCondition, SelectSource, SelectedColumns,
     SortDirection,
@@ -16,6 +15,7 @@ use crate::prepare::types::{
     ProbeReachability, StepScope,
 };
 use crate::snapshot::interface::SnapshotServicePort as _;
+use crate::test_observed::Calls;
 use crate::worker::interface::WorkerServicePort as _;
 use crate::{
     compare::types::SourceAlias, operator_catalog::types::AntijoinArguments,

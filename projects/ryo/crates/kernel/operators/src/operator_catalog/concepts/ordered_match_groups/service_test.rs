@@ -10,10 +10,11 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
-use crate::operator_catalog::concepts::columns::service_test::{self as pairs, ScanRecorder};
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_keys::interface::OrderedMatchKeysServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use crate::test_observed::ScanRecorder;
 use crate::test_tables::{TestTable, TestWriter};
 use crate::{operands::types::AsOfBound, operator_catalog::errors::OperatorFault};
 use instrumentation::Instruments as _;

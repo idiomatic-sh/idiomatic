@@ -1,7 +1,6 @@
 //! Unit tests for `SymbolSet` bitmask lookup.
 use super::interface::SetsServicePort;
 use crate::compare::schema::MembershipHit;
-use crate::compare::service_test::Calls;
 use crate::compare::types::{
     BitMask, BlockIndex, LiteralWord, Membership, Scalar, SymbolSet, SymbolSetBlock,
 };
@@ -11,6 +10,7 @@ use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::FileBuffers;
 use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
+use crate::test_observed::Calls;
 use crate::test_tables::TestTable;
 use crate::{
     compare::types::Comparator,

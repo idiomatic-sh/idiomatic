@@ -23,7 +23,7 @@ use crate::operator_catalog::collections::operators::select::types::{
     Candidates, Multiplicity, Selection,
 };
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
-use crate::operator_catalog::concepts::columns::service_test::{self as pairs, ScanRecorder};
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName};
 use crate::prepare::types::StepScope;
@@ -35,6 +35,7 @@ use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, Publication, WriterSlot};
+use crate::test_observed::ScanRecorder;
 use crate::test_tables::{Store, TestTable, TestWriter};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::{builder, test_kernels, test_operations};

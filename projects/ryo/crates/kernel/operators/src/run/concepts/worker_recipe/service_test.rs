@@ -1,11 +1,9 @@
 //! Shared recipe checks use the worker and store selected by the caller.
 use super::interface::WorkerRecipeServicePort;
-use crate::compare::service_test::Calls;
 use crate::compare::types::FunctionItems;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernels::types::PreparedStep;
-use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::BoundNode;
@@ -16,6 +14,8 @@ use crate::run::types::{FileBuffers, NodeTable, Publication, TableHandle};
 use crate::run_driver::interface::RunDriverServicePort;
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
+use crate::test_observed::Calls;
+use crate::test_observed::ScanRecorder;
 use crate::test_tables::{Store, TestTable};
 use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;

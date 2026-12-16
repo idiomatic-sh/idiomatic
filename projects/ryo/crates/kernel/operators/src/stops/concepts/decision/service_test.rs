@@ -1,7 +1,6 @@
 //! Verify the scoped stop decision against a real prepared plan.
 use super::interface::DecisionServicePort;
 use super::service::DecisionFactory;
-use crate::compare::service_test::Calls;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::interface::FileRunServicePort as _;
@@ -19,6 +18,7 @@ use crate::steps::types::{NodeAddress, PlanNodeId};
 use crate::stop_file::interface::StopFileServicePort;
 use crate::stops::concepts::proof::interface::ProofServicePort;
 use crate::stops::types::StopAnswer;
+use crate::test_observed::Calls;
 use crate::test_tables::Store;
 use crate::test_tables::TestTable;
 use crate::test_worker::{self, Work};

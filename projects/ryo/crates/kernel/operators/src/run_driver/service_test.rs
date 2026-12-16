@@ -1,11 +1,11 @@
 //! Exercise a recursive driver independently from the worker's normal stop policy.
 use super::interface::RunDriverServicePort;
-use crate::compare::service_test::Calls;
 use crate::file_run::interface::FileRunServicePort as _;
 use crate::file_run::service_test as files;
 use crate::prefix::interface::PrefixServicePort as _;
 use crate::prefix::types::{MatcherEvalStatus, PrefixResolution};
 use crate::run::interface::RunServicePort;
+use crate::test_observed::Calls;
 use crate::test_tables::Store;
 use crate::test_worker::Work;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;

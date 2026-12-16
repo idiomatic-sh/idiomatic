@@ -35,6 +35,7 @@ use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::run::types::FileBuffers;
 use crate::scalar_match::interface::ScalarMatchServicePort as _;
+use crate::test_observed::Calls;
 use crate::test_tables::Store;
 use crate::test_worker::Context;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
@@ -71,22 +72,6 @@ impl From<&BoundComparison> for Function {
             BoundPredicate::Finite(_) => Self::FloatTextGreaterOrEqual,
             BoundPredicate::Successor(_) => Self::IntegerSuccessor,
         }
-    }
-}
-
-/// A completed operation count on the worker thread.
-#[derive(Debug)]
-pub(crate) struct Calls(pub(crate) &'static str, pub(crate) u64);
-
-impl PartialEq<Calls> for Recorder {
-    fn eq(&self, other: &Calls) -> bool {
-        let snapshot = self.snapshot().expect("all operation scopes closed");
-        snapshot
-            .threads
-            .get(&std::thread::current().id())
-            .and_then(|thread| thread.points.get(other.0))
-            .map_or(0, |point| point.calls)
-            == other.1
     }
 }
 

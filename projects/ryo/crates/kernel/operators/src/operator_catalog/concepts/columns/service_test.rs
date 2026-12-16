@@ -21,10 +21,10 @@ use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServi
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::AsOfArguments;
+use crate::test_observed::ScanRecorder;
 use crate::test_tables::{TestCursor, TestTable, TestWriter};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, RowHit, ShapeColumn};
@@ -35,35 +35,6 @@ use ryo_table::{
     stored_read::interface::StoredReadServicePort as StoredRead,
     table::types::{CellWord, Count, RowCount, RowNumber},
 };
-
-/// Distinguish the selected observer from the independent matcher and merger recorders.
-#[derive(Clone)]
-pub(crate) struct ScanRecorder {
-    /// Scope selected at worker construction.
-    pub(crate) scope: &'static str,
-    /// Real observations made by the worker.
-    pub(crate) events: Recorder,
-}
-
-impl Instruments for ScanRecorder {
-    type Start = <Recorder as Instruments>::Start;
-
-    fn enter(&self, point: PointName) -> Self::Start {
-        self.events.enter(point)
-    }
-
-    fn measure_leaf<T>(&self, point: PointName, operation: impl FnOnce() -> T) -> T {
-        self.events.measure(point, operation)
-    }
-
-    fn outcome(&self, point: PointName, outcome: OutcomeName) {
-        self.events.outcome(point, outcome);
-    }
-
-    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
-        self.events.leave(start, counts);
-    }
-}
 
 /// Open the selected worker's session for a test scan.
 pub(crate) fn open<'a, B, L, R, W, const N: usize>(

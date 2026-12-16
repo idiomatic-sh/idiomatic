@@ -37,7 +37,6 @@ use ryo_table::table::types::CellKind;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
-use crate::compare::service_test::Calls;
 use crate::compare::types::{FunctionItems, Scalar};
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
@@ -45,7 +44,6 @@ use crate::kernels::concepts::partition_probe::interface::PartitionProbeServiceP
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
-use crate::operator_catalog::concepts::columns::service_test::ScanRecorder;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::{Producer, StepScope};
 use crate::run::concepts::evaluate::interface::EvaluateServicePort as _;
@@ -60,6 +58,8 @@ use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
 use crate::run::types::{FileBuffers, Publication, TableHandle};
 use crate::steps::types::{NodeAddress, PlanNodeId};
+use crate::test_observed::Calls;
+use crate::test_observed::ScanRecorder;
 use crate::test_tables::{Store, TestTable};
 use crate::{builder, test_operations};
 use instrumentation::Off;

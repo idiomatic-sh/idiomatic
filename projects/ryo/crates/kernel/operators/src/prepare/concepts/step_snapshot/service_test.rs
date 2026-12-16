@@ -2,7 +2,6 @@
 use super::interface::StepSnapshotServicePort;
 use super::types::{PoolEncoder, RestoredPools};
 use crate::compare::concepts::glob_pattern::types::{AuthoredGlob, GlobIndex, OwnedGlobText};
-use crate::compare::service_test::Calls;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::{
     BoundNode, Consumers, Gate, NodeProfile, RowFailure, StepScope, StepSummary, StopDeps,
@@ -18,6 +17,7 @@ use crate::snapshot::types::{
     TraversalCostSnapshot,
 };
 use crate::steps::types::RelationInput;
+use crate::test_observed::Calls;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;

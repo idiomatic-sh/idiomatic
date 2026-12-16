@@ -1,6 +1,5 @@
 //! Captures own the original inputs independently of the transient plan.
 use super::interface::LogicalProgramServicePort;
-use crate::compare::service_test::Calls;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::LogicalCapacity;
 use crate::prepare::types::{
@@ -9,6 +8,7 @@ use crate::prepare::types::{
     StepScope, SubjectScope,
 };
 use crate::steps::types::PlanNodeId;
+use crate::test_observed::Calls;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;

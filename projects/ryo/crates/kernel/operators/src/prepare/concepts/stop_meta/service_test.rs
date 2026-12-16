@@ -1,11 +1,11 @@
 //! Unit tests for static `StopFlags` and `StopDeps` precomputation.
 use super::interface::StopMetaServicePort;
-use crate::compare::service_test::Calls;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::constants::{STOP_FLAG_BASE_FACT, STOP_FLAG_FILE, STOP_FLAG_KIND};
 use crate::prepare::schema::StopMask;
 use crate::prepare::types::{PlanInput, StopDeps};
 use crate::prepare::types::{PreparedProgram, StopFlags};
+use crate::test_observed::Calls;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;

@@ -14,7 +14,6 @@ use crate::compare::concepts::scalar_dispatch::interface::ScalarDispatchServiceP
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort as _;
 use crate::compare::concepts::scalar_values::interface::ScalarValuesServicePort as _;
 use crate::compare::schema::ScalarCell;
-use crate::compare::service_test::Calls;
 use crate::compare::types::{AnswerScope, BoundComparison, BoundPredicate, PlanNumber};
 use crate::compare::types::{
     Comparator, ExpressionColumn, ExpressionPair, Function, FunctionCall, Membership,
@@ -25,6 +24,7 @@ use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort as _;
 use crate::operator_catalog::errors::InvalidPatternFault;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::test_observed::Calls;
 use crate::test_worker::Context;
 use crate::{
     compare::types::FunctionItems, operands::types::CountMark, operands::types::ProbeMark,
