@@ -413,17 +413,17 @@ fn shrink_worklist(queue: &mut WorkQueue, cap: Count) {
     shrink_vec(&mut queue.lattice.above, cap);
     shrink_vec(&mut queue.lattice.joins, cap);
     shrink_vec(&mut queue.lattice.counts, cap);
-    if queue.walk.traversal.held.capacity() > limit {
-        queue.walk.traversal.held.clear();
-        queue.walk.traversal.held.shrink_to(limit);
+    if queue.traversal.held.capacity() > limit {
+        queue.traversal.held.clear();
+        queue.traversal.held.shrink_to(limit);
     }
-    if queue.walk.traversal.queue.capacity() > limit {
-        queue.walk.traversal.queue.clear();
-        queue.walk.traversal.queue.shrink_to(limit);
+    if queue.traversal.queue.capacity() > limit {
+        queue.traversal.queue.clear();
+        queue.traversal.queue.shrink_to(limit);
     }
-    if queue.walk.traversal.emitted.capacity() > limit {
-        queue.walk.traversal.emitted.clear();
-        queue.walk.traversal.emitted.shrink_to(limit);
+    if queue.traversal.emitted.capacity() > limit {
+        queue.traversal.emitted.clear();
+        queue.traversal.emitted.shrink_to(limit);
     }
 }
 

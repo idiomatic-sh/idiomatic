@@ -1,25 +1,15 @@
-//! Catalog shape and per-root frontier behavior for the worklist operator.
-use crate::kernels::concepts::columns::schema::OpenedColumns;
+//! Schema and execution point for the catalog worklist operator.
 use crate::operands::types::StepInputs;
-use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
-use crate::operator_catalog::concepts::columns::schema::StepShape;
-use crate::operator_catalog::concepts::columns::schema::{FieldIndex, NamedField, SelectedFields};
-use crate::operator_catalog::concepts::worklist_columns::interface::WorklistColumnsServicePort;
-use crate::operator_catalog::concepts::worklist_columns::schema::WorklistColumns;
-use crate::operator_catalog::concepts::worklist_lattice::schema::StateId;
-use crate::operator_catalog::concepts::worklist_traversal::interface::WorklistTraversalServicePort;
-use crate::operator_catalog::concepts::worklist_traversal::schema::{
-    Scheduled, Transition, Traversal,
-};
+use crate::operator_catalog::concepts::columns::schema::{NamedField, SelectedFields, StepShape};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::WorklistArguments;
-use instrumentation::Instruments as _;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::ShapeColumn;
-use ryo_table::table::types::{CellKind, CellWord, RowNumber};
+use ryo_table::table::types::{CellKind, ShapeColumn};
+
+impl WorklistArguments {
+    /// Historical item timing covers validation, binding and the complete traversal.
+    pub(crate) const RUN: &'static str = concat!(module_path!(), stringify!(::run));
+}
 
 /// The input steps read by this call, in written order.
 fn inputs(arguments: &WorklistArguments) -> StepInputs {
@@ -91,92 +81,3 @@ fn shape(arguments: &WorklistArguments, shapes: &[&Shape]) -> Result<Shape, Oper
 }
 
 item!(WorklistItem, Worklist, WorklistArguments);
-
-impl WorklistTraversalServicePort for Traversal {
-    fn start(&mut self, first: RowNumber, origin: CellWord, state: StateId) {
-        self.held.clear();
-        let _: Option<StateId> = self.held.insert(origin, state);
-        self.queue.clear();
-        self.queue.push_back(Scheduled::Root(first));
-        self.emitted.clear();
-    }
-    fn next(&mut self) -> Option<Scheduled> {
-        self.queue.pop_front()
-    }
-    fn state(&self, from: CellWord) -> Option<StateId> {
-        self.held.get(&from).copied()
-    }
-    fn reach(
-        &mut self,
-        edge: RowNumber,
-        to: CellWord,
-        bottom: StateId,
-        reached: StateId,
-    ) -> Option<StateId> {
-        let old = self.held.entry(to).or_insert(bottom);
-        if reached != *old {
-            *old = reached;
-            self.queue.push_back(Scheduled::Target(edge));
-        }
-        self.emitted
-            .insert(Transition { edge, reached })
-            .then_some(reached)
-    }
-}
-
-impl<'scan, Session: ColumnsServicePort<'scan, 0>> WorklistColumnsServicePort<'scan> for Session {
-    fn bind_worklist(
-        &mut self,
-        arguments: &WorklistArguments,
-        root_shape: &Shape,
-        edge_shape: &Shape,
-        root_keys: &[ColumnNumber],
-        edge_keys: &[ColumnNumber],
-    ) -> Result<WorklistColumns<'scan, Self::Left, Self::Right>, OperatorFault> {
-        self.recorder()
-            .measure(concat!(module_path!(), "::run").into(), || {
-                let pair = self.active_pair();
-                let roots = pair.left;
-                let edges = pair.right;
-                let (mut root_opened, mut edge_opened) =
-                    (OpenedColumns::default(), OpenedColumns::default());
-                let root_fields = roots.bind_columns(&mut root_opened, root_keys);
-                let edge_fields = edges.bind_columns(&mut edge_opened, edge_keys);
-                let root_column = ColumnNumber::try_from(FieldIndex(root_shape, &arguments.root))?;
-                let state_column =
-                    ColumnNumber::try_from(FieldIndex(root_shape, &arguments.state))?;
-                let [entity, initial] =
-                    [root_column, state_column].map(|col| roots.open_column(&mut root_opened, col));
-                let output_kinds = [root_column, state_column].map(|column| roots.kind(column));
-
-                let source = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.source))?,
-                );
-                let target = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.destination))?,
-                );
-                let before = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.before))?,
-                );
-                let after = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.after))?,
-                );
-                let rank = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.order))?,
-                );
-
-                Ok(WorklistColumns {
-                    root_keys: root_fields,
-                    edge_keys: edge_fields,
-                    roots: [entity, initial],
-                    edges: [source, target, before, after, rank],
-                    kinds: output_kinds,
-                })
-            })
-    }
-}

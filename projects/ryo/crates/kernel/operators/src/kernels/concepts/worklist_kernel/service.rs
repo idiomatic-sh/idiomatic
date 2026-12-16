@@ -8,7 +8,7 @@ use crate::operator_catalog::concepts::row_output::interface::RowOutputServicePo
 use crate::operator_catalog::concepts::worklist_columns::interface::WorklistColumnsServicePort as _;
 use crate::operator_catalog::concepts::worklist_columns::schema::WorklistColumns;
 use crate::operator_catalog::concepts::worklist_lattice::interface::WorklistLatticeServicePort;
-use crate::operator_catalog::concepts::worklist_traversal::interface::WorklistTraversalServicePort as _;
+use crate::operator_catalog::concepts::worklist_traversal::interface::WorklistTraversalServicePort;
 use crate::operator_catalog::concepts::worklist_traversal::schema::Scheduled;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::WorklistArguments;
@@ -141,39 +141,44 @@ impl<R: TableColumns, E: TableColumns> WorklistColumns<'_, R, E> {
 }
 
 /// Borrowed execution state for the current step.
-pub(super) struct WorklistKernelService<'a, I, C, L> {
+pub(super) struct WorklistKernelService<'a, I, C, L, F> {
     /// The observer retained by the selected column session.
     kit: &'a I,
     /// Reader pair and output writer.
     columns: C,
     /// Order and spelling resolution for this run.
     lattice: L,
-    /// Reusable indices and frontier.
+    /// Scheduling and state transitions chosen for this run.
+    traversal: F,
+    /// Reusable sorted row indices.
     rows: &'a mut WorklistRows,
 }
-impl<'a, I: Instruments, C, L> WorklistKernelService<'a, I, C, L> {
+impl<'a, I: Instruments, C, L, F> WorklistKernelService<'a, I, C, L, F> {
     /// Keep all reusable dependencies out of the execution request.
     pub(super) const fn new(
         kit: &'a I,
         columns: C,
         lattice: L,
+        traversal: F,
         rows: &'a mut WorklistRows,
     ) -> Self {
         Self {
             kit,
             columns,
             lattice,
+            traversal,
             rows,
         }
     }
 }
 
-impl<'a, I, C, L> WorklistKernelServicePort for WorklistKernelService<'a, I, C, L>
+impl<'a, I, C, L, F> WorklistKernelServicePort for WorklistKernelService<'a, I, C, L, F>
 where
     I: Instruments,
     C: ColumnsServicePort<'a, 0>,
     C::Writer: TableWriteServicePort,
     L: WorklistLatticeServicePort,
+    F: WorklistTraversalServicePort,
 {
     fn write_worklist(
         &mut self,
@@ -182,95 +187,99 @@ where
         edge_shape: &Shape,
         lattice_shape: &Shape,
     ) -> Result<(), OperatorFault> {
-        self.kit
-            .measure_result(concat!(module_path!(), "::write_worklist").into(), || {
-                let scratch = &mut *self.rows;
-                let lattice = &mut self.lattice;
-                let Some(bottom) = lattice.read_lattice(
-                    ColumnNumber::try_from(FieldIndex(lattice_shape, &arguments.lower))?,
-                    ColumnNumber::try_from(FieldIndex(lattice_shape, &arguments.upper))?,
-                )?
-                else {
-                    let pair = self.columns.active_pair();
-                    return empty_lattice(pair.left.rows(), pair.right.rows());
-                };
-                select_keys(&mut scratch.root_keys, root_shape, &arguments.root_keys)?;
-                select_keys(&mut scratch.edge_keys, edge_shape, &arguments.edge_keys)?;
-                let fields = self.columns.bind_worklist(
-                    arguments,
-                    root_shape,
-                    edge_shape,
-                    &scratch.root_keys,
-                    &scratch.edge_keys,
-                )?;
-                let PairIo {
-                    left: roots,
-                    right: edges,
-                    related: [],
-                    writer: output,
-                } = self.columns.active_pair();
-                scratch.root_kinds.clear();
-                scratch
-                    .root_kinds
-                    .extend(scratch.root_keys.iter().map(|&column| roots.kind(column)));
-                let [entity, initial] = fields.roots;
-                let [_, target, before, after, rank] = fields.edges;
-                scratch.edges.clear();
-                for row in RowNumbers::try_from(edges.rows())? {
-                    let _after_state = lattice.state_id(after.at(row))?;
-                    let _before_state = lattice.state_id(before.at(row))?;
-                    scratch.edges.push(row);
-                }
-                fields.order_edges(&mut scratch.edges)?;
-                let compare_roots =
-                    |&left: &RowNumber, &right: &RowNumber| fields.compare_roots(left, right);
-                scratch.roots.clear();
-                scratch.roots.extend(RowNumbers::try_from(roots.rows())?);
-                scratch.roots.sort_unstable_by(compare_roots);
-                let groups = scratch
-                    .roots
-                    .chunk_by(|left, right| compare_roots(left, right).is_eq());
-                for group in groups {
-                    let Some(&first) = group.first() else {
-                        continue;
+        self.kit.measure(WorklistArguments::RUN.into(), || {
+            self.kit.measure_result(
+                concat!(module_path!(), stringify!(::write_worklist)).into(),
+                || {
+                    let scratch = &mut *self.rows;
+                    let lattice = &mut self.lattice;
+                    let Some(bottom) = lattice.read_lattice(
+                        ColumnNumber::try_from(FieldIndex(lattice_shape, &arguments.lower))?,
+                        ColumnNumber::try_from(FieldIndex(lattice_shape, &arguments.upper))?,
+                    )?
+                    else {
+                        let pair = self.columns.active_pair();
+                        return empty_lattice(pair.left.rows(), pair.right.rows());
                     };
-                    let origin = entity.at(first);
-                    let root_state = group.iter().try_fold(bottom, |previous, &row| {
-                        lattice.join_states(previous, lattice.state_id(initial.at(row))?)
-                    })?;
-                    scratch.traversal.start(first, origin, root_state);
-                    while let Some(scheduled) = scratch.traversal.next() {
-                        let from = match scheduled {
-                            Scheduled::Root(row) => entity.at(row),
-                            Scheduled::Target(row) => target.at(row),
+                    select_keys(&mut scratch.root_keys, root_shape, &arguments.root_keys)?;
+                    select_keys(&mut scratch.edge_keys, edge_shape, &arguments.edge_keys)?;
+                    let fields = self.columns.bind_worklist(
+                        arguments,
+                        root_shape,
+                        edge_shape,
+                        &scratch.root_keys,
+                        &scratch.edge_keys,
+                    )?;
+                    let PairIo {
+                        left: roots,
+                        right: edges,
+                        related: [],
+                        writer: output,
+                    } = self.columns.active_pair();
+                    scratch.root_kinds.clear();
+                    scratch
+                        .root_kinds
+                        .extend(scratch.root_keys.iter().map(|&column| roots.kind(column)));
+                    let [entity, initial] = fields.roots;
+                    let [_, target, before, after, rank] = fields.edges;
+                    scratch.edges.clear();
+                    for row in RowNumbers::try_from(edges.rows())? {
+                        let _after_state = lattice.state_id(after.at(row))?;
+                        let _before_state = lattice.state_id(before.at(row))?;
+                        scratch.edges.push(row);
+                    }
+                    fields.order_edges(&mut scratch.edges)?;
+                    let compare_roots =
+                        |&left: &RowNumber, &right: &RowNumber| fields.compare_roots(left, right);
+                    scratch.roots.clear();
+                    scratch.roots.extend(RowNumbers::try_from(roots.rows())?);
+                    scratch.roots.sort_unstable_by(compare_roots);
+                    let groups = scratch
+                        .roots
+                        .chunk_by(|left, right| compare_roots(left, right).is_eq());
+                    for group in groups {
+                        let Some(&first) = group.first() else {
+                            continue;
                         };
-                        let active = lattice.state_word(
-                            scratch
-                                .traversal
-                                .state(from)
-                                .ok_or(OperatorFault::NotALattice)?,
-                        )?;
-                        for edge in fields.matching_edges(&scratch.edges, first, from, active) {
-                            let to = target.at(edge);
+                        let origin = entity.at(first);
+                        let root_state = group.iter().try_fold(bottom, |previous, &row| {
+                            lattice.join_states(previous, lattice.state_id(initial.at(row))?)
+                        })?;
+                        self.traversal.start(first, origin, root_state);
+                        while let Some(scheduled) = self.traversal.next() {
+                            let from = match scheduled {
+                                Scheduled::Root(row) => entity.at(row),
+                                Scheduled::Target(row) => target.at(row),
+                            };
+                            let active = lattice.state_word(
+                                self.traversal
+                                    .state(from)
+                                    .ok_or(OperatorFault::NotALattice)?,
+                            )?;
+                            for edge in fields.matching_edges(&scratch.edges, first, from, active) {
+                                let to = target.at(edge);
 
-                            let held = scratch.traversal.state(to).unwrap_or(bottom);
-                            let joined =
-                                lattice.join_states(held, lattice.state_id(after.at(edge))?)?;
-                            if let Some(reached) = scratch.traversal.reach(edge, to, bottom, joined)
-                            {
-                                let reached_word = lattice.state_word(reached)?;
-                                let suffix =
-                                    [origin, from, to, rank.at(edge), active, reached_word];
-                                output.append_row(
-                                    (fields.root_keys.as_ref().len() + suffix.len()).into(),
-                                    |column| fields.kind(&scratch.root_kinds, column),
-                                    |column| fields.value(first, &suffix, column),
-                                );
+                                let held = self.traversal.state(to).unwrap_or(bottom);
+                                let joined =
+                                    lattice.join_states(held, lattice.state_id(after.at(edge))?)?;
+                                if let Some(reached) =
+                                    self.traversal.reach(edge, to, bottom, joined)
+                                {
+                                    let reached_word = lattice.state_word(reached)?;
+                                    let suffix =
+                                        [origin, from, to, rank.at(edge), active, reached_word];
+                                    output.append_row(
+                                        (fields.root_keys.as_ref().len() + suffix.len()).into(),
+                                        |column| fields.kind(&scratch.root_kinds, column),
+                                        |column| fields.value(first, &suffix, column),
+                                    );
+                                }
                             }
                         }
                     }
-                }
-                Ok(())
-            })
+                    Ok(())
+                },
+            )
+        })
     }
 }

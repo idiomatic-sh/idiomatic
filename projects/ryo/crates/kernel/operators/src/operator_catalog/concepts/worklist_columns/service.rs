@@ -1,0 +1,64 @@
+//! Open the physical worklist columns only after the lattice has been validated.
+use super::interface::WorklistColumnsServicePort;
+use super::schema::WorklistColumns;
+use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
+use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
+use crate::operator_catalog::concepts::columns::schema::FieldIndex;
+use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::WorklistArguments;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+
+impl<'scan, Session: ColumnsServicePort<'scan, 0>> WorklistColumnsServicePort<'scan> for Session {
+    fn bind_worklist(
+        &mut self,
+        arguments: &WorklistArguments,
+        root_shape: &Shape,
+        edge_shape: &Shape,
+        root_keys: &[ColumnNumber],
+        edge_keys: &[ColumnNumber],
+    ) -> Result<WorklistColumns<'scan, Self::Left, Self::Right>, OperatorFault> {
+        let pair = self.active_pair();
+        let roots = pair.left;
+        let edges = pair.right;
+        let (mut root_opened, mut edge_opened) =
+            (OpenedColumns::default(), OpenedColumns::default());
+        let root_fields = roots.bind_columns(&mut root_opened, root_keys);
+        let edge_fields = edges.bind_columns(&mut edge_opened, edge_keys);
+        let root_column = ColumnNumber::try_from(FieldIndex(root_shape, &arguments.root))?;
+        let state_column = ColumnNumber::try_from(FieldIndex(root_shape, &arguments.state))?;
+        let [entity, initial] =
+            [root_column, state_column].map(|col| roots.open_column(&mut root_opened, col));
+        let output_kinds = [root_column, state_column].map(|column| roots.kind(column));
+
+        let source = edges.open_column(
+            &mut edge_opened,
+            ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.source))?,
+        );
+        let target = edges.open_column(
+            &mut edge_opened,
+            ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.destination))?,
+        );
+        let before = edges.open_column(
+            &mut edge_opened,
+            ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.before))?,
+        );
+        let after = edges.open_column(
+            &mut edge_opened,
+            ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.after))?,
+        );
+        let rank = edges.open_column(
+            &mut edge_opened,
+            ColumnNumber::try_from(FieldIndex(edge_shape, &arguments.order))?,
+        );
+
+        Ok(WorklistColumns {
+            root_keys: root_fields,
+            edge_keys: edge_fields,
+            roots: [entity, initial],
+            edges: [source, target, before, after, rank],
+            kinds: output_kinds,
+        })
+    }
+}

@@ -528,7 +528,7 @@ fn graph_worker_replays(suite: &mut Suite, directory: &Path) -> Result<(), Repla
             "kernel.worklist-lattice",
             "ryo_operators::operator_catalog::concepts::worklist_lattice::service::read_lattice"
         ),
-        // The item now times column binding. The kernel clock covers validation, binding and traversal.
+        // The item spans the full kernel run, including early lattice failures.
         (WorklistReplay, Worklist, "worklist"),
         (SubtreeClassReplay, SubtreeClass, "subtree-class"),
         (BaseReplay, Base, "base"),

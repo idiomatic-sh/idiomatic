@@ -41,8 +41,9 @@ impl<I: Instruments, T: TableColumns> WorklistLatticeServicePort
         lower: ColumnNumber,
         upper: ColumnNumber,
     ) -> Result<Option<StateId>, OperatorFault> {
-        self.kit
-            .measure_result(concat!(module_path!(), "::read_lattice").into(), || {
+        self.kit.measure_result(
+            concat!(module_path!(), stringify!(::read_lattice)).into(),
+            || {
                 self.bounds = None;
                 let table = self.table;
                 let lattice = &mut *self.index;
@@ -93,7 +94,8 @@ impl<I: Instruments, T: TableColumns> WorklistLatticeServicePort
 
                 self.bounds = Some([low, high]);
                 Ok(Some(bottom))
-            })
+            },
+        )
     }
     fn state_id(&self, word: CellWord) -> Result<StateId, OperatorFault> {
         let [low, high] = self.bounds.ok_or(OperatorFault::NotALattice)?;

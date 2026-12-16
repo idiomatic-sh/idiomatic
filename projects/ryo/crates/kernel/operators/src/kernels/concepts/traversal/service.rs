@@ -142,6 +142,9 @@ impl<'scope, 'frame, S: Tables + 'frame, T: KernelExecutionServicePort<'scope, '
             crate::kernels::concepts::worklist_kernel::factory::new(
                 columns,
                 order,
+                crate::operator_catalog::concepts::worklist_traversal::factory::new(
+                    &mut queue.traversal,
+                ),
                 &mut queue.walk,
             )
             .write_worklist(

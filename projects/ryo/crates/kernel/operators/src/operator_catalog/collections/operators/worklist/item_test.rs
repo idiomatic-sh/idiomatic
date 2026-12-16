@@ -93,6 +93,7 @@ fn execute(
     crate::kernels::concepts::worklist_kernel::factory::new(
         worker.paired(&root_table.reader(), &edge_table.reader(), [], &mut out),
         order,
+        crate::operator_catalog::concepts::worklist_traversal::factory::new(&mut queue.traversal),
         &mut queue.walk,
     )
     .write_worklist(&declaration, &root_shape, &edge_shape, &lattice_shape)?;
@@ -216,5 +217,18 @@ fn operator_contract() {
             ("output", CellKind::Number),
         ]),
         Recipe::Read,
+    );
+}
+
+#[test]
+fn wrong_edge_partition_cannot_reach_the_root_even_when_source_and_state_match() {
+    assert_eq!(
+        execute(
+            CellKind::Number,
+            &[&[10, 0, 7]],
+            &[&[1, 0, 1, 20, 10, 8]],
+            &[&[1, 0]]
+        ),
+        Ok(Vec::new())
     );
 }

@@ -5,7 +5,7 @@ use ryo_table::table::types::{CellWord, RowNumber};
 use std::collections::VecDeque;
 
 /// Source location of a scheduled vertex; the worker reads the word from the relation.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Scheduled {
     /// Initial root from the root table.
     Root(RowNumber),
