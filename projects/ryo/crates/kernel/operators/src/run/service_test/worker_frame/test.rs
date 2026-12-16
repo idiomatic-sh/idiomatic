@@ -4,7 +4,7 @@ use crate::prepare::types::StepScope;
 use crate::run::concepts::node_publication::factory;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::interface::RunServicePort;
-use crate::run::service_test::publisher;
+use crate::run::service_test as worker_tests;
 use crate::run::types::WordBindingSlot;
 use crate::run::types::{
     ColoringFingerprint, FileBuffers, FrameColoring, FrameSlot, NodeRows, NodeTable, Publication,
@@ -68,7 +68,7 @@ where
     let request = 2.into();
     let bound = service.as_ref().bound(&slot);
     service.seed(request, bound);
-    publisher(
+    worker_tests::publisher(
         &factory::new(Off, crate::run::concepts::worker_recipe::factory::new(Off)),
         frame(service),
     )

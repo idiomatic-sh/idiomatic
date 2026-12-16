@@ -31,7 +31,7 @@ use crate::prepare::types::{StopDeps, StopFlags, TreeForm};
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::interface::RunServicePort;
-use crate::run::service_test::publisher;
+use crate::run::service_test as worker_tests;
 use crate::run::types::NativeExtent;
 use crate::run::types::NodeTable;
 use crate::run::types::Publication;
@@ -497,7 +497,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     .unwrap();
 
     // Install an empty table into producer node 0 (simulating an empty first worklist seed).
-    publisher(&crate::builder::evaluator(Off), work.worker.frame_mut()).install(
+    worker_tests::publisher(&crate::builder::evaluator(Off), work.worker.frame_mut()).install(
         0.into(),
         Publication(NodeTable::Materialized(TableHandle::Owned(empty_seed))),
         StepScope::PerFile,
@@ -509,7 +509,7 @@ fn empty_stored_producer_does_not_poison_known_cache_after_reseed() {
     );
 
     // Overwrite producer node 0 with a non-empty table without clearing `known` manually.
-    publisher(&crate::builder::evaluator(Off), work.worker.frame_mut()).install(
+    worker_tests::publisher(&crate::builder::evaluator(Off), work.worker.frame_mut()).install(
         0.into(),
         Publication(NodeTable::Materialized(TableHandle::Owned(populated_seed))),
         StepScope::PerFile,

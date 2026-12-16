@@ -20,18 +20,18 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Own the recorder that observes frame and constant replacement.
 #[derive(Clone)]
-pub(super) struct NodePublicationService<I, W> {
+pub(super) struct NodePublicationService<I, State> {
     /// Observer shared with the execution that opened this service.
     instruments: I,
-    /// Cache and temporary ownership selected by the caller.
-    recipes: W,
+    /// The selected recipes at rest, or the borrowed frame during publication.
+    state: State,
 }
 impl<I: Instruments, W: WorkerRecipeServicePort> NodePublicationService<I, W> {
     /// Keep the same observer for constant and file-frame writes.
     pub(super) fn new(instruments: I, recipes: W) -> Self {
         Self {
             instruments,
-            recipes,
+            state: recipes,
         }
     }
 }
@@ -40,36 +40,32 @@ impl<I: Instruments, W: WorkerRecipeServicePort> NodePublicationServicePort
 {
     type Recipes = W;
     fn recipes(&self) -> &W {
-        &self.recipes
+        &self.state
     }
     type Session<'a, S>
-        = PublicationSessionService<'a, I, W, S>
+        = NodePublicationService<&'a I, &'a mut FileBuffers<S>>
     where
         Self: 'a,
         S: Tables + 'a;
 }
 
-/// Borrow the configured observer and exclusive frame without cloning either.
-pub(super) struct PublicationSessionService<'a, I, W, S: Tables> {
-    /// Retain the selected policy throughout this loan.
-    worker: &'a NodePublicationService<I, W>,
-    /// The only frame this session can publish into.
-    buffers: &'a mut FileBuffers<S>,
-}
 impl<'a, I, W, S: Tables> From<(&'a NodePublicationService<I, W>, &'a mut FileBuffers<S>)>
-    for PublicationSessionService<'a, I, W, S>
+    for NodePublicationService<&'a I, &'a mut FileBuffers<S>>
 {
-    fn from((worker, buffers): (&'a NodePublicationService<I, W>, &'a mut FileBuffers<S>)) -> Self {
-        Self { worker, buffers }
+    fn from((worker, frame): (&'a NodePublicationService<I, W>, &'a mut FileBuffers<S>)) -> Self {
+        Self {
+            instruments: &worker.instruments,
+            state: frame,
+        }
     }
 }
-impl<I: Instruments, W, S: Tables> PublicationSessionServicePort<S>
-    for PublicationSessionService<'_, I, W, S>
+impl<I: Instruments, S: Tables> PublicationSessionServicePort<S>
+    for NodePublicationService<&I, &mut FileBuffers<S>>
 {
     fn install(&mut self, node: PlanNodeId, publication: Publication<S::Table>, scope: StepScope) {
-        let buffers = &mut *self.buffers;
+        let buffers = &mut *self.state;
         let value = publication.0;
-        let kit = &self.worker.instruments;
+        let kit = self.instruments;
         let point = OperatorsPoint::Install.into();
         let start = kit.enter(point);
 

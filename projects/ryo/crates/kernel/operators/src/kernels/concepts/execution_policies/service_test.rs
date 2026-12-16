@@ -29,7 +29,7 @@ use crate::prepare::types_test as prepared;
 use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
-use crate::run::service_test::publisher;
+use crate::run::service_test as worker_tests;
 use crate::run::types::NativeExtent;
 use crate::run::types::TestFrame;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -880,7 +880,11 @@ where
         availability(service.scans().partitions(), run.buffers, work.node),
         SlotAvailability::Vacant
     );
-    publisher(service.evaluator(), run.buffers).install(work.node, publication, StepScope::PerFile);
+    worker_tests::publisher(service.evaluator(), run.buffers).install(
+        work.node,
+        publication,
+        StepScope::PerFile,
+    );
     assert_eq!(
         availability(service.scans().partitions(), run.buffers, work.node),
         SlotAvailability::Occupied

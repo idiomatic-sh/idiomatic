@@ -4,7 +4,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
-use crate::run::service_test::publisher;
+use crate::run::service_test as worker_tests;
 use crate::run::types::Publication;
 use crate::steps::schema::NodeAddress;
 use crate::test_operations;
@@ -25,12 +25,12 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
         <&NodeTable<_>>::from((&worker.scratch, node)),
         NodeTable::Absent
     ));
-    publisher(&driver, &mut worker).install(
+    worker_tests::publisher(&driver, &mut worker).install(
         node,
         Publication(NodeTable::Materialized(TableHandle::Owned(constant))),
         StepScope::CrossFile,
     );
-    publisher(&driver, &mut worker).install(
+    worker_tests::publisher(&driver, &mut worker).install(
         node,
         Publication(NodeTable::Empty),
         StepScope::PerFile,
@@ -39,7 +39,7 @@ fn file_empty_shadows_a_nonempty_constant_until_ended() {
         <&NodeTable<_>>::from((&worker.scratch, node)),
         NodeTable::Empty
     ));
-    publisher(&driver, &mut worker).install(
+    worker_tests::publisher(&driver, &mut worker).install(
         node,
         Publication(NodeTable::Empty),
         StepScope::PerFile,
