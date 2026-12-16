@@ -1,8 +1,8 @@
 //! Verify named positions and partition columns on deliberately reordered readers.
 use super::interface::WorklistColumnsServicePort;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::worklist::item_test;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::test_dispatch;
 use crate::test_tables::{TestTable, TestWriter};
@@ -63,7 +63,13 @@ fn source_and_transition_columns_keep_their_declared_roles() {
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(7));
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     check(
-        &mut super::factory::new(worker.paired(&left.reader(), &right.reader(), [], &mut writer)),
+        &mut super::factory::new(pairs::open(
+            &worker,
+            &left.reader(),
+            &right.reader(),
+            [],
+            &mut writer,
+        )),
         &roots,
         &edges,
     );

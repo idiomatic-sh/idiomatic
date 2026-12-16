@@ -1,8 +1,8 @@
 //! Historical queued-walk and finite lattice checks through the real column-based execution.
 use super::types::WorkQueue;
 use crate::cases::Recipe;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::types::WorklistArguments;
 use crate::test_tables::{TestTable, TestWriter};
@@ -91,7 +91,8 @@ fn execute(
         &mut queue.lattice,
     );
     crate::kernels::concepts::worklist_kernel::factory::new(
-        crate::operator_catalog::concepts::worklist_columns::factory::new(worker.paired(
+        crate::operator_catalog::concepts::worklist_columns::factory::new(pairs::open(
+            &worker,
             &root_table.reader(),
             &edge_table.reader(),
             [],

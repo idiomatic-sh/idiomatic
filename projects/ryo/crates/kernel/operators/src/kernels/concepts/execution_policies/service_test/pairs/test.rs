@@ -35,28 +35,19 @@ struct TracePairs<B> {
     calls: Arc<AtomicUsize>,
 }
 impl<B: PairedBindingServicePort> PairedBindingServicePort for TracePairs<B> {
-    fn paired<'scan, L, R, W, const N: usize>(
-        &'scan self,
-        left: &'scan L,
-        right: &'scan R,
-        related: [&'scan R; N],
-        writer: &'scan mut W,
-    ) -> impl ColumnsServicePort<
-        'scan,
-        N,
-        Left = L,
-        Right = R,
-        Writer = W,
-        Matcher: OrderedMatchGroupsServicePort,
-    > + 'scan
-    where
-        L: TableColumnsServicePort,
-        R: TableColumnsServicePort,
-        W: RowWriteServicePort,
-    {
+    type Matcher = <B as PairedBindingServicePort>::Matcher;
+    type Policy = <B as PairedBindingServicePort>::Policy;
+    fn pair_policy(&self) -> &Self::Policy {
         assert_eq!(self.calls.fetch_add(1, Ordering::Relaxed), 0);
-        self.inner.paired(left, right, related, writer)
+        self.inner.pair_policy()
     }
+    type Pair<'a, L, R, W, const N: usize>
+        = <B as PairedBindingServicePort>::Pair<'a, L, R, W, N>
+    where
+        Self: 'a,
+        L: TableColumnsServicePort + 'a,
+        R: TableColumnsServicePort + 'a,
+        W: RowWriteServicePort + 'a;
 }
 
 /// Track frame bindings independently of the implementation selected for columns.
@@ -189,7 +180,7 @@ fn replacing_only_the_ordered_binder_changes_the_as_of_outcome() {
         panic!("expected paired output")
     };
     assert_eq!(rows.rows_as_words(), [[0, 0], [2, 2], [1, 1], [3, 3]]);
-    let rejected = crate::kernels::concepts::paired_binding::factory::new(
+    let rejected = crate::operator_catalog::concepts::columns::factory::new(
         RefuseGroups(Off),
         crate::run::concepts::row_groups::factory::new(Off),
     );

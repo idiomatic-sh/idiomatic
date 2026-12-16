@@ -100,10 +100,8 @@ use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators;
 use crate::operator_catalog::collections::operators::select::types::{Candidates, Selection};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
-use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort;
 use crate::operator_catalog::concepts::columns::schema::WrittenStep;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
-use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorItems;
@@ -409,30 +407,26 @@ impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, O
     PairedBindingServicePort
     for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
 {
-    fn paired<'scan, L, R, W, const N: usize>(
-        &'scan self,
-        left: &'scan L,
-        right: &'scan R,
-        related: [&'scan R; N],
-        writer: &'scan mut W,
-    ) -> impl ColumnsServicePort<
-        'scan,
-        N,
-        Left = L,
-        Right = R,
-        Writer = W,
-        Matcher: OrderedMatchGroupsServicePort,
-    > + 'scan
-    where
-        L: TableColumnsServicePort,
-        R: TableColumnsServicePort,
-        W: RowWriteServicePort,
-    {
-        self.policies
-            .scans()
-            .paired_columns()
-            .paired(left, right, related, writer)
+    type Matcher =
+        <<Policies::Scans as ScanBindingsServicePort>::Paired as PairedBindingServicePort>::Matcher;
+    type Policy =
+        <<Policies::Scans as ScanBindingsServicePort>::Paired as PairedBindingServicePort>::Policy;
+    fn pair_policy(&self) -> &Self::Policy {
+        self.policies.scans().paired_columns().pair_policy()
     }
+    type Pair<'a, L, R, W, const N: usize>
+        = <<Policies::Scans as ScanBindingsServicePort>::Paired as PairedBindingServicePort>::Pair<
+        'a,
+        L,
+        R,
+        W,
+        N,
+    >
+    where
+        Self: 'a,
+        L: TableColumnsServicePort + 'a,
+        R: TableColumnsServicePort + 'a,
+        W: RowWriteServicePort + 'a;
 }
 impl<C, I, Binder, Select, Uniqueness, Policies: ExecutionPoliciesServicePort, Ops, Fns>
     OrderedSetsBindingServicePort

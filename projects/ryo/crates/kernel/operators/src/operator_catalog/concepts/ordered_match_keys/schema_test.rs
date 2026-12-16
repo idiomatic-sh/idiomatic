@@ -1,12 +1,12 @@
 //! Verify the historical partition hash and physical-column ordering.
 use super::schema::Key;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
 use crate::operator_catalog::concepts::columns::schema::SidedOutput;
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
 use crate::test_kernels::PriorTrace;
@@ -116,7 +116,8 @@ fn composite_matches_and_as_of_bind_each_key_once_per_input() {
             {
                 let left_reader = store.read(&left);
                 let right_reader = store.read(&right);
-                let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
+                let mut active =
+                    pairs::open(&bindings, &left_reader, &right_reader, [], &mut writer);
                 active
                     .matcher()
                     .bind(&mut active)
@@ -218,7 +219,7 @@ fn specialized_ordered_matches_bind_shared_key_and_order_columns_once() {
         {
             let left_reader = store.read(&left);
             let right_reader = store.read(&right);
-            let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
+            let mut active = pairs::open(&bindings, &left_reader, &right_reader, [], &mut writer);
             active
                 .matcher()
                 .bind(&mut active)
@@ -320,7 +321,7 @@ fn as_of_with_excluded_files_binds_each_column_once() {
     {
         let left_reader = store.read(&left);
         let right_reader = store.read(&right);
-        let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
+        let mut active = pairs::open(&bindings, &left_reader, &right_reader, [], &mut writer);
         active
             .matcher()
             .bind(&mut active)
@@ -380,7 +381,7 @@ fn as_of_with_excluded_files_and_no_file_key_returns_empty() {
     {
         let left_reader = store.read(&n_left);
         let right_reader = store.read(&n_right);
-        let mut active = bindings.paired(&left_reader, &right_reader, [], &mut n_writer);
+        let mut active = pairs::open(&bindings, &left_reader, &right_reader, [], &mut n_writer);
         active
             .matcher()
             .bind(&mut active)

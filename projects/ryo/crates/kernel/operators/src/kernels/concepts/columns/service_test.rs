@@ -1,9 +1,9 @@
 //! Verify single-row table and cursor trait adapters.
 use super::interface::ColumnsServicePort as _;
 use super::schema::{OpenedColumns, Pick};
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operands::types::{OutputColumn, Side};
 use crate::operator_catalog::collections::operators::ordered_match::types::Input;
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::row_write::{
     interface::RowWriteServicePort as _, schema::ProjectedRow,
 };
@@ -56,7 +56,7 @@ fn bind_projection_checks_each_side_and_reuses_repeated_columns() {
     let left_reader = left.reader();
     let right_reader = right.reader();
     let mut writer = TestWriter::new(&shape);
-    let mut owner = worker.paired(&left_reader, &right_reader, [], &mut writer);
+    let mut owner = pairs::open(&worker, &left_reader, &right_reader, [], &mut writer);
     let input = Input {
         shape: &shape,
         order: &name,

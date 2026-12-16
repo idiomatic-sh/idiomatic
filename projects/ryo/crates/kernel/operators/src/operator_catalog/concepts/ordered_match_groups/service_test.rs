@@ -68,7 +68,15 @@ fn numeric_pair_orders_each_component_across_its_entire_signed_range() {
     assert_eq!(point.outcomes["Succeeded"], 1);
 }
 
-fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Kit = Recorder>)) {
+fn check(
+    owner: &(
+         impl OrderedMatchGroupsServicePort
+         + ObservationServicePort<Kit = Recorder>
+         + Clone
+         + Send
+         + Sync
+     ),
+) {
     let shape: Shape = ["major", "minor", "order", "id"]
         .map(|name| ShapeColumn {
             name: name.to_owned().into(),
@@ -117,9 +125,10 @@ fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Ki
     let groups = crate::run::concepts::row_groups::factory::new(Off);
     let mut matched = TestWriter::new(&crate::test_dispatch::numeric_shape(2));
     {
-        let mut session = crate::operator_catalog::concepts::columns::factory::new(
-            owner,
-            &groups,
+        let binding =
+            crate::operator_catalog::concepts::columns::factory::new(owner.clone(), groups.clone());
+        let mut session = crate::operator_catalog::concepts::columns::service_test::open(
+            &binding,
             &left_reader,
             &right_reader,
             [],
@@ -146,9 +155,10 @@ fn check(owner: &(impl OrderedMatchGroupsServicePort + ObservationServicePort<Ki
     assert_eq!(spans["ryo_operators::operator_catalog::concepts::ordered_match_groups::service::consume_inputs"].calls,1);
     let mut writer = TestWriter::new(&Shape::from(Vec::new()));
     {
-        let mut session = crate::operator_catalog::concepts::columns::factory::new(
-            owner,
-            &groups,
+        let binding =
+            crate::operator_catalog::concepts::columns::factory::new(owner.clone(), groups.clone());
+        let mut session = crate::operator_catalog::concepts::columns::service_test::open(
+            &binding,
             &left_reader,
             &right_reader,
             [],
@@ -203,9 +213,10 @@ fn pair_rows_reports_group_faults_without_observing_nearest_queries() {
         let mut writer = TestWriter::new(&Shape::from(Vec::new()));
         let left_reader = left.reader();
         let right_reader = right.reader();
-        let mut session = crate::operator_catalog::concepts::columns::factory::new(
-            &owner,
-            &groups,
+        let binding =
+            crate::operator_catalog::concepts::columns::factory::new(owner.clone(), groups.clone());
+        let mut session = crate::operator_catalog::concepts::columns::service_test::open(
+            &binding,
             &left_reader,
             &right_reader,
             [],
@@ -320,9 +331,10 @@ fn selected_merger_controls_the_rows_written_from_the_bound_pair() {
     {
         let lhs = left.reader();
         let rhs = right.reader();
-        let mut session = crate::operator_catalog::concepts::columns::factory::new(
-            &owner,
-            &groups,
+        let binding =
+            crate::operator_catalog::concepts::columns::factory::new(owner.clone(), groups.clone());
+        let mut session = crate::operator_catalog::concepts::columns::service_test::open(
+            &binding,
             &lhs,
             &rhs,
             [],

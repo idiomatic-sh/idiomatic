@@ -2,7 +2,7 @@
 
 use super::interface::ColumnsServicePort;
 use crate::kernels::concepts::as_of_kernel::interface::AsOfKernelServicePort as _;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::operands::types::{AsOfBound, OutputColumn, Side, StepInputs};
 use crate::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
@@ -15,6 +15,7 @@ use crate::operator_catalog::concepts::columns::schema::{InputShapes, SidedOutpu
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::AsOfArguments;
 use crate::test_tables::{TestCursor, TestTable, TestWriter};
@@ -31,6 +32,23 @@ use ryo_table::{
     stored_read::interface::StoredReadServicePort as StoredRead,
     table::types::{CellWord, Count, RowCount, RowNumber},
 };
+
+/// Open the selected worker's session for a test scan.
+pub(crate) fn open<'a, B, L, R, W, const N: usize>(
+    worker: &'a B,
+    left: &'a L,
+    right: &'a R,
+    related: [&'a R; N],
+    writer: &'a mut W,
+) -> B::Pair<'a, L, R, W, N>
+where
+    B: PairedBindingServicePort,
+    L: TableColumnsServicePort,
+    R: TableColumnsServicePort,
+    W: RowWriteServicePort,
+{
+    B::Pair::from((worker.pair_policy(), left, right, related, writer))
+}
 
 #[test]
 fn resolves_named_picked_and_sided_columns() {
@@ -104,8 +122,7 @@ fn copy_matching_accepts_hits_in_input_order() {
     let left = TestTable::from_rows(&shape, &[&[7], &[5], &[3], &[7], &[5]]);
     let right = TestTable::from_rows(&shape, &[&[3], &[7], &[7]]);
     let mut writer = TestWriter::new(&shape);
-    owner
-        .paired(&left.reader(), &right.reader(), [], &mut writer)
+    open(&owner, &left.reader(), &right.reader(), [], &mut writer)
         .copy_matching(&[0.into()], RowHit::Hit)
         .unwrap();
     assert_eq!(writer.finish().rows_as_words(), [vec![7], vec![3]]);
@@ -140,8 +157,7 @@ fn copy_matching_compares_every_reordered_column_and_preserves_first_misses() {
     let left = TestTable::from_rows(&shape, &[&[3, 9], &[3, 8], &[2, 9], &[3, 8], &[1, 4]]);
     let right = TestTable::from_rows(&shape, &[&[9, 3], &[4, 1], &[3, 8]]);
     let mut writer = TestWriter::new(&shape);
-    owner
-        .paired(&left.reader(), &right.reader(), [], &mut writer)
+    open(&owner, &left.reader(), &right.reader(), [], &mut writer)
         .copy_matching(&[1.into(), 0.into()], RowHit::Miss)
         .unwrap();
     assert_eq!(writer.finish().rows_as_words(), [vec![3, 8], vec![2, 9]]);
@@ -164,9 +180,7 @@ fn copy_matching_rejects_unaddressable_rows_before_filtering() {
     let reader = table.reader();
     let mut writer = TestWriter::new(&shape);
     assert_eq!(
-        owner
-            .paired(&Overflow, &reader, [], &mut writer)
-            .copy_matching(&[], RowHit::Hit),
+        open(&owner, &Overflow, &reader, [], &mut writer).copy_matching(&[], RowHit::Hit),
         Err(OperatorFault::ShapeMismatch)
     );
     assert_eq!(usize::from(writer.finish().rows()), 0);
@@ -234,26 +248,30 @@ fn paired_worker_observes_the_selected_matching_policy_on_the_same_readers() {
     };
     let mut later = TestWriter::new(&output);
     assert_eq!(
-        worker
-            .paired(&left.reader(), &right.reader(), [], &mut later)
+        open(&worker, &left.reader(), &right.reader(), [], &mut later)
             .write_as_of(&args, &shape, &shape, None),
         Ok(())
     );
     assert_eq!(later.finish().rows_as_words(), [vec![8]]);
     let mut earlier = TestWriter::new(&output);
     assert_eq!(
-        crate::kernels::concepts::paired_binding::factory::new(
-            Earlier(
-                crate::operator_catalog::concepts::ordered_match_groups::factory::new(
-                    kit.clone(),
-                    crate::operator_catalog::concepts::ordered_match_keys::factory::new(
-                        kit.clone()
+        open(
+            &crate::operator_catalog::concepts::columns::factory::new(
+                Earlier(
+                    crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+                        kit.clone(),
+                        crate::operator_catalog::concepts::ordered_match_keys::factory::new(
+                            kit.clone()
+                        )
                     )
-                )
+                ),
+                crate::run::concepts::row_groups::factory::new(Off)
             ),
-            crate::run::concepts::row_groups::factory::new(Off)
+            &left.reader(),
+            &right.reader(),
+            [],
+            &mut earlier
         )
-        .paired(&left.reader(), &right.reader(), [], &mut earlier)
         .write_as_of(&args, &shape, &shape, None),
         Ok(())
     );
@@ -276,16 +294,13 @@ fn bound_columns_retain_the_selected_matcher_and_reordered_input() {
     let mut selected = TestWriter::new(&shape);
 
     let source = left.reader();
+    let binding = super::factory::new(groups, crate::run::concepts::row_groups::factory::new(Off));
+    let mut second = TestWriter::new(&shape);
+    let peer = right.reader();
+    let other = open(&binding, &source, &peer, [], &mut second);
     check(
-        &mut super::factory::new(
-            &groups,
-            &crate::run::concepts::row_groups::factory::new(Off),
-            &source,
-            &right.reader(),
-            [],
-            &mut selected,
-        ),
-        &groups,
+        &mut open(&binding, &source, &right.reader(), [], &mut selected),
+        other.matcher(),
     );
     assert_eq!(selected.finish().rows_as_words(), [[7, 11]]);
 

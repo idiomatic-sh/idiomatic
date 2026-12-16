@@ -1,9 +1,9 @@
 //! Check the selected recorder and worker scratch on retries.
 use super::interface::OrderedDfsKernelServicePort;
 use super::schema::EdgeVisit;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::Walk;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::errors::{NoColumnNamedFault, OperatorFault};
 use crate::operator_catalog::types::OrderedDfsArguments;
 use crate::test_tables::{TestTable, TestWriter};
@@ -56,7 +56,7 @@ fn reuses_the_open_pair_after_a_missing_root() {
     let edge_table = TestTable::from_rows(&edges, &[&[9, 8, 7, 1]]);
     let left = root_table.reader();
     let right = edge_table.reader();
-    let pair = worker.paired(&left, &right, [], &mut writer);
+    let pair = pairs::open(&worker, &left, &right, [], &mut writer);
     let selected = pair.recorder();
     check(
         &mut super::factory::new(pair, &mut Walk::default()),

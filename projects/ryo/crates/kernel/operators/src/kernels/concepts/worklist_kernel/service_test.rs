@@ -1,8 +1,8 @@
 //! Exercise the selected lattice in a partitioned kernel and inspect the emitted row.
 use super::interface::WorklistKernelServicePort;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::collections::operators::worklist::item_test;
 use crate::operator_catalog::collections::operators::worklist::types::WorkQueue;
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::worklist_execution::interface::WorklistExecutionServicePort as _;
 use crate::operator_catalog::concepts::worklist_lattice::interface::WorklistLatticeServicePort;
 use crate::operator_catalog::concepts::worklist_lattice::schema::StateId;
@@ -104,7 +104,8 @@ fn schedules_increasing_states_and_emits_transition_row() {
         let left = input.reader();
         let right = transitions.reader();
         let mut kernel = super::factory::new(
-            crate::operator_catalog::concepts::worklist_columns::factory::new(worker.paired(
+            crate::operator_catalog::concepts::worklist_columns::factory::new(pairs::open(
+                &worker,
                 &left,
                 &right,
                 [],
@@ -127,7 +128,8 @@ fn schedules_increasing_states_and_emits_transition_row() {
     let mut schedule = Vec::new();
     check(
         &mut super::factory::new(
-            crate::operator_catalog::concepts::worklist_columns::factory::new(worker.paired(
+            crate::operator_catalog::concepts::worklist_columns::factory::new(pairs::open(
+                &worker,
                 &input.reader(),
                 &transitions.reader(),
                 [],
@@ -223,7 +225,8 @@ fn empty_lattice_precedes_source_binding_and_the_item_records_early_returns() {
             &mut queue.traversal,
         );
         let mut kernel = super::factory::new(
-            crate::operator_catalog::concepts::worklist_columns::factory::new(worker.paired(
+            crate::operator_catalog::concepts::worklist_columns::factory::new(pairs::open(
+                &worker,
                 &roots,
                 &transitions,
                 [],

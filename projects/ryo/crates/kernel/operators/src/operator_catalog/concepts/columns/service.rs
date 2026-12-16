@@ -2,6 +2,7 @@
 
 use super::interface::{ColumnsServicePort, PairIo};
 use super::schema::RowNumbers;
+use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
@@ -13,58 +14,97 @@ use instrumentation::Instruments;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::RowHit;
-use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
+use ryo_table::table_columns::interface::TableColumnsServicePort;
 
-/// A single invocation over two independent column providers.
-pub(super) struct ColumnsService<'a, I, M, G, L, R, W, const N: usize> {
-    /// Recorder installed on the selected match worker.
-    kit: &'a I,
-    /// Ordered matching operations for these columns.
-    matcher: &'a M,
+/// Retain both policies across scans and borrow the active streams for a single step.
+#[derive(Clone)]
+pub(super) struct ColumnsService<I, M, G, IO> {
+    /// Observer selected by the caller's matcher.
+    kit: I,
+    /// Ordered pairing strategy.
+    matcher: M,
     /// Membership and duplicate checks.
-    groups: &'a G,
-    /// Primary row stream.
-    left: &'a L,
-    /// Indexable or column-only right input.
-    right: &'a R,
-    /// Additional traversal readers, if required.
-    related: [&'a R; N],
-    /// Exclusive output sink for the step.
-    writer: &'a mut W,
+    groups: G,
+    /// Readers and sink while a scan is active.
+    streams: IO,
 }
-impl<'a, I, M, G, L, R, W, const N: usize> ColumnsService<'a, I, M, G, L, R, W, N>
-where
-    I: Instruments,
+impl<I: Instruments, M: OrderedMatchGroupsServicePort, G: RowGroupsServicePort>
+    ColumnsService<I, M, G, ()>
 {
-    /// Bind all sources before any cursor is opened.
-    pub(super) fn new(
-        kit: &'a I,
-        matcher: &'a M,
-        groups: &'a G,
-        left: &'a L,
-        right: &'a R,
-        related: [&'a R; N],
-        writer: &'a mut W,
-    ) -> Self {
+    /// Install both policies before opening either input.
+    pub(super) const fn new(kit: I, matcher: M, groups: G) -> Self {
         Self {
             kit,
             matcher,
             groups,
-            left,
-            right,
-            related,
-            writer,
+            streams: (),
+        }
+    }
+}
+impl<I: Instruments, M: OrderedMatchGroupsServicePort, G: RowGroupsServicePort>
+    PairedBindingServicePort for ColumnsService<I, M, G, ()>
+{
+    type Matcher = M;
+    type Policy = Self;
+    fn pair_policy(&self) -> &Self {
+        self
+    }
+    type Pair<'a, L, R, W, const N: usize>
+        = ColumnsService<&'a I, &'a M, &'a G, PairIo<'a, 'a, L, R, W, N>>
+    where
+        Self: 'a,
+        L: TableColumnsServicePort + 'a,
+        R: TableColumnsServicePort + 'a,
+        W: RowWriteServicePort + 'a;
+}
+impl<
+    'a,
+    I: Instruments,
+    M: OrderedMatchGroupsServicePort,
+    G: RowGroupsServicePort,
+    L: TableColumnsServicePort,
+    R: TableColumnsServicePort,
+    W: RowWriteServicePort,
+    const N: usize,
+>
+    From<(
+        &'a ColumnsService<I, M, G, ()>,
+        &'a L,
+        &'a R,
+        [&'a R; N],
+        &'a mut W,
+    )> for ColumnsService<&'a I, &'a M, &'a G, PairIo<'a, 'a, L, R, W, N>>
+{
+    fn from(
+        (policy, left, right, related, writer): (
+            &'a ColumnsService<I, M, G, ()>,
+            &'a L,
+            &'a R,
+            [&'a R; N],
+            &'a mut W,
+        ),
+    ) -> Self {
+        Self {
+            kit: &policy.kit,
+            matcher: &policy.matcher,
+            groups: &policy.groups,
+            streams: PairIo {
+                left,
+                right,
+                related,
+                writer,
+            },
         }
     }
 }
 impl<'a, I, M, G, L, R, W, const N: usize> ColumnsServicePort<'a, N>
-    for ColumnsService<'a, I, M, G, L, R, W, N>
+    for ColumnsService<&'a I, &'a M, &'a G, PairIo<'a, 'a, L, R, W, N>>
 where
     I: Instruments,
     M: OrderedMatchGroupsServicePort,
     G: RowGroupsServicePort,
-    L: TableColumns,
-    R: TableColumns,
+    L: TableColumnsServicePort,
+    R: TableColumnsServicePort,
     W: RowWriteServicePort,
 {
     type Kit = I;
@@ -80,10 +120,10 @@ where
     }
     fn active_pair(&mut self) -> PairIo<'a, '_, L, R, W, N> {
         PairIo {
-            left: self.left,
-            right: self.right,
-            related: self.related,
-            writer: self.writer,
+            left: self.streams.left,
+            right: self.streams.right,
+            related: self.streams.related,
+            writer: self.streams.writer,
         }
     }
     fn copy_matching(

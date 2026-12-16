@@ -135,9 +135,14 @@ where
                     .store
                     .writer(&mut run.buffers.scratch, run.node, input.rows())?;
             if let Some([edges, nodes, leaves]) = rest {
-                worker
-                    .paired(input, edges, [nodes, leaves], &mut out)
-                    .write_subtree_class(arguments, shapes)?;
+                T::Pair::from((
+                    worker.pair_policy(),
+                    input,
+                    edges,
+                    [nodes, leaves],
+                    &mut out,
+                ))
+                .write_subtree_class(arguments, shapes)?;
             }
             out.finish()
         };
@@ -167,7 +172,7 @@ where
                         roots.rows(),
                     )?;
                     crate::operator_catalog::concepts::ordered_dfs_kernel::factory::new(
-                        worker.paired(roots, edges, [], &mut out),
+                        T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out)),
                         &mut run.buffers.scratch.ordered_walk,
                     )
                     .run_ordered_dfs(
@@ -205,7 +210,7 @@ where
                 run.buffers
                     .store
                     .writer(&mut run.buffers.scratch, run.node, roots.rows())?;
-            let columns = worker.paired(roots, edges, [], &mut out);
+            let columns = T::Pair::from((worker.pair_policy(), roots, edges, [], &mut out));
             let queue = &mut run.buffers.scratch.worklist;
             let order = crate::operator_catalog::concepts::worklist_lattice::factory::new(
                 columns.recorder(),

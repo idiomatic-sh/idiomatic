@@ -1,8 +1,8 @@
 //! Repeated lookups keep the same selection for the worker.
 use super::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::run::concepts::row_groups::service_test::{self as grouping, Projection};
 use crate::test_tables::{TestTable, TestWriter};
 use instrumentation::Off;
@@ -39,13 +39,12 @@ fn paired_membership_uses_the_selected_policy_for_build_probe_and_deduplication(
         Off,
         crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
     );
-    let paired = crate::kernels::concepts::paired_binding::factory::new(matcher, groups);
+    let paired = crate::operator_catalog::concepts::columns::factory::new(matcher, groups);
     let shape = crate::test_dispatch::numeric_shape(1);
     let left = TestTable::from_rows(&shape, &[&[1], &[7], &[7], &[3]]);
     let right = TestTable::from_rows(&shape, &[&[3], &[7]]);
     let mut writer = TestWriter::new(&shape);
-    paired
-        .paired(&left.reader(), &right.reader(), [], &mut writer)
+    pairs::open(&paired, &left.reader(), &right.reader(), [], &mut writer)
         .copy_matching(&[0.into()], RowHit::Hit)
         .unwrap();
     assert_eq!(writer.finish().rows_as_words(), [[7], [3]]);

@@ -150,12 +150,9 @@ where
                         .prepared_shape(&run.buffers.scratch, run.node)?;
                     let mut out =
                         W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
-                    let outcome = self.paired.paired(left, right, [], &mut out).write_as_of(
-                        arguments,
-                        left_shape,
-                        right_shape,
-                        run.excluded,
-                    );
+                    let outcome =
+                        B::Pair::from((self.paired.pair_policy(), left, right, [], &mut out))
+                            .write_as_of(arguments, left_shape, right_shape, run.excluded);
                     out.finish_lazy(outcome)?.into()
                 };
                 execution::publish_optional(run, result);
@@ -182,9 +179,7 @@ where
                 .prepared_shape(&run.buffers.scratch, run.node)?;
             let mut out =
                 W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
-            let outcome = self
-                .paired
-                .paired(left, right, [], &mut out)
+            let outcome = B::Pair::from((self.paired.pair_policy(), left, right, [], &mut out))
                 .write_ordered_match(arguments, left_shape, right_shape, run.resources.symbols());
             out.finish_lazy(outcome)?.into()
         };
@@ -230,15 +225,13 @@ where
                 .prepared_shape(&run.buffers.scratch, run.node)?;
             let mut out =
                 W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
-            let outcome = match expected {
-                RowHit::Miss => self
-                    .paired
-                    .paired(left, right, [], &mut out)
-                    .difference(order),
-                RowHit::Hit => self
-                    .paired
-                    .paired(left, right, [], &mut out)
-                    .intersection(order),
+            let outcome = {
+                let mut pair =
+                    B::Pair::from((self.paired.pair_policy(), left, right, [], &mut out));
+                match expected {
+                    RowHit::Miss => pair.difference(order),
+                    RowHit::Hit => pair.intersection(order),
+                }
             };
             out.finish_lazy(outcome)?.into()
         };
@@ -314,18 +307,19 @@ where
             .store
             .prepared_shape(&run.buffers.scratch, run.node)?;
         let mut out = W::Writer::from((self.writers, &mut run.buffers.store, prepared, 0.into()));
-        let answer = self.paired.paired(left, right, [], &mut out).antijoin(
-            arguments,
-            AntijoinShapes {
-                left: left_shape,
-                right: right_shape,
-            },
-            AntijoinContext {
-                file_domain,
-                phase,
-                right_reaches: &right_reaches,
-            },
-        );
+        let answer = B::Pair::from((self.paired.pair_policy(), left, right, [], &mut out))
+            .antijoin(
+                arguments,
+                AntijoinShapes {
+                    left: left_shape,
+                    right: right_shape,
+                },
+                AntijoinContext {
+                    file_domain,
+                    phase,
+                    right_reaches: &right_reaches,
+                },
+            );
         let result = out.finish_lazy(answer)?.into();
         execution::publish_optional(run, result);
         Ok(())

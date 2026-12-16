@@ -3,12 +3,12 @@ use super::types::{AntijoinKey, AntijoinShapes, KeyHash};
 use crate::cases::Recipe;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::band::schema::PairPhase;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operands::types::{FileDomain, ProbeMark};
 use crate::operator_catalog::collections::operators::antijoin::types::AntijoinContext;
 use crate::operator_catalog::collections::operators::select::types::Candidates;
 use crate::operator_catalog::concepts::candidate_cursor::interface::CandidateCursorServicePort as _;
 use crate::operator_catalog::concepts::candidate_inputs::interface::CandidateInputsServicePort as _;
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::test_tables::{Store, TestTable};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::AntijoinArguments,
@@ -235,16 +235,21 @@ fn mismatched_cell_kind_key_pair_is_not_dropped_under_single_file_clean()
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&left_shape);
     let mut writer = store.write(&prepared, 1.into());
-    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
-        .paired(&left.reader(), &right.reader(), [], &mut writer)
-        .antijoin(
-            &args,
-            AntijoinShapes {
-                left: &left_shape,
-                right: &right_shape,
-            },
-            FileDomain::SingleFileClean.into(),
-        )?;
+    pairs::open(
+        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+        &left.reader(),
+        &right.reader(),
+        [],
+        &mut writer,
+    )
+    .antijoin(
+        &args,
+        AntijoinShapes {
+            left: &left_shape,
+            right: &right_shape,
+        },
+        FileDomain::SingleFileClean.into(),
+    )?;
     let out = writer.finish();
     assert_eq!(
         out.rows_as_words(),
@@ -372,16 +377,21 @@ fn skewed_multikey_antijoin_probes_trigger_composite_fallback_n_vs_4n() -> Resul
         let mut store = Store::<false>::default();
         let prepared = store.prepare(&schema);
         let mut writer = store.write(&prepared, count.into());
-        crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
-            .paired(&left.reader(), &counted_right, [], &mut writer)
-            .antijoin(
-                &args,
-                AntijoinShapes {
-                    left: &schema,
-                    right: &schema,
-                },
-                FileDomain::General.into(),
-            )?;
+        pairs::open(
+            &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+            &left.reader(),
+            &counted_right,
+            [],
+            &mut writer,
+        )
+        .antijoin(
+            &args,
+            AntijoinShapes {
+                left: &schema,
+                right: &schema,
+            },
+            FileDomain::General.into(),
+        )?;
         let out = writer.finish();
         Ok((out.rows_as_words().len(), probes.get()))
     };
@@ -492,16 +502,21 @@ fn tiny_contiguous_antijoin_and_select_pair_null_semantics_bypass_postings()
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 3.into());
-    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
-        .paired(&left, &right, [], &mut writer)
-        .antijoin(
-            &args,
-            AntijoinShapes {
-                left: &shape,
-                right: &shape,
-            },
-            FileDomain::General.into(),
-        )?;
+    pairs::open(
+        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+        &left,
+        &right,
+        [],
+        &mut writer,
+    )
+    .antijoin(
+        &args,
+        AntijoinShapes {
+            left: &shape,
+            right: &shape,
+        },
+        FileDomain::General.into(),
+    )?;
     assert_eq!(writer.finish().rows_as_words(), vec![vec![1_u64]]);
 
     // Select equijoin LinearPair: u64::MAX == u64::MAX is FALSE (must NOT match!).
@@ -629,20 +644,25 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
     let mut store = Store::<false>::default();
     let prepared = store.prepare(&shape);
     let mut writer = store.write(&prepared, 6.into());
-    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
-        .paired(&left, &right, [], &mut writer)
-        .antijoin(
-            &args,
-            AntijoinShapes {
-                left: &shape,
-                right: &shape,
-            },
-            AntijoinContext {
-                file_domain: FileDomain::General,
-                phase: PairPhase::CrossFile,
-                right_reaches: &[KeyReach::EveryPiece],
-            },
-        )?;
+    pairs::open(
+        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+        &left,
+        &right,
+        [],
+        &mut writer,
+    )
+    .antijoin(
+        &args,
+        AntijoinShapes {
+            left: &shape,
+            right: &shape,
+        },
+        AntijoinContext {
+            file_domain: FileDomain::General,
+            phase: PairPhase::CrossFile,
+            right_reaches: &[KeyReach::EveryPiece],
+        },
+    )?;
     assert_eq!(
         writer.finish().rows_as_words(),
         vec![vec![10, 0], vec![30, 3], vec![10, 4], vec![40, 5]]
@@ -660,20 +680,25 @@ fn cross_file_asymmetric_everypiece_antijoin_scans_right_without_postings_and_ma
         rows: right_all.len(),
     };
     let mut early_writer = store.write(&prepared, 6.into());
-    crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off)
-        .paired(&left, &right_early, [], &mut early_writer)
-        .antijoin(
-            &args,
-            AntijoinShapes {
-                left: &shape,
-                right: &shape,
-            },
-            AntijoinContext {
-                file_domain: FileDomain::General,
-                phase: PairPhase::CrossFile,
-                right_reaches: &[KeyReach::EveryPiece],
-            },
-        )?;
+    pairs::open(
+        &crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off),
+        &left,
+        &right_early,
+        [],
+        &mut early_writer,
+    )
+    .antijoin(
+        &args,
+        AntijoinShapes {
+            left: &shape,
+            right: &shape,
+        },
+        AntijoinContext {
+            file_domain: FileDomain::General,
+            phase: PairPhase::CrossFile,
+            right_reaches: &[KeyReach::EveryPiece],
+        },
+    )?;
     assert_eq!(
         early_writer.finish().rows_as_words(),
         Vec::<Vec<u64>>::new()
@@ -726,7 +751,7 @@ fn cross_file_translated_scan_skips_postings_on_both_sides_of_the_tiny_buffer_li
             rows,
         };
         let mut writer = store.write(&prepared, 7.into());
-        worker.paired(&left, &right, [], &mut writer).antijoin(
+        pairs::open(&worker, &left, &right, [], &mut writer).antijoin(
             &args,
             AntijoinShapes {
                 left: &shape,
@@ -805,16 +830,14 @@ fn both_composite_indexes_preserve_the_prefix_and_colliding_suffix() -> Result<(
         assert!(first != second);
         assert_eq!(KeyHash::from(first).0, KeyHash::from(second).0);
         let mut writer = store.write(&prepared, rows.len().into());
-        worker
-            .paired(&reader, &right.reader(), [], &mut writer)
-            .antijoin(
-                &args,
-                AntijoinShapes {
-                    left: &shape,
-                    right: &shape,
-                },
-                FileDomain::General.into(),
-            )?;
+        pairs::open(&worker, &reader, &right.reader(), [], &mut writer).antijoin(
+            &args,
+            AntijoinShapes {
+                left: &shape,
+                right: &shape,
+            },
+            FileDomain::General.into(),
+        )?;
         let expected: Vec<_> = rows
             .iter()
             .filter(|row| row[3] < 3 || row[3] % 2 == 1)

@@ -259,17 +259,16 @@ impl<
                 &node.shape,
                 rows,
             )?;
-            let outcome = self
-                .owner
-                .paired(&left_read, right, [], &mut writer)
-                .antijoin(
-                    args,
-                    AntijoinShapes {
-                        left: left_shape,
-                        right: right_shape,
-                    },
-                    domain.into(),
-                );
+            let outcome =
+                O::Pair::from((self.owner.pair_policy(), &left_read, right, [], &mut writer))
+                    .antijoin(
+                        args,
+                        AntijoinShapes {
+                            left: left_shape,
+                            right: right_shape,
+                        },
+                        domain.into(),
+                    );
             self.buffers.store.finish_output(writer, outcome)
         })();
         self.kit.outcome(

@@ -6,23 +6,19 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 
 /// Select the column operations once per step, including its statically sized auxiliary readers.
 pub trait PairedBindingServicePort {
-    /// Bind the actual reader types, including restricted probes, until publication.
-    fn paired<'scan, L, R, W, const N: usize>(
-        &'scan self,
-        left: &'scan L,
-        right: &'scan R,
-        related: [&'scan R; N],
-        writer: &'scan mut W,
-    ) -> impl ColumnsServicePort<
-        'scan,
-        N,
-        Left = L,
-        Right = R,
-        Writer = W,
-        Matcher: OrderedMatchGroupsServicePort,
-    > + 'scan
+    /// Ordered pairing policy selected before either reader is borrowed.
+    type Matcher: OrderedMatchGroupsServicePort;
+    /// Both policies remain bound to one worker throughout a scan.
+    type Policy;
+    /// Borrow the policy selected for this execution.
+    fn pair_policy(&self) -> &Self::Policy;
+    /// Bind these policies to independent readers and the exclusive sink for one operation.
+    type Pair<'a, L, R, W, const N: usize>: ColumnsServicePort<'a, N, Left = L, Right = R, Writer = W, Matcher = Self::Matcher>
+        + From<(&'a Self::Policy, &'a L, &'a R, [&'a R; N], &'a mut W)>
+        + 'a
     where
-        L: TableColumnsServicePort,
-        R: TableColumnsServicePort,
-        W: RowWriteServicePort;
+        Self: 'a,
+        L: TableColumnsServicePort + 'a,
+        R: TableColumnsServicePort + 'a,
+        W: RowWriteServicePort + 'a;
 }

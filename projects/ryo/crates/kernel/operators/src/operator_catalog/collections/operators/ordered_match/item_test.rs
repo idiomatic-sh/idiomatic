@@ -1,8 +1,8 @@
 //! Historical queue answers and exclusive source/reader boundaries for the ordered kernels.
 use super::types::{FileScope, Input, Pairing};
 use crate::cases::Recipe;
-use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort as _;
 use crate::operator_catalog::concepts::columns::interface::ColumnsServicePort as _;
+use crate::operator_catalog::concepts::columns::service_test as pairs;
 use crate::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort as _;
 use crate::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort as _;
 use crate::test_tables::{TestTable, TestWriter};
@@ -80,7 +80,7 @@ pub(crate) fn outcomes(
     let mut writer = TestWriter::new(&out_shape);
     {
         let bindings = crate::builder::paired_columns(Off);
-        let mut active = bindings.paired(&left_read, &right_read, [], &mut writer);
+        let mut active = pairs::open(&bindings, &left_read, &right_read, [], &mut writer);
         active.matcher().bind(&mut active).pair_rows(
             &left_input,
             &right_input,
@@ -345,7 +345,7 @@ fn distinct_ordinals(
         let bindings = crate::builder::paired_columns(Off);
         let left_reader = lhs.reader();
         let right_reader = rhs.reader();
-        let mut active = bindings.paired(&left_reader, &right_reader, [], &mut writer);
+        let mut active = pairs::open(&bindings, &left_reader, &right_reader, [], &mut writer);
         active.matcher().bind(&mut active).pair_rows(
             &Input {
                 shape: &left,
