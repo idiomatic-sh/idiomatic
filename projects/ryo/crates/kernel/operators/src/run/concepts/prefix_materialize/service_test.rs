@@ -49,7 +49,7 @@ use ryo_table::table::types::{CellWord, Position};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
-use ryo_tree::tree_read::types::{FileColumns, Presence};
+use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText, FileColumns, Presence};
 use std::collections::BTreeMap;
 use std::ptr;
 use std::sync::atomic::Ordering;
@@ -417,4 +417,37 @@ fn all_kind_hits_borrow_a_single_posting_and_merge_interleaved_kinds_in_tree_ord
         both.as_ref(),
         [Position::from(1), Position::from(2), Position::from(3)]
     );
+}
+
+#[test]
+fn host_extent_borrows_only_the_host_part_of_a_shared_kind_posting() {
+    let mut tree = builder::empty_tree();
+    let sink = tree.writer(3.into());
+    sink.enter_node(0.into(), 0.into(), 0.into());
+    sink.token(1.into(), 0.into(), 0.into(), 1.into());
+    sink.leave_node(1.into());
+    let _embedded = sink.embed(
+        0.into(),
+        EmbeddedText {
+            text: "a".into(),
+            mapping: EmbeddedMapping::WholeHost,
+        },
+    );
+    sink.enter_node(1.into(), 0.into(), 0.into());
+    sink.leave_node(1.into());
+    let _done = sink.finished();
+    let columns = HitColumns {
+        tree: tree.as_ref(),
+        kind_words: &[10.into(), 11.into()],
+        field_words: &[],
+        text_kinds: &[],
+    };
+    let kinds = [LiteralWord(11)];
+    let KindPositions(host) = KindPositions::from((kinds.as_slice(), NativeExtent::Own, &columns));
+    let KindPositions(whole) =
+        KindPositions::from((kinds.as_slice(), NativeExtent::Whole, &columns));
+    assert!(matches!(host, Cow::Borrowed(_)));
+    assert_eq!(host.as_ref(), [Position::from(1)]);
+    assert_eq!(whole.as_ref(), [Position::from(1), Position::from(2)]);
+    assert_eq!(host.as_ptr(), whole.as_ptr());
 }

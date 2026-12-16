@@ -52,9 +52,25 @@ fn dispatch_borrows_prepared_offsets_and_rebuilds_for_reordered_kinds() {
     assert_eq!(remapped.entries, [PrefixMatcherId(0)]);
     let repeated = KindDispatchView::from((&program, reversed.as_slice(), &mut cache));
     assert_eq!(repeated.entries, [PrefixMatcherId(0)]);
+    let extended = [original[0], original[1], CellWord::from(5_u64)];
+    let expanded = KindDispatchView::from((&program, extended.as_slice(), &mut cache));
+    assert_eq!(
+        expanded.offsets,
+        [
+            PrefixDispatchOffset(0),
+            PrefixDispatchOffset(1),
+            PrefixDispatchOffset(1),
+            PrefixDispatchOffset(1)
+        ]
+    );
+    let offsets = expanded.offsets.as_ptr();
+    let entries = expanded.entries.as_ptr();
+    let reused = KindDispatchView::from((&program, extended.as_slice(), &mut cache));
+    assert_eq!(reused.offsets.as_ptr(), offsets);
+    assert_eq!(reused.entries.as_ptr(), entries);
     program.fingerprint = PrefixFingerprint(11);
     program.matchers = Box::new([]);
-    let replaced = KindDispatchView::from((&program, reversed.as_slice(), &mut cache));
+    let replaced = KindDispatchView::from((&program, extended.as_slice(), &mut cache));
     assert_eq!(replaced.entries, []);
     assert_eq!(cache.fingerprint, PrefixFingerprint(11));
 }

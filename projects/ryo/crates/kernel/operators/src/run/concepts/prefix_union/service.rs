@@ -1,5 +1,7 @@
 //! Runtime prescreening, lazy stop checks, and materialization for [`MatcherPlan::Union`].
-use super::types::{ResolvedUnion, UnionMaterialize, UnionState};
+use super::types::{
+    BranchHits, PendingBranch, ResolvedBranch, ResolvedUnion, UnionMaterialize, UnionState,
+};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixResolution;
@@ -371,7 +373,9 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
             let mut writer =
                 U::Writer::from((&self.owner.tables, &mut *self.store, &mut *self.resources));
             let branches = ctx.branches.iter().map(|branch| {
-                let Some((pending, initial)) = pending_branch(prefix, branch, buffers) else {
+                let Some(PendingBranch { pending, initial }) =
+                    pending_branch(prefix, branch, buffers)
+                else {
                     return Ok(PrefixResolution::Fallback);
                 };
                 let PrefixResolution::Ready(state) =
@@ -379,7 +383,10 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
                 else {
                     return Ok(PrefixResolution::Fallback);
                 };
-                Ok(PrefixResolution::Ready((state, branch.dedup)))
+                Ok(PrefixResolution::Ready(ResolvedBranch {
+                    state,
+                    dedup: branch.dedup,
+                }))
             });
             let PrefixResolution::Ready(resolved) = resolve_union_branches(ctx.extent, branches)?
             else {
@@ -409,8 +416,7 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
                         .take(bound.shape.as_ref().len())
                         .collect();
                 let mut count = 0_usize;
-                let file = buffers.prefix.get_or_insert_default();
-                let hit_positions = std::mem::take(&mut file.hit_positions);
+                let hits = &buffers.prefix.get_or_insert_default().hit_positions;
                 let spelling = &mut buffers.spelling;
                 let written = (|| -> Result<(), OperatorFault> {
                     let mut writer = U::Writer::from((
@@ -418,8 +424,8 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
                         &mut *self.store,
                         &mut *self.resources,
                     ));
-                    let rows = branch_hits(ctx, &bound.shape, &resolved, &hit_positions, inputs);
-                    for (spec, tuples) in rows {
+                    let rows = branch_hits(ctx, &bound.shape, &resolved, hits, inputs);
+                    for BranchHits { spec, tuples } in rows {
                         let stride = usize::from(spec.stride);
                         for tuple in tuples.chunks_exact(stride) {
                             writer.validate_hit(&spec, tuple, inputs)?;
@@ -437,7 +443,6 @@ impl<I: Instruments, P, U: PrefixMaterializeServicePort, S: Tables, R: FileResou
                     }
                     Ok(())
                 })();
-                file.hit_positions = hit_positions;
                 for mut field in fields {
                     if written.is_err() {
                         field.clear();
@@ -519,15 +524,13 @@ impl<F: FnMut(RelationInput) -> NativeExtent> PrefixExtentServicePort for F {
 /// Consume branch results lazily, stopping before a later fault when an earlier branch falls back.
 fn resolve_union_branches(
     extent: NativeExtent,
-    branches: impl ExactSizeIterator<
-        Item = Result<PrefixResolution<(MatcherFileState, PrefixDedup)>, OperatorFault>,
-    >,
+    branches: impl ExactSizeIterator<Item = Result<PrefixResolution<ResolvedBranch>, OperatorFault>>,
 ) -> Result<PrefixResolution<ResolvedUnion>, OperatorFault> {
     let mut states = Vec::with_capacity(branches.len());
     let mut non_empty_count = 0_usize;
     let mut single_dedup = PrefixDedup::Distinct;
     for branch in branches {
-        let PrefixResolution::Ready((state, dedup)) = branch? else {
+        let PrefixResolution::Ready(ResolvedBranch { state, dedup }) = branch? else {
             return Ok(PrefixResolution::Fallback);
         };
         match (state.status, extent) {
@@ -571,19 +574,21 @@ fn pending_branch<'a, T, P>(
     prefix: &'a SyntaxPrefixProgram,
     branch: &UnionBranch,
     buffers: &WorkerStorage<T, P>,
-) -> Option<(PendingMatcher<'a>, MatcherFileState)> {
+) -> Option<PendingBranch<'a>> {
     let file = buffers.prefix.as_deref()?;
-    let entry = *file.states.get(usize::try_from(branch.matcher.0).ok()?)?;
+    let entry = *file
+        .states
+        .get(usize::try_from(branch.matcher.0).unwrap_or(usize::MAX))?;
     if entry.epoch != file.file_epoch || file.evaluated_fingerprint != prefix.fingerprint {
         return None;
     }
-    Some((
-        PendingMatcher {
+    Some(PendingBranch {
+        pending: PendingMatcher {
             program: prefix,
             matcher_id: branch.matcher,
         },
-        entry,
-    ))
+        initial: entry,
+    })
 }
 
 /// Borrow or collect one branch's positions at a time, skipping unbound or zero-width tuples.
@@ -593,7 +598,7 @@ fn branch_hits<'a>(
     resolved: &'a ResolvedUnion,
     positions: &'a [Position],
     inputs: &'a HitColumns<'a>,
-) -> impl Iterator<Item = (WriteSpec<'a>, Cow<'a, [Position]>)> {
+) -> impl Iterator<Item = BranchHits<'a>> {
     let prefix = &ctx.program.as_ref().prefix;
     ctx.branches
         .iter()
@@ -601,15 +606,15 @@ fn branch_hits<'a>(
         .filter_map(move |(branch, &state)| {
             let matcher = prefix
                 .matchers
-                .get(usize::try_from(branch.matcher.0).ok()?)?;
+                .get(usize::try_from(branch.matcher.0).unwrap_or(usize::MAX))?;
             let spec = branch_write_spec(ctx, shape, branch, matcher);
             if usize::from(spec.stride) == 0 {
                 return None;
             }
-            Some((
+            Some(BranchHits {
                 spec,
-                branch_positions(matcher, state, ctx.extent, positions, inputs),
-            ))
+                tuples: branch_positions(matcher, state, ctx.extent, positions, inputs),
+            })
         })
 }
 

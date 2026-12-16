@@ -217,6 +217,7 @@ impl<
 > PrefixEvalServicePort for PrefixEvalService<I, M, P, U>
 {
     type Kit = I;
+    type Unions = U;
     fn observer(&self) -> &I {
         &self.instruments
     }
@@ -293,7 +294,7 @@ impl<
                     return;
                 }
                 let owner = self.owner;
-                let seeded = self.seed_active_states::<U>(program, file_epoch);
+                let seeded = self.seed_active_states(program, file_epoch);
                 let scratch = seeded.scratch;
                 if usize::from(seeded.single_nodes)
                     + usize::from(seeded.patterns)
@@ -333,16 +334,15 @@ impl<
         );
     }
 }
-impl<'a, I, A, F: FnMut(RelationInput) -> NativeExtent> ActivePassService<'a, I, A, F> {
+impl<'a, I, A: PrefixEvalServicePort<Kit = I>, F: FnMut(RelationInput) -> NativeExtent>
+    ActivePassService<'a, I, A, F>
+{
     /// Initialize per-matcher states for `scratch.active_list`, partitioning single-node and pattern matchers.
-    fn seed_active_states<U>(
+    fn seed_active_states(
         self,
         program: &SyntaxPrefixProgram,
         file_epoch: PrefixEpoch,
-    ) -> SeededMatchers<'a>
-    where
-        U: PrefixUnionServicePort,
-    {
+    ) -> SeededMatchers<'a> {
         let Self {
             file: scratch,
             mut resolve_extent,
@@ -358,7 +358,7 @@ impl<'a, I, A, F: FnMut(RelationInput) -> NativeExtent> ActivePassService<'a, I,
         // The resolver is bound to this pass. Its cache expires with this call.
         let mut rel_cache: [Option<CachedRelationExtent>; 4] = [None; 4];
         let mut cached_len = Count::from(0_usize);
-        let mut extents = U::Extents::from(|rel| {
+        let mut extents = <A::Unions as PrefixUnionServicePort>::Extents::from(|rel| {
             let len = usize::from(cached_len);
             if let Some(entry) = rel_cache
                 .get(..len)

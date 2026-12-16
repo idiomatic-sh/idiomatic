@@ -626,34 +626,43 @@ impl<'a> From<(&[LiteralWord], NativeExtent, &HitColumns<'a>)> for KindPositions
         } else {
             Presence::Absent
         };
-        let mut positions: Cow<'a, [Position]> = Cow::Borrowed(&[]);
-        for (code_idx, &word) in kind_words.iter().enumerate() {
-            if required_kinds
-                .binary_search(&LiteralWord(u64::from(word)))
-                .is_ok()
-                && let Ok(code) = u16::try_from(code_idx)
-            {
-                let slice = VisiblePostings::from((
+        let mut postings = kind_words
+            .iter()
+            .enumerate()
+            .filter_map(|(code_idx, &word)| {
+                if required_kinds
+                    .binary_search(&LiteralWord(u64::from(word)))
+                    .is_err()
+                {
+                    return None;
+                }
+                let Ok(code) = u16::try_from(code_idx) else {
+                    return None;
+                };
+                let VisiblePostings(slice) = VisiblePostings::from((
                     &tree[KindBits::from(code)],
                     extent,
                     own_end,
                     has_embedded,
-                ))
-                .0;
-                if !slice.is_empty() {
-                    if positions.is_empty() {
-                        positions = Cow::Borrowed(slice);
-                    } else {
-                        positions.to_mut().extend_from_slice(slice);
-                    }
-                }
-            }
+                ));
+                (!slice.is_empty()).then_some(slice)
+            });
+        let Some(first) = postings.next() else {
+            return Self(Cow::Borrowed(&[]));
+        };
+        let rest: Vec<_> = postings.collect();
+        if rest.is_empty() {
+            return Self(Cow::Borrowed(first));
         }
-        if let Cow::Owned(merged) = &mut positions {
-            merged.sort_unstable();
-            merged.dedup();
+        let total = first.len() + rest.iter().map(|slice| slice.len()).sum::<usize>();
+        let mut positions = Vec::with_capacity(total);
+        positions.extend_from_slice(first);
+        for slice in rest {
+            positions.extend_from_slice(slice);
         }
-        Self(positions)
+        positions.sort_unstable();
+        positions.dedup();
+        Self(Cow::Owned(positions))
     }
 }
 

@@ -93,5 +93,5 @@ pub(crate) struct HitLayout<'a> {
 /// Borrow only the sorted postings admitted by the active extent.
 pub(crate) struct VisiblePostings<'a>(pub(crate) &'a [Position]);
 
-/// In encounter order, borrowed for a single visible kind or merged across several kinds.
+/// Distinct positions in tree order, borrowed for one visible kind and merged for several.
 pub(crate) struct KindPositions<'a>(pub(crate) Cow<'a, [Position]>);

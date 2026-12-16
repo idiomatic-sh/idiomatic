@@ -319,7 +319,12 @@ fn materialize_union_restores_hits_after_a_fault_and_ignores_empty_branches() {
         panic!("expected original hit after retry")
     };
     assert_eq!(table.rows_as_words(), [vec![1]]);
-    let snapshot = kit.snapshot().expect("both union writes completed");
+    check_union_spans(&kit, owner.observer());
+}
+
+fn check_union_spans(kit: &Recorder, observer: &Recorder) {
+    let snapshot = observer.snapshot().expect("both union writes completed");
+    assert_eq!(kit.snapshot().expect("injected recorder"), snapshot);
     let point = &snapshot.threads[&std::thread::current().id()].points["ryo_operators::run::concepts::prefix_union::service::materialize_union"];
     assert_eq!(point.calls, 2);
     assert_eq!(point.outcomes["Failed"], 1);
@@ -452,4 +457,80 @@ fn alternatives() -> SyntaxPrefixProgram {
         node_to_binding: Box::new([]),
         node_to_matcher: Box::new([]),
     }
+}
+
+#[test]
+fn overlapping_all_kind_branches_emit_one_row_per_distinct_position() {
+    let mut work = crate::test_worker::restore_graph(
+        crate::builder::empty_tree(),
+        ryo_symbols::factory::new(Off),
+        &[(
+            &OperatorCall::Base(0.into()),
+            &[PlanInput::Relation(0.into())],
+        )],
+        &[crate::test_dispatch::numeric_shape(1)],
+        Vec::new(),
+        Off,
+    )
+    .unwrap();
+    let tree = work.input.tree.writer(4.into());
+    tree.enter_node(0.into(), 0.into(), 0.into());
+    tree.token(1.into(), 0.into(), 0.into(), 1.into());
+    tree.token(2.into(), 0.into(), 1.into(), 2.into());
+    tree.token(1.into(), 0.into(), 2.into(), 3.into());
+    tree.leave_node(3.into());
+    let _done = tree.finished();
+    work.plan.0.prefix = alternatives();
+    let MatcherPlan::SingleNode { required_kinds, .. } = &mut work.plan.0.prefix.matchers[1].plan
+    else {
+        panic!("expected a single-node branch");
+    };
+    *required_kinds = Box::from([LiteralWord(10), LiteralWord(20)]);
+    let branches = [0, 1].map(|id| UnionBranch {
+        matcher: PrefixMatcherId(id),
+        output: Box::from([PrefixOutCol::Tree(PrefixReg(0), PrefixPhysicalCol::Id)]),
+        dedup: PrefixDedup::None,
+    });
+    let ctx = UnionMaterialize {
+        program: &work.plan,
+        node: work.node,
+        branches: &branches,
+        extent: NativeExtent::Own,
+        file: 0.into(),
+    };
+    let columns = HitColumns {
+        tree: work.input.tree(),
+        kind_words: &[0.into(), 10.into(), 20.into()],
+        text_kinds: &[],
+        field_words: &[],
+    };
+    let worker = work.worker.frame_mut();
+    let scratch = worker.scratch.prefix.get_or_insert_default();
+    scratch.evaluated_fingerprint = work.plan.0.prefix.fingerprint;
+    scratch.states = vec![
+        MatcherFileState {
+            epoch: scratch.file_epoch,
+            status: MatcherEvalStatus::AllKindsOwn,
+            ..MatcherFileState::default()
+        };
+        2
+    ];
+    let pass =
+        crate::run::concepts::prefix_match::factory::new(Off, work.input.tree_reader().clone());
+    let walk = crate::run::concepts::prefix_pattern_walk::factory::new(Off, pass.clone());
+    let patterns = crate::run::concepts::prefix_pattern_eval::factory::new(Off, pass.clone(), walk);
+    let tables = crate::run::concepts::prefix_materialize::factory::new(
+        Off,
+        pass,
+        patterns.clone(),
+        crate::run::concepts::row_groups::factory::new(Off),
+    );
+    let owner = super::factory::new(Off, patterns, tables);
+    let result = writer(&owner, &mut worker.store, &mut work.context)
+        .materialize_union(&ctx, &mut worker.scratch, &columns)
+        .expect("valid union");
+    let PrefixResolution::Ready(NodeTable::Materialized(table)) = result else {
+        panic!("the overlapping branches have three distinct hits");
+    };
+    assert_eq!(table.rows_as_words(), [vec![1], vec![3], vec![2]]);
 }
