@@ -25,8 +25,9 @@ use crate::run::types::{
 use crate::steps::types::NodeAddress;
 use crate::steps::types::PlanNodeId;
 use crate::stop_file::interface::StopFileServicePort;
-use crate::stops::concepts::sets::interface::SetsBindingServicePort;
+use crate::stops::concepts::proof::interface::ProofServicePort;
 use crate::stops::concepts::sets::interface::SetsServicePort as _;
+use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::stops::types::{FactPredicate, StopAnswer};
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort;
@@ -79,7 +80,9 @@ impl<
         R: FileResourcesServicePort + 'a;
 }
 /// One exclusive frame borrow throughout a recursive stop check.
-pub(super) struct DecisionService<'a, Prefix, W, S: Tables, P, R> {
+pub(super) struct DecisionService<'a, Prefix, W: ObservationServicePort, S: Tables, P, R> {
+    /// Recorder selected when binding the worker frame.
+    instruments: &'a W::Kit,
     /// Worker retaining the selected scalar evaluator and read-only probes.
     owner: &'a W,
     /// Match lazy file prefixes.
@@ -104,7 +107,14 @@ impl<'a, Prefix, W: ObservationServicePort, S: Tables, P, R>
             &'a mut R,
         ),
     ) -> Self {
-        Self::new(owner, prefix, buffers, inputs, resources)
+        Self::new(
+            owner.operation_observer(),
+            owner,
+            prefix,
+            buffers,
+            inputs,
+            resources,
+        )
     }
 }
 impl<'a, Prefix, W: ObservationServicePort, S: Tables, P, R>
@@ -112,15 +122,16 @@ impl<'a, Prefix, W: ObservationServicePort, S: Tables, P, R>
 {
     /// Borrow one worker frame for the selected policies.
     pub(super) fn new(
+        instruments: &'a W::Kit,
         owner: &'a W,
         prefix: &'a Prefix,
         buffers: &'a mut FileBuffers<S>,
         inputs: &'a P,
         resources: &'a mut R,
     ) -> Self {
-        let instruments = owner.operation_observer();
         let start = instruments.enter(crate::stops::constants::BIND.into());
         let file = Self {
+            instruments,
             owner,
             prefix,
             buffers,
@@ -139,7 +150,7 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> DecisionService<'_, Prefix, DecisionFactory<I, E, B>, S, P, R>
+> ProofServicePort for DecisionService<'_, Prefix, DecisionFactory<I, E, B>, S, P, R>
 {
     /// Stop only when an existing result is logically or physically empty.
     fn stored_stop(&self, node: PlanNodeId) -> StopAnswer {
@@ -222,7 +233,27 @@ impl<
             }
         }
         let decision = self.uncached(program, bound, file);
-        self.cache_known(node, decision);
+        let writable = &mut self.buffers.scratch;
+        let entry = KnownStop {
+            epoch: writable.known_epoch,
+            seen_empty_mask: writable.empty_fills_mask,
+            seen_overflow: writable.empty_fills_overflow,
+            answer: decision,
+        };
+        if let Some(slot) = writable.known.get_mut(index) {
+            *slot = entry;
+        } else {
+            writable.known.resize(
+                index,
+                KnownStop {
+                    epoch: StopEpoch(0),
+                    seen_empty_mask: EmptyRelationMask(0),
+                    seen_overflow: OverflowEpoch(0),
+                    answer: StopAnswer::Proceed,
+                },
+            );
+            writable.known.push(entry);
+        }
         decision
     }
 
@@ -274,32 +305,6 @@ impl<
             StopAnswer::Empty
         } else {
             StopAnswer::Proceed
-        }
-    }
-
-    /// Store `decision` in the per-file known-stop table for `node`.
-    fn cache_known(&mut self, node: PlanNodeId, decision: StopAnswer) {
-        let writable = &mut self.buffers.scratch;
-        let index = NodeAddress::from(node).0;
-        let entry = KnownStop {
-            epoch: writable.known_epoch,
-            seen_empty_mask: writable.empty_fills_mask,
-            seen_overflow: writable.empty_fills_overflow,
-            answer: decision,
-        };
-        if let Some(slot) = writable.known.get_mut(index) {
-            *slot = entry;
-        } else {
-            writable.known.resize(
-                index,
-                KnownStop {
-                    epoch: StopEpoch(0),
-                    seen_empty_mask: EmptyRelationMask(0),
-                    seen_overflow: OverflowEpoch(0),
-                    answer: StopAnswer::Proceed,
-                },
-            );
-            writable.known.push(entry);
         }
     }
 
@@ -382,17 +387,15 @@ impl<
 > DecisionServicePort for DecisionService<'_, Prefix, DecisionFactory<I, E, B>, S, P, R>
 {
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
-        let instruments = self.owner.operation_observer();
+        let instruments = self.instruments;
         let start = instruments.enter(crate::stops::constants::STOP.into());
         // A speculative stop can only act on a node in this program. Demand
         // remains responsible for reporting an invalid plan address.
-        let decision = match (
-            self.inputs.phase(),
-            program.as_ref().nodes.get(NodeAddress::from(node).0),
-        ) {
-            (RunPhase::AfterLastFile(_), _) | (RunPhase::File(_), None) => StopAnswer::Proceed,
-            (RunPhase::File(file), Some(bound)) => {
-                match <&NodeTable<_>>::from((&self.buffers.scratch, node)) {
+        let decision = match self.inputs.phase() {
+            RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
+            RunPhase::File(file) => match program.as_ref().nodes.get(NodeAddress::from(node).0) {
+                None => StopAnswer::Proceed,
+                Some(bound) => match <&NodeTable<_>>::from((&self.buffers.scratch, node)) {
                     NodeTable::Empty => StopAnswer::Empty,
                     NodeTable::Materialized(table) => {
                         if usize::from(StoredReadServicePort::rows(
@@ -418,8 +421,8 @@ impl<
                             }
                         }
                     }
-                }
-            }
+                },
+            },
         };
         instruments.outcome(
             crate::stops::constants::STOP.into(),

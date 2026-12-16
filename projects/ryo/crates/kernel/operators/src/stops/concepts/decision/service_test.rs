@@ -6,7 +6,7 @@ use crate::prepare::types::StopDeps;
 use crate::prepare::types::{PlanInput, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::NodeTable;
-use crate::steps::types::PlanNodeId;
+use crate::steps::types::{NodeAddress, PlanNodeId};
 use crate::stop_file::factory as decision;
 use crate::stops::concepts::decision::interface::DecisionServicePort;
 use crate::stops::types::StopAnswer;
@@ -101,7 +101,7 @@ fn check_unknown(upstream: bool) {
     let mut work = crate::test_operations::workload(OperatorName::Base, 1, Off).unwrap();
     let missing = PlanNodeId::from(u32::MAX);
     let node = if upstream {
-        work.plan.0.nodes[0].stop_deps = StopDeps::One(missing);
+        work.plan.0.nodes[NodeAddress::from(work.node).0].stop_deps = StopDeps::One(missing);
         work.node
     } else {
         missing

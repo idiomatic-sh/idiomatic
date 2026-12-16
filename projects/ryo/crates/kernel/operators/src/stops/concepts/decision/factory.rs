@@ -3,7 +3,7 @@ use super::service::DecisionFactory;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::stop_file::interface::StopFileServicePort;
-use crate::stops::concepts::sets::interface::SetsBindingServicePort;
+use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use instrumentation::Instruments;
 
 /// Retain the evaluator, read-only probes and observer across files.

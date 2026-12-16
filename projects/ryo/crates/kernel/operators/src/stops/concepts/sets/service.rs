@@ -1,5 +1,5 @@
 //! Single-pass membership tests against sparse `SymbolSet` bitmaps and open-file tree vocabularies.
-use super::interface::{SetsBindingServicePort, SetsServicePort};
+use super::interface::SetsServicePort;
 use super::schema::Projection;
 use crate::compare::schema::MembershipHit;
 use crate::compare::types::{Comparator, Membership, Scalar, SymbolSet};
@@ -14,6 +14,7 @@ use crate::run::concepts::inputs::types::FactSource;
 use crate::run::concepts::native_keyed::schema::TreeSource;
 use crate::run::types::{FieldWords, FileBuffers, NativeExtent};
 use crate::steps::types::SourceOrdinal;
+use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::stops::types::{FactPredicate, StopAnswer};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextLookup;

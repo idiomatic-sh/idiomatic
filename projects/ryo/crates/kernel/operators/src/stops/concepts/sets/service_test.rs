@@ -1,5 +1,5 @@
 //! Unit tests for `SymbolSet` bitmask lookup.
-use super::interface::{SetsBindingServicePort, SetsServicePort};
+use super::interface::SetsServicePort;
 use crate::compare::schema::MembershipHit;
 use crate::compare::service_test::Calls;
 use crate::compare::types::{
@@ -10,6 +10,7 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::interface::RunServicePort as _;
 use crate::run::types::FileBuffers;
+use crate::stops::concepts::sets_binding::interface::SetsBindingServicePort;
 use crate::test_tables::TestTable;
 use crate::{
     compare::types::Comparator,
