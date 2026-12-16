@@ -26,6 +26,7 @@ pub(crate) mod fits_rendered_kernel;
 pub(crate) mod flat_eval;
 pub(crate) mod flat_rows;
 pub(crate) mod follow_kernel;
+pub(crate) mod graph_index_binding;
 pub(crate) mod graph_output;
 pub mod graph_read_binding;
 pub(crate) mod graph_traversal;

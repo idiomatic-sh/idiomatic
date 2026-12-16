@@ -1,9 +1,10 @@
 //! Graph reachability, strongly-connected components, and traversal execution helpers.
 use super::interface::TraversalServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort;
-use crate::kernels::concepts::graph_read_binding::interface::ComponentEdgesServicePort;
-use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort;
 use crate::kernels::concepts::graph_read_binding::interface::GraphReadBindingServicePort;
 use crate::kernels::concepts::graph_read_binding::interface::GraphReaderServicePort as _;
 use crate::kernels::concepts::graph_read_binding::types::{GraphBuffers, GraphInput, GraphRequest};
@@ -510,7 +511,7 @@ impl From<GraphFault> for OperatorFault {
     }
 }
 /// The active source and the worker's adjacency storage are borrowed independently.
-pub(crate) struct GraphTraversalInput<'a, 'r, G, T, State> {
+pub(crate) struct GraphIndexService<'a, 'r, G, T, State> {
     /// Independently selected graph reader.
     binding: &'a G,
     /// Physical input.
@@ -519,10 +520,22 @@ pub(crate) struct GraphTraversalInput<'a, 'r, G, T, State> {
     scratch: State,
 }
 
+impl<G: GraphReadBindingServicePort> GraphIndexBindingServicePort for G {
+    type Index<'a, 'r: 'a, T: TableColumnsServicePort + 'r>
+        = GraphIndexService<'a, 'r, G, T, &'a mut GraphScratch>
+    where
+        Self: 'a;
+    type Edges<'a, T: TableColumnsServicePort + 'a>
+        = GraphIndexService<'a, 'a, G, T, ()>
+    where
+        Self: 'a;
+}
+
 impl<'a, 'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort, State>
-    From<(&'a G, &'r T, State)> for GraphTraversalInput<'a, 'r, G, T, State>
+    GraphIndexService<'a, 'r, G, T, State>
 {
-    fn from((binding, source, scratch): (&'a G, &'r T, State)) -> Self {
+    /// The graph reader remains selected by the caller for either traversal.
+    pub(super) const fn new(binding: &'a G, source: &'r T, scratch: State) -> Self {
         Self {
             binding,
             source,
@@ -530,9 +543,23 @@ impl<'a, 'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort, State>
         }
     }
 }
-
+impl<'a, 'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort>
+    From<(&'a G, &'r T, &'a mut GraphScratch)>
+    for GraphIndexService<'a, 'r, G, T, &'a mut GraphScratch>
+{
+    fn from((binding, source, scratch): (&'a G, &'r T, &'a mut GraphScratch)) -> Self {
+        Self::new(binding, source, scratch)
+    }
+}
+impl<'a, G: GraphReadBindingServicePort, T: TableColumnsServicePort> From<(&'a G, &'a T)>
+    for GraphIndexService<'a, 'a, G, T, ()>
+{
+    fn from((binding, source): (&'a G, &'a T)) -> Self {
+        Self::new(binding, source, ())
+    }
+}
 impl<'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort> GraphIndexServicePort
-    for GraphTraversalInput<'_, 'r, G, T, &mut GraphScratch>
+    for GraphIndexService<'_, 'r, G, T, &mut GraphScratch>
 {
     type Cursor = T::Cursor<'r>;
     /// Open and index the declared partition and endpoint columns in encounter order.
@@ -623,7 +650,7 @@ impl<'r, G: GraphReadBindingServicePort, T: TableColumnsServicePort> GraphIndexS
 }
 
 impl<G: GraphReadBindingServicePort, T: TableColumnsServicePort> ComponentEdgesServicePort
-    for GraphTraversalInput<'_, '_, G, T, ()>
+    for GraphIndexService<'_, '_, G, T, ()>
 {
     /// Validate both endpoint kinds and row bounds before lending each edge once.
     fn component_edges(
@@ -632,7 +659,6 @@ impl<G: GraphReadBindingServicePort, T: TableColumnsServicePort> ComponentEdgesS
         shape: &Shape,
     ) -> Result<impl Iterator<Item = DirectedEdge>, GraphFault> {
         // The cycles item times the entire scan, including consumption of these lazy cursors.
-        let last = last_row(self.source.rows())?;
         let GraphInput {
             origin: from,
             destination: to,
@@ -645,7 +671,14 @@ impl<G: GraphReadBindingServicePort, T: TableColumnsServicePort> ComponentEdgesS
                 end: endpoints.end,
                 partitions: &[],
             })
-            .map_err(GraphFault::Table)?;
+            .map_err(|error| {
+                if matches!(error, TableError::ShapesDiffer | TableError::TooManyRows) {
+                    GraphFault::ShapeMismatch
+                } else {
+                    GraphFault::Table(error)
+                }
+            })?;
+        let last = last_row(self.source.rows())?;
         if kinds[0] != kinds[1] || !keys.0.as_ref().is_empty() {
             return Err(GraphFault::ShapeMismatch);
         }

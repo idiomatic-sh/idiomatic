@@ -1,7 +1,8 @@
 //! Check edge order and reuse through the selected reader.
-use super::interface::ComponentEdgesServicePort;
-use super::interface::GraphIndexServicePort;
-use crate::kernels::concepts::traversal::service::GraphTraversalInput;
+use super::service::GraphReadBindingService;
+use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 
 use crate::test_dispatch;
@@ -10,8 +11,7 @@ use instrumentation::Off;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
-static WORKER: super::service::GraphReadBindingService<Off> =
-    super::service::GraphReadBindingService::new(Off);
+static WORKER: GraphReadBindingService<Off> = GraphReadBindingService::new(Off);
 
 pub(crate) fn index<'a, 'r, T>(
     source: &'r T,
@@ -21,14 +21,16 @@ where
     'r: 'a,
     T: TableColumnsServicePort,
 {
-    GraphTraversalInput::from((&WORKER, source, scratch))
+    <GraphReadBindingService<Off> as GraphIndexBindingServicePort>::Index::from((
+        &WORKER, source, scratch,
+    ))
 }
 
 pub(crate) fn edges<T>(source: &T) -> impl ComponentEdgesServicePort
 where
     T: TableColumnsServicePort,
 {
-    GraphTraversalInput::from((&WORKER, source, ()))
+    <GraphReadBindingService<Off> as GraphIndexBindingServicePort>::Edges::from((&WORKER, source))
 }
 
 #[test]

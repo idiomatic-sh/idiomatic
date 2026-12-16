@@ -1,7 +1,7 @@
 //! Partitioned walks and delivery of a real result larger than the former cell chunk.
 #![cfg(test)]
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
-use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::seeded_projection::interface::SeededProjectionServicePort as _;

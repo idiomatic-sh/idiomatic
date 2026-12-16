@@ -1,7 +1,7 @@
 //! Exercise driver values, both endpoints, residual filtering and a refused partition.
 use super::interface::SeededProjectionServicePort;
 use crate::compare::types::Scalar;
-use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;

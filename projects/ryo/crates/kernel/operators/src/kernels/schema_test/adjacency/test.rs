@@ -1,7 +1,7 @@
 //! Compare the archived adjacency obligations with the graph that the live worker actually indexes.
 #![cfg(test)]
 use crate::cases;
-use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::concepts::partitions::schema::PartitionProbe;
 use crate::kernels::concepts::storage::schema::{GraphFault, PartitionedVertex, Vertex};

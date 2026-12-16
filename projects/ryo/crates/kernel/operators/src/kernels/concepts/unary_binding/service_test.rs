@@ -1,5 +1,6 @@
 //! Worker dispatch must honor the caller's choice for every unary writer mode.
 use super::interface::UnaryBindingServicePort;
+use super::service::UnaryBindingService;
 use super::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -280,6 +281,37 @@ fn unary_graph_reads_use_the_observer_selected_for_the_scan() {
     }
 }
 
+#[test]
+fn independent_graph_observer_owns_the_read_and_index_spans() {
+    let graph = Recorder::default();
+    let scan = Recorder::default();
+    let unary = super::factory::new(
+        scan.clone(),
+        ryo_symbols::factory::new(Off),
+        crate::run::concepts::row_groups::factory::new(Off),
+        crate::kernels::concepts::graph_read_binding::factory::new(graph.clone()),
+    );
+    let NodeTable::Materialized(output) = run(OperatorName::Closure, unary).unwrap() else {
+        panic!("missing closure rows")
+    };
+    assert_eq!(output.rows_as_words(), [[0, 1], [2, 3]]);
+    let current = std::thread::current().id();
+    let scan = scan.snapshot().unwrap();
+    let graph = graph.snapshot().unwrap();
+    let scan = &scan.threads[&current].points;
+    let graph = &graph.threads[&current].points;
+    let item = "ryo_operators::operator_catalog::collections::operators::closure::item::run";
+    assert_eq!(scan[item].calls, 1);
+    assert!(!graph.contains_key(item));
+    for point in [
+        "operators.kernel.closure.adjacency",
+        "ryo_operators::kernels::concepts::graph_read_binding::service::read",
+    ] {
+        assert_eq!(graph[point].calls, 1);
+        assert!(!scan.contains_key(point));
+    }
+}
+
 #[derive(Clone)]
 struct RefuseGraph(Arc<AtomicUsize>);
 
@@ -353,7 +385,7 @@ where
     I: Instruments,
     W: InternServicePort,
 {
-    super::service::UnaryBindingService::new(
+    UnaryBindingService::new(
         kit.clone(),
         words,
         crate::run::concepts::row_groups::factory::new(kit.clone()),

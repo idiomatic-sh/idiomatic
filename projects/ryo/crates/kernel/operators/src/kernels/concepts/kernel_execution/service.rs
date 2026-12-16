@@ -11,6 +11,7 @@ use crate::kernels::concepts::execute::schema::{
 };
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
@@ -18,8 +19,7 @@ use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
 use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
-use crate::kernels::concepts::traversal::service::GraphTraversalInput;
-use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort as _;
+use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::schema::{
     PairDescent, PairPartner, PairProbeOutcome, RestrictedSelectFrame, SubgraphDescent,
@@ -41,7 +41,7 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort as _;
-use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::keyed::factory as keyed;
 use crate::kernels::concepts::keyed::interface::KeyedServicePort as _;
 use crate::kernels::concepts::keyed::schema::{
@@ -109,6 +109,9 @@ use std::cell::OnceCell;
 /// The same policy checks a candidate and gathers its boundary rows.
 type Partitions<O> =
     <<O as WorkerPoliciesServicePort>::Scans as ScanBindingsServicePort>::Partitions;
+
+/// Reader chosen by the unary worker, including when a join drives closure.
+type GraphReads<O> = <<<O as WorkerPoliciesServicePort>::Scans as ScanBindingsServicePort>::Unary as UnaryBindingServicePort>::Graph;
 
 /// One outstanding kernel invocation. Suspend and resume keep a single borrow of the live frame.
 pub(super) struct KernelExecutionService<
@@ -1738,7 +1741,7 @@ where
             let driving = self.take_primary()?;
             let e_slot = OnceCell::new();
             let edges = self.pull_ready(target.closure_id, 0.into(), &e_slot)?;
-            let destination = GraphTraversalInput::from((
+            let destination = <GraphReads<O> as GraphIndexBindingServicePort>::Index::from((
                 self.owner.policies().scans().single_source().graph_reads(),
                 &edges,
                 &mut self.run.buffers.scratch.graph,

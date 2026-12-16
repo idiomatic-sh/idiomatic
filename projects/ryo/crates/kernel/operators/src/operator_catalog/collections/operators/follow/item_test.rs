@@ -1,7 +1,7 @@
 //! Original graph behavior through borrowed table columns and a real table writer.
 use crate::cases::Recipe;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
-use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_read_binding::interface_test as graph_reads;
 use crate::kernels::schema::{Destinations, Endpoints, GraphScratch};
 use crate::operator_catalog::collections::operators::interface::OperatorsItem as _;

@@ -113,6 +113,13 @@ impl<'r, I: Instruments, T: TableColumnsServicePort> GraphReaderServicePort
             if components && endpoints[0] != endpoints[1] {
                 return Err(TableError::ShapesDiffer);
             }
+            if components
+                && usize::from(source.rows())
+                    .checked_sub(1)
+                    .is_some_and(|last| u32::try_from(last).is_err())
+            {
+                return Err(TableError::TooManyRows);
+            }
             let mut opened = OpenedColumns::default();
             Ok(GraphInput {
                 origin: source.open_column(&mut opened, origin),

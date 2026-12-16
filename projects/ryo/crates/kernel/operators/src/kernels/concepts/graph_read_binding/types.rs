@@ -1,4 +1,5 @@
 //! Borrowed graph column requests and physical results.
+mod conversions;
 use crate::kernels::concepts::columns::schema::BoundCursors;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName};
@@ -33,12 +34,6 @@ pub struct GraphRequest<'a> {
 /// Ordered partition cursors. The default implementation keeps short keys inline.
 #[derive(Debug)]
 pub struct GraphKeys<C>(pub(crate) BoundCursors<C>);
-
-impl<C> From<Vec<C>> for GraphKeys<C> {
-    fn from(keys: Vec<C>) -> Self {
-        Self(BoundCursors::Wide(keys))
-    }
-}
 
 /// Opened cursors borrowing the table independently of any reusable buffers.
 #[derive(Debug)]

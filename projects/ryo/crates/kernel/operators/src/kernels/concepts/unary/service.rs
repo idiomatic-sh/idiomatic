@@ -7,16 +7,16 @@ use crate::kernels::concepts::cycles_kernel::interface::CyclesKernelServicePort 
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort as _;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort as _;
 use crate::kernels::concepts::follow_kernel::interface::FollowKernelServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
+use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
-use crate::kernels::concepts::graph_read_binding::interface::ComponentEdgesServicePort as _;
-use crate::kernels::concepts::graph_read_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_traversal::interface::GraphTraversalServicePort;
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort as _;
 use crate::kernels::concepts::group_max_kernel::interface::GroupMaxKernelServicePort as _;
 use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort as _;
 use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort as _;
-use crate::kernels::concepts::traversal::service::GraphTraversalInput;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 
 use crate::kernels::concepts::order_kernel::interface::OrderKernelServicePort as _;
@@ -325,9 +325,12 @@ where
         destinations: Destinations,
     ) -> Result<(), OperatorFault> {
         let scratch = &mut *self.scratch.graph;
-        let columns =
-            GraphTraversalInput::from((self.owner.graph_reads(), self.source, &mut *scratch))
-                .index_graph(endpoints, partitions, shape, destinations)?;
+        let columns = <Worker::Graph as GraphIndexBindingServicePort>::Index::from((
+            self.owner.graph_reads(),
+            self.source,
+            &mut *scratch,
+        ))
+        .index_graph(endpoints, partitions, shape, destinations)?;
         self.writer
             .write_graph(scratch, &columns, destinations)
             .map_err(OperatorFault::from)
@@ -338,8 +341,11 @@ where
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
         let scratch = &mut *self.scratch.graph;
-        let edges = GraphTraversalInput::from((self.owner.graph_reads(), self.source, ()))
-            .component_edges(endpoints, shape)?;
+        let edges = <Worker::Graph as GraphIndexBindingServicePort>::Edges::from((
+            self.owner.graph_reads(),
+            self.source,
+        ))
+        .component_edges(endpoints, shape)?;
         self.writer
             .emit_components(&mut scratch.components, edges)
             .map_err(OperatorFault::from)
