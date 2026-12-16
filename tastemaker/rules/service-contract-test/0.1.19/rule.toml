@@ -370,7 +370,16 @@ let outer-words = select site,text from read-tokens where pos>5 and kind="ident"
 let dependencies = union(left=nested-words,right=outer-words);
 let locals = select c.owner as checker,c.id as id from checked as c where c.kind="let-stmt";
 let local-patterns = select l.checker as checker,l.id as stmt,e.id as id from locals as l join edges as e on l.id=e.parent where glob_any(e.kind,"*-pat");
-let bindings-in-check = axis(from=local-patterns,relation="syntax-child",direction=descendant,domain=words);
+let direct-bindings = select l.checker as checker,l.stmt as stmt,l.id as id from local-patterns as l join ident-pats as r on l.id=r.id;
+let inner-patterns = axis(from=local-patterns,relation="syntax-child",direction=descendant,domain=ident-pats);
+let inner-bindings = select checker,stmt,related as id from inner-patterns;
+let local-bindings = union(left=direct-bindings,right=inner-bindings);
+let local-names = select b.checker as checker,b.stmt as stmt,e.id as id from local-bindings as b join edges as e on b.id=e.parent where e.kind="name";
+let opaque-pattern-tokens = select id from nodes where kind="token-tree";
+let pattern-trees = axis(from=local-patterns,relation="syntax-child",direction=descendant,domain=opaque-pattern-tokens);
+let potential-names = select checker,stmt,related as id from pattern-trees;
+let binding-roots = union(left=local-names,right=potential-names);
+let bindings-in-check = axis(from=binding-roots,relation="syntax-child",direction=descendant,domain=words);
 let stores = select b.checker as checker,b.stmt as stmt,w.text as name from bindings-in-check as b join words as w on b.related=w.id;
 let record-fields = select id from nodes where kind="record-expr-field";
 let field-tokens = select f.id as field,e.child as token from record-fields as f join "syntax-child" as e on f.id=e.parent;
@@ -396,7 +405,6 @@ let aliases = select s.checker as checker,s.name as name from stores as s join d
 let uses-in-answer = select g.owner as checker,d.site as site,d.text as name from all-groups as g join dependencies as d on g.id=d.site;
 let reused = select u.site as site from uses-in-answer as u join aliases as a on u.checker=a.checker and u.name=a.name;
 let duplicate-locals = select l.checker as checker,l.name as name from stores as l join stores as r on l.checker=r.checker and l.name=r.name where l.stmt!=r.stmt;
-let direct-bindings = select l.checker as checker,l.stmt as stmt,l.id as id from local-patterns as l join ident-pats as r on l.id=r.id;
 let plain-bindings = antijoin(left=direct-bindings,right=modifiers,left-on=["id"],right-on=["id"]);
 let initialized = select b.checker as checker,b.stmt as stmt from plain-bindings as b join edges as e on b.stmt=e.parent where glob_any(e.kind,"{literal,call-expr,record-expr,path-expr,array-expr,tuple-expr}");
 let bound-names = select s.checker as checker,s.stmt as stmt,s.name as name from initialized as b join stores as s on b.stmt=s.stmt;
@@ -19527,5 +19535,224 @@ given.files.'src/memory.rs' = '''
 pub struct Frame<S> { pub len: usize, pub data: Vec<S> }
 #[derive(Default)]
 pub struct Budget(pub usize);
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pattern-variant-path"
+scenario = "A variant in a pattern does not bind either path segment."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Answer { Answer::Present(5) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let Answer::Present(actual) = service.read() else { panic!() };
+    let expected = Answer::Present(5);
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "pattern-variant-payload"
+scenario = "A destructured payload cannot supply the expected result."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Answer { Answer::Present(5) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let Answer::Present(actual) = service.read() else { panic!() };
+    let expected = Answer::Present(actual);
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pattern-record-label"
+scenario = "An explicit field label leaves the independent local in scope."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Answer { Answer::Row { count: 5 } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let count = 5;
+    let Answer::Row { count: actual } = service.read() else { panic!() };
+    let expected = Answer::Row { count };
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "pattern-record-binding"
+scenario = "A renamed field remains derived through an alias."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Answer { Answer::Row { count: 5 } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let Answer::Row { count: actual } = service.read() else { panic!() };
+    let alias = actual;
+    let expected = Answer::Row { count: alias };
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pattern-record-shorthand"
+scenario = "A shorthand field binds the field value."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Answer { Answer::Row { count: 5 } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let Answer::Row { count } = service.read() else { panic!() };
+    let expected = Answer::Row { count };
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pattern-whole-binding"
+scenario = "An outer binding with @ captures the entire service result."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Answer { Answer::Present(5) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let whole @ Answer::Present(actual) = service.read() else { panic!() };
+    let expected = whole;
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pattern-nested-binding"
+scenario = "A nested binding under @ captures the payload."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Answer { Answer::Present(5) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let whole @ Answer::Present(actual) = service.read() else { panic!() };
+    let expected = Answer::Present(actual);
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pattern-macro-capture"
+scenario = "A pattern macro may bind its argument to the service result."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Answer { Answer::Present(5) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+macro_rules! present { ($name:ident) => { Answer::Present($name) } }
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let present!(actual) = service.read() else { panic!() };
+    let expected = Answer::Present(actual);
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pattern-alternative"
+scenario = "Alternatives bind the same derived payload."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Answer { Answer::Present(5) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let (Answer::Present(actual) | Answer::Other(actual)) = service.read() else { panic!() };
+    let expected = Answer::Present(actual);
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pattern-slice-rest"
+scenario = "A rest binding captures a slice of the actual result."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> [u8; 3] { [5, 7, 9] }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let [_, rest @ ..] = service.read();
+    let expected = [5, rest[0], rest[1]];
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pattern-tuple-ref"
+scenario = "Borrowing a destructured field still derives its value from the result."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> (u8, u8) { (2, 5) }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let (ref actual, _) = service.read();
+    let expected = (*actual, 5);
+    assert_eq!(service.read(), expected);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "pattern-nested-record"
+scenario = "A nested payload in a renamed field remains derived."
+given.files.'src/read/service.rs' = '''
+impl ReadServicePort for ReadService {
+    fn read(&self) -> Answer { Answer::Row { count: Some(5) } }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+#[test] fn reads() { check(&super::factory::new(kit)); }
+fn check(service: &impl ReadServicePort) {
+    let Answer::Row { count: Some(mut actual) } = service.read() else { panic!() };
+    let expected = Answer::Row { count: Some(actual) };
+    assert_eq!(service.read(), expected);
+}
 '''
 then.findings = [{ path = "src/read/service.rs" }]
