@@ -55,6 +55,10 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**Operators · PR [#1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · local verification, migration open.** The runner now receives its frame owner and takes its observer from that owner. Swapping the seed policy changes the nested projection from 29 to 13 with the same driver. A regression reproduced a swapped worker receiving 11 in place of its own 29. The guard now verifies frame identity before restoring suspended tables. The first restriction allocates one shared identity. Sixty-four warmed cycles allocate no blocks. A displaced scope forfeits restoration. No downstream crate was edited.
+
+Strict Operators Clippy, 1,049 unit tests, 22 allocation tests, 38 contract tests, 6 behavior tests, 44 negative doctests with expected diagnostics, warning-free docs, formatting and 3,820 replay checks passed locally. The focused Operators scan using the same ownership assets rose from 431 to 467 findings (279 service contract, 110 construction, 32 operation parameters and 46 others). New implementation methods create proof obligations. Next, cover delegated methods against the shared contracts and close the remaining concrete frame accesses. These results do not establish compliance or a speedup.
+
 **[Operators #1122](https://github.com/idiomatic-sh/idiomatic/pull/1122) · fresh prefix selections at 5a9d299dd** · 2026-12-16
 
 - Opus raised a stale selection risk. Reproduced it locally by opening an empty selection after a populated pass. The worker requested RelationInput(0) when the expected list was empty. Selection now resets at acquisition, including an empty pass on a warm worker. The shared checker verifies the resolver calls and file epochs. A focused unit regression checks that the program cache survives. Tests and the benchmark now use the same activation and execution methods. The redundant run_prefix_pass method was removed.
