@@ -11,7 +11,6 @@ use crate::prepare::concepts::prefix::types::{
     PrefixCondition, PrefixFingerprint, PrefixMatcher, PrefixMatcherId, PrefixReg,
     SyntaxPrefixProgram, TreePattern,
 };
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort as _;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::recording::Recorder;
@@ -26,7 +25,7 @@ fn build_parent_child_pattern() -> TreePattern {
             NodeCheck {
                 required_kinds: Box::from([LiteralWord(101)]),
                 condition: PrefixCondition::Always,
-                field: prefix_fields::field_always(),
+                field: FieldCondition::default(),
                 must_have_parent: Presence::Absent,
                 reads_base_text: Presence::Absent,
                 needs_text: Presence::Absent,

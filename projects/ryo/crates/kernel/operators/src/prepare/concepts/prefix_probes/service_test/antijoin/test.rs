@@ -1,5 +1,6 @@
 use super::super::super::interface::PrefixProbesServicePort;
 use crate::prepare::concepts::prefix::schema::Chains;
+use crate::prepare::concepts::prefix::types::NodeCheck;
 use crate::prepare::concepts::prefix::types::{AntijoinRegPair, ExistentialCheck};
 use crate::prepare::concepts::prefix::types::{CheckPolarity, Lowering, PrefixReg};
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
@@ -68,7 +69,7 @@ fn check(service: &impl PrefixProbesServicePort) {
     expected.checks.push(ExistentialCheck {
         host: PrefixReg(0),
         polarity: CheckPolarity::NotExists,
-        host_cond: prefix_fields::always_node_check(),
+        host_cond: NodeCheck::default(),
         steps: Box::new([]),
     });
     assert_eq!(

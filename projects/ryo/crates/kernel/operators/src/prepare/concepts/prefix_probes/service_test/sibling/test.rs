@@ -3,10 +3,10 @@ use super::super::super::schema::{SiblingPredicates, SiblingSide};
 use crate::compare::types::{Comparator, Scalar};
 use crate::prepare::concepts::prefix::schema::PrefixColMap;
 use crate::prepare::concepts::prefix::types::ExistentialCheck;
+use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, Lowering, NodeCheck, PrefixReg, ProbeStep,
 };
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
 use instrumentation::recording::Recorder;
 use ryo_table::table::schema::Shape;
@@ -68,13 +68,13 @@ fn check(owner: &impl PrefixProbesServicePort) {
     let reversed_check = ExistentialCheck {
         host: PrefixReg(1),
         polarity: CheckPolarity::Exists,
-        host_cond: prefix_fields::always_node_check(),
+        host_cond: NodeCheck::default(),
         steps: Box::new([ProbeStep::ToSibling {
-            self_field: prefix_fields::field_always(),
+            self_field: FieldCondition::default(),
             ordinal_cmp: Some(Comparator::Less),
             target: NodeCheck {
                 must_have_parent: Presence::Present,
-                ..prefix_fields::always_node_check()
+                ..NodeCheck::default()
             },
         }]),
     };

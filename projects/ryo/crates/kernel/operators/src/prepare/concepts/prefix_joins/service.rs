@@ -15,6 +15,7 @@ use crate::prepare::concepts::prefix::types::{
     ChildCountIdx, ChildCountSpec, ExistentialCheck, PatternGuard, PrefixDedup,
     PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
+use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint};
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
@@ -288,7 +289,7 @@ fn build_unified_regs(
             *rep_entry = id;
             merged_regs.push(RegState {
                 expr: CompiledExpr::True,
-                field: prefix_fields::field_always(),
+                field: FieldCondition::default(),
                 must_have_parent: Presence::Absent,
                 reads_base_text: Presence::Absent,
                 unfiltered_text_source: Presence::Absent,
@@ -306,8 +307,8 @@ fn build_unified_regs(
         let dst = merged_regs.get_mut(usize::from(dense))?;
         dst.expr =
             prefix_predicates::and_expr(dst.expr.clone(), src_reg.expr.clone(), Presence::Absent);
-        dst.field = prefix_fields::and_field(dst.field.clone(), src_reg.field.clone());
-        if prefix_fields::field_is_false(&dst.field) == Presence::Present {
+        dst.field = dst.field.clone() & src_reg.field.clone();
+        if FieldConstraint::from(&dst.field) == FieldConstraint::Never {
             return None;
         }
         if src_reg.must_have_parent == Presence::Present {

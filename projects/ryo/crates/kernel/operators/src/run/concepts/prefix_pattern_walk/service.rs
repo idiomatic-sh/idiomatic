@@ -5,13 +5,13 @@ use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixKindDispatch, SpanEpochs};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, CheckPolarity, ChildCountSpec, ExistentialCheck, NodeCheck,
     PatternChildOrdinal, PatternGuard, PatternKindDispatch, PrefixMatcherId, PrefixReg, ProbeStep,
     SyntaxPrefixProgram, TreePattern,
 };
 use crate::prepare::concepts::prefix_anchors::service as prefix_anchors;
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::concepts::prefix_match::interface::PrefixMatchServicePort;
 use crate::run::concepts::prefix_match::service as prefix_match;
 use crate::run::concepts::prefix_match::types::{EvalOutcome, GuardEvalCtx, SeedStatus};
@@ -510,7 +510,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<I, M> {
                     return ProbeOutcome::NotFound;
                 }
                 let row = Element::from((frame.input.tree, cur));
-                if prefix_fields::field_is_always(child_field) == Presence::Absent
+                if FieldConstraint::from(child_field) != FieldConstraint::Always
                     && prefix_match::eval_field_condition(
                         child_field,
                         row.field,
@@ -616,7 +616,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<I, M> {
         if u32::from(cur) == 0 || cur >= frame.limit {
             return ProbeOutcome::NotFound;
         }
-        if prefix_fields::field_is_always(self_field) == Presence::Absent
+        if FieldConstraint::from(self_field) != FieldConstraint::Always
             && prefix_match::eval_field_condition(
                 self_field,
                 Element::from((tree, cur)).field,

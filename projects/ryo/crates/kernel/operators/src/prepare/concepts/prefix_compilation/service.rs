@@ -11,6 +11,7 @@ use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixCompiler, RegState, StepResult,
 };
 use crate::prepare::concepts::prefix::schema::{Chains, NodeBindings, Unions};
+use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixMatcherId, PrefixMaterializeMode, PrefixNodeBinding, PrefixOutCol,
@@ -19,7 +20,6 @@ use crate::prepare::concepts::prefix::types::{
 use crate::prepare::concepts::prefix_anchors::interface::PrefixAnchorsServicePort;
 use crate::prepare::concepts::prefix_expand::interface::PrefixExpandServicePort;
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
-use crate::prepare::concepts::prefix_fields::service::field_always;
 use crate::prepare::concepts::prefix_joins::interface::PrefixJoinsServicePort;
 use crate::prepare::concepts::prefix_joins::schema::PairSelectCtx;
 use crate::prepare::concepts::prefix_patterns::interface::PrefixPatternsServicePort;
@@ -115,7 +115,7 @@ fn compile_single_node_select(
         edges_rel: None,
         regs: vec![RegState {
             expr,
-            field: field_always(),
+            field: FieldCondition::default(),
             must_have_parent: Presence::Absent,
             reads_base_text: reg.reads_base_text,
             unfiltered_text_source: if has_finite_kinds {

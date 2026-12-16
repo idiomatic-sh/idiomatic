@@ -10,6 +10,7 @@ use crate::operator_catalog::collections::operators::select::types::{
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::concepts::prefix::schema::PrefixCompiler;
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
+use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
@@ -41,7 +42,7 @@ use std::ops::Index;
 fn connectivity_requires_link_between_all_registers() {
     let reg = || RegState {
         expr: CompiledExpr::True,
-        field: prefix_fields::field_always(),
+        field: FieldCondition::default(),
         must_have_parent: Presence::Absent,
         reads_base_text: Presence::Absent,
         unfiltered_text_source: Presence::Absent,

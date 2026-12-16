@@ -18,8 +18,8 @@ use crate::prepare::concepts::prefix::types::{
     PatternGuard, PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
     ProbeStep,
 };
+use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint, NodeCheck};
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
-use crate::prepare::concepts::prefix_fields::service::field_always;
 use crate::prepare::concepts::prefix_predicates::service as prefix_predicates;
 use crate::prepare::types::{BoundGraph, BoundNode, BoundSource, Producer, StepScope, TreeForm};
 use crate::steps::types::{PlanNodeId, RelationInput, SourceOrdinal};
@@ -72,14 +72,14 @@ pub(crate) fn edges_source_chain(
         regs: vec![
             RegState {
                 expr: CompiledExpr::True,
-                field: field_always(),
+                field: FieldCondition::default(),
                 must_have_parent: Presence::Absent,
                 reads_base_text: Presence::Absent,
                 unfiltered_text_source: Presence::Absent,
             },
             RegState {
                 expr: CompiledExpr::True,
-                field: field_always(),
+                field: FieldCondition::default(),
                 must_have_parent: Presence::Present,
                 reads_base_text: Presence::Absent,
                 unfiltered_text_source: Presence::Absent,
@@ -360,8 +360,8 @@ impl<I: Instruments, W: LookupServicePort> PrefixPatternsServicePort
             };
             if let Some(rf) = prefix_fields::compile_field_scalar(conjunct, cols, empty_word) {
                 let slot = chain.regs.get_mut(usize::from(rf.reg.0))?;
-                slot.field = prefix_fields::and_field(slot.field.clone(), rf.cond);
-                if prefix_fields::field_is_false(&slot.field) == Presence::Present {
+                slot.field = slot.field.clone() & rf.cond;
+                if FieldConstraint::from(&slot.field) == FieldConstraint::Never {
                     return None;
                 }
                 return Some(());
@@ -703,7 +703,7 @@ fn try_fold_one_leaf(chain: &mut ChainState, leaf: PrefixReg) -> Presence {
     chain.checks.push(ExistentialCheck {
         host,
         polarity: CheckPolarity::Exists,
-        host_cond: prefix_fields::always_node_check(),
+        host_cond: NodeCheck::default(),
         steps: Box::new([step]),
     });
     remove_reg(chain, leaf);

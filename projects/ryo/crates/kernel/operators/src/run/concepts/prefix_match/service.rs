@@ -9,12 +9,12 @@ use crate::operator_catalog::concepts::observation::interface::ObservationServic
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::{MatcherEvalStatus, MatcherFileState, PrefixEpoch};
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, ChildCountSpec, FieldCondition, NodeCheck, PatternChildOrdinal, PatternCountLit,
     PatternGuard, PrefixAtom, PrefixCondition, PrefixExpr, PrefixMatcherId, PrefixPatternBytes,
     PrefixReg, TreePattern,
 };
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::Instruments;
 use ryo_symbols::lookup::types::TextBytes;
@@ -561,7 +561,7 @@ impl<I: Instruments, T: TreeLookupServicePort> PrefixMatchServicePort for Prefix
         {
             return EvalOutcome::NoMatch;
         }
-        if prefix_fields::field_is_always(&check.field) == Presence::Absent
+        if FieldConstraint::from(&check.field) != FieldConstraint::Always
             && eval_field_condition(
                 &check.field,
                 Element::from((file.tree, pos)).field,

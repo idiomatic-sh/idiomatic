@@ -2,9 +2,9 @@
 #![cfg(test)]
 use super::interface::PrefixFieldsServicePort;
 use super::service;
-use super::service::{field_is_false, negate_field};
 use crate::compare::types::{Comparator, LiteralWord, Scalar};
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, PrefixColMap, RegState};
+use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::{
     FieldCondition, PrefixAtom, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
@@ -63,7 +63,7 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
         words: Box::new([LiteralWord(u64::from(left_w))]),
         matches_empty: Presence::Present,
     };
-    let narrowed = service::and_field(cond.clone(), ne_left);
+    let narrowed = cond.clone() & ne_left;
     assert_eq!(
         narrowed,
         FieldCondition::Positive {
@@ -91,7 +91,7 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
             matches_empty: Presence::Present,
         }
     );
-    let unioned = service::or_field(cond, emp_cond);
+    let unioned = cond | emp_cond;
     assert!(matches!(
         unioned,
         FieldCondition::Positive {
@@ -100,8 +100,8 @@ fn field_algebra_preserves_empty_and_disjunction_semantics() {
         }
     ));
     assert_eq!(
-        field_is_false(&negate_field(service::field_always())),
-        Presence::Present
+        FieldConstraint::from(&!FieldCondition::default()),
+        FieldConstraint::Never
     );
 }
 
@@ -121,7 +121,7 @@ fn check(owner: &impl PrefixFieldsServicePort) {
     let kind = |word| CompiledExpr::Atom(PrefixAtom::KindEq(LiteralWord(word)));
     let reg = |word| RegState {
         expr: kind(word),
-        field: service::field_always(),
+        field: FieldCondition::default(),
         must_have_parent: Presence::Absent,
         reads_base_text: Presence::Absent,
         unfiltered_text_source: Presence::Absent,
@@ -147,7 +147,7 @@ fn check(owner: &impl PrefixFieldsServicePort) {
     }
     let expected = [9, 1].map(|word| NodeCheck {
         required_kinds: Box::new([LiteralWord(word)]),
-        ..service::always_node_check()
+        ..NodeCheck::default()
     });
     assert_eq!(
         owner.bind_nodes(&[reg(9), reg(1)]),

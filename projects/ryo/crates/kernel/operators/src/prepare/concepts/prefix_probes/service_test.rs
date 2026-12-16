@@ -4,11 +4,11 @@ use super::interface::PrefixProbesServicePort;
 use crate::compare::types::{Comparator, LiteralWord};
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
 use crate::prepare::concepts::prefix::types::ExistentialCheck;
+use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, Lowering, NodeCheck, PatternGuard, PrefixAtom, PrefixDedup,
     PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg, ProbeStep,
 };
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use instrumentation::Off;
 use ryo_tree::tree_read::types::Presence;
 
@@ -24,7 +24,7 @@ fn converts_linear_and_sibling_chains_into_existential_checks() {
 fn check(service: &impl PrefixProbesServicePort) {
     let reg = |expr: CompiledExpr, must_have_parent: Presence| RegState {
         expr,
-        field: prefix_fields::field_always(),
+        field: FieldCondition::default(),
         must_have_parent,
         reads_base_text: Presence::Absent,
         unfiltered_text_source: Presence::Absent,
@@ -73,14 +73,14 @@ fn check(service: &impl PrefixProbesServicePort) {
     let child = |kind| NodeCheck {
         required_kinds: Box::new([LiteralWord(kind)]),
         must_have_parent: Presence::Present,
-        ..prefix_fields::always_node_check()
+        ..NodeCheck::default()
     };
     let sibling = ExistentialCheck {
         host: PrefixReg(0),
         polarity: CheckPolarity::Exists,
         host_cond: child(10),
         steps: Box::new([ProbeStep::ToSibling {
-            self_field: prefix_fields::field_always(),
+            self_field: FieldCondition::default(),
             ordinal_cmp: Some(Comparator::Greater),
             target: child(20),
         }]),

@@ -1,8 +1,8 @@
 use super::interface::PrefixSemijoinsServicePort;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{CompiledExpr, RegState};
+use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::PrefixAtom;
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_patterns;
 use crate::prepare::concepts::prefix_probes;
 use instrumentation::Off;
@@ -25,7 +25,7 @@ fn refresh_unfiltered_text_tracks_finite_kind_constraint() {
 fn check(service: &impl PrefixSemijoinsServicePort) {
     let unfiltered = |unfiltered_text_source| RegState {
         expr: CompiledExpr::True,
-        field: prefix_fields::field_always(),
+        field: FieldCondition::default(),
         must_have_parent: Presence::Absent,
         reads_base_text: Presence::Present,
         unfiltered_text_source,

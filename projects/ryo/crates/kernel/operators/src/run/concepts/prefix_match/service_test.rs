@@ -8,13 +8,13 @@ use crate::file_resources::types::OpenFileBytes;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::prefix::types::PrefixEpoch;
 use crate::prepare::concepts::prefix::constants::MAX_PATTERN_REGS;
+use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::{
     AnchorPlan, AnchorWeight, ChildCountSpec, NodeCheck, PatternGuard, PrefixReg, TreePattern,
 };
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, PrefixAtom, PrefixCondition, PrefixPatternBytes, PrefixPredicateId,
 };
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::types::PrefixPassInput;
 use crate::run::types::TextCarriage;
@@ -138,7 +138,7 @@ fn check(service: &impl PrefixMatchServicePort, tree: &FileColumns) {
     let child = NodeCheck {
         required_kinds: Box::from([LiteralWord(102)]),
         condition: PrefixCondition::Always,
-        field: prefix_fields::field_always(),
+        field: FieldCondition::default(),
         must_have_parent: Presence::Present,
         reads_base_text: Presence::Present,
         needs_text: Presence::Present,

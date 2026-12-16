@@ -20,6 +20,7 @@ use crate::prepare::concepts::prefix::types::{
     PrefixCondition, PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol,
     PrefixReg, ProbeStep,
 };
+use crate::prepare::concepts::prefix::types::{FieldCondition, FieldConstraint, NodeCheck};
 use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::concepts::prefix_fields::service::TextBucketSink;
 use crate::prepare::concepts::prefix_patterns::service as prefix_patterns;
@@ -52,7 +53,7 @@ fn next_linear_probe_step(
                         link_idx: ProbeLinkIdx(link_idx),
                         next_reg: *parent,
                         step: ProbeStep::ToParent {
-                            child_field: prefix_fields::field_always(),
+                            child_field: FieldCondition::default(),
                             target,
                         },
                     });
@@ -128,7 +129,7 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
     let parent_check = prefix_fields::build_node_check(rhs.regs.get(usize::from(p1.0))?)?;
     if !parent_check.required_kinds.is_empty()
         || parent_check.condition != PrefixCondition::Always
-        || prefix_fields::field_is_always(&parent_check.field) == Presence::Absent
+        || FieldConstraint::from(&parent_check.field) != FieldConstraint::Always
         || parent_check.must_have_parent == Presence::Present
         || parent_check.reads_base_text == Presence::Present
     {
@@ -173,7 +174,7 @@ fn try_build_sibling_probe(rhs: &ChainState, anchor: PrefixReg) -> Option<ProbeS
     }
     let target = prefix_fields::build_node_check(rhs.regs.get(usize::from(sib.0))?)?;
     Some(ProbeStep::ToSibling {
-        self_field: prefix_fields::field_always(),
+        self_field: FieldCondition::default(),
         ordinal_cmp,
         target,
     })
@@ -329,7 +330,7 @@ fn resolve_universal_axis_domain(
         {
             Some(UniversalAxisDomain {
                 elements_rel,
-                check: prefix_fields::always_node_check(),
+                check: NodeCheck::default(),
             })
         }
         (TreeForm::Elements, 0) => {
@@ -339,7 +340,7 @@ fn resolve_universal_axis_domain(
             )?);
             Some(UniversalAxisDomain {
                 elements_rel: merged_elem,
-                check: prefix_fields::always_node_check(),
+                check: NodeCheck::default(),
             })
         }
         _ => None,
@@ -649,7 +650,7 @@ impl<I: Instruments> PrefixProbesServicePort for PrefixProbesService<I> {
             let related = PrefixReg(rel_idx);
             from.regs.push(RegState {
                 expr: CompiledExpr::True,
-                field: prefix_fields::field_always(),
+                field: FieldCondition::default(),
                 must_have_parent: Presence::Absent,
                 reads_base_text: Presence::Absent,
                 unfiltered_text_source: Presence::Absent,
@@ -723,7 +724,7 @@ fn try_probed_sibling_check(
     let parent_check = prefix_fields::build_node_check(probed.chain.regs.get(usize::from(pp.0))?)?;
     if !parent_check.required_kinds.is_empty()
         || parent_check.condition != PrefixCondition::Always
-        || prefix_fields::field_is_always(&parent_check.field) == Presence::Absent
+        || FieldConstraint::from(&parent_check.field) != FieldConstraint::Always
         || parent_check.must_have_parent == Presence::Present
         || parent_check.reads_base_text == Presence::Present
     {
@@ -789,9 +790,9 @@ fn try_probed_sibling_check(
     Some(ExistentialCheck {
         host: kc,
         polarity: CheckPolarity::Exists,
-        host_cond: prefix_fields::always_node_check(),
+        host_cond: NodeCheck::default(),
         steps: Box::new([ProbeStep::ToSibling {
-            self_field: prefix_fields::field_always(),
+            self_field: FieldCondition::default(),
             ordinal_cmp,
             target,
         }]),

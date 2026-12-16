@@ -6,12 +6,12 @@ use crate::compare::types::{Comparator, LiteralWord};
 use crate::file_resources::types::OpenFileBytes;
 use crate::operands::types::ExistsMark;
 use crate::prefix::types::{PrefixEpoch, PrefixKindDispatch, PrefixScratch};
+use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, CheckPolarity, ExistentialCheck, NodeCheck, PatternChildOrdinal, PatternGuard,
     PatternKindDispatch, PrefixCondition, PrefixDispatchOffset, PrefixMatcherId, PrefixReg,
     SyntaxPrefixProgram, TreePattern,
 };
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::run::concepts::prefix_match::types::EvalOutcome;
 use crate::run::types::{PrefixPassInput, TextCarriage};
 use instrumentation::Off;
@@ -171,7 +171,7 @@ fn axis_expands_siblings_before_descending_and_restores_the_outer_stack() {
     let domain = NodeCheck {
         required_kinds: Box::from([]),
         condition: PrefixCondition::Always,
-        field: prefix_fields::field_always(),
+        field: FieldCondition::default(),
         must_have_parent: Presence::Absent,
         reads_base_text: Presence::Absent,
         needs_text: Presence::Absent,
@@ -281,7 +281,7 @@ fn embedded_root_is_visible_only_to_the_whole_tree_child_axis() {
     let domain = NodeCheck {
         required_kinds: Box::from([]),
         condition: PrefixCondition::Always,
-        field: prefix_fields::field_always(),
+        field: FieldCondition::default(),
         must_have_parent: Presence::Absent,
         reads_base_text: Presence::Absent,
         needs_text: Presence::Absent,
@@ -430,7 +430,7 @@ fn token_pattern() -> TreePattern {
         nodes: Box::from([NodeCheck {
             required_kinds: Box::from([LiteralWord(12)]),
             condition: PrefixCondition::Always,
-            field: prefix_fields::field_always(),
+            field: FieldCondition::default(),
             must_have_parent: Presence::Present,
             reads_base_text: Presence::Absent,
             needs_text: Presence::Absent,

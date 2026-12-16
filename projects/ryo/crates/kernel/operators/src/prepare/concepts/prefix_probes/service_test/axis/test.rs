@@ -1,6 +1,7 @@
 use super::super::super::interface::PrefixProbesServicePort;
 use crate::prepare::concepts::prefix::schema::ChainLink;
 use crate::prepare::concepts::prefix::schema::Chains;
+use crate::prepare::concepts::prefix::types::NodeCheck;
 use crate::prepare::concepts::prefix::types::{
     AxisPatternDir, Lowering, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
 };
@@ -73,7 +74,7 @@ fn check(service: &impl PrefixProbesServicePort) {
         from: PrefixReg(0),
         related: PrefixReg(1),
         direction: AxisPatternDir::Child,
-        domain: prefix_fields::always_node_check(),
+        domain: NodeCheck::default(),
         exists: ExistsMark::Unmarked,
     });
     expected.output_cols = Box::new([

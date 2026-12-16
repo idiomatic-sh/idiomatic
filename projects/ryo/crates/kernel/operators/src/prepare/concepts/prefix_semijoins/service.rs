@@ -10,6 +10,7 @@ use crate::prepare::concepts::prefix::schema::{
     ChainState, KindConstraint, PrefixColMap, PrefixCompiler, RegState,
 };
 use crate::prepare::concepts::prefix::types::AntijoinRegPair;
+use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     CheckPolarity, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol, PrefixReg,
@@ -238,8 +239,8 @@ impl<I: Instruments, P: PrefixPatternsServicePort, B: PrefixProbesServicePort>
             probed_reg.expr.clone(),
             Presence::Absent,
         );
-        dst.field = prefix_fields::and_field(dst.field.clone(), probed_reg.field.clone());
-        if prefix_fields::field_is_false(&dst.field) == Presence::Present {
+        dst.field = dst.field.clone() & probed_reg.field.clone();
+        if FieldConstraint::from(&dst.field) == FieldConstraint::Never {
             return None;
         }
         if probed_reg.must_have_parent == Presence::Present {

@@ -70,7 +70,7 @@ fn check(service: &impl PrefixSemijoinsServicePort) {
         polarity: CheckPolarity::NotExists,
         host_cond: NodeCheck {
             required_kinds: Box::new([LiteralWord(10)]),
-            ..prefix_fields::always_node_check()
+            ..NodeCheck::default()
         },
         steps: Box::new([]),
     });

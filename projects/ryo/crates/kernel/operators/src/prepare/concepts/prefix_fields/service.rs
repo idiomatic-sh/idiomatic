@@ -4,6 +4,7 @@ use crate::compare::types::{Comparator, LiteralWord, Membership, Scalar};
 use crate::prepare::concepts::prefix::schema::{
     ChainState, CompiledExpr, KindConstraint, PrefixColMap, RegState,
 };
+use crate::prepare::concepts::prefix::types::FieldConstraint;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{
     BytePredicate, FieldCondition, NodeCheck, PrefixAtom, PrefixCondition, PrefixDedup,
@@ -15,154 +16,6 @@ use instrumentation::Instruments;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
-
-/// Unconstrained field predicate accepting every field including `NO_FIELD`.
-#[must_use = "Pass the unconstrained field predicate into a new register or node check."]
-pub(crate) fn field_always() -> FieldCondition {
-    FieldCondition::Negative {
-        words: Box::new([]),
-        matches_empty: Presence::Present,
-    }
-}
-
-/// Whether `cond` trivially accepts every field including `NO_FIELD`.
-#[must_use = "Check whether a field condition is unconstrained before omitting field checks."]
-pub(crate) fn field_is_always(cond: &FieldCondition) -> Presence {
-    match cond {
-        FieldCondition::Negative {
-            words,
-            matches_empty: Presence::Present,
-        } if words.is_empty() => Presence::Present,
-        FieldCondition::Positive { .. } | FieldCondition::Negative { .. } => Presence::Absent,
-    }
-}
-
-/// Whether `cond` is statically unsatisfiable.
-#[must_use = "Check whether a field condition is unsatisfiable before accepting a pattern."]
-pub(crate) fn field_is_false(cond: &FieldCondition) -> Presence {
-    match cond {
-        FieldCondition::Positive {
-            words,
-            matches_empty: Presence::Absent,
-        } if words.is_empty() => Presence::Present,
-        FieldCondition::Positive { .. } | FieldCondition::Negative { .. } => Presence::Absent,
-    }
-}
-
-/// Negate a [`FieldCondition`] exactly, preserving `NO_FIELD` (`matches_empty`) semantics.
-#[must_use = "Use the negated field condition in the compiled predicate."]
-pub(crate) fn negate_field(cond: FieldCondition) -> FieldCondition {
-    let flip = |pres: Presence| match pres {
-        Presence::Present => Presence::Absent,
-        Presence::Absent => Presence::Present,
-    };
-    match cond {
-        FieldCondition::Positive {
-            words,
-            matches_empty,
-        } => FieldCondition::Negative {
-            words,
-            matches_empty: flip(matches_empty),
-        },
-        FieldCondition::Negative {
-            words,
-            matches_empty,
-        } => FieldCondition::Positive {
-            words,
-            matches_empty: flip(matches_empty),
-        },
-    }
-}
-
-/// Logical AND of two [`FieldCondition`] values.
-#[must_use = "Use the intersected field condition in the compiled predicate."]
-pub(crate) fn and_field(left: FieldCondition, right: FieldCondition) -> FieldCondition {
-    let both = |lhs: Presence, rhs: Presence| {
-        if lhs == Presence::Present && rhs == Presence::Present {
-            Presence::Present
-        } else {
-            Presence::Absent
-        }
-    };
-    match (left, right) {
-        (
-            FieldCondition::Positive {
-                words: lhs,
-                matches_empty: l_emp,
-            },
-            FieldCondition::Positive {
-                words: rhs,
-                matches_empty: r_emp,
-            },
-        ) => {
-            let inter: Vec<LiteralWord> = lhs
-                .iter()
-                .copied()
-                .filter(|word| rhs.binary_search(word).is_ok())
-                .collect();
-            FieldCondition::Positive {
-                words: inter.into_boxed_slice(),
-                matches_empty: both(l_emp, r_emp),
-            }
-        }
-        (
-            FieldCondition::Positive {
-                words: pos,
-                matches_empty: p_emp,
-            },
-            FieldCondition::Negative {
-                words: neg,
-                matches_empty: n_emp,
-            },
-        )
-        | (
-            FieldCondition::Negative {
-                words: neg,
-                matches_empty: n_emp,
-            },
-            FieldCondition::Positive {
-                words: pos,
-                matches_empty: p_emp,
-            },
-        ) => {
-            let diff: Vec<LiteralWord> = pos
-                .iter()
-                .copied()
-                .filter(|word| neg.binary_search(word).is_err())
-                .collect();
-            FieldCondition::Positive {
-                words: diff.into_boxed_slice(),
-                matches_empty: both(p_emp, n_emp),
-            }
-        }
-        (
-            FieldCondition::Negative {
-                words: lhs,
-                matches_empty: l_emp,
-            },
-            FieldCondition::Negative {
-                words: rhs,
-                matches_empty: r_emp,
-            },
-        ) => {
-            let mut merged = Vec::with_capacity(lhs.len() + rhs.len());
-            merged.extend_from_slice(&lhs);
-            merged.extend_from_slice(&rhs);
-            merged.sort_unstable();
-            merged.dedup();
-            FieldCondition::Negative {
-                words: merged.into_boxed_slice(),
-                matches_empty: both(l_emp, r_emp),
-            }
-        }
-    }
-}
-
-/// Logical OR of two [`FieldCondition`] values via De Morgan's law.
-#[must_use = "Use the unioned field condition in the compiled predicate."]
-pub(crate) fn or_field(left: FieldCondition, right: FieldCondition) -> FieldCondition {
-    negate_field(and_field(negate_field(left), negate_field(right)))
-}
 
 /// Resolve a `Scalar::Column(src, col, Symbol)` referencing a `Field` column in `cols`.
 fn resolve_field_col(scalar: &Scalar, cols: PrefixColMap<'_>) -> Option<PrefixReg> {
@@ -251,7 +104,7 @@ fn compile_field_inner(
             let rhs = compile_field_inner(right, cols, empty_word)?;
             (lhs.reg == rhs.reg).then(|| RegFieldCond {
                 reg: lhs.reg,
-                cond: and_field(lhs.cond, rhs.cond),
+                cond: lhs.cond & rhs.cond,
             })
         }
         Scalar::Or(left, right) => {
@@ -259,14 +112,14 @@ fn compile_field_inner(
             let rhs = compile_field_inner(right, cols, empty_word)?;
             (lhs.reg == rhs.reg).then(|| RegFieldCond {
                 reg: lhs.reg,
-                cond: or_field(lhs.cond, rhs.cond),
+                cond: lhs.cond | rhs.cond,
             })
         }
         Scalar::Not(inner) => {
             let res = compile_field_inner(inner, cols, empty_word)?;
             Some(RegFieldCond {
                 reg: res.reg,
-                cond: negate_field(res.cond),
+                cond: !res.cond,
             })
         }
         Scalar::Compare(op @ (Comparator::Equal | Comparator::NotEqual), left, right) => {
@@ -348,24 +201,10 @@ impl<I: Instruments> PrefixFieldsServicePort for PrefixFieldsService<I> {
     }
 }
 
-/// Unconstrained [`NodeCheck`] accepting any position.
-pub(crate) fn always_node_check() -> NodeCheck {
-    NodeCheck {
-        required_kinds: Box::new([]),
-        condition: PrefixCondition::Always,
-        field: field_always(),
-        must_have_parent: Presence::Absent,
-        reads_base_text: Presence::Absent,
-        needs_text: Presence::Absent,
-        needs_span: Presence::Absent,
-        seed: None,
-    }
-}
-
 /// Lower one compile-time [`RegState`] into a self-contained runtime [`NodeCheck`].
 /// Returns `None` if the register is statically unsatisfiable.
 pub(crate) fn build_node_check(reg: &RegState) -> Option<NodeCheck> {
-    if field_is_false(&reg.field) == Presence::Present {
+    if FieldConstraint::from(&reg.field) == FieldConstraint::Never {
         return None;
     }
     let required_kinds: Box<[LiteralWord]> =
@@ -494,7 +333,7 @@ pub(crate) fn tree_source_chain(
         edges_rel: None,
         regs: vec![RegState {
             expr: CompiledExpr::True,
-            field: field_always(),
+            field: FieldCondition::default(),
             must_have_parent: Presence::Absent,
             reads_base_text,
             unfiltered_text_source: reads_base_text,
@@ -531,7 +370,7 @@ pub(crate) fn is_pure_single_node(chain: &ChainState) -> Presence {
         && chain.upstream_all_spans == Presence::Absent
         && chain.rhs_all_spans == Presence::Absent
         && chain.regs.first().is_some_and(|reg| {
-            field_is_always(&reg.field) == Presence::Present
+            FieldConstraint::from(&reg.field) == FieldConstraint::Always
                 && reg.must_have_parent == Presence::Absent
         })
         && chain.output_cols.iter().all(|col| {

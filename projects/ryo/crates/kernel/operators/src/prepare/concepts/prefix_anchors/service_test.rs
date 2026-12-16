@@ -4,13 +4,13 @@ use super::interface::PrefixAnchorsServicePort;
 use crate::compare::types::LiteralWord;
 use crate::prepare::concepts::prefix::schema::{BuiltPattern, NodeBindings, PrefixCompiler};
 use crate::prepare::concepts::prefix::schema::{ChainLink, ChainState, CompiledExpr, RegState};
+use crate::prepare::concepts::prefix::types::FieldCondition;
 use crate::prepare::concepts::prefix::types::Lowering;
 use crate::prepare::concepts::prefix::types::{AnchorPlan, AnchorWeight, NodeCheck, TreePattern};
 use crate::prepare::concepts::prefix::types::{
     HopOp, PrefixAtom, PrefixDedup, PrefixMaterializeMode, PrefixOutCol, PrefixPhysicalCol,
     PrefixReg,
 };
-use crate::prepare::concepts::prefix_fields::service as prefix_fields;
 use crate::prepare::types::BoundGraph;
 use instrumentation::Off;
 use ryo_tree::tree_read::types::Presence;
@@ -37,7 +37,7 @@ fn check(owner: &impl PrefixAnchorsServicePort) {
         pattern: TreePattern {
             nodes: Box::new([NodeCheck {
                 required_kinds: Box::new([parent_kind]),
-                ..prefix_fields::always_node_check()
+                ..NodeCheck::default()
             }]),
             anchors: Box::new([AnchorPlan {
                 anchor: PrefixReg(0),
@@ -96,14 +96,14 @@ fn parent_child(parent_kind: LiteralWord, child_kind: LiteralWord) -> ChainState
         regs: vec![
             RegState {
                 expr: CompiledExpr::Atom(PrefixAtom::KindEq(parent_kind)),
-                field: prefix_fields::field_always(),
+                field: FieldCondition::default(),
                 must_have_parent: Presence::Absent,
                 reads_base_text: Presence::Absent,
                 unfiltered_text_source: Presence::Absent,
             },
             RegState {
                 expr: CompiledExpr::Atom(PrefixAtom::KindEq(child_kind)),
-                field: prefix_fields::field_always(),
+                field: FieldCondition::default(),
                 must_have_parent: Presence::Present,
                 reads_base_text: Presence::Absent,
                 unfiltered_text_source: Presence::Absent,
