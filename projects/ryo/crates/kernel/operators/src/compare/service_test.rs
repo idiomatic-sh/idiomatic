@@ -23,7 +23,6 @@ use crate::compare::types::{
     ExpressionColumn, ExpressionPair, FunctionCall, LiteralText, LiteralWord, PlanConstant,
     PlanExpression, PlanNumber, Scalar, SourceAlias, SymbolSet, WholeNumber,
 };
-use crate::kernels::service::KernelsService;
 use crate::match_binding::interface::MatchBindingServicePort;
 use crate::operands::types::{CountMark, ProbeMark, RowCondition, SelectSource, SelectedColumns};
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
@@ -33,6 +32,7 @@ use crate::prepare::interface::PrepareServicePort as _;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::{LogicalNode, PlanInput, PlanInputList, StepScope};
 use crate::scalar_match::interface::ScalarMatchServicePort as _;
+use crate::test_tables::Store;
 use crate::test_worker::Context;
 use crate::{
     compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort,
@@ -565,7 +565,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
     };
     let kernel_words = ryo_symbols::factory::new(Off);
     let prepare = crate::builder::planner(
-        KernelsService::new(
+        crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _>(
             &crate::operator_catalog::factory::new(OperatorItems, Off),
             counting,
             crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),

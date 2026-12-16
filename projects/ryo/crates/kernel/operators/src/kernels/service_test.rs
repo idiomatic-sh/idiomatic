@@ -1,25 +1,27 @@
 //! Run the real dispatch boundary with one swapped operation.
+use super::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use super::concepts::group_worker::interface::GroupWorkerServicePort;
+use super::concepts::paired_binding::interface::PairedBindingServicePort;
+use super::concepts::selection_compiler::interface::SelectionCompilerServicePort;
+use super::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use super::service::{KernelExecutionService, KernelsService};
 use crate::active_kernel::interface::{ActiveKernelFactory, ActiveKernelServicePort};
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
+use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
 use crate::compare::concepts::scalar_bindings::interface::ScalarBindingsServicePort;
-use crate::compare::interface::CompareServicePort;
 use crate::compare::types::FunctionItems;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
-use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort as _;
 use crate::kernels::concepts::keyed::schema::{SelectProbe, SelectedKey};
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::select::interface::SelectServicePort;
-use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
 use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
@@ -27,7 +29,9 @@ use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;
 use crate::kernels::types::PreparedStep;
 use crate::kernels::types::{Evaluation, KernelOutcome};
+use crate::operator_catalog::collections::operators::interface::OperatorRecipeServicePort;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
+use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorItems;
@@ -67,19 +71,19 @@ use std::ops::Index;
 pub(crate) fn worker<I, Words>(
     dictionaries: Words,
     kit: I,
-) -> KernelsService<
-    impl CompareServicePort
-    + EvaluationBindingServicePort
-    + ScalarBindingsServicePort<Selection = FunctionItems>
-    + Clone
-    + Send
-    + Sync,
-    I,
-    impl BindingServicePort<Words = Words>,
-    impl SelectServicePort,
-    impl SelectUniquenessServicePort,
-    impl ExecutionPoliciesServicePort,
->
+) -> impl KernelsServicePort<Store, Selection = FunctionItems>
++ KernelsServicePort<Store<true>, Selection = FunctionItems>
++ OperatorRecipeServicePort<OperatorCall>
++ SelectionCompilerServicePort
++ PairedBindingServicePort
++ GroupWorkerServicePort
++ ExecutionBindingServicePort
++ KernelBindingServicePort
++ BindingWordsServicePort<Words = Words>
++ ObservationServicePort<Kit = I>
++ SelectionWorkerServicePort
++ EvaluationBindingServicePort
++ ScalarBindingsServicePort<Selection = FunctionItems>
 where
     I: Instruments,
     Words: InternServicePort,

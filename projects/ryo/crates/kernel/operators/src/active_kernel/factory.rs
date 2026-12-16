@@ -3,7 +3,6 @@ use super::interface::{ActiveKernelFactory, ActiveKernelServicePort};
 use super::service::ActiveKernelService;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
-use crate::kernels::service::KernelsService;
 use crate::operator_catalog::concepts::observation::interface::ObservationServicePort;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::run_driver::interface::RunDriverServicePort;
@@ -26,10 +25,9 @@ where
     K::bind(kernels, driver, inputs, resources)
 }
 
-impl<Policies, S: Tables, C, I, Binder, Select, Uniqueness, Ops, Fns> ActiveKernelFactory<S>
-    for KernelsService<C, I, Binder, Select, Uniqueness, Policies, Ops, Fns>
+impl<S: Tables, K> ActiveKernelFactory<S> for K
 where
-    Self: ExecutionBindingServicePort + ObservationServicePort,
+    K: ExecutionBindingServicePort + ObservationServicePort,
 {
     fn bind<'a, D, P, R>(
         kernels: &'a Self,

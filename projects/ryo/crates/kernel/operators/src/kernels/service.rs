@@ -139,7 +139,7 @@ use std::cell::OnceCell;
 
 /// Concrete kernel set shared by all nodes of one graph.
 #[derive(Clone, Debug)]
-pub(crate) struct KernelsService<
+pub(super) struct KernelsService<
     C,
     I,
     Binder,
@@ -175,7 +175,7 @@ where
     I: Instruments,
 {
     /// Retain the selected bindings for preparation and execution in the same worker.
-    pub(crate) fn new(
+    pub(super) fn new(
         catalog: &impl OperatorSelection<Items = Ops>,
         compare: C,
         binder: Binder,
