@@ -13,7 +13,7 @@ Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool 
 
 ## Local checks for each crate
 
-From `projects/ryo`, follow the [fast checks first](../../../.agents/skills/asymptote/SKILL.md#run-fast-checks-first) workflow. Use `tm check <crate-path>` for filtered reports or `asymptote check --tool tastemaker` for the workspace. The latter has no path target. Run `asymptote check --groups no-compile` for formatting, TM, unused dependencies and dependency policy.
+From `projects/ryo`, follow the [fast checks first](../../../.agents/skills/asymptote/SKILL.md#when-to-run-checks) workflow. Use `tm check <crate-path>` for filtered reports or `asymptote check --tool tastemaker` for the workspace. The latter has no path target. Run `asymptote check --groups no-compile` for formatting, TM, unused dependencies and dependency policy.
 
 Once the crate has zero findings and suppressions, set `PR_BASE` to the actual PR base branch and run the remaining checks on the same revision.
 
@@ -22,7 +22,7 @@ git fetch origin "$PR_BASE"
 GITHUB_BASE_REF="$PR_BASE" asymptote check --groups pr-clippy,pr-test --diff "origin/$PR_BASE"
 ```
 
-CI runs all three groups together via `--groups pr`. The PR Clippy scope covers libraries, binaries, tests and examples. The full `cargo-clippy` tool also checks benchmarks.
+To reproduce CI in one pass, use `GITHUB_BASE_REF="$PR_BASE" asymptote check --groups pr --diff "origin/$PR_BASE" --format github`. The PR Clippy scope covers libraries, binaries, tests and examples. The full `cargo-clippy` tool also checks benchmarks.
 
 ## Dependency order across all 25 crates
 

@@ -35,7 +35,7 @@ Generalize by default. Write each asset for every instance of the design, even w
 |---|---|
 | Rule or template edit | `tm validate rule/<name>@ spec/<owner>@` or `tm validate template/<name>@ spec/<owner>@`. Include affected parents explicitly. Select the owning spec for nested assets. |
 | Implementation edits | Check the affected roles in a verified reduced TM workspace. Compare new and resolved findings. Repeat across related instances. Use the configured formatter. |
-| While findings remain | Select [TM alone or the no-compile group](../asymptote/SKILL.md#run-fast-checks-first). Compile early only to resolve a specific blocker. Explain why and scope that check narrowly. |
+| While findings remain | Select [TM alone or the no-compile group](../asymptote/SKILL.md#when-to-run-checks). Compile early only to resolve a specific blocker. Explain why and scope that check narrowly. |
 | Crate checkpoint | One owner runs `tm --json check` on a clean, fixed commit. Record the SHA, tool version, exit status, findings, suppressions and delta. Once the crate has zero findings and suppressions, run its complete checks, Clippy, replays, allocation checks and review on that revision. |
 | Every PR | Validate all definitions with `tm validate` before publishing asset changes. Run matching local and remote checks. Confirm CI runs full TM. Report pending or failed checks. Require a full scan and green CI on the same head for compliance. |
 

@@ -5,17 +5,26 @@ description: Run Asymptote checks and ratchet the project's checked-in baseline 
 
 # Asymptote
 
-## Run the same checks locally and in CI
+## When to run checks
 
-Install the pinned CLI with `uv run --script tools/install.py --profile pull-request`. Use the tool IDs and groups in the project manifest. Repeat `--tool` to focus on several checks during development.
+**Run fast checks first.** Use the pinned CLI (`uv run --script tools/install.py --profile pull-request`). Read the project's `asymptote.toml` and confirm the selection with `asymptote check --plan` and the flags you intend to use.
 
-### Run fast checks first
+1. **While editing**, repeat the smallest relevant checks that avoid compilation. Use `asymptote check --tool tastemaker` for TM alone, repeat `--tool` for several checks, or use `asymptote check --groups no-compile` where defined. Inspect actual findings even when the baseline passes.
+2. **Once fast checks are clear**, run the slower checks, including Clippy, tests and replays. Clippy invokes the compiler even with `--no-deps`. Compile earlier only for a specific blocker. Explain why and run the smallest check that answers the question.
+3. **Before marking a change ready**, verify the complete CI selection on the same revision. After edits, start with fast checks again. Keep all required CI checks enabled on every PR.
 
-1. While editing, repeat the fastest relevant checks. Use `asymptote check --tool tastemaker` for TM alone or `asymptote check --groups no-compile` where defined. Check the actual findings, even when the baseline passes.
-2. Clear the fast checks before compiling. Compile early only when a specific blocker requires it. Explain why and run the smallest check that answers the question. Clippy invokes the compiler even with `--no-deps`.
-3. Run the slower checks, including tests and replays, on the same revision. Verify the complete CI selection before calling the change ready.
+## Selecting inputs
 
-Use `--plan` to confirm tool selection. Paths select tools by target and can skip untargeted checks. They are never forwarded as arguments. For filtered TM findings, use `tm check <path>`. Analysis can still span the workspace.
+Choose tools by cost first. Group names such as `local` and `commit` say nothing about compilation. These optional filters control which inputs are checked.
+
+| Filter | Scope |
+| --- | --- |
+| A path or quoted glob such as `'src/**/*.rs'` | Selects tools by target. Asymptote does not append paths to tool commands. |
+| `--diff working-tree` | Changes since HEAD, including nonignored untracked files |
+| `--diff staged` | Staged contents |
+| `--diff origin/<base>` | Committed changes since the merge base, changed lock records and untargeted tools |
+
+Explicit paths, working-tree and staged filters can skip untargeted tools. For filtered TM findings, use `tm check <path>`. Analysis can still span the workspace. With no filters, `asymptote check` runs every declared check once.
 
 ## How checks pass or fail
 
@@ -73,18 +82,6 @@ run = ["cargo", "test", "--locked"]
 - `asymptote` pins the CLI version shared across workspace members.
 - `members` lists the member directory patterns the workspace includes.
 - `[hooks]` maps Git hook names to groups, for example `pre-commit = ["local", "test"]`.
-
-## When to run checks
-
-Start with `asymptote --help` and `asymptote check --help` using the repository’s pinned Asymptote. Use the group names declared in your manifest for the examples below.
-
-| When | Command | What runs |
-| --- | --- | --- |
-| After saving | `asymptote check src/lib.rs --groups edit` | Checks matching the supplied paths or a quoted Git glob such as `'src/**/*.rs'` |
-| While editing since the last commit | `asymptote check --diff working-tree --groups local` | Configured local checks for changes on disk since HEAD, including nonignored untracked files |
-| After staging | `asymptote check --diff staged --groups commit` | Checks against staged contents, also available through a mapped `--hook pre-commit` |
-| After each commit or on a PR | `asymptote check --diff HEAD~1 --groups local` or `asymptote check --diff origin/main --groups ci` | Local checks for the latest commit or CI checks for committed changes since the merge base |
-| Full suite | `asymptote check` | Every declared check once, even on a clean tree. In CI, `--groups ci` runs the full lint and test suites and any API, integration, replay or performance checks the project assigns to that group. |
 
 ## Adding a check
 
