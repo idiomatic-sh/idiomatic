@@ -5,7 +5,9 @@ use ryo_table::table::types::{CellWord, RowHit};
 
 /// Lend the same comparison policy to each pair of physical key projections.
 pub trait CompositeProbeBindingServicePort {
-    /// Refine exact word equality without changing the key hash.
+    /// Decide whether a pair of words may participate in a match.
+    /// The reader always requires raw equality, even if the policy accepts unequal words.
+    /// The answer must be stable across all comparisons within a scan.
     fn word_match(&self, left: CellWord, right: CellWord) -> RowHit;
     /// Open a reader on complete keys, suffixes or two rows from the same input.
     type Reader<'a, L, R>: CompositeProbeServicePort

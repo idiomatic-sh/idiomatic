@@ -860,7 +860,8 @@ fn both_composite_indexes_preserve_the_prefix_and_colliding_suffix() -> Result<(
     Ok(())
 }
 
-/// A caller that treats a chosen suffix word as null, incomparable even to itself.
+/// Reject one null word. Deliberately accept unequal non-null words so the tests
+/// detect a reader delegating raw equality to the policy.
 #[derive(Clone, Copy)]
 struct DistinctNulls(CellWord);
 
@@ -871,10 +872,10 @@ impl CompositeProbeBindingServicePort for DistinctNulls {
         L: ColumnReadServicePort + 'a,
         R: ColumnReadServicePort + 'a;
     fn word_match(&self, left: CellWord, right: CellWord) -> RowHit {
-        if left != self.0 && left == right {
-            RowHit::Hit
-        } else {
+        if left == self.0 || right == self.0 {
             RowHit::Miss
+        } else {
+            RowHit::Hit
         }
     }
 }
@@ -908,26 +909,31 @@ fn selected_reader_controls_composite_matches_and_skew_fallback() -> Result<(), 
     let prepared = store.prepare(&shape);
     // Tiny scan, postings, then the two possible index directions on a skewed bucket.
     for (left_count, right_count) in [(1, 1), (5, 16), (32, 80), (96, 80)] {
-        let key = [7, u64::MAX];
-        let left = TestTable::from_rows(&shape, &vec![key.as_slice(); left_count]);
-        let right = TestTable::from_rows(&shape, &vec![key.as_slice(); right_count]);
-        let context = AntijoinContext {
-            file_domain: FileDomain::General,
-            phase: PairPhase::CrossFile,
-            right_reaches: &[],
-        };
-        let shapes = AntijoinShapes {
-            left: &shape,
-            right: &shape,
-        };
-        let mut native = store.write(&prepared, left_count.into());
-        pairs::open(&exact, &left.reader(), &right.reader(), [], &mut native)
-            .antijoin(&args, shapes, context)?;
-        assert_eq!(native.finish().rows_as_words(), Vec::<Vec<u64>>::new());
-        let mut custom = store.write(&prepared, left_count.into());
-        pairs::open(&distinct, &left.reader(), &right.reader(), [], &mut custom)
-            .antijoin(&args, shapes, context)?;
-        assert_eq!(custom.finish().rows_as_words(), vec![key; left_count]);
+        for key in [[7, u64::MAX], [u64::MAX, 7]] {
+            let left = TestTable::from_rows(&shape, &vec![key.as_slice(); left_count]);
+            let right = TestTable::from_rows(&shape, &vec![key.as_slice(); right_count]);
+            let context = AntijoinContext {
+                file_domain: FileDomain::General,
+                phase: PairPhase::CrossFile,
+                right_reaches: &[],
+            };
+            let shapes = AntijoinShapes {
+                left: &shape,
+                right: &shape,
+            };
+            let mut native = store.write(&prepared, left_count.into());
+            pairs::open(&exact, &left.reader(), &right.reader(), [], &mut native)
+                .antijoin(&args, shapes, context)?;
+            assert_eq!(native.finish().rows_as_words(), Vec::<Vec<u64>>::new());
+            let mut custom = store.write(&prepared, left_count.into());
+            pairs::open(&distinct, &left.reader(), &right.reader(), [], &mut custom)
+                .antijoin(&args, shapes, context)?;
+            assert_eq!(
+                custom.finish().rows_as_words(),
+                vec![key; left_count],
+                "sizes {left_count}, {right_count}"
+            );
+        }
     }
     Ok(())
 }
@@ -938,4 +944,122 @@ where
     C: ColumnReadServicePort,
 {
     P::Reader::from((probes, fields, fields)).key_match(left, right)
+}
+
+#[test]
+fn single_key_filters_nulls_on_tiny_postings_and_reversed_scans() -> Result<(), OperatorFault> {
+    let shape = crate::test_dispatch::numeric_shape(1);
+    let args = AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["0".to_owned().into()],
+        right_on: vec!["0".to_owned().into()],
+    };
+    let worker = crate::operator_catalog::concepts::columns::factory::new(
+        Off,
+        crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+            Off,
+            crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
+        ),
+        crate::run::concepts::row_groups::factory::new(Off),
+        DistinctNulls(7.into()),
+    );
+    let mut store = Store::<false>::default();
+    let prepared = store.prepare(&shape);
+    let shapes = AntijoinShapes {
+        left: &shape,
+        right: &shape,
+    };
+    let context = AntijoinContext {
+        file_domain: FileDomain::General,
+        phase: PairPhase::CrossFile,
+        right_reaches: &[KeyReach::EveryPiece],
+    };
+    let left = TestTable::from_rows(&shape, &[&[7], &[9], &[8], &[7], &[9]]);
+    // Raw equality excludes 9. The selected null and the absent key both survive.
+    for count in [2, 16, 4096] {
+        let mut rows = vec![[9_u64].as_slice(); count];
+        rows[0] = &[7];
+        let right = TestTable::from_rows(&shape, &rows);
+        let mut writer = store.write(&prepared, 5.into());
+        pairs::open(&worker, &left.reader(), &right.reader(), [], &mut writer)
+            .antijoin(&args, shapes, context)?;
+        assert_eq!(writer.finish().rows_as_words(), [[7], [8], [7]]);
+    }
+    for rows in [4, 5] {
+        let right = ZeroPostingsRawTable {
+            kinds: &[CellKind::Number],
+            cols: &[&[7, 9, 9, 9, 9]],
+            rows,
+        };
+        let mut writer = store.write(&prepared, 5.into());
+        pairs::open(&worker, &left.reader(), &right, [], &mut writer)
+            .antijoin(&args, shapes, context)?;
+        assert_eq!(writer.finish().rows_as_words(), [[7], [8], [7]]);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_clean_file_key_can_be_elided_only_when_it_matches_itself() -> Result<(), OperatorFault> {
+    let shape = Shape::from(vec![
+        ShapeColumn {
+            name: "file".to_owned().into(),
+            kind: CellKind::File,
+        },
+        ShapeColumn {
+            name: "value".to_owned().into(),
+            kind: CellKind::Number,
+        },
+    ]);
+    let args = AntijoinArguments {
+        left: 0.into(),
+        right: 1.into(),
+        left_on: vec!["file".to_owned().into(), "value".to_owned().into()],
+        right_on: vec!["file".to_owned().into(), "value".to_owned().into()],
+    };
+    let mut store = Store::<false>::default();
+    let prepared = store.prepare(&shape);
+    for (file, expected) in [
+        (7, vec![vec![7, 9], vec![7, 7], vec![7, 8]]),
+        (6, vec![vec![6, 7], vec![6, 8]]),
+    ] {
+        let worker = crate::operator_catalog::concepts::columns::factory::new(
+            Off,
+            crate::operator_catalog::concepts::ordered_match_groups::factory::new(
+                Off,
+                crate::operator_catalog::concepts::ordered_match_keys::factory::new(Off),
+            ),
+            crate::run::concepts::row_groups::factory::new(Off),
+            DistinctNulls(7.into()),
+        );
+        let left = TestTable::from_rows(&shape, &[&[file, 9], &[file, 7], &[file, 8]]);
+        let right = TestTable::from_rows(&shape, &[&[file, 9], &[file, 7]]);
+        let mut writer = store.write(&prepared, 3.into());
+        pairs::open(&worker, &left.reader(), &right.reader(), [], &mut writer).antijoin(
+            &args,
+            AntijoinShapes {
+                left: &shape,
+                right: &shape,
+            },
+            FileDomain::SingleFileClean.into(),
+        )?;
+        assert_eq!(writer.finish().rows_as_words(), expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refinement_cannot_match_unequal_words_on_either_side_of_the_index() {
+    let policy = DistinctNulls(7.into());
+    let constant = RawWordCursor(&[4, 4, 4, 4]);
+    let varying = RawWordCursor(&[1, 2, 7, 1]);
+    for width in 1..=4 {
+        let mut fields = vec![constant; width];
+        fields[width - 1] = varying;
+        assert_eq!(compare(&policy, &fields, 0.into(), 1.into()), RowHit::Miss);
+        assert_eq!(compare(&policy, &fields, 1.into(), 0.into()), RowHit::Miss);
+        assert_eq!(compare(&policy, &fields, 2.into(), 2.into()), RowHit::Miss);
+        assert_eq!(compare(&policy, &fields, 0.into(), 3.into()), RowHit::Hit);
+    }
 }

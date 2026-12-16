@@ -77,21 +77,22 @@ impl<P: CompositeProbeBindingServicePort, L: ColumnRead, R: ColumnRead> Composit
     #[inline]
     fn key_match(&self, left_row: RowNumber, right_row: RowNumber) -> RowHit {
         let Self((policy, left, right)) = *self;
+        let matches =
+            |lhs: CellWord, rhs: CellWord| lhs == rhs && policy.word_match(lhs, rhs) == RowHit::Hit;
         let equal = match (left, right) {
             ([l0, l1], [r0, r1]) => {
-                policy.word_match(l0.at(left_row), r0.at(right_row)) == RowHit::Hit
-                    && policy.word_match(l1.at(left_row), r1.at(right_row)) == RowHit::Hit
+                matches(l0.at(left_row), r0.at(right_row))
+                    && matches(l1.at(left_row), r1.at(right_row))
             }
             ([l0, l1, l2], [r0, r1, r2]) => {
-                policy.word_match(l0.at(left_row), r0.at(right_row)) == RowHit::Hit
-                    && policy.word_match(l1.at(left_row), r1.at(right_row)) == RowHit::Hit
-                    && policy.word_match(l2.at(left_row), r2.at(right_row)) == RowHit::Hit
+                matches(l0.at(left_row), r0.at(right_row))
+                    && matches(l1.at(left_row), r1.at(right_row))
+                    && matches(l2.at(left_row), r2.at(right_row))
             }
             _ => {
                 left.len() == right.len()
                     && left.iter().zip(right).all(|(left_col, right_col)| {
-                        policy.word_match(left_col.at(left_row), right_col.at(right_row))
-                            == RowHit::Hit
+                        matches(left_col.at(left_row), right_col.at(right_row))
                     })
             }
         };
@@ -303,6 +304,7 @@ where
         self.recorder().measure(
             concat!(module_path!(), stringify!(::run_with_context)).into(),
             || {
+                let probes = self.probes();
                 let io = self.active_pair();
                 let left = io.left;
                 let right = io.right;
@@ -342,7 +344,22 @@ where
                     };
                     return self.probe_single(*left_ord, *right_ord, policy);
                 }
-                let pairs = order_key_pairs(left_ords, right_ords, shapes.left, shapes.right, ctx);
+                // A clean file has one constant file word on both sides. It is redundant
+                // only if the selected policy permits that word to match itself.
+                let mut ordering = ctx;
+                if ctx.file_domain == FileDomain::SingleFileClean
+                    && left_ords
+                        .iter()
+                        .find(|&&ord| left.kind(ord) == CellKind::File)
+                        .is_some_and(|&file| {
+                            let word = left.column(file).at(0.into());
+                            probes.word_match(word, word) == RowHit::Miss
+                        })
+                {
+                    ordering.file_domain = FileDomain::General;
+                }
+                let pairs =
+                    order_key_pairs(left_ords, right_ords, shapes.left, shapes.right, ordering);
                 let policy = ProbePolicy {
                     kind: pairs.first().map_or(PairKind::Mismatched, |pair| pair.kind),
                     reach: pairs
@@ -370,6 +387,7 @@ where
         right_ord: ColumnNumber,
         policy: ProbePolicy,
     ) -> Result<(), OperatorFault> {
+        let probes = self.probes();
         let io = self.active_pair();
         let (left, right, writer) = (io.left, io.right, io.writer);
 
@@ -387,8 +405,9 @@ where
                     if right_len > SMALL_SCAN_RIGHT_LIMIT {
                         for number in RowNumbers::try_from(left.rows())? {
                             let key = left_col.at(number);
-                            if !RowNumbers::try_from(right.rows())?
-                                .any(|row| right_col.at(row) == key)
+                            if probes.word_match(key, key) == RowHit::Miss
+                                || !RowNumbers::try_from(right.rows())?
+                                    .any(|row| right_col.at(row) == key)
                             {
                                 RowWriteServicePort::project_row(
                                     writer,
@@ -407,7 +426,8 @@ where
             };
             if let Some(slice) = contiguous {
                 for number in RowNumbers::try_from(left.rows())? {
-                    if !slice.contains(&left_col.at(number)) {
+                    let key = left_col.at(number);
+                    if probes.word_match(key, key) == RowHit::Miss || !slice.contains(&key) {
                         writer.project_row(ProjectedRow::from((&output_columns, number)));
                     }
                 }
@@ -425,8 +445,10 @@ where
             }
             let mut remaining = keys.len();
             for right_row in RowNumbers::try_from(right.rows())? {
-                if let Some(slot) = keys.get_mut(&right_col.at(right_row))
+                let key = right_col.at(right_row);
+                if let Some(slot) = keys.get_mut(&key)
                     && *slot == KeyMatch::Unmatched
+                    && probes.word_match(key, key) == RowHit::Hit
                 {
                     *slot = KeyMatch::Matched;
                     remaining = remaining.saturating_sub(1);
@@ -445,7 +467,10 @@ where
             return Ok(());
         }
         for number in RowNumbers::try_from(left.rows())? {
-            if right.find(right_ord, left_col.at(number)).next().is_none() {
+            let key = left_col.at(number);
+            if probes.word_match(key, key) == RowHit::Miss
+                || right.find(right_ord, key).next().is_none()
+            {
                 writer.project_row(ProjectedRow::from((&output_columns, number)));
             }
         }
@@ -511,9 +536,11 @@ where
                 let remaining_left = left_len.saturating_sub(idx);
                 let mut bucket_visits = 0_usize;
                 let mut skewed = false;
-                let hit = right
-                    .find(primary_right, primary_left.at(number))
-                    .any(|right_row| {
+                // Postings enforce raw equality on the primary word. Check its eligibility
+                // once per left row before comparing the remaining columns.
+                let primary = primary_left.at(number);
+                let hit = probes.word_match(primary, primary) == RowHit::Hit
+                    && right.find(primary_right, primary).any(|right_row| {
                         bucket_visits += 1;
                         if remaining_keys.key_match(number, right_row) == RowHit::Hit {
                             true
