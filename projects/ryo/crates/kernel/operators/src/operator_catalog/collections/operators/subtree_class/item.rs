@@ -317,13 +317,13 @@ where
                     }
                     std::mem::swap(&mut next, &mut frontier);
                 }
-                let fields = SignatureReader {
+                let reader = SignatureReader {
                     leaf: &leaf_labels,
                     node: &node_labels,
                     steps: &steps,
                     child,
                 };
-                let classes = fields.classify(&order, &members)?;
+                let classes = reader.classify(&order, &members)?;
 
                 let output_columns = input.all_columns()?;
                 for at in RowNumbers::try_from(input.rows())? {

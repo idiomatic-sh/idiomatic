@@ -417,6 +417,18 @@ fn all_kind_hits_borrow_a_single_posting_and_merge_interleaved_kinds_in_tree_ord
         both.as_ref(),
         [Position::from(1), Position::from(2), Position::from(3)]
     );
+    let all = [LiteralWord(10), LiteralWord(11), LiteralWord(12)];
+    let KindPositions(merged) =
+        KindPositions::from((all.as_slice(), NativeExtent::Whole, &columns));
+    assert_eq!(
+        merged.as_ref(),
+        [
+            Position::from(0),
+            Position::from(1),
+            Position::from(2),
+            Position::from(3)
+        ]
+    );
 }
 
 #[test]

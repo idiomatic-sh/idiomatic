@@ -650,13 +650,16 @@ impl<'a> From<(&[LiteralWord], NativeExtent, &HitColumns<'a>)> for KindPositions
         let Some(first) = postings.next() else {
             return Self(Cow::Borrowed(&[]));
         };
-        let rest: Vec<_> = postings.collect();
-        if rest.is_empty() {
+        let Some(second) = postings.next() else {
             return Self(Cow::Borrowed(first));
-        }
-        let total = first.len() + rest.iter().map(|slice| slice.len()).sum::<usize>();
+        };
+        // Keep the first pair inline. Only wider unions need a list of remaining slices.
+        let rest: Vec<_> = postings.collect();
+        let total =
+            first.len() + second.len() + rest.iter().map(|slice| slice.len()).sum::<usize>();
         let mut positions = Vec::with_capacity(total);
         positions.extend_from_slice(first);
+        positions.extend_from_slice(second);
         for slice in rest {
             positions.extend_from_slice(slice);
         }
