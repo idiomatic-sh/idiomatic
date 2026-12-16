@@ -1,6 +1,7 @@
 //! Evaluate keyed producer plans on the current file.
 use crate::kernels::concepts::execute::schema::AntiPhase;
 use crate::kernels::concepts::keyed::schema::{PendingAnti, RestrictedTarget};
+use crate::operands::types::FileDomain;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::BoundNode;
@@ -28,12 +29,13 @@ pub(crate) trait RestrictedServicePort<S: Tables> {
         target: RestrictedTarget<'r, S>,
         mapping: &[ColumnNumber],
     ) -> Result<AntiPhase<'r, S>, OperatorFault>;
-    /// Complete a restricted antijoin using `node`'s file-domain elision guarantee.
-    fn finish_restricted_anti_elided(
+    /// Complete a restricted antijoin using the supplied file-domain proof.
+    fn finish_restricted_anti(
         &mut self,
         id: PlanNodeId,
         node: &BoundNode,
         args: &AntijoinArguments,
         left: &S::Table,
+        domain: FileDomain,
     ) -> Result<S::Table, OperatorFault>;
 }

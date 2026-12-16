@@ -1382,7 +1382,13 @@ where
             let out = {
                 let right_read = self.run.buffers.store.read(&right_owned);
                 restricted::new(self.kit, self.owner, self.run.buffers, &[right_read])
-                    .finish_restricted_anti_elided(id, node, args, &filtered_left)
+                    .finish_restricted_anti(
+                        id,
+                        node,
+                        args,
+                        &filtered_left,
+                        node.profile.file_domain,
+                    )
             };
             self.run.buffers.store.release(right_owned);
             out
@@ -1391,7 +1397,13 @@ where
             match self.pull_ready(id, 1.into(), &slot) {
                 Ok(fallback) => {
                     restricted::new(self.kit, self.owner, self.run.buffers, &[fallback])
-                        .finish_restricted_anti_elided(id, node, args, &filtered_left)
+                        .finish_restricted_anti(
+                            id,
+                            node,
+                            args,
+                            &filtered_left,
+                            node.profile.file_domain,
+                        )
                 }
                 Err(fault) => Err(fault),
             }

@@ -914,6 +914,7 @@ where
 }
 
 /// Transfer a completed union between a colored file frame and a request seed.
+/// Each sample prepares a fresh union because ending the request consumes the seed.
 pub(crate) struct WorkerFrameReplay;
 
 impl<
@@ -937,6 +938,10 @@ impl<
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = fixtures::invocation(capture, false, OperationId::new("union"))?;
         let (mut work, expected) = bind(dictionaries, data).map_err(fixtures::err)?;
+        // The recorded union operates on catalog inputs and is the only plan node.
+        if u32::from(work.node) != 0 {
+            return Err(fixtures::err("union must occupy the single colored node"));
+        }
         work.worker
             .set_coloring(FrameColoring::Colored(Arc::new(SlotColoring {
                 node_to_slot: Box::new([FrameSlot(0)]),
@@ -988,11 +993,23 @@ impl<
                 }
                 worker.set_coloring(FrameColoring::Identity);
                 worker.seed(node, carried);
+                let seeded = worker.counts();
+                if seeded.step_runs != before.step_runs || seeded.nodes_made != before.nodes_made {
+                    return Err(fixtures::err("seeding changed execution counts"));
+                }
                 worker.ended();
+                let ended = worker.counts();
+                if ended.step_runs != 0.into() || ended.nodes_made != 0.into() {
+                    return Err(fixtures::err("file end retained execution counts"));
+                }
                 let NodeTable::Materialized(output) = worker.table(node) else {
                     return Err(fixtures::err("request seed did not survive file end"));
                 };
                 worker.request_ended();
+                let cleared = worker.counts();
+                if cleared.step_runs != ended.step_runs || cleared.nodes_made != ended.nodes_made {
+                    return Err(fixtures::err("request cleanup changed execution counts"));
+                }
                 if !matches!(worker.table(node), NodeTable::Absent) {
                     return Err(fixtures::err("request seed outlived request"));
                 }

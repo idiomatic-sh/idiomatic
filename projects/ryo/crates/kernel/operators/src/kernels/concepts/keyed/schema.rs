@@ -73,16 +73,6 @@ where
     pub left: S::Table,
 }
 
-/// Outcome of gathering the restricted left side of a nested antijoin producer.
-pub(crate) enum AntiStep<T> {
-    /// Gathering exceeded the input cardinality; fall back to full evaluation.
-    Fallback,
-    /// The restricted left side has zero rows; the nested antijoin is immediately empty.
-    Empty(T),
-    /// Pushed the non-empty restricted left frame onto the pending stack.
-    Pushed,
-}
-
 /// Target metadata for executing a restricted select probe.
 pub(crate) struct SelectProbe<'a, S>
 where
