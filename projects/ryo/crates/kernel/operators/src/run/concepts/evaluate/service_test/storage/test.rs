@@ -1,5 +1,5 @@
 //! Exercise evaluator bookkeeping against the worker's table store.
-use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort;
@@ -67,12 +67,22 @@ fn check_storage(
         store.replace_constant(state, other, NodeTable::Empty),
         SlotReplacement::FirstWrite
     ));
+    check_retirement(store, state);
+}
+
+fn check_retirement(
+    store: &mut impl FrameStorageServicePort<Table = TestTable, Prepared = Shape>,
+    state: &mut WorkerStorage<TestTable, Shape>,
+) {
+    let node = 0.into();
+    let other = 1.into();
+    let slot = FrameSlot(0);
     assert_eq!(state.known_epoch, StopEpoch(1));
     store.clear_known(state);
     assert_eq!(state.known_epoch, StopEpoch(2));
     assert_eq!(state.frame_dirty, [slot]);
     store.clear_dirty(state);
-    assert!(state.frame_dirty.is_empty());
+    assert_eq!(state.frame_dirty, Vec::<FrameSlot>::new());
     assert_eq!(state.frame[0].dirty, SlotDirty::Clean);
     assert!(matches!(state.frame[0].value, NodeTable::Absent));
     assert_eq!(

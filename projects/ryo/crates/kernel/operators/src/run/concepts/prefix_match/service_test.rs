@@ -185,16 +185,7 @@ fn check(service: &impl PrefixMatchServicePort<Kit = Recorder>, tree: &FileColum
         field_words: &[],
         text_kinds: &carriage,
     };
-    let child = NodeCheck {
-        required_kinds: Box::from([LiteralWord(102)]),
-        condition: PrefixCondition::Always,
-        field: FieldCondition::default(),
-        must_have_parent: Presence::Present,
-        reads_base_text: Presence::Present,
-        needs_text: Presence::Present,
-        needs_span: Presence::Absent,
-        seed: None,
-    };
+    let child = token_check();
     let root = Position::from(0);
     assert_eq!(
         service.eval_node_check(&file, &child, &[], root),
@@ -230,7 +221,7 @@ fn check(service: &impl PrefixMatchServicePort<Kit = Recorder>, tree: &FileColum
         service.eval_pattern_guards(&ctx, &guards, &[], &regs),
         EvalOutcome::Match
     );
-    let mut pattern = child_pattern(child);
+    let pattern = child_pattern(child);
     assert_eq!(
         service
             .select_rarest_anchor(&pattern, &[], PrefixEpoch(1), Presence::Present, &[])
@@ -249,6 +240,13 @@ fn check(service: &impl PrefixMatchServicePort<Kit = Recorder>, tree: &FileColum
             .map(|choice| choice.count),
         Ok(Count::from(1_usize))
     );
+    check_anchor_ranking(service, pattern);
+}
+
+fn check_anchor_ranking(
+    service: &impl PrefixMatchServicePort<Kit = Recorder>,
+    mut pattern: TreePattern,
+) {
     let single = service
         .select_rarest_anchor(
             &pattern,
@@ -312,5 +310,18 @@ fn child_pattern(child: NodeCheck) -> TreePattern {
         rhs_text_fields: Box::new([]),
         upstream_all_spans: Presence::Absent,
         rhs_all_spans: Presence::Absent,
+    }
+}
+
+fn token_check() -> NodeCheck {
+    NodeCheck {
+        required_kinds: Box::from([LiteralWord(102)]),
+        condition: PrefixCondition::Always,
+        field: FieldCondition::default(),
+        must_have_parent: Presence::Present,
+        reads_base_text: Presence::Present,
+        needs_text: Presence::Present,
+        needs_span: Presence::Absent,
+        seed: None,
     }
 }

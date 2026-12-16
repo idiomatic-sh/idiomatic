@@ -273,6 +273,15 @@ fn check_store(
         )
         .unwrap();
     assert_eq!(filtered.rows_as_words(), [[8], [4], [8]]);
+    check_store_publication(store, scratch);
+}
+
+fn check_store_publication(
+    store: &mut impl WriterStoreServicePort<Table = TestTable, Prepared = Shape>,
+    scratch: &mut WorkerStorage<TestTable, Shape>,
+) {
+    let shape = test_dispatch::numeric_shape(1);
+    let node = 2.into();
     let mut failed = store.writer(scratch, node, 1.into()).unwrap();
     TableWriteServicePort::row(&mut failed, &[93.into()]);
     assert_eq!(

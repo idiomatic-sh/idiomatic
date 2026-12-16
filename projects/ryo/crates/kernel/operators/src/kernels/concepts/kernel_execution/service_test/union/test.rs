@@ -6,14 +6,20 @@ use crate::kernels::service_test;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
 use crate::run::types::{NodeTable, TableHandle};
-use crate::test_tables::Store;
+use crate::test_tables::{Store, TestTable};
 use instrumentation::Off;
 use std::cell::OnceCell;
 
 #[test]
 fn resolve_owner_before_publishing() {
     let mut work = crate::test_operations::workload(OperatorName::Union, 3, Off).unwrap();
-    let expected = work.input.tables[0].rows_as_words();
+    let mut expected = work.input.tables[0].rows_as_words();
+    // Overlap one complete row. The final row must come from the second source.
+    let mut unique = expected[1].clone();
+    unique[0] = 42;
+    work.input.tables[1] =
+        TestTable::from_rows(&crate::test_operations::schema(), &[&expected[0], &unique]);
+    expected.push(unique);
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);
     let owner = service_test::worker(ryo_symbols::factory::new(Off), Off);
