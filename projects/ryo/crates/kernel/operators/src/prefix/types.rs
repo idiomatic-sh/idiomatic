@@ -15,7 +15,7 @@ pub struct PrefixEpoch(pub u32);
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PrefixHitOffset(pub u32);
 
-/// Nesting depth of `with_restricted_frame` suspending prefix shortcuts.
+/// Nesting depth of `restricted_frame` suspending prefix shortcuts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PrefixSuspendDepth(pub u32);
 
@@ -95,7 +95,7 @@ pub struct PrefixScratch {
     pub(crate) evaluated_fingerprint: PrefixFingerprint,
     /// Active selection epoch (bumped in O(1) at each `begin_active_selection`).
     pub(crate) active_epoch: PrefixEpoch,
-    /// Nesting depth of `with_restricted_frame`; non-zero suspends all prefix shortcuts.
+    /// Nesting depth of `restricted_frame`; non-zero suspends all prefix shortcuts.
     pub(crate) suspended_depth: PrefixSuspendDepth,
     /// Per-matcher per-file evaluation states indexed by `PrefixMatcherId`.
     pub(crate) states: Vec<MatcherFileState>,

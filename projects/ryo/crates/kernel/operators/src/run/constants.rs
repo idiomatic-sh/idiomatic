@@ -284,6 +284,9 @@ impl From<OperatorsPoint> for PointName {
             OperatorsPoint::WorkerFrame => {
                 const { timing::point_literal(b"operators.worker.frame") }
             }
+            OperatorsPoint::WorkerWords => {
+                const { timing::point_literal(b"operators.worker.bind_words") }
+            }
             OperatorsPoint::WorkerRun => const { timing::point_literal(b"operators.worker.run") },
             OperatorsPoint::Run => const { timing::point_literal(b"operators.run") },
             OperatorsPoint::StopPolicy => const { timing::point_literal(b"operators.stop.policy") },

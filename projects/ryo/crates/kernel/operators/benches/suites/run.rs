@@ -1014,10 +1014,6 @@ pub(crate) struct WordTransfer<D> {
     slot: <Store as WorkerTablesServicePort>::Validated,
     /// Constructed entirely from the actual union, never from its oracle.
     map: Option<WordMap>,
-    /// Selected at the benchmark root.
-    kit: RecordingKit,
-    /// Input rows in this sample.
-    input: MeasurementCount,
 }
 
 impl<
@@ -1045,8 +1041,7 @@ impl<
         ((kit, dictionaries, bind), tables): ((RecordingKit, Words, Bind), Tables),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = fixtures::invocation(capture, false, OperationId::new("union"))?;
-        let (mut work, mut expected) =
-            bind(kit.clone(), dictionaries, data).map_err(fixtures::err)?;
+        let (mut work, mut expected) = bind(kit, dictionaries, data).map_err(fixtures::err)?;
         let NodeTable::Materialized(output) = builder::execute(&mut work).map_err(fixtures::err)?
         else {
             return Err(fixtures::err("word binding needs a materialized union"));
@@ -1091,11 +1086,6 @@ impl<
                 worker,
                 slot,
                 map: Some(map),
-                kit,
-                input: MeasurementCount {
-                    name: "rows_in".into(),
-                    value: u64::from(rows).into(),
-                },
             },
             expected: PackedAnswer(expected),
         })
@@ -1108,20 +1098,14 @@ impl<
             .ok_or_else(|| fixtures::err("word map already consumed"))?;
         let worker = &mut state.worker;
         let slot = &state.slot;
-        state.kit.measure_with_counts(
-            "operators.worker.bind_words".into(),
-            std::slice::from_ref(&state.input),
-            || {
-                let WordSlot::Vacant(write) = worker.word_slot(slot) else {
-                    return Err(fixtures::err("fresh slot was already bound"));
-                };
-                write(map);
-                if !matches!(worker.word_slot(slot), WordSlot::Bound) {
-                    return Err(fixtures::err("bound slot accepted another word map"));
-                }
-                Ok(worker.as_ref().bound(slot))
-            },
-        )
+        let WordSlot::Vacant(write) = worker.word_slot(slot) else {
+            return Err(fixtures::err("fresh slot was already bound"));
+        };
+        write(map);
+        if !matches!(worker.word_slot(slot), WordSlot::Bound) {
+            return Err(fixtures::err("bound slot accepted another word map"));
+        }
+        Ok(worker.as_ref().bound(slot))
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

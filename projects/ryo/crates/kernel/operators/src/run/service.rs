@@ -143,6 +143,9 @@ impl<S: Tables> RequestSeedServicePort<S> for &mut FileBuffers<S> {
             NodeTable::Materialized(TableHandle::Owned(value)),
         );
     }
+    fn publish_words(self, slot: &S::Validated, map: WordMap) {
+        self.store.bind_words(slot, map);
+    }
 }
 
 impl<D, S: Tables, I: Instruments> RequestSeedServicePort<S> for &mut RunService<D, S, I> {
@@ -160,6 +163,17 @@ impl<D, S: Tables, I: Instruments> RequestSeedServicePort<S> for &mut RunService
                 (&mut worker.frame).publish(node, value);
             },
         );
+    }
+    fn publish_words(self, slot: &S::Validated, map: WordMap) {
+        let rows = self.frame.store.raw(slot).rows();
+        let input = MeasurementCount {
+            name: ROWS_IN.into(),
+            value: u64::try_from(usize::from(rows)).unwrap_or(u64::MAX).into(),
+        };
+        self.instruments
+            .measure_with_counts(OperatorsPoint::WorkerWords.into(), &[input], || {
+                (&mut self.frame).publish_words(slot, map)
+            });
     }
 }
 
@@ -381,11 +395,10 @@ where
     where
         S: 'a,
     {
-        let frame = self.borrow_mut();
-        if frame.store.words_bound(slot) == WordBinding::Bound {
-            return WordSlot::Bound;
+        match self.borrow_mut().store.words_bound(slot) {
+            WordBinding::Bound => WordSlot::Bound,
+            WordBinding::Unbound => WordSlot::Vacant(move |map| self.publish_words(slot, map)),
         }
-        WordSlot::Vacant(move |map| frame.store.bind_words(slot, map))
     }
 }
 

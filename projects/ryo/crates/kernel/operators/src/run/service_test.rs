@@ -158,6 +158,39 @@ fn stop_and_gate_answer_before_the_kernel() {
 }
 
 #[test]
+fn only_publishing_the_first_dictionary_records_the_worker_write() {
+    let kit = Recorder::default();
+    let mut work = test_operations::workload(OperatorName::Project, 3, kit.clone()).unwrap();
+    let worker = &mut work.worker;
+    let layout = worker
+        .writes()
+        .prepare(&worker_shape(&[("name", CellKind::Symbol)]));
+    let mut fill = worker.writes().write_filled(&layout);
+    TableFill::column(&mut fill, vec![1.into(), 0.into(), 1.into()]);
+    let slot = FillWriterServicePort::filled(fill).unwrap();
+    let tables = ryo_table::factory::new(Off, IndexSpare::default());
+    // Merely borrowing a write does not install a map or count a publication.
+    assert!(matches!(worker.word_slot(&slot), WordSlot::Vacant(_)));
+    let WordSlot::Vacant(write) = worker.word_slot(&slot) else {
+        panic!("unused word slot must remain vacant");
+    };
+    write(tables.word_map(
+        WordRenumbering(&[29.into(), 53.into()]),
+        tables.reserved_words(CellWord::from(99)),
+    ));
+    assert!(matches!(worker.word_slot(&slot), WordSlot::Bound));
+    assert_eq!(
+        worker.as_ref().bound(&slot).rows_as_words(),
+        [[53], [29], [53]]
+    );
+    let snapshot = kit.snapshot().expect("the production write ended");
+    let point =
+        &snapshot.threads[&std::thread::current().id()].points["operators.worker.bind_words"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.counts["rows_in"], 3);
+}
+
+#[test]
 fn seeding_records_input_rows_and_replaces_the_request_table() {
     let kit = Recorder::default();
     let mut work = test_operations::workload(OperatorName::Project, 3, kit.clone()).unwrap();
