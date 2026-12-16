@@ -29,7 +29,7 @@ use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
 use crate::run::concepts::row_groups::schema::Occurrence;
 use instrumentation::Instruments;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, CellWord, Count, RowHit, RowNumber};
+use ryo_table::table::types::{CellKind, Count, RowHit, RowNumber};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_read::interface::TableReadServicePort as TableRead;
 use std::cell::OnceCell;
@@ -274,23 +274,22 @@ where
                     select,
                     probe: &spec.args.probe,
                 };
-                let mut append =
-                    |rows: [RowNumber; 2], eval_fn: &mut _, output: &mut Vec<Vec<CellWord>>| {
-                        if width == 0 {
-                            writer.row(&[]);
-                            return Ok(());
-                        }
-                        let projs = projections
-                            .get_or_insert_with(|| compiler.compile_projections(&select.values));
-                        if output.is_empty() {
-                            let out = writer.projection();
-                            output.resize_with(width, || TableFillServicePort::take(out));
-                        }
-                        for (field, proj) in output.iter_mut().zip(projs.iter()) {
-                            field.push(compiler.projection()(proj, eval_fn).evaluate(&rows)?);
-                        }
-                        Ok(())
-                    };
+                let mut append = |rows: [RowNumber; 2], eval_fn: &mut _, output: &mut Vec<_>| {
+                    if width == 0 {
+                        writer.row(&[]);
+                        return Ok(());
+                    }
+                    let projs = projections
+                        .get_or_insert_with(|| compiler.compile_projections(&select.values));
+                    if output.is_empty() {
+                        let out = writer.projection();
+                        output.resize_with(width, || TableFillServicePort::take(out));
+                    }
+                    for (field, proj) in output.iter_mut().zip(projs.iter()) {
+                        field.push(compiler.projection()(proj, eval_fn).evaluate(&rows)?);
+                    }
+                    Ok(())
+                };
                 // Dispatch once so scans retaining every row have no per-pair deduplication branch.
                 let outcome = match distinct {
                     None => {
