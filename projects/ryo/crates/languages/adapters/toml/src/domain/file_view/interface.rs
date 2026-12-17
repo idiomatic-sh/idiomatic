@@ -2,10 +2,16 @@
 use super::types::{DecodedSlice, Decodings, TomlFile, TomlScratch, TomlSyntax, WrittenSlice};
 use crate::domain::key_slots::types::KeyText;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    ByteSpan, Dictionary, FileColumns, Instruments, NameText, NodeId, Offset, Position, Symbol,
-    WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::connection::types::WalkRequest;
 
 /// Operations over a walked TOML file view.
 pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {

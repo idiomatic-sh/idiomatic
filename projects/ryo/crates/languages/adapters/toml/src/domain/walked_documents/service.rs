@@ -19,7 +19,13 @@ use crate::domain::model::types::{ElementFact, EntryFact, MappingFact, Readabili
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Instruments, Integer, MappingKind, PointName, Position, ValueKind};
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::MappingKind;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ValueKind;
 use std::collections::HashMap;
 
 /// Worker operations for walked documents.

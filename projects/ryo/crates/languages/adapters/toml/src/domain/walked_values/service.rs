@@ -9,10 +9,18 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    Dictionary, EntryRow, Flag, Instruments, Integer, NameText, PointName, Position,
-    SequenceElementRow, StringLiteralRow, Symbol, ValueKind,
-};
+use ryo_language::Dictionary;
+use ryo_language::EntryRow;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::SequenceElementRow;
+use ryo_language::StringLiteralRow;
+use ryo_language::Symbol;
+use ryo_language::ValueKind;
 
 /// Worker operations for walked values.
 #[derive(Clone, Debug)]

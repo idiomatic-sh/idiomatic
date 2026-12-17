@@ -2,8 +2,9 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::interface::LanguageServicePort;
-use ryo_language::{Recognition, SourcePath};
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 
 /// A path.
 type Input = &'static str;

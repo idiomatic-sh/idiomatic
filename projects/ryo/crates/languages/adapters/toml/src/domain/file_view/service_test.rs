@@ -10,11 +10,23 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    ByteSlice, ByteSpan, CellsService, Count, Dictionaries, FieldCode, FieldRequest, FileId,
-    FileTrees, FrozenDictionary, Instruments, NameText, Offset, Position, SourcePath, TreeRead,
-    TreeWrite as _, WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
 use ryo_replay::PointProbe;
 use std::collections::HashMap;
 use std::fmt::Debug;
@@ -55,13 +67,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
     );
     match scenario {
         Scenario::RecordAndDecode => {
-            let mut file_tree =
-                FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+            let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
             let writer = TreeRead::writer(&mut file_tree, Count::from(32_usize));
             writer.enter_node(
                 syntax_types::kind_bits(Kind::Node(Node::Toml)),
@@ -96,7 +107,7 @@ fn subject(scenario: Input) -> Value {
         }
         Scenario::WordInterning => {
             let mut words = Dictionaries::layer(
-                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &ryo_provider_fixtures::dictionaries(QuietKit),
                 &FrozenDictionary::default(),
             );
             let first = service.word(&mut words, NameText::from("package"));
@@ -115,7 +126,7 @@ where
 {
     let raw = r#""a\nb""#;
     let decoded_text = "a\nb";
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone()));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(storage.clone()));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     let sink = TreeRead::writer(&mut tree, Count::from(32_usize));
     sink.enter_node(
@@ -184,7 +195,7 @@ where
     );
     assert_eq!(service.decoded(syntax, token), Some(DecodedSlice("a\nb")));
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(storage),
+        &ryo_provider_fixtures::dictionaries(storage),
         &FrozenDictionary::default(),
     );
     assert_eq!(
@@ -205,8 +216,8 @@ fn succeeds() {
     check(
         &super::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            CellsService,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
         QuietKit,
     );
@@ -216,8 +227,8 @@ fn succeeds() {
             check(
                 &super::factory::new(
                     point.worker(),
-                    ryo_language::testing::dictionaries::factory::new(point.worker()),
-                    CellsService,
+                    ryo_provider_fixtures::dictionaries(point.worker()),
+                    ryo_provider_fixtures::cells(point.worker()),
                 ),
                 point.storage(),
             );

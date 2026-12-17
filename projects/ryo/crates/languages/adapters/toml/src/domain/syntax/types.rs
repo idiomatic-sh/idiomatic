@@ -5,7 +5,9 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{FieldCode, NameText, ValueKind};
+use ryo_language::FieldCode;
+use ryo_language::NameText;
+use ryo_language::ValueKind;
 
 /// What a node or a token of a TOML syntax tree is: a node or a token of `toml.abnf`, or an extra the standard lacks. The element table
 /// holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.

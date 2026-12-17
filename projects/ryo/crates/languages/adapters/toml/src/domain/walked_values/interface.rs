@@ -2,10 +2,15 @@
 use super::types::DocumentEntry;
 use crate::domain::file_view::types::{ModelledFile, TomlSyntax};
 use crate::domain::model::types::Stringness;
-use ryo_language::{
-    Dictionary, Flag, Instruments, Integer, Position, SequenceElementRow, StringLiteralRow, Symbol,
-    ValueKind,
-};
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::Position;
+use ryo_language::SequenceElementRow;
+use ryo_language::StringLiteralRow;
+use ryo_language::Symbol;
+use ryo_language::ValueKind;
 
 /// Operations converting walked TOML syntax elements into row cells.
 pub(crate) trait WalkedValuesServicePort<I: Instruments>:

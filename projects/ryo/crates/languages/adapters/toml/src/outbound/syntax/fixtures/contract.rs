@@ -8,11 +8,22 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{
-    ByteSlice, Count, Element, FieldRequest, FileColumns, FileId, FileSummary, FileTrees,
-    Instruments, Position, SourcePath, SyntaxAcceptance, TreeRead, WalkRequest,
-};
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::Position;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use strum::EnumCount as _;
 
 /// What a row of the contract is given: TOML text.
@@ -56,7 +67,7 @@ pub(crate) fn read<I, S>(
     scratch: &mut ParserScratch,
 ) where
     I: Instruments,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = ParserScratch>,
 {
     S::Reader::from((parser, writer, scratch))
         .read(request)
@@ -70,10 +81,10 @@ pub(crate) fn read<I, S>(
 /// Panics if `the syntax reader` returns `Err`.
 #[must_use = "returns the finished FileColumns produced by the syntax adapter"]
 pub(crate) fn tree_of(
-    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     text: &[u8],
 ) -> impl TreeRead {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let kind_count = Count::from(Node::COUNT + Token::COUNT + Extra::COUNT);
     let writer = TreeRead::writer(&mut tree, kind_count);
     read(
@@ -111,24 +122,24 @@ fn well_formed(tree: &FileColumns) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
     cases::run(CASES, Word::Succeeds, |text| {
         Ok(well_formed(tree_of(adapter, text.as_bytes()).as_ref()))
     });
     check_reuse(adapter);
     let tree = tree_of(adapter, b"bad");
     assert_eq!(
-        ryo_language::TreeText::acceptance_of(&tree),
+        FileSummary::from(tree.as_ref()).acceptance,
         SyntaxAcceptance::Rejected
     );
-    assert!(usize::from(ryo_language::TreeText::syntax_error_count(&tree)) > 0);
+    assert!(usize::from(FileSummary::from(tree.as_ref()).errors) > 0);
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 
 /// Every element of the tree the adapter reads `source` into, in preorder: its kind and the text it spans.
 #[must_use = "returns preorder (kind, slice) pairs for the syntax adapter's tree"]
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(Kind, String)> {
     let tree = tree_of(adapter, source.as_bytes());
@@ -153,8 +164,8 @@ pub(crate) fn elements_of(
 }
 
 /// A malformed file between two assignments must not inherit decoded values or diagnostics.
-fn check_reuse(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let mut scratch = ParserScratch::default();
     let assignment = [
         (Kind::Node(Node::Toml), 0, 0, 5),

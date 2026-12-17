@@ -14,11 +14,27 @@ use crate::domain::walked_documents::interface::WalkedDocumentsServicePort;
 use crate::domain::{documents, file_view, key_slots, model, walked_documents};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::contract;
-use ryo_language::{
-    ByteSlice, ByteSpan, CellsService, Count, Dictionaries, EntryRow, FieldCode, FileId, FileTrees,
-    Flag, FrozenDictionary, Instruments, Integer, NodeId, Offset, Position, SequenceElementRow,
-    StringLiteralRow, Symbol, TreeRead, TreeWrite as _, ValueKind,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::EntryRow;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::SequenceElementRow;
+use ryo_language::StringLiteralRow;
+use ryo_language::Symbol;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::ValueKind;
+use ryo_language::author::types::ByteSlice;
 use ryo_replay::PointProbe;
 
 /// Case input type.
@@ -58,7 +74,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Evaluates `integer`, `radix`, and `boolean` on one scalar token.
 fn subject((token, raw, decoded): Input) -> Value {
-    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let writer = TreeRead::writer(&mut file_tree, Count::from(32_usize));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     writer.enter_node(
@@ -77,8 +93,8 @@ fn subject((token, raw, decoded): Input) -> Value {
     let mut decodings = Decodings::default();
     let view = file_view::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
     );
     view.record(
         &mut decodings,
@@ -125,11 +141,11 @@ where
 {
     let view = file_view::factory::new(
         storage.clone(),
-        ryo_language::testing::dictionaries::factory::new(storage.clone()),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(storage.clone()),
+        ryo_provider_fixtures::cells(storage.clone()),
     );
     let parser = crate::fixtures::contracts::build_syntax(storage.clone(), view.clone());
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone()));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(storage.clone()));
     let writer = TreeRead::writer(&mut tree, Count::from(32_usize));
     let mut scratch = TomlScratch::default();
     let source = br#"a=["x"]"#;
@@ -138,7 +154,7 @@ where
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
         .open(TreeRead::finished(writer).as_ref(), &request);
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(storage.clone()),
+        &ryo_provider_fixtures::dictionaries(storage.clone()),
         &FrozenDictionary::default(),
     );
     let document = reader(storage, view).modelled(&mut file);
@@ -260,16 +276,16 @@ fn expected_literal() -> StringLiteralRow {
 fn succeeds() {
     let view = file_view::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
     );
     check(&super::factory::new(QuietKit, view), QuietKit);
     let point =
         PointProbe::new("ryo_toml::domain::walked_values::service::WalkedValuesService.entry_rows");
     let measured_view = file_view::factory::new(
         point.worker(),
-        ryo_language::testing::dictionaries::factory::new(point.worker()),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(point.worker()),
+        ryo_provider_fixtures::cells(point.worker()),
     );
     point
         .verify_calls(2, || {

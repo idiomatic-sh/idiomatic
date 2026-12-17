@@ -16,10 +16,18 @@ use crate::domain::tokens::types::Token;
 use crate::domain::{documents, file_view, key_slots, model};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::contract;
-use ryo_language::{
-    ByteSlice, CellsService, Count, FieldCode, FileId, FileTrees, Instruments, Integer, Offset,
-    Position, TreeRead, TreeWrite as _, ValueKind,
-};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::ValueKind;
+use ryo_language::author::types::ByteSlice;
 use ryo_replay::PointProbe;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -52,8 +60,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             let mut decodings = Decodings::default();
             file_view::factory::new(
                 QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
-                CellsService,
+                ryo_provider_fixtures::dictionaries(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             )
             .record(
                 &mut decodings,
@@ -69,7 +77,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Build one key-value tree with the same token and decoding contract as the parser.
 fn subject((text, token, end, decodings): Input) -> Value {
-    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let writer = TreeRead::writer(&mut file_tree, Count::from(32_usize));
     writer.enter_node(
         syntax_types::kind_bits(Kind::Node(Node::Toml)),
@@ -117,8 +125,8 @@ fn subject((text, token, end, decodings): Input) -> Value {
     let mut model = TomlModel::default();
     let view = file_view::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
     );
     let calls = Arc::new(AtomicUsize::new(0));
     let reader = super::factory::new(
@@ -164,11 +172,11 @@ where
 {
     let view = file_view::factory::new(
         storage.clone(),
-        ryo_language::testing::dictionaries::factory::new(storage.clone()),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(storage.clone()),
+        ryo_provider_fixtures::cells(storage.clone()),
     );
     let syntax = crate::fixtures::contracts::build_syntax(storage.clone(), view.clone());
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(storage));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(storage));
     let writer = TreeRead::writer(&mut tree, Count::from(32_usize));
     let mut scratch = TomlScratch::default();
     let source = b"a=1";
@@ -197,8 +205,8 @@ where
 fn succeeds() {
     let view = file_view::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
     );
     check(
         &super::factory::new(
@@ -213,8 +221,8 @@ fn succeeds() {
     let point = PointProbe::new("ryo_toml::domain::walked_documents::service::FileViews.build");
     let measured_view = file_view::factory::new(
         point.worker(),
-        ryo_language::testing::dictionaries::factory::new(point.worker()),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(point.worker()),
+        ryo_provider_fixtures::cells(point.worker()),
     );
     point
         .verify_once(|| {

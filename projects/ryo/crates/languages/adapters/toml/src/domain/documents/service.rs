@@ -6,7 +6,9 @@ use crate::domain::file_view::types::TomlSyntax;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Instruments, PointName, Position};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 
 /// Worker operations for documents.
 #[derive(Clone, Debug)]

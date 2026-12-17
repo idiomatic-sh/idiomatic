@@ -2,8 +2,12 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::TomlFile;
-use ryo_language::{ByteSlice, Integer, Offset, Position, SourceLocation, SourceLocationRow};
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::SourceLocation;
+use ryo_language::SourceLocationRow;
+use ryo_language::author::types::ByteSlice;
 
 /// Fills the `source_location` rows of one TOML file from its file tree.
 pub(super) struct SourceLocationItem<I, V> {
@@ -58,42 +62,28 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
     }
 }
 
-impl<I, V> FillItem for SourceLocationItem<I, V>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = SourceLocation;
-    type File<'a> = TomlFile<'a>;
-
-    ryo_language::fills! {
-        method SourceLocationItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            let syntax = file.syntax;
-            fill_line_starts(syntax.text, file.line_starts);
-            let starts: &[Offset] = file.line_starts;
-            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
-            for id in (0_u32..count).map(Position::from) {
-                let span = self.view.span_at(&syntax, id);
-                let start = place(starts, span.start);
-                let end = place(starts, span.end);
-                rows.write(SourceLocationRow {
-                    id: self.view.node_cell(&syntax, id),
-                    file: syntax.file,
-                    span,
-                    start_line: start.line,
-                    end_line: end.line,
-                    start_byte: Integer::from(i64::from(u32::from(span.start))),
-                    end_byte: Integer::from(i64::from(u32::from(span.end))),
-                    start_column: start.column,
-                    end_column: end.column,
-                });
-            }
+ryo_language::fills! {
+    SourceLocationItem<I, V: FileViewServicePort<Instruments = I>> => SourceLocation,
+    file<'f>(TomlFile<'f>) |file, _words, rows, _kit, owner| {
+        let syntax = file.syntax;
+        fill_line_starts(syntax.text, file.line_starts);
+        let starts: &[Offset] = file.line_starts;
+        let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
+        for id in (0_u32..count).map(Position::from) {
+            let span = owner.view.span_at(&syntax, id);
+            let start = place(starts, span.start);
+            let end = place(starts, span.end);
+            rows.write(SourceLocationRow {
+                id: owner.view.node_cell(&syntax, id),
+                file: syntax.file,
+                span,
+                start_line: start.line,
+                end_line: end.line,
+                start_byte: Integer::from(i64::from(u32::from(span.start))),
+                end_byte: Integer::from(i64::from(u32::from(span.end))),
+                start_column: start.column,
+                end_column: end.column,
+            });
         }
     }
 }

@@ -15,10 +15,17 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{self, Field, Kind};
+use ryo_language::Count;
 use ryo_language::FieldCode;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Count, Offset, WalkError};
-use ryo_language::{Instruments, PointName, TreeRead, Trees, WalkRequest};
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// The `toml_parser` syntax adapter.
 #[derive(Debug)]
@@ -43,9 +50,12 @@ impl<I, S, V> SyntaxTomlParserAdapter<I, S, V> {
 }
 
 impl<I: Instruments, S: Trees + Send + Sync + 'static, V: FileViewServicePort<Instruments = I>>
-    SyntaxOutboundPort<I> for SyntaxTomlParserAdapter<I, S, V>
+    SyntaxReadServicePort<I> for SyntaxTomlParserAdapter<I, S, V>
 {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch {
+        ParserScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxTomlParserReader<'a, Tree, I, S, V>;
 }
 
@@ -86,7 +96,7 @@ impl<
     I: Instruments,
     S: Trees + Send + Sync,
     V: FileViewServicePort<Instruments = I>,
-> SyntaxReadServicePort for SyntaxTomlParserReader<'_, Tree, I, S, V>
+> BoundSyntaxServicePort for SyntaxTomlParserReader<'_, Tree, I, S, V>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let scratch = &mut *self.scratch;

@@ -1,53 +1,67 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{ParserScratch, TomlScratch};
+use crate::domain::file_view::types::ParserScratch;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::interface::{
-    LanguageServicePort, SyntaxOutboundPort, WalkProviderServicePort,
-};
-use ryo_language::{
-    CellsService, DiagnosticRowsService, FileTrees, FixedNamesError, Instruments,
-    LanguageConnection, OrdinaryRegistration, ProjectDependencies, ProjectInputsServicePort as _,
-    Recognition, SourcePath, SourceTextService, SymbolTableService, TextRoles,
-    WalkFactoryServicePort, WalkParts, WalkSelection,
-};
+use crate::lib_test::wiring;
+use ryo_language::Instruments;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::Recognition;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::bound_walk::types::WalkParts;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// Use the production factory with quiet instruments for policy and reader checks.
-pub(crate) fn linked() -> Result<LanguageConnection, FixedNamesError> {
+pub(crate) fn linked()
+-> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError> {
     let kit = QuietKit;
-    let dependencies = || ProjectDependencies {
-        files: ryo_language::factory::new(kit).files(),
-        context: ryo_language::factory::new(kit).context(),
+    let dependencies = move || ProjectDependencies {
+        files: ryo_language::author::concepts::files::factory::new(kit),
+        context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit);
-    let trees = ryo_language::testing::trees::factory::new(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
+    let trees = ryo_provider_fixtures::trees(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(WalkSelection {
-        instruments: QuietKit,
-        project: dependencies,
-        worker: move |observer: QuietKit| TextRoles {
+    let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
+        TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
+            cells: ryo_provider_fixtures::cells(observer),
+            source: wiring::source(observer),
+            diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                observer,
+                words.clone(),
+                ryo_provider_fixtures::cells(observer),
+            ),
             relations: (),
-        },
-    })
-    .registration();
+        }
+    });
     crate::factory::new(
-        kit,
         selected,
         dictionaries,
-        &mut OrdinaryRegistration(SymbolTableService, trees),
+        ryo_provider_fixtures::cells(kit),
+        ryo_provider_fixtures::catalog(kit),
+        ryo_provider_fixtures::description(kit),
+        &ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
+            trees,
+            kit,
+        ),
     )
 }
 
 /// The `walk` use case over the language's real `toml_parser` syntax adapter.
 #[must_use = "builds the concrete TOML walk for crate unit tests"]
-pub(crate) fn walk() -> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = TomlScratch>
-{
+pub(crate) fn walk() -> impl WalkProviderServicePort<Instruments = QuietKit> {
     worker(QuietKit, QuietKit)
 }
 
@@ -65,19 +79,22 @@ impl LanguageServicePort for SelectedFile {
 }
 
 /// Keep the production walk's parser, file views and instruments while replacing recognition.
-pub(crate) fn selected_walk()
--> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = TomlScratch> {
-    let words = ryo_language::testing::dictionaries::factory::new(QuietKit);
-    let lookup = FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone();
+pub(crate) fn selected_walk() -> impl WalkProviderServicePort<Instruments = QuietKit> {
+    let words = ryo_provider_fixtures::dictionaries(QuietKit);
+    let lookup = FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone();
     crate::inbound::use_cases::walk::factory::new(
         QuietKit,
         WalkParts {
             roles: TextRoles {
                 dictionaries: words.clone(),
                 lookup: lookup.clone(),
-                cells: CellsService,
-                source: SourceTextService::owned(QuietKit),
-                diagnostics: DiagnosticRowsService::new(QuietKit, words.clone()),
+                cells: ryo_provider_fixtures::cells(QuietKit),
+                source: wiring::source(QuietKit),
+                diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                    QuietKit,
+                    words.clone(),
+                    ryo_provider_fixtures::cells(QuietKit),
+                ),
                 relations: (),
             },
             constructors: (
@@ -88,6 +105,7 @@ pub(crate) fn selected_walk()
                 crate::domain::file_view::factory::new,
                 crate::domain::key_slots::factory::new,
                 crate::domain::model::factory::new,
+                crate::domain::buffers::factory::new,
                 crate::factory::build_readers,
             ),
         },
@@ -95,28 +113,24 @@ pub(crate) fn selected_walk()
 }
 
 /// Select a real worker with a separate kit for tree storage.
-pub(crate) fn worker<I>(
-    kit: I,
-    storage: I,
-) -> impl WalkProviderServicePort<Instruments = I, Scratch = TomlScratch>
+pub(crate) fn worker<I>(kit: I, storage: I) -> impl WalkProviderServicePort<Instruments = I>
 where
     I: Instruments,
 {
-    let words = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let lookup = FileTrees::lookup(&ryo_language::testing::trees::factory::new(storage)).clone();
-    let selected = ryo_language::factory::new(WalkSelection {
-        instruments: kit.clone(),
-        project: (),
-        worker: move |observer: I| TextRoles {
-            dictionaries: words.clone(),
-            lookup: lookup.clone(),
-            cells: CellsService,
-            source: SourceTextService::owned(observer.clone()),
-            diagnostics: DiagnosticRowsService::new(observer, words.clone()),
-            relations: (),
-        },
-    })
-    .registration();
+    let words = ryo_provider_fixtures::dictionaries(kit.clone());
+    let lookup = FileTrees::lookup(&ryo_provider_fixtures::trees(storage)).clone();
+    let selected = move |observer: I| TextRoles {
+        dictionaries: words.clone(),
+        lookup: lookup.clone(),
+        cells: ryo_provider_fixtures::cells(observer.clone()),
+        source: wiring::source(observer.clone()),
+        diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+            observer.clone(),
+            words.clone(),
+            ryo_provider_fixtures::cells(observer.clone()),
+        ),
+        relations: (),
+    };
     WalkFactoryServicePort::worker(&crate::factory::build_walk(kit, selected))
 }
 
@@ -131,6 +145,6 @@ where
     crate::outbound::syntax::adapters::toml_parser::factory::new(
         instruments.clone(),
         view,
-        SourceTextService::owned(instruments),
+        wiring::source(instruments),
     )
 }
