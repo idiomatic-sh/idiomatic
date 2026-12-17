@@ -767,7 +767,7 @@ then.findings = [
 [[scenarios]]
 id = 'implements-another-crates-interface'
 scenario = "A concept listed in `implements`: its service implements another crate's interface, and it has no interface.rs."
-given.params = { item-trait = [], contracts = [], implements = [{ concept = 'polite', crate = 'demo_rules', interface = 'PoliteServicePort', macros = [] }] }
+given.params = { item-trait = [], contracts = [], macros = [], implements = [{ concept = 'polite', crate = 'demo_rules', interface = 'PoliteServicePort' }] }
 given.files.'src/domain/polite/factory.rs' = "pub(crate) fn new(prefix: &'static str) -> impl PoliteServicePort { super::service::PoliteService::new(prefix) }"
 given.files.'src/domain/polite/service.rs' = '''
 //! The `polite` service: the implementation of the concept's interface, with no IO and no ports.

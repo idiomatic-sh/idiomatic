@@ -94,10 +94,6 @@ let plain-receivers = select r.call as call, r.id as id from call-receivables as
 let receiver-tokens = axis(from=self-tokens, relation="syntax-child", direction=nearest-ancestor, domain=plain-receivers);
 let self-method-calls = select p.call as id from receiver-tokens as t join plain-receivers as p on t.related=p.id;
 let self-routes = select e.owner as owner, e.name as callee from enclosing as e join self-method-calls as s on e.id=s.id;
-let caller-routes = select f.file as file, f.name as caller, r.callee as callee from service-fns as f join self-routes as r on f.id=r.owner;
-let console = select file, callee from caller-routes where caller="run";
-let capture = select file, callee from caller-routes where caller="run_captured";
-let paired = select l.file as file, l.callee as helper from console as l join capture as r on l.file=r.file and l.callee=r.callee;
 let service-impls = select id, file from tree-nodes where kind = "impl" and glob_any(file, "**/resources/service.rs");
 let service-impl-kids = select l.id as impl, l.file as file, r.child as child, r.ordinal as ordinal from service-impls as l join "syntax-child" as r on l.id = r.parent;
 let service-impl-fors = select l.impl as impl, l.ordinal as sep from service-impl-kids as l join for-kws as r on l.child = r.id;
@@ -115,11 +111,16 @@ let svc-nrs = select l.impl as impl, r.id as nr from svc-seg-kids as l join nr-n
 let svc-nr-kids = select l.impl as impl, r.child as token from svc-nrs as l join "syntax-child" as r on l.nr = r.parent;
 let svc-impl-names = select l.impl as impl, r.text as struct_name from svc-nr-kids as l join tree-tokens as r on l.token = r.id;
 
-let paired-helpers = select f.id as id, f.file as file from service-fns as f join paired as p on f.file=p.file and f.name=p.helper;
-let paired-helper-impls = axis(from=paired-helpers, relation="syntax-child", direction=nearest-ancestor, domain=service-impls);
-let paired-helper-structs = select l.id as owner, r.struct_name as struct_name from paired-helper-impls as l join svc-impl-names as r on l.related = r.impl;
-let measuring-raw = select c.id as call, f.id as owner, f.file as file from paired-helpers as f join enclosing as c on f.id=c.owner where c.name="measure";
-let measuring = select l.call as call, l.owner as owner, l.file as file, r.struct_name as struct_name from measuring-raw as l join paired-helper-structs as r on l.owner = r.owner;
+let service-fn-impls = axis(from=service-fns, relation="syntax-child", direction=nearest-ancestor, domain=service-impls);
+let service-fn-with-impl = select f.id as id, f.file as file, f.name as name, a.related as impl from service-fns as f join service-fn-impls as a on f.id = a.id;
+let service-fn-structs = select f.id as id, f.file as file, f.name as name, r.struct_name as struct_name from service-fn-with-impl as f join svc-impl-names as r on f.impl = r.impl;
+let caller-routes = select f.file as file, f.struct_name as struct_name, f.name as caller, r.callee as callee from service-fn-structs as f join self-routes as r on f.id=r.owner;
+let console = select file, struct_name, callee from caller-routes where caller="run";
+let capture = select file, struct_name, callee from caller-routes where caller="run_captured";
+let paired = select l.file as file, l.struct_name as struct_name, l.callee as helper from console as l join capture as r on l.file=r.file and l.struct_name=r.struct_name and l.callee=r.callee;
+
+let paired-helpers = select f.id as id, f.file as file, f.struct_name as struct_name from service-fn-structs as f join paired as p on f.file=p.file and f.struct_name=p.struct_name and f.name=p.helper;
+let measuring = select c.id as call, f.id as owner, f.file as file, f.struct_name as struct_name from paired-helpers as f join enclosing as c on f.id=c.owner where c.name="measure";
 let children = select e.parent as parent, e.child as id, e.ordinal as ordinal, n.kind as kind from "syntax-child" as e join tree-nodes as n on e.child=n.id;
 let fields = select m.call as call, m.file as file, m.struct_name as struct_name, e.id as id from measuring as m join children as e on m.call=e.parent where e.ordinal=0 and e.kind="field-expr";
 let labels = select f.call as call, f.file as file, f.struct_name as struct_name, e.id as id from fields as f join children as e on f.id=e.parent where e.kind="name-ref";
@@ -157,9 +158,10 @@ let invoked-dispatch = select d.id as id from receiver-dispatch as d join method
 let submissions = union(left=taken,right=invoked-dispatch);
 let inside = axis(from=submissions, relation="syntax-child", direction=nearest-ancestor, domain=bodies);
 let observed = select b.call as call from bodies as b join inside as i on b.id=i.related;
-let measured = select m.file as file from measuring as m join observed as o on m.call=o.call;
-let paired-files = project(from=paired, columns=["file"]);
-let connected = select p.file as file from paired-files as p join measured as m on p.file=m.file;
+let measured = select m.file as file, m.struct_name as struct_name from measuring as m join observed as o on m.call=o.call;
+let paired-structs = project(from=paired, columns=["file", "struct_name"]);
+let connected-structs = select p.file as file, p.struct_name as struct_name from paired-structs as p join measured as m on p.file=m.file and p.struct_name=m.struct_name;
+let connected = project(from=connected-structs, columns=["file"]);
 let bypass-raw = antijoin(left=services, right=connected, left-on=["file"], right-on=["file"]);
 let bypass = project(from=bypass-raw, columns=["id", "file", "span"]);
 let handlers = select f.file as file from functions as f join complete as c on f.id = c.id where f.kind = "method";
@@ -589,3 +591,29 @@ pub struct AppShell<R> { recorder: R }
 impl<R> AppShell<R> { pub fn run(&self) {} }
 '''
 then.findings = [{ path = "src/resources.rs", line = 2 }]
+
+[[scenarios]]
+id = "split-runners-rejected"
+scenario = "Splitting run and run_captured across two different structs in resources/service.rs is rejected."
+given.files.'src/resources/service.rs' = '''
+pub(super) struct ConsoleRunner<R> { recorder: R, start: Start }
+pub(super) struct CaptureRunner<R> { recorder: R, start: Start }
+impl<R> ConsolePort for ConsoleRunner<R> {
+    fn run(&self) { self.dispatch(console) }
+}
+impl<R> CapturePort for CaptureRunner<R> {
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl<R> ConsoleRunner<R> {
+    fn dispatch(&self, destination: Destination) {
+        self.recorder.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+impl<R> CaptureRunner<R> {
+    fn dispatch(&self, _destination: Destination) {}
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }, { path = "src/resources/service.rs", line = 2 }]

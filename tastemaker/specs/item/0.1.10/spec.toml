@@ -2,7 +2,7 @@ description = "One item of a collection."
 why = "An item is one of N implementations of a shape the collection states once: `item.rs` implements the collection's `<Collection>Item` and `item_test.rs` runs the collection's shared cases and its own. It has no types, errors or schemas of its own: what its items share lives at the collection. The collection spec places each item."
 specs = [
   { spec = "idiomatic.arch/component-factory@0.1.5", include = ["."], params = { contracts = ["*Item"] }, description = "Construct this item from typed dependencies behind its collection contract." },
-  { spec = "idiomatic.arch/collection@0.1.12", include = ["collections/{collection}"], count = { min = 0 }, params = { item-trait = [], macros = [] }, description = "The collections that belong to this item alone, below its own collections/ directory." },
+  { spec = "idiomatic.arch/collection@0.1.12", include = ["collections/{collection}"], count = { min = 0 }, params = { item-trait = [], macros = { param = "macros" } }, description = "The collections that belong to this item alone, below its own collections/ directory." },
 ]
 templates = [
   { template = "idiomatic.arch/collections@0.1.0", file = "collections.rs", count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "The list of the item's own collections, one module each, when it holds any." },

@@ -1,11 +1,11 @@
 description = "Keep retained behavior, callbacks and interior-mutability state out of operation inputs and data records."
-why = "Construct component owners with their collaborators and internal synchronization state. Inspect records passed to operations and non-owner data declarations across files and packages, following fields, enum payloads, type aliases, transparent containers, generic storage positions and associated type constraints. Classify traits, implementers and callables purely by structure—trait methods, behavioral supertraits, callable/function-pointer types, non-blanket trait implementations and exported implementation files—rather than name suffixes or configured lists. Detect mutable interior-mutability and synchronization primitives (`Mutex`, `RwLock`, `RefCell`, `Cell`, `OnceCell`, `UnsafeCell`, `SyncUnsafeCell`, `Condvar`) directly on data records and direct operation parameters without cascading through downstream read-only record borrows, while preserving write-once lazy memoization (`OnceLock`, `LazyLock`, `LazyCell`), lock-free `Atomic*` fields, domain types (such as enums named `Cell`), phantom markers, private implementation-local helpers (`item.rs`/`service.rs`/`adapter.rs`/`use_case.rs`), adapter-private wrappers, and opaque state borrowed exclusively by a trait session constructor without public construction. Test guards remain structural. Feature combinations and macros are not expanded."
+why = "Construct component owners with their collaborators and internal synchronization state. Inspect records passed to operations and non-owner data declarations across files and packages, following fields, enum payloads, type aliases, transparent containers, generic storage positions and associated type constraints. Classify traits, implementers and callables purely by structure—trait methods, behavioral supertraits, callable/function-pointer types, non-blanket trait implementations (including reference receivers) and exported implementation files—rather than name suffixes or configured lists. Detect mutable interior-mutability and synchronization primitives (`Mutex`, `RwLock`, `RefCell`, `Cell`, `UnsafeCell`, `SyncUnsafeCell`, `Condvar`) directly on data records, operation input records and direct operation parameters without cascading through downstream read-only record borrows, while preserving write-once lazy memoization (`OnceLock`, `OnceCell`, `LazyLock`, `LazyCell`), lock-free `Atomic*` fields, domain types (such as enums named `Cell`), phantom markers, component owners implementing behavior traits, adapter-private wrappers, and opaque state borrowed exclusively by a trait session constructor without public construction. Test guards and `#[cfg(test)] mod` files remain structural. Feature combinations and macros are not expanded."
 
 query = '''
 param wiring: set<string>;
 param provider-root: string;
 param entry-root: string;
-let source-nodes = select id, kind, file, span from "syntax-tree" where text = "" and not glob_any(file, "{**/*_test.rs,*_test.rs,**/tests/**,tests/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs,**/contract.rs,contract.rs,**/benches/**,benches/**}");
+let all-source-nodes = select id, kind, file, span from "syntax-tree" where text = "";
 let tree = project(from="syntax-tree", columns=["id","kind","text"]);
 let cfg-metas = select id from tree where kind = "cfg-meta";
 let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
@@ -25,6 +25,22 @@ let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["i
 let cfg-roots = select id from metas;
 let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
 let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let all-sf-raw = select file from all-source-nodes where kind = "source-file";
+let all-sf-pkg = replace(from=all-sf-raw, text="file", pattern="(^|/)src/.*$", replacement="", output="dir_pkg");
+let test-mod-decls = select l.id as id, l.file as file, l.name as mod_name from "defines" as l join test-only as r on l.id = r.id where l.kind = "namespace";
+let test-mod-pkg = replace(from=test-mod-decls, text="file", pattern="(^|/)src/.*$", replacement="", output="dir_pkg");
+let test-mod-stem = replace(from=test-mod-pkg, text="file", pattern="[.]rs$", replacement="", output="stem");
+let test-mod-nonroot = select dir_pkg, stem, mod_name from test-mod-stem where not glob_any(file, "{lib.rs,**/lib.rs,mod.rs,**/mod.rs,main.rs,**/main.rs}");
+let test-mod-sub = select l.file as file from all-sf-pkg as l join test-mod-nonroot as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.stem, "/", r.mod_name, ".rs") or l.file = concat(r.stem, "/", r.mod_name, "/mod.rs");
+let test-mod-root-dir = replace(from=test-mod-pkg, text="file", pattern="(^|/)[^/]+[.]rs$", replacement="", output="pdir");
+let test-mod-root-nested = select dir_pkg, pdir, mod_name from test-mod-root-dir where pdir != "" and glob_any(file, "{**/lib.rs,**/mod.rs,**/main.rs}");
+let test-mod-root-sub = select l.file as file from all-sf-pkg as l join test-mod-root-nested as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.pdir, "/", r.mod_name, ".rs") or l.file = concat(r.pdir, "/", r.mod_name, "/mod.rs");
+let test-mod-root-bare = select dir_pkg, mod_name from test-mod-root-dir where pdir = "" and glob_any(file, "{lib.rs,mod.rs,main.rs}");
+let test-mod-root-top = select l.file as file from all-sf-pkg as l join test-mod-root-bare as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.mod_name, ".rs") or l.file = concat(r.mod_name, "/mod.rs");
+let test-mod-a = union(left=test-mod-sub, right=test-mod-root-sub);
+let cfg-test-mod-files = union(left=test-mod-a, right=test-mod-root-top);
+let source-nodes-a = select id, kind, file, span from all-source-nodes where not glob_any(file, "{**/*_test.rs,*_test.rs,**/tests/**,tests/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs,**/benches/**,benches/**}");
+let source-nodes = antijoin(left=source-nodes-a, right=cfg-test-mod-files, left-on=["file"], right-on=["file"]);
 let gated = axis(from=test-only, relation="syntax-child", direction=descendant, domain=source-nodes);
 let descendants = select related as id from gated;
 let tests = union(left=test-only, right=descendants);
@@ -64,14 +80,17 @@ let impls = select id from nodes where kind = "impl";
 let for-kw = select l.parent as id, l.ordinal as pos from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw";
 let inherent = antijoin(left=impls, right=for-kw, left-on=["id"], right-on=["id"]);
 let own-targets = select l.id as impl, r.target as target from inherent as l join paths as r on l.id = r.owner;
-let right-sides = select l.id as impl, r.id as ty from for-kw as l join children as r on l.id = r.parent where r.pos > l.pos and r.kind = "path-type";
+let references-to-types = select l.id as src, r.id as dst from nodes as l join children as r on l.id = r.parent where glob_any(l.kind,"{ref-type,paren-type}") and glob_any(r.kind,"{path-type,ref-type,paren-type}");
+let referenced-types = closure(edges=references-to-types, source="src", destination="dst");
+let rhs-roots = select l.id as impl, r.id as ty from for-kw as l join children as r on l.id = r.parent where r.pos > l.pos and glob_any(r.kind, "{path-type,ref-type,paren-type}");
+let rhs-inner = select l.impl as impl, r.dst as ty from rhs-roots as l join referenced-types as r on l.ty = r.src;
+let rhs-all = union(left=rhs-roots, right=rhs-inner);
+let right-sides = select l.impl as impl, l.ty as ty from rhs-all as l join nodes as r on l.ty = r.id where r.kind = "path-type";
 let implemented-types = select l.impl as impl, r.target as target from right-sides as l join paths as r on l.ty = r.ty;
 let self-types = union(left=own-targets, right=implemented-types);
 let nominal-returns = select l.id as id from associated-results as l join self-types as r on l.impl = r.impl and l.target = r.target;
 let returning-owners = union(left=self-returns, right=nominal-returns);
 let input-types = select l.id as id, r.id as ty from parameters as l join children as r on l.slot = r.parent where l.kind = "param" and glob_any(r.kind,"{path-type,ref-type,paren-type}");
-let references-to-types = select l.id as src, r.id as dst from nodes as l join children as r on l.id = r.parent where glob_any(l.kind,"{ref-type,paren-type}") and glob_any(r.kind,"{path-type,ref-type,paren-type}");
-let referenced-types = closure(edges=references-to-types, source="src", destination="dst");
 let borrowed-types = select l.id as id, r.dst as ty from input-types as l join referenced-types as r on l.ty = r.src;
 let possible-owners = union(left=input-types, right=borrowed-types);
 let takes-self = select l.id as id from possible-owners as l join paths as r on l.ty = r.ty where r.target = "Self";
@@ -124,7 +143,7 @@ let manifests = select id from nodes where kind = "toml";
 let lib-entries = select l.file as manifest, l.occurrence as entry from "entry" as l join manifests as r on l.owner = r.id where l.key = "lib";
 let tables = select l.manifest as manifest, r.id as id from lib-entries as l join "mapping" as r on l.entry = r.owner;
 let libraries = select l.manifest as manifest, r.decoded as name from tables as l join "entry" as r on l.id = r.owner where r.key = "name";
-let deps = select source, target, binding, package from "package-dependency";
+let deps = select source, target, binding, package from "package-dependency" where kind = "normal";
 let default-names = select * from deps where binding = package;
 let renamed = select * from deps where binding != package;
 let implicit = antijoin(left=default-names, right=libraries, left-on=["target"], right-on=["manifest"]);
@@ -480,14 +499,18 @@ let shared-value-owners = union(left=shared-value-attrs, right=manual-clone-owne
 let private-derived-all = select l.owner as owner, l.file as file from catalog as l join shared-value-owners as r on l.owner = r.owner;
 let non-impl-derived = antijoin(left=private-derived-all, right=impl-files, left-on=["owner"], right-on=["owner"]);
 let non-adapter-derived = select owner, file from non-impl-derived where not glob_any(file, "**/adapters/**");
-let all-data-candidates = union(left=public-records, right=non-adapter-derived);
+let op-input-owners = select r.owner as owner from requests as l join local-holders as r on l.ty = r.ty;
+let op-input-records = select l.owner as owner, l.file as file from catalog as l join op-input-owners as r on l.owner = r.owner;
+let non-impl-op-inputs = antijoin(left=op-input-records, right=impl-files, left-on=["owner"], right-on=["owner"]);
+let all-data-a = union(left=public-records, right=non-adapter-derived);
+let all-data-candidates = union(left=all-data-a, right=non-impl-op-inputs);
 
 let interface-files = select owner, file from catalog where glob_any(file, "**/interface.rs");
 let returned-targets = select r.owner as owner from results as l join local-holders as r on l.ty = r.ty;
 let interface-returned = select l.owner as owner from interface-files as l join returned-targets as r on l.owner = r.owner;
 let interface-return-views = antijoin(left=interface-returned, right=shared-value-owners, left-on=["owner"], right-on=["owner"]);
 
-let behavioral-service-owners = antijoin(left=behavioral-record-owners, right=data-value-derives, left-on=["owner"], right-on=["owner"]);
+let behavioral-service-owners = select owner from behavioral-record-owners;
 let impl-service-owners = select owner from impl-component-owners;
 let service-owners = union(left=behavioral-service-owners, right=impl-service-owners);
 let non-data-state = union(left=service-owners, right=bound-state);
@@ -515,8 +538,7 @@ let im-owning-edges = union(left=owning-storage, right=alias-edges);
 let data-owner-ids = select owner from data;
 let non-data-or-data = union(left=data-owner-ids, right=non-data-owners);
 let opaque-private = antijoin(left=catalog, right=non-data-or-data, left-on=["owner"], right-on=["owner"]);
-let opaque-non-impl = antijoin(left=opaque-private, right=impl-files, left-on=["owner"], right-on=["owner"]);
-let opaque-non-adapter = select owner from opaque-non-impl where not glob_any(file, "**/adapters/**");
+let opaque-non-adapter = select owner from opaque-private where not glob_any(file, "**/adapters/**");
 let opaque-local = select l.ty as ty, l.owner as owner from local-holders as l join opaque-non-adapter as r on l.owner = r.owner;
 let opaque-edges = select l.ty as src, r.ty as dst from opaque-local as l join stored as r on l.owner = r.owner;
 let im-field-edges = union(left=im-owning-edges, right=opaque-edges);
@@ -2013,3 +2035,42 @@ pub struct Request {
 }
 pub fn handle(req: Request) {}
 '''
+
+[[scenarios]]
+id = "private-nonderived-op-input-mutex-and-default-service-owner"
+scenario = "A private non-derived record with Mutex passed to an operation is flagged, a private Mutex helper inside a pub data record in service.rs is flagged, a ref-impl Sink is caught, and a #[derive(Default)] behavior-trait owner passes."
+given.files.'src/model.rs' = '''
+use std::sync::Mutex;
+struct Input {
+    cache: Mutex<Vec<u8>>,
+}
+pub fn execute(input: Input) {}
+
+pub trait StorePort { fn save(&self); }
+#[derive(Default)]
+pub struct MemStore {
+    cache: Mutex<Vec<u8>>,
+}
+impl StorePort for MemStore { fn save(&self) {} }
+
+pub trait WritePort { fn write(&mut self); }
+pub struct Sink;
+impl WritePort for &mut Sink { fn write(&mut self) {} }
+pub struct Request<'a> {
+    pub output: &'a mut Sink,
+}
+pub fn run_write(req: Request<'_>) {}
+'''
+given.files.'src/service.rs' = '''
+use std::sync::Mutex;
+struct LocalCell(Mutex<u32>);
+#[derive(serde::Serialize)]
+pub struct Out {
+    pub cell: LocalCell,
+}
+'''
+then.findings = [
+  { path = "src/model.rs", line = 3 },
+  { path = "src/model.rs", line = 20 },
+  { path = "src/service.rs", line = 5 },
+]

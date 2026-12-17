@@ -1,5 +1,5 @@
 description = "Use static domain interfaces via generics rather than `dyn` trait objects."
-why = "Domain crate interfaces are used statically via generics or associated types rather than dynamic `dyn` trait objects so callers keep static dispatch and avoid erased vtables. Genuine heterogeneous crossings require an explicit suppression at the boundary."
+why = "Domain crate interfaces are used statically via generics or associated types rather than dynamic `dyn` trait objects so callers keep static dispatch and avoid erased vtables. Genuine heterogeneous crossings belong at edge or adapter composition boundaries outside domain interfaces, never behind suppressions."
 params = { domain-packages = { type = "set<string>", description = "Exact Cargo package names, manifest paths or single-segment patterns (`parent/*/Cargo.toml` or `parent/*/role/Cargo.toml`) identifying crates whose interfaces require static dispatch." } }
 
 query = '''
@@ -132,20 +132,20 @@ pub fn rows<S: demo_table::Tables>(store: &S) -> usize {
 
 [[scenarios]]
 id = 'rejected-sink'
-scenario = 'Borrowing TableFill as `&mut dyn` in a language crate is rejected.'
-given.files.'crates/idiomatic-sh-ryo-language/src/fill.rs' = '''
+scenario = 'Borrowing TableFill as `&mut dyn` in a consumer crate is rejected.'
+given.files.'crates/acme-plugin/src/fill.rs' = '''
 pub fn fill(sink: &mut dyn demo_table::TableFill) {
     sink.column(Vec::new());
 }
 '''
 then.findings = [
-  { path = 'crates/idiomatic-sh-ryo-language/src/fill.rs', line = 1 },
+  { path = 'crates/acme-plugin/src/fill.rs', line = 1 },
 ]
 
 [[scenarios]]
 id = 'rejected-sink-imported'
 scenario = 'Borrowing TableFill as `&mut dyn` through an import is rejected.'
-given.files.'crates/idiomatic-sh-ryo-language/src/fill.rs' = '''
+given.files.'crates/acme-plugin/src/fill.rs' = '''
 use demo_table::TableFill;
 
 pub fn fill(sink: &mut dyn TableFill) {
@@ -153,13 +153,13 @@ pub fn fill(sink: &mut dyn TableFill) {
 }
 '''
 then.findings = [
-  { path = 'crates/idiomatic-sh-ryo-language/src/fill.rs', line = 3 },
+  { path = 'crates/acme-plugin/src/fill.rs', line = 3 },
 ]
 
 [[scenarios]]
-id = 'rejected-sink-in-languages-interface'
-scenario = 'Named relation fills borrowing `&mut [&mut dyn TableFill]` in `languages/interface/src/**` are no longer exempted.'
-given.files.'crates/languages/interface/src/fill.rs' = '''
+id = 'rejected-sink-in-plugins-interface'
+scenario = 'Named relation fills borrowing `&mut [&mut dyn TableFill]` in a plugin interface crate are rejected.'
+given.files.'crates/plugins/interface/src/fill.rs' = '''
 pub fn named(sinks: &mut [&mut dyn demo_table::TableFill]) {
     if let Some(first) = sinks.first_mut() {
         first.column(Vec::new());
@@ -167,44 +167,44 @@ pub fn named(sinks: &mut [&mut dyn demo_table::TableFill]) {
 }
 '''
 then.findings = [
-  { path = 'crates/languages/interface/src/fill.rs', line = 1 },
+  { path = 'crates/plugins/interface/src/fill.rs', line = 1 },
 ]
 
 [[scenarios]]
 id = 'rejected-manifest-reader-rows'
-scenario = '`ManifestReader::read` borrowing `&mut dyn Rows` inside `languages/interface/src/**` is no longer exempted.'
-given.files.'crates/languages/interface/src/manifest.rs' = '''
+scenario = 'A function pointer borrowing `&mut dyn Rows` inside a plugin interface crate is rejected.'
+given.files.'crates/plugins/interface/src/manifest.rs' = '''
 pub struct ManifestReader {
     pub read: fn(&mut dyn demo_table::Rows),
 }
 '''
 then.findings = [
-  { path = 'crates/languages/interface/src/manifest.rs', line = 2 },
+  { path = 'crates/plugins/interface/src/manifest.rs', line = 2 },
 ]
 
 [[scenarios]]
-id = 'rejected-walk-engine-and-fact-source-in-languages-interface'
-scenario = 'Plugin traits `WalkEngine` and `FactSource` used as `dyn` inside `languages/interface/src/**` are no longer exempted.'
-given.files.'crates/languages/interface/src/walk.rs' = '''
+id = 'rejected-plugin-engine-and-fact-source'
+scenario = 'Domain traits used as `dyn` inside a plugin interface crate are rejected.'
+given.files.'crates/plugins/interface/src/walk.rs' = '''
 pub fn run(engine: &dyn demo_table::WalkEngine, facts: &mut dyn demo_table::FactSource) {
     let _ = (engine, facts);
 }
 '''
 then.findings = [
-  { path = 'crates/languages/interface/src/walk.rs', line = 1 },
-  { path = 'crates/languages/interface/src/walk.rs', line = 1 },
+  { path = 'crates/plugins/interface/src/walk.rs', line = 1 },
+  { path = 'crates/plugins/interface/src/walk.rs', line = 1 },
 ]
 
 [[scenarios]]
-id = 'rejected-plugin-trait-in-language-adapter'
-scenario = 'Plugin traits used as `dyn` inside `languages/adapters/*/src/**` are no longer exempted.'
-given.files.'crates/languages/adapters/rust/src/walk.rs' = '''
+id = 'rejected-plugin-trait-in-adapter'
+scenario = 'Domain traits used as `dyn` inside a plugin adapter crate are rejected.'
+given.files.'crates/plugins/adapters/demo/src/walk.rs' = '''
 pub fn visit(facts: &mut dyn demo_table::FactSource) {
     let _ = facts;
 }
 '''
 then.findings = [
-  { path = 'crates/languages/adapters/rust/src/walk.rs', line = 1 },
+  { path = 'crates/plugins/adapters/demo/src/walk.rs', line = 1 },
 ]
 
 [[scenarios]]
@@ -324,29 +324,29 @@ then.findings = [
 [[scenarios]]
 id = "project-write"
 scenario = "Borrowing RowWriter as `&mut dyn` in `project` is rejected."
-given.files."crates/idiomatic-sh-ryo-language/src/project.rs" = "fn project(sink: &mut dyn demo_table::RowWriter) {}"
-then.findings = [{ path = "crates/idiomatic-sh-ryo-language/src/project.rs", line = 1 }]
+given.files."crates/acme-plugin/src/project.rs" = "fn project(sink: &mut dyn demo_table::RowWriter) {}"
+then.findings = [{ path = "crates/acme-plugin/src/project.rs", line = 1 }]
 
 [[scenarios]]
 id = "per-file-write"
 scenario = "per file write."
-given.files."crates/idiomatic-sh-ryo-language/src/project.rs" = "fn file_rows(sink: &mut dyn demo_table::RowWriter) {}"
-then.findings = [{ path = "crates/idiomatic-sh-ryo-language/src/project.rs", line = 1 }]
+given.files."crates/acme-plugin/src/project.rs" = "fn file_rows(sink: &mut dyn demo_table::RowWriter) {}"
+then.findings = [{ path = "crates/acme-plugin/src/project.rs", line = 1 }]
 
 [[scenarios]]
 id = "owned-writer"
 scenario = "owned writer."
-given.files."crates/idiomatic-sh-ryo-language/src/project.rs" = "fn project(sink: Box<dyn demo_table::RowWriter>) {}"
-then.findings = [{ path = "crates/idiomatic-sh-ryo-language/src/project.rs", line = 1 }]
+given.files."crates/acme-plugin/src/project.rs" = "fn project(sink: Box<dyn demo_table::RowWriter>) {}"
+then.findings = [{ path = "crates/acme-plugin/src/project.rs", line = 1 }]
 
 [[scenarios]]
 id = "owned-fill"
 scenario = "owned fill."
-given.files."crates/idiomatic-sh-ryo-language/src/project.rs" = "fn fill(sink: Box<dyn demo_table::TableFill>) {}"
-then.findings = [{ path = "crates/idiomatic-sh-ryo-language/src/project.rs", line = 1 }]
+given.files."crates/acme-plugin/src/project.rs" = "fn fill(sink: Box<dyn demo_table::TableFill>) {}"
+then.findings = [{ path = "crates/acme-plugin/src/project.rs", line = 1 }]
 
 [[scenarios]]
 id = "wrapped-writer"
 scenario = "A mutable reference to a boxed writer adds a separate dynamic crossing."
-given.files."crates/idiomatic-sh-ryo-language/src/project.rs" = "fn project(sink: &mut Box<dyn demo_table::RowWriter>) {}"
-then.findings = [{ path = "crates/idiomatic-sh-ryo-language/src/project.rs", line = 1 }]
+given.files."crates/acme-plugin/src/project.rs" = "fn project(sink: &mut Box<dyn demo_table::RowWriter>) {}"
+then.findings = [{ path = "crates/acme-plugin/src/project.rs", line = 1 }]

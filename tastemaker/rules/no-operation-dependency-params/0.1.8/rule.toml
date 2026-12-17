@@ -1,13 +1,11 @@
 description = "Keep dependencies, interior-mutable state and reusable worker state out of operation parameters."
-why = "A caller binds dependencies and reusable worker state at construction. Operations on traits, implementations and helper functions should take only per-call inputs and outputs. Detect dependencies structurally without type-name or parameter-name lists: functions taking non-standard external trait bounds, local traits with receiver methods or non-standard supertraits, concrete types implementing behavior traits or shared from component implementation files, function pointers and callable bounds, and interior-mutable primitives (Mutex, RwLock, RefCell, Cell, OnceCell, UnsafeCell) passed directly or inside transparent wrappers (while allowing lazy write-once memoization such as OnceLock, LazyCell, LazyLock and atomics, and leaving transitive interior-mutability fields inside records to no-dependencies-in-data). Track reusable local worker state structurally when an owning worker or service retains a non-value, non-Copy mutable container or buffer record field directly (or behind Option, Box, ManuallyDrop or single-parameter passthrough wrappers) without exposing it via AsRef, when a two-argument From conversion binds a worker field and an exclusive mutable state buffer into a borrowed reader, or when a trait (or supertrait) method returns Self::Assoc and another method on that trait, subtrait or impl takes &mut Self::Assoc back, without relying on Scratch or WorkerState suffixes or parameter names. Exclude Copy/value-derived types, fieldless enums and lifetime-parameterized immutable borrowed views from retained worker state. Exclude free composition functions in configured wiring modules and receiverless constructors returning Self (or Option/Result thereof), while still checking receiverless transforms that consume or borrow an existing owner except proven borrowed reader conversions. Leave PhantomData, unanalyzed nominal buffers parameterized by non-callback trait generics, standard Rust and Serde value traits, and fresh Hash::hash/hash_slice Hasher accumulators or Serialize::serialize serializers alone. Exclude mandatory #[cfg(test)] items and test/bench/fixture/contract files, evaluating syntax structurally without macro expansion or full type inference."
+why = "A caller binds dependencies and reusable worker state at construction. Operations on traits, implementations and helper functions should take only per-call inputs and outputs. Detect dependencies structurally without type-name or parameter-name lists: functions taking non-standard external trait bounds, local traits with receiver methods or non-standard supertraits, concrete types implementing behavior traits or non-value component records shared from implementation files, function pointers and callable bounds, and mutable interior-mutability primitives (Mutex, RwLock, RefCell, Cell, UnsafeCell, SyncUnsafeCell, Condvar) passed directly or inside transparent wrappers (while preserving write-once lazy memoization such as OnceLock, OnceCell, LazyCell, LazyLock and atomics, and leaving transitive interior-mutability fields inside records to no-dependencies-in-data). Track reusable local worker state structurally when an owning worker or service retains a non-value, non-Copy mutable container or buffer record field directly (or behind Option, Box, ManuallyDrop or single-parameter passthrough wrappers) without exposing it via AsRef, when a two-argument From conversion binds a worker field and an exclusive mutable state buffer into a borrowed reader, or when a trait (or supertrait) method returns Self::Assoc and another method on that trait, subtrait or impl takes &mut Self::Assoc back, without relying on Scratch or WorkerState suffixes or parameter names. Exclude Copy/value-derived types, fieldless enums and lifetime-parameterized immutable borrowed views from retained worker state. Exclude free composition functions in configured wiring modules and receiverless constructors returning Self (or Option/Result thereof), while still checking receiverless transforms that consume or borrow an existing owner except proven borrowed reader conversions. Leave PhantomData, unanalyzed nominal buffers parameterized by non-callback trait generics, standard Rust and Serde value traits, and fresh Hash::hash/hash_slice Hasher accumulators or Serialize::serialize serializers alone. Exclude mandatory #[cfg(test)] items, #[cfg(test)] module files, and test/bench/fixture files, evaluating syntax structurally without macro expansion or full type inference."
 
 query = '''
 param wiring: set<string>;
 param provider-root: string;
 param entry-root: string;
 let all-source-nodes = select id, kind, file, span from "syntax-tree" where text = "";
-let excluded-files = select id from all-source-nodes where glob_any(file, "{**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/benchmarks/provider/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs,**/acceptance.rs,acceptance.rs,**/cases.rs,cases.rs,**/contract.rs,contract.rs}");
-let source-nodes = antijoin(left=all-source-nodes, right=excluded-files, left-on=["id"], right-on=["id"]);
 let tree = project(from="syntax-tree", columns=["id","kind","text"]);
 let cfg-metas = select id from tree where kind = "cfg-meta";
 let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
@@ -27,6 +25,23 @@ let mandatory-tests = antijoin(left=cfg-tests, right=optional-tests, left-on=["i
 let cfg-roots = select id from metas;
 let cfg-gated = axis(from=cfg-roots, relation="syntax-child", direction=descendant, domain=mandatory-tests);
 let test-only = select l.owner as id from metas as l join cfg-gated as r on l.id = r.id;
+let all-sf-raw = select file from all-source-nodes where kind = "source-file";
+let all-sf-pkg = replace(from=all-sf-raw, text="file", pattern="(^|/)src/.*$", replacement="", output="dir_pkg");
+let test-mod-decls = select l.id as id, l.file as file, l.name as mod_name from "defines" as l join test-only as r on l.id = r.id where l.kind = "namespace";
+let test-mod-pkg = replace(from=test-mod-decls, text="file", pattern="(^|/)src/.*$", replacement="", output="dir_pkg");
+let test-mod-stem = replace(from=test-mod-pkg, text="file", pattern="[.]rs$", replacement="", output="stem");
+let test-mod-nonroot = select dir_pkg, stem, mod_name from test-mod-stem where not glob_any(file, "{lib.rs,**/lib.rs,mod.rs,**/mod.rs,main.rs,**/main.rs}");
+let test-mod-sub = select l.file as file from all-sf-pkg as l join test-mod-nonroot as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.stem, "/", r.mod_name, ".rs") or l.file = concat(r.stem, "/", r.mod_name, "/mod.rs");
+let test-mod-root-dir = replace(from=test-mod-pkg, text="file", pattern="(^|/)[^/]+[.]rs$", replacement="", output="pdir");
+let test-mod-root-nested = select dir_pkg, pdir, mod_name from test-mod-root-dir where pdir != "" and glob_any(file, "{**/lib.rs,**/mod.rs,**/main.rs}");
+let test-mod-root-sub = select l.file as file from all-sf-pkg as l join test-mod-root-nested as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.pdir, "/", r.mod_name, ".rs") or l.file = concat(r.pdir, "/", r.mod_name, "/mod.rs");
+let test-mod-root-bare = select dir_pkg, mod_name from test-mod-root-dir where pdir = "" and glob_any(file, "{lib.rs,mod.rs,main.rs}");
+let test-mod-root-top = select l.file as file from all-sf-pkg as l join test-mod-root-bare as r on l.dir_pkg = r.dir_pkg where l.file = concat(r.mod_name, ".rs") or l.file = concat(r.mod_name, "/mod.rs");
+let test-mod-a = union(left=test-mod-sub, right=test-mod-root-sub);
+let cfg-test-mod-files = union(left=test-mod-a, right=test-mod-root-top);
+let excluded-files = select id from all-source-nodes where glob_any(file, "{**/*_test.rs,*_test.rs,**/test.rs,test.rs,**/*_test/**,*_test/**,**/tests/**,tests/**,**/benches/**,benches/**,**/benchmarks/provider/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs,**/acceptance.rs,acceptance.rs,**/cases.rs,cases.rs}");
+let source-nodes-a = antijoin(left=all-source-nodes, right=excluded-files, left-on=["id"], right-on=["id"]);
+let source-nodes = antijoin(left=source-nodes-a, right=cfg-test-mod-files, left-on=["file"], right-on=["file"]);
 let gated = axis(from=test-only, relation="syntax-child", direction=descendant, domain=source-nodes);
 let descendants = select related as id from gated;
 let tests = union(left=test-only, right=descendants);
@@ -67,7 +82,12 @@ let impls = select id from nodes where kind = "impl";
 let for-kw = select l.parent as id, l.ordinal as pos from "syntax-child" as l join "syntax-tree" as r on l.child = r.id where r.kind = "for-kw";
 let inherent = antijoin(left=impls, right=for-kw, left-on=["id"], right-on=["id"]);
 let own-targets = select l.id as impl, r.target as target from inherent as l join paths as r on l.id = r.owner;
-let right-sides = select l.id as impl, r.id as ty from for-kw as l join children as r on l.id = r.parent where r.pos > l.pos and r.kind = "path-type";
+let rhs-roots = select l.id as impl, r.id as ty from for-kw as l join children as r on l.id = r.parent where r.pos > l.pos and glob_any(r.kind, "{path-type,ref-type,paren-type}");
+let rhs-shells = select l.id as src, r.id as dst from nodes as l join children as r on l.id = r.parent where glob_any(l.kind, "{ref-type,paren-type}") and glob_any(r.kind, "{path-type,ref-type,paren-type}");
+let rhs-unwrap = closure(edges=rhs-shells, source="src", destination="dst");
+let rhs-inner = select l.impl as impl, r.dst as ty from rhs-roots as l join rhs-unwrap as r on l.ty = r.src;
+let rhs-all = union(left=rhs-roots, right=rhs-inner);
+let right-sides = select l.impl as impl, l.ty as ty from rhs-all as l join nodes as r on l.ty = r.id where r.kind = "path-type";
 let implemented-types = select l.impl as impl, r.target as target from right-sides as l join paths as r on l.ty = r.ty;
 let self-types = union(left=own-targets, right=implemented-types);
 let nominal-returns = select l.id as id from associated-results as l join self-types as r on l.impl = r.impl and l.target = r.target;
@@ -153,7 +173,7 @@ let manifests = select id from nodes where kind = "toml";
 let lib-entries = select l.file as manifest, l.occurrence as entry from "entry" as l join manifests as r on l.owner = r.id where l.key = "lib";
 let tables = select l.manifest as manifest, r.id as id from lib-entries as l join "mapping" as r on l.entry = r.owner;
 let lib-names = select l.manifest as manifest, r.decoded as name from tables as l join "entry" as r on l.id = r.owner where r.key = "name";
-let deps = select source, target, binding, package from "package-dependency";
+let deps = select source, target, binding, package from "package-dependency" where kind = "normal";
 let default-deps = select * from deps where binding = package;
 let renamed-deps = select * from deps where binding != package;
 let implicit-deps = antijoin(left=default-deps, right=lib-names, left-on=["target"], right-on=["manifest"]);
@@ -265,7 +285,7 @@ let ser-bounds = select l.dst as ty from restrictions as l join ser-params as r 
 let ser-accumulators = select l.ty as ty from ser-bounds as l join access as r on l.ty = r.ty where matches(r.target, "^(::)?serde::(ser::)?Serializer\z");
 let accumulators = union(left=hash-accumulators, right=ser-accumulators);
 
-let lock-types = select ty from non-local-non-shadowed where glob_any(name, "{Mutex,RwLock,RefCell,UnsafeCell}");
+let lock-types = select ty from non-local-non-shadowed where glob_any(name, "{Mutex,RwLock,RefCell,UnsafeCell,SyncUnsafeCell,Condvar}");
 let cell-candidates = select ty, target, site from non-local-non-shadowed where name = "Cell";
 let cell-direct-std = select ty from cell-candidates where matches(target, "^(::)?(std|core)::cell::Cell\z");
 let cell-bare-args = select l.ty as ty from cell-candidates as l join arg-lists as r on l.ty = r.ty where l.target = "Cell";
@@ -446,7 +466,14 @@ let impl-alias-records = select r.owner as owner from impl-alias-dst as l join r
 let behavior-records = union(left=direct-behavior-records, right=impl-alias-records);
 let behavior-record-uses = select l.ty as ty from record-uses as l join behavior-records as r on l.owner = r.owner;
 
-let role-files-records = select l.id as owner, l.file as file from local-items as l join records as r on l.id = r.id where glob_any(l.file, "{service.rs,adapter.rs,use_case.rs,item.rs,**/service.rs,**/adapter.rs,**/use_case.rs,**/item.rs}");
+let derive-attrs = select declaration as id, arguments as args from "decorates" where target = "derive" or matches(target, "::derive\z");
+let derive-value-ids = select id as owner from derive-attrs where matches(args, "(^|[^A-Za-z0-9_])(Copy|PartialEq|Eq|Hash|Ord|PartialOrd|Serialize|Deserialize)([^A-Za-z0-9_]|\z)");
+let derived-value-records = select l.owner as owner from local-records as l join derive-value-ids as r on l.owner = r.owner;
+let local-enums = select l.id as owner from local-items as l join nodes as r on l.id = r.id where r.kind = "enum";
+let fieldless-enum-records = antijoin(left=local-enums, right=record-fields, left-on=["owner"], right-on=["owner"]);
+let role-files-records-raw = select l.id as owner, l.file as file from local-items as l join records as r on l.id = r.id where glob_any(l.file, "{service.rs,adapter.rs,use_case.rs,item.rs,**/service.rs,**/adapter.rs,**/use_case.rs,**/item.rs}");
+let role-files-nonval-a = antijoin(left=role-files-records-raw, right=derived-value-records, left-on=["owner"], right-on=["owner"]);
+let role-files-records = antijoin(left=role-files-nonval-a, right=fieldless-enum-records, left-on=["owner"], right-on=["owner"]);
 let role-record-refs = select l.ty as ty, l.owner as owner, r.file as decl_file from selected as l join role-files-records as r on l.owner = r.owner;
 let role-ref-sites = select l.ty as ty, l.owner as owner, l.decl_file as decl_file, r.file as site from role-record-refs as l join nodes as r on l.ty = r.id;
 let cross-file-role-uses = select ty from role-ref-sites where site != decl_file;
@@ -578,11 +605,6 @@ let value-alias-targets = select l.ty as ty from value-impl-owners as l join exp
 let value-alias-dst = select r.dst as ty from value-alias-targets as l join strict-reach-2 as r on l.ty = r.src;
 let value-alias-records = select r.owner as owner from value-alias-dst as l join record-uses as r on l.ty = r.ty;
 let impl-value-records = union(left=direct-impl-value-records, right=value-alias-records);
-let derive-attrs = select declaration as id, arguments as args from "decorates" where target = "derive" or matches(target, "::derive\z");
-let derive-value-ids = select id as owner from derive-attrs where matches(args, "(^|[^A-Za-z0-9_])(Copy|PartialEq|Eq|Hash|Ord|PartialOrd|Serialize|Deserialize)([^A-Za-z0-9_]|\z)");
-let derived-value-records = select l.owner as owner from local-records as l join derive-value-ids as r on l.owner = r.owner;
-let local-enums = select l.id as owner from local-items as l join nodes as r on l.id = r.id where r.kind = "enum";
-let fieldless-enum-records = antijoin(left=local-enums, right=record-fields, left-on=["owner"], right-on=["owner"]);
 let known-value-a = union(left=derived-value-records, right=impl-value-records);
 let known-value-records = union(left=known-value-a, right=fieldless-enum-records);
 
@@ -2536,7 +2558,7 @@ then.findings = [
 
 [[scenarios]]
 id = "interior-mutability-params"
-scenario = "Direct or transparent Mutex, RefCell, Cell, RwLock, OnceCell and UnsafeCell remain rejected in operations, while OnceLock memoization, atomics, constructors and data records with nested locks pass here."
+scenario = "Direct or transparent Mutex, RefCell, Cell, RwLock and UnsafeCell are rejected in operations, while OnceCell, OnceLock, LazyLock, atomics, constructors and data records with nested locks pass here."
 given.files.'src/cache.rs' = '''
 use std::cell::{Cell, OnceCell, RefCell, UnsafeCell};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
@@ -2549,18 +2571,22 @@ pub struct LazyShape { ordered: OnceLock<Box<[u32]>>, cost: AtomicUsize }
 struct Holder { cache: Mutex<PatternCache> }
 impl Holder {
     fn new(cache: Mutex<PatternCache>) -> Self { Self { cache } }
-    fn a(&self, x: Mutex<PatternCache>, y: &RefCell<State>, z: Cell<u64>, w: &UnsafeCell<u64>) {}
-    fn b(&self, x: Arc<RwLock<State>>, y: &OnceCell<State>, z: &OnceLock<State>, l: &LazyLock<State>) {}
+    fn a_mutex(&self, x: Mutex<PatternCache>) {}
+    fn a_refcell(&self, y: &RefCell<State>) {}
+    fn a_cell(&self, z: Cell<u64>) {}
+    fn a_unsafe(&self, w: &UnsafeCell<u64>) {}
+    fn a_rwlock(&self, x: Arc<RwLock<State>>) {}
+    fn b_lazy(&self, y: &OnceCell<State>, z: &OnceLock<State>, l: &LazyLock<State>) {}
     fn c(&self, x: &AtomicU64, y: AtomicBool) {}
     fn d(&self, x: &NodeState, y: &Outer, s: &LazyShape) {}
 }
 '''
 then.findings = [
   { path = "src/cache.rs", line = 12 },
-  { path = "src/cache.rs", line = 12 },
-  { path = "src/cache.rs", line = 12 },
-  { path = "src/cache.rs", line = 12 },
   { path = "src/cache.rs", line = 13 },
+  { path = "src/cache.rs", line = 14 },
+  { path = "src/cache.rs", line = 15 },
+  { path = "src/cache.rs", line = 16 },
 ]
 
 [[scenarios]]
@@ -2599,6 +2625,10 @@ impl LocatorPort for LocatorService {
     fn check(&self, fault: &Fault, cell: Cell, table: &ExportedTable) {}
 }
 '''
+given.files.'src/lib.rs' = '''
+#[cfg(test)]
+mod contract;
+'''
 given.files.'src/contract.rs' = '''
 pub trait ContractHelper { fn run(&self); }
 pub struct ContractStruct { pub x: u32 }
@@ -2610,7 +2640,7 @@ then.findings = []
 [[scenarios]]
 id = "cross-crate-collaborator-record-and-assoc"
 scenario = "A generic record holding a collaborator and an associated behavior projection resolve across workspace crates, even inside FxHashMap and local wrappers."
-given.include = ["**/*.rs"]
+given.include = ["**/*.rs", "**/Cargo.toml"]
 given.files.'Cargo.toml' = '''
 [workspace]
 members = ["tables", "ops", "engine"]
@@ -2741,3 +2771,21 @@ impl Hash for Record {
 }
 '''
 then.findings = []
+
+[[scenarios]]
+id = "ref-impl-behavior-and-cross-file-value-type"
+scenario = "A concrete type implementing a behavior trait for &mut T is flagged as an operation dependency, while a Copy/Eq value struct declared in service.rs passes across files."
+given.files.'src/service.rs' = '''
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct PageNumber(pub u32);
+pub trait WritePort { fn write(&mut self); }
+pub struct Sink;
+impl WritePort for &mut Sink { fn write(&mut self) {} }
+'''
+given.files.'src/helper.rs' = '''
+use crate::service::{PageNumber, Sink};
+pub struct Request<'a> { output: &'a mut Sink }
+pub fn read_page(page: PageNumber) {}
+pub fn run_sink(req: Request<'_>) {}
+'''
+then.findings = [{ path = "src/helper.rs", line = 4 }]

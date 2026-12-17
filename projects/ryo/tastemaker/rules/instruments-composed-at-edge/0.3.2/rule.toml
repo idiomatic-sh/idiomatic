@@ -28,7 +28,7 @@ let imported-off-crate = select l."file" as "file" from ref-targets as l join of
 let u1 = union(left=direct-off-unit, right=imported-off-exact);
 let off = union(left=u1, right=imported-off-crate);
 
-let counters = select file from names where glob_any(target, "{factory::on,ryo_profile::outbound::instruments::factory::on}");
+let counters = select file from names where glob_any(target, "{factory::on,ryo_profiler::profile}");
 let plain-roots = select * from roots where glob_any(file, $plain);
 let meter-roots = select * from roots where glob_any(file, $metered);
 let no-off = antijoin(left=plain-roots, right=off, left-on=["file"], right-on=["file"]);
@@ -53,7 +53,7 @@ type = 'set<string>'
 description = 'Real profile tool paths.'
 [given]
 include = ['**/*.rs']
-params = { real-tools = ['ryo_profile::*'], plain = ['bin/plain.rs'], metered = ['bin/metered.rs'] }
+params = { real-tools = ['ryo_profiler::*'], plain = ['bin/plain.rs'], metered = ['bin/metered.rs'] }
 
 [[scenarios]]
 id = 'instrumentation-off-direct'
@@ -113,7 +113,7 @@ then.findings = [{ path = "bin/plain.rs", line = 1 }]
 [[scenarios]]
 id = 'plain-real'
 scenario = 'plain real.'
-given.files.'bin/vec.rs' = "use ryo_profile::InstrumentsOnAdapter;"
+given.files.'bin/vec.rs' = "use ryo_profiler::profile;"
 then.findings = [{ path = 'bin/vec.rs', line = 1 }]
 
 [[scenarios]]
@@ -125,7 +125,7 @@ then.findings = [{ path = "bin/plain.rs", line = 1 }]
 [[scenarios]]
 id = "meter-counters"
 scenario = "meter counters."
-given.files."bin/metered.rs" = "fn main() { ryo_profile::outbound::instruments::factory::on(trace); }"
+given.files."bin/metered.rs" = "fn main() { ryo_profiler::profile(trace); }"
 
 [[scenarios]]
 id = "meter-missing-counters"
