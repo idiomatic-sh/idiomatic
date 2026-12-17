@@ -250,22 +250,22 @@ fn language_connection_storage_accessors_and_debug() {
     );
     let cloned = conn.clone();
     assert_eq!(
-        cloned.identity.name.as_ref(),
+        cloned.as_ref().identity.name.as_ref(),
         "alpha",
         "preserves language name"
     );
     assert_eq!(
-        cloned.identity.build.as_ref(),
+        cloned.as_ref().identity.build.as_ref(),
         "0.1.0",
         "preserves build version"
     );
     assert_eq!(
-        usize::from(cloned.walk.kind_count()),
+        usize::from(cloned.as_ref().walk.kind_count()),
         2_usize,
         "borrows walk engine"
     );
     assert!(
-        cloned.project.manifest_names().is_empty(),
+        cloned.as_ref().project.manifest_names().is_empty(),
         "borrows project engine"
     );
     assert!(

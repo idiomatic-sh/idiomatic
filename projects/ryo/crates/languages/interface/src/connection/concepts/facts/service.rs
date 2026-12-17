@@ -333,6 +333,9 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T:
 }
 /// Checks the worker vocabulary before linking the walk and project engines.
 ///
+/// A caller combining different worker types may supply a route constructor
+/// to wrap the walk in a shared enum before it is registered.
+///
 /// Empty or duplicate fixed names return a [`FixedNamesError`](crate::author::errors::FixedNamesError)
 /// before the registrar selects a symbol table or receives the project.
 #[macro_export]
@@ -351,7 +354,7 @@ macro_rules! link {
             $crate::project::concepts::project_entry::factory::new(kit)
         )
     }};
-    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, cells: $cells:expr, catalog: $catalog:expr, description: $description:expr, instruments: $instruments:expr, register: $registrar:expr $(, publish: $publish:expr)? $(,)?) => {{
+    ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, cells: $cells:expr, catalog: $catalog:expr, description: $description:expr, instruments: $instruments:expr, $(route: $route:path,)? register: $registrar:expr $(, publish: $publish:expr)? $(,)?) => {{
         let dictionaries = $dictionaries;
         let instruments = $instruments;
         let registrar = &*$registrar;
@@ -363,12 +366,16 @@ macro_rules! link {
         let worker=$crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort::worker(&workers);
         $crate::walk::concepts::numbered::schema::CheckedVocabulary::try_from((&worker,author,&instruments)).map(|checked| {
             let walk = $crate::walk::concepts::numbered::factory::new(
-                checked,workers,worker,dictionaries,
-                $crate::walk::concepts::registrar::interface::RegistrarServicePort::symbol_table(&*registrar),
-                ::core::clone::Clone::clone(&instruments),
-                ::core::clone::Clone::clone($crate::walk::concepts::registrar::interface::RegistrarServicePort::trees(&*registrar)),
-                visits,$catalog,$description,
+                checked, workers, worker,
+                $crate::walk::concepts::numbered::schema::ReaderParts {
+                    dictionaries,
+                    tokens: $crate::walk::concepts::registrar::interface::RegistrarServicePort::symbol_table(&*registrar),
+                    trees: ::core::clone::Clone::clone($crate::walk::concepts::registrar::interface::RegistrarServicePort::trees(&*registrar)),
+                    visits,
+                },
+                ::core::clone::Clone::clone(&instruments),$catalog,$description,
             );
+            $(let walk = $route(walk);)?
             let project = $crate::link!(@project $project, ::core::clone::Clone::clone(&instruments) $(, $plan)?);
             let connection = $crate::connection::factory::new(walk,project,instruments);
             let name=::core::convert::From::from(::std::string::ToString::to_string(&$name));

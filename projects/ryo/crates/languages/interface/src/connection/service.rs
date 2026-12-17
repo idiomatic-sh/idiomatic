@@ -8,7 +8,7 @@ use instrumentation::{CountName, OutcomeName};
 use ryo_relations::catalog::types::Relation;
 
 use super::interface::ConnectionServicePort;
-use super::types::{LanguageConnection, LanguageIdentity};
+use super::types::{LanguageConnection, LanguageIdentity, Registration};
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use crate::connection::types::LanguageBuild;
@@ -44,11 +44,11 @@ impl<W: WalkEngineServicePort, P: ProjectEngine, I: Instruments> ConnectionServi
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::Connection));
-        let connection = LanguageConnection {
+        let connection = LanguageConnection(Registration {
             identity: LanguageIdentity { name, build },
             walk: Arc::new(self.walk),
             project: Arc::new(self.project),
-        };
+        });
         self.instruments.leave(start, &[]);
         connection
     }
@@ -62,21 +62,27 @@ impl Debug for NamedRequest<'_, '_> {
     }
 }
 
+impl<W, P> AsRef<Registration<W, P>> for LanguageConnection<W, P> {
+    fn as_ref(&self) -> &Registration<W, P> {
+        &self.0
+    }
+}
+
 impl<W, P> Clone for LanguageConnection<W, P> {
     fn clone(&self) -> Self {
-        Self {
-            identity: self.identity.clone(),
-            walk: Arc::clone(&self.walk),
-            project: Arc::clone(&self.project),
-        }
+        Self(Registration {
+            identity: self.0.identity.clone(),
+            walk: Arc::clone(&self.0.walk),
+            project: Arc::clone(&self.0.project),
+        })
     }
 }
 
 impl<W, P> Debug for LanguageConnection<W, P> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(LanguageConnection))
-            .field(stringify!(name), &self.identity.name)
-            .field(stringify!(build), &self.identity.build)
+            .field(stringify!(name), &self.0.identity.name)
+            .field(stringify!(build), &self.0.identity.build)
             .finish_non_exhaustive()
     }
 }

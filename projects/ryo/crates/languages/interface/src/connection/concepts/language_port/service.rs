@@ -144,7 +144,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         };
         if wanted
             .iter()
-            .any(|&relation| language.project.coverage(relation) == Coverage::Answers)
+            .any(|&relation| language.as_ref().project.coverage(relation) == Coverage::Answers)
         {
             ProjectDemand::Needed
         } else {
@@ -173,14 +173,19 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             }
             fill_language_notes(project.notes, number, &mut notes_buf);
             let request = borrowed_project_request(project, &notes_buf);
-            let mut resolved = match language.project.project(&request, symbols, &mut buffered) {
-                Ok(resolved) => resolved,
-                Err(error) => {
-                    return Err(LanguageError::Manifest {
-                        reason: ToolMessage::from(error.to_string()),
-                    });
-                }
-            };
+            let mut resolved =
+                match language
+                    .as_ref()
+                    .project
+                    .project(&request, symbols, &mut buffered)
+                {
+                    Ok(resolved) => resolved,
+                    Err(error) => {
+                        return Err(LanguageError::Manifest {
+                            reason: ToolMessage::from(error.to_string()),
+                        });
+                    }
+                };
             if resolved.observed_entries.as_slice() != request.observed_entries.as_ref() {
                 return Err(LanguageError::Manifest {
                     reason: ToolMessage::from(OBSERVATION_RECEIPT_DIFFERS.to_owned()),
@@ -200,7 +205,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
                 unlisted = resolved.unlisted;
             }
             refused.extend(resolved.refused.into_iter().map(|entry| RefusedManifest {
-                language: language.identity.name.clone(),
+                language: language.as_ref().identity.name.clone(),
                 path: entry.path,
                 reason: entry.reason,
             }));
@@ -249,8 +254,8 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
                 .map(|connection| {
                     LinkedName::from(format!(
                         "{} {}",
-                        connection.identity.name.as_ref(),
-                        connection.identity.build.as_ref(),
+                        connection.as_ref().identity.name.as_ref(),
+                        connection.as_ref().identity.build.as_ref(),
                     ))
                 })
                 .collect(),
@@ -294,7 +299,10 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             }
             fill_language_notes(project.notes, number, &mut notes_buf);
             let request = borrowed_project_request(project, &notes_buf);
-            language.project.project_entries(&request, &mut collected);
+            language
+                .as_ref()
+                .project
+                .project_entries(&request, &mut collected);
         }
         self.normalize_candidates(&mut collected);
         let entry_count = u64::try_from(collected.0.len()).unwrap_or(u64::MAX);
@@ -317,6 +325,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         let basename = file_name.rsplit(['/', '\\']).next().unwrap_or(file_name);
         let reads = self.languages.connections().iter().any(|connection| {
             connection
+                .as_ref()
                 .project
                 .manifest_names()
                 .iter()
@@ -335,7 +344,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
             .languages
             .connections()
             .iter()
-            .flat_map(|connection| connection.walk.unknown_reasons())
+            .flat_map(|connection| connection.as_ref().walk.unknown_reasons())
         {
             if !reasons.contains(&reason) {
                 reasons.push(reason);

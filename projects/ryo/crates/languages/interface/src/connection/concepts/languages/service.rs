@@ -59,7 +59,7 @@ impl<
             .languages
             .0
             .iter()
-            .any(|language| language.walk.recognizes(path) == Recognition::Reads)
+            .any(|language| language.as_ref().walk.recognizes(path) == Recognition::Reads)
         {
             Recognition::Reads
         } else {
@@ -71,11 +71,11 @@ impl<
     fn skipped(&self) -> BTreeMap<SkippedDirectory, Vec<&LanguageName>> {
         let mut skipped: BTreeMap<SkippedDirectory, Vec<&LanguageName>> = BTreeMap::new();
         for language in &self.languages.0 {
-            for &directory in language.walk.skips() {
+            for &directory in language.as_ref().walk.skips() {
                 skipped
                     .entry(directory)
                     .or_default()
-                    .push(&language.identity.name);
+                    .push(&language.as_ref().identity.name);
             }
         }
         skipped
@@ -94,7 +94,10 @@ impl<
                 .0
                 .iter()
                 .map(|connection| {
-                    export.project(&connection.identity.name, connection.walk.vocabulary())
+                    export.project(
+                        &connection.as_ref().identity.name,
+                        connection.as_ref().walk.vocabulary(),
+                    )
                 })
                 .collect(),
         );

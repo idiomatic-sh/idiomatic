@@ -2,7 +2,6 @@
 use instrumentation::Off;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::concepts::languages::types::Languages;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort, VisitServicePort,
@@ -14,7 +13,6 @@ use ryo_language::connection::concepts::walk_engine::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
@@ -24,29 +22,10 @@ use ryo_relations::cells::interface::CellsServicePort as Cells;
 use ryo_relations::terms::types::UnknownName;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::KindBits;
-use std::sync::Arc;
 
 pub(crate) enum Choice<A, B> {
     First(A),
     Second(B),
-}
-
-pub(crate) fn paired<A, B, P>(
-    first: LanguageConnection<A, P>,
-    second: LanguageConnection<B, P>,
-) -> Languages<Choice<Arc<A>, Arc<B>>, P> {
-    Languages(vec![
-        LanguageConnection {
-            identity: first.identity,
-            walk: Arc::new(Choice::First(first.walk)),
-            project: first.project,
-        },
-        LanguageConnection {
-            identity: second.identity,
-            walk: Arc::new(Choice::Second(second.walk)),
-            project: second.project,
-        },
-    ])
 }
 
 macro_rules! forward {
@@ -56,9 +35,7 @@ macro_rules! forward {
         })*
     };
 }
-impl<A: WalkEngineServicePort, B: WalkEngineServicePort> WalkEngineServicePort
-    for Choice<Arc<A>, Arc<B>>
-{
+impl<A: WalkEngineServicePort, B: WalkEngineServicePort> WalkEngineServicePort for Choice<A, B> {
     type Reader<'a>
         = Choice<A::Reader<'a>, B::Reader<'a>>
     where

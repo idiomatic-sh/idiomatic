@@ -20,7 +20,6 @@ use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::RowNumber;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use std::sync::Arc;
 
 use crate::{connection_fake, language_capture};
 use ryo_language::author::types::{FixedNames, FixedWord};
@@ -36,7 +35,7 @@ use ryo_replay::{
 };
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_table::table::types::NameText;
-type Registry<T, W, P> = Languages<Choice<Arc<T>, Arc<W>>, P>;
+type Registry<T, W, P> = Languages<Choice<T, W>, P>;
 /// Assemble the complete registry before timing its projection.
 pub(crate) fn linked_port<
     T: WalkEngine + 'static,

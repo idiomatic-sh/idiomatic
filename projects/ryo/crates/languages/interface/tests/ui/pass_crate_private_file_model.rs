@@ -273,5 +273,5 @@ mod private_language {
 
 fn main() {
     let connection = private_language::connection();
-    assert_eq!(connection.identity.name.as_ref(), "private-model");
+    assert_eq!(connection.as_ref().identity.name.as_ref(), "private-model");
 }

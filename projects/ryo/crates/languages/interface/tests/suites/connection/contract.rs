@@ -182,7 +182,7 @@ fn exercise_walk_points<W: WalkEngine, P>(
     connection: &LanguageConnection<W, P>,
     symbols: &mut Symbols,
 ) -> Bytes {
-    let mut reader = connection.walk.open();
+    let mut reader = connection.as_ref().walk.open();
     let request = walk_req("src/main.fx", 1_u32);
     let mut on_file = OnFile::default();
     <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut on_file))
@@ -229,7 +229,7 @@ fn exercise_project_points<W: WalkEngine, P: ProjectEngine>(
         wanted: &wanted,
     };
     let (mut entries, mut rows) = (ProjectEntries::default(), ProjectFileRows::default());
-    let (proj, fid) = (&connection.project, FileId::from(1_u32));
+    let (proj, fid) = (&connection.as_ref().project, FileId::from(1_u32));
     proj.file_entries(&raw, fid, &notes_bytes, &mut entries);
     assert_eq!(entries.0.len(), 1_usize, "file_entries appended");
     let resolved = proj
@@ -326,6 +326,7 @@ fn multi_language_linking_and_shared_skips() {
         cells: connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
+        route: connection_builder::Choice::First,
         register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("alpha links");
@@ -337,12 +338,13 @@ fn multi_language_linking_and_shared_skips() {
         cells: connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
+        route: connection_builder::Choice::Second,
         register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("beta links");
 
     let languages = languages::factory::new(
-        connection_builder::paired(first, second),
+        Languages(vec![first, second]),
         vocabulary::factory::new(kit.clone()),
         kit.clone(),
     );

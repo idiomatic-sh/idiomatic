@@ -229,7 +229,11 @@ pub struct VisitRequest<'a> {
 }
 
 /// A single linked language carrying its name, build, walk engine, and project engine.
-pub struct LanguageConnection<W, P> {
+pub struct LanguageConnection<W, P>(pub(super) Registration<W, P>);
+
+/// Shared, read-only view of a connection registered by the language service.
+#[derive(Debug)]
+pub struct Registration<W, P> {
     /// Identity shared by both registered engines.
     pub identity: LanguageIdentity,
     /// Selected per-file walk engine.

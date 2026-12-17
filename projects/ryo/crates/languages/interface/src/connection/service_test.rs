@@ -191,32 +191,32 @@ fn a_connection_clones_and_answers_both_engines() {
     let cloned = original.clone();
 
     assert_eq!(
-        original.identity.name.as_ref(),
+        original.as_ref().identity.name.as_ref(),
         "alpha",
         "original name matches"
     );
     assert_eq!(
-        cloned.identity.name.as_ref(),
+        cloned.as_ref().identity.name.as_ref(),
         "alpha",
         "cloned name matches"
     );
     assert_eq!(
-        original.identity.build.as_ref(),
+        original.as_ref().identity.build.as_ref(),
         "1.2.3",
         "original build matches"
     );
     assert_eq!(
-        cloned.identity.build.as_ref(),
+        cloned.as_ref().identity.build.as_ref(),
         "1.2.3",
         "cloned build matches"
     );
     assert_eq!(
-        usize::from(original.walk.kind_count()),
+        usize::from(original.as_ref().walk.kind_count()),
         3_usize,
         "original walk reports kind count"
     );
     assert_eq!(
-        usize::from(cloned.walk.kind_count()),
+        usize::from(cloned.as_ref().walk.kind_count()),
         3_usize,
         "cloned walk reports kind count"
     );
@@ -226,7 +226,7 @@ fn a_connection_clones_and_answers_both_engines() {
         "clone shares the same walk engine instance"
     );
     assert_eq!(
-        cloned.project.manifest_names(),
+        cloned.as_ref().project.manifest_names(),
         MANIFESTS,
         "cloned project reports manifests"
     );
@@ -295,6 +295,6 @@ fn check(service: impl ConnectionServicePort) {
         LanguageName::from("one".to_owned()),
         LanguageBuild::from("two".to_owned()),
     );
-    assert_eq!(connection.identity.name.as_ref(), "one");
-    assert_eq!(connection.identity.build.as_ref(), "two");
+    assert_eq!(connection.as_ref().identity.name.as_ref(), "one");
+    assert_eq!(connection.as_ref().identity.build.as_ref(), "two");
 }

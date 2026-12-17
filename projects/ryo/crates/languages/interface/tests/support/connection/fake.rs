@@ -622,7 +622,7 @@ pub(crate) fn fact_walk<D: Dictionaries<Instruments = ComponentKit>>(
     )
     .map_err(|e| ReplayError::new(e.to_string()))
 }
-type Registry<T, W, P> = Languages<Choice<Arc<T>, Arc<W>>, P>;
+type Registry<T, W, P> = Languages<Choice<T, W>, P>;
 /// Restore the tree alone for one projection or both registrations for the complete export.
 pub(crate) fn linked_grammars<
     const SINGLE: bool,
@@ -653,19 +653,17 @@ pub(crate) fn linked_grammars<
     };
     let tree_walk = tree_walk()?;
     let build = || LanguageBuild::from(env!("CARGO_PKG_VERSION").to_owned());
-    let numbered = language_connection::factory::new(tree_walk, select(), kit.clone())
-        .connect(LanguageName::from((*tree).to_owned()), build());
+    let numbered =
+        language_connection::factory::new(Choice::First(tree_walk), select(), kit.clone())
+            .connect(LanguageName::from((*tree).to_owned()), build());
     let languages = if let Some(facts) = facts {
         let walk = fact_walk()?;
-        let connection = language_connection::factory::new(walk, select(), kit.clone())
-            .connect(LanguageName::from((*facts).to_owned()), build());
-        connection_builder::paired(numbered, connection)
+        let connection =
+            language_connection::factory::new(Choice::Second(walk), select(), kit.clone())
+                .connect(LanguageName::from((*facts).to_owned()), build());
+        Languages(vec![numbered, connection])
     } else {
-        Languages(vec![LanguageConnection {
-            identity: numbered.identity,
-            walk: Arc::new(Choice::First(numbered.walk)),
-            project: numbered.project,
-        }])
+        Languages(vec![numbered])
     };
     let expected = str::from_utf8(capture.file("grammar.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?
@@ -737,12 +735,13 @@ pub(crate) fn verify_registration<W: WalkEngine, P: ProjectEngine>(
     let original = actual.ok_or_else(|| ReplayError::new("missing language registration"))?;
     let linked = original.clone();
     let mut lines = vec![
-        linked.identity.name.as_ref().to_owned(),
-        linked.identity.build.as_ref().to_owned(),
-        usize::from(linked.walk.kind_count()).to_string(),
+        linked.as_ref().identity.name.as_ref().to_owned(),
+        linked.as_ref().identity.build.as_ref().to_owned(),
+        usize::from(linked.as_ref().walk.kind_count()).to_string(),
     ];
     lines.extend(
         linked
+            .as_ref()
             .project
             .manifest_names()
             .iter()
@@ -750,11 +749,11 @@ pub(crate) fn verify_registration<W: WalkEngine, P: ProjectEngine>(
     );
     lines.push(format!(
         "shared walk {}",
-        Arc::ptr_eq(&original.walk, &linked.walk)
+        Arc::ptr_eq(&original.as_ref().walk, &linked.as_ref().walk)
     ));
     lines.push(format!(
         "shared project {}",
-        Arc::ptr_eq(&original.project, &linked.project)
+        Arc::ptr_eq(&original.as_ref().project, &linked.as_ref().project)
     ));
     lines
         .iter()

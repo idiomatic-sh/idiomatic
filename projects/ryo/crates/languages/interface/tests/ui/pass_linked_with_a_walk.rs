@@ -260,5 +260,5 @@ fn main() {
         register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(table,Off),trees,Off),
     )
     .expect("words links");
-    assert_eq!(linked.identity.name.as_ref(), "words");
+    assert_eq!(linked.as_ref().identity.name.as_ref(), "words");
 }

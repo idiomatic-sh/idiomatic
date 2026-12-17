@@ -360,7 +360,7 @@ fn check_fixed_names(count: usize) -> u64 {
         .map(|&name| {
             let span = ByteSpan {
                 start: Offset::from(0u32),
-                end: Offset::from(u32::try_from(name.len()).expect("fixed name length")),
+                end: Offset::from(u32::try_from(name.len()).unwrap_or(u32::MAX)),
             };
             let spelling =
                 facts.spelling(TokenText::AsWritten, ByteSlice::from(name.as_bytes()), span);
@@ -456,9 +456,8 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
                 &mut symbols,
             );
 
-            delivery
-                .validate(Count::from(delivered))
-                .expect("one metadata delivery per file");
+            let validation = delivery.validate(Count::from(delivered));
+            assert_eq!(validation, Ok(()), "one metadata delivery per file");
             let mut sink = store.write_filled(&link_shape);
             let answer = fill(
                 &mut source,
@@ -553,26 +552,29 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
         ) else {
             return (0_u64, false);
         };
-        let support = WalkEngineServicePort::render_support(connection.walk.as_ref());
+        let support = WalkEngineServicePort::render_support(connection.as_ref().walk.as_ref());
         assert_eq!(
             support,
             ryo_language::connection::types::RenderSupport::Supported,
             "bench walk declares syntax rendering support"
         );
-        let per_file = LinkedServicePort::per_file_support(connection.project.as_ref());
+        let per_file = LinkedServicePort::per_file_support(connection.as_ref().project.as_ref());
         assert_eq!(
             per_file,
             PerFileSupport::Unsupported,
             "bench project declares no per-file support"
         );
-        let relations = LinkedServicePort::per_file_relations(connection.project.as_ref());
+        let relations = LinkedServicePort::per_file_relations(connection.as_ref().project.as_ref());
         assert_eq!(
             relations,
             &[],
             "bench project declares no per-file relations"
         );
         let declarations = linked_declarations(&connection);
-        let requested = [connection.project.coverage(Relation::AnalyzedSource)];
+        let requested = [connection
+            .as_ref()
+            .project
+            .coverage(Relation::AnalyzedSource)];
         let selection =
             ManifestServicePort::select(&manifest::factory::new(Off), requested.into_iter());
         assert_eq!(selection, WantedMatch::Matched);
@@ -725,7 +727,7 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
 fn linked_declarations<W: WalkEngineServicePort, P: LinkedServicePort>(
     connection: &LanguageConnection<W, P>,
 ) -> bool {
-    let walk = &connection.walk;
+    let walk = &connection.as_ref().walk;
     let path = SourcePath::from("Cargo.toml");
     let screening = WalkEngineServicePort::source_words(walk.as_ref());
     walk.vocabulary() == WalkVocabulary::default()
@@ -745,7 +747,7 @@ fn linked_declarations<W: WalkEngineServicePort, P: LinkedServicePort>(
         && walk
             .capabilities()
             .contains(&OptionalCapability::Identifier)
-        && connection.project.primary_role(path) == PrimaryFileRole::Configuration
+        && connection.as_ref().project.primary_role(path) == PrimaryFileRole::Configuration
 }
 
 impl Counterexample<ConnectionReplay> for ConnectionObserved {

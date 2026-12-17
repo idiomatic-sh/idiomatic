@@ -122,6 +122,7 @@ fn project_refused_and_readable_manifests_across_languages() {
         cells:crate::connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
+        route: crate::connection_builder::Choice::First,
         register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("primary links");
@@ -133,13 +134,14 @@ fn project_refused_and_readable_manifests_across_languages() {
         cells:crate::connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
+        route: crate::connection_builder::Choice::Second,
         register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("secondary links");
 
     let port = language_port::factory::new(
         languages::factory::new(
-            crate::connection_builder::paired(first, second),
+            Languages(vec![first, second]),
             vocabulary::factory::new(kit.clone()),
             kit.clone(),
         ),
@@ -221,6 +223,7 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         cells:crate::connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
+        route: crate::connection_builder::Choice::First,
         register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("a links");
@@ -232,12 +235,13 @@ fn project_rejects_conflicting_unlisted_receipts_and_errors() {
         cells:crate::connection_builder::cells(),
         catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
+        route: crate::connection_builder::Choice::Second,
         register: &mut ryo_language::walk::concepts::registrar::factory::new(crate::subject::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("b links");
     let conflict_port = language_port::factory::new(
         languages::factory::new(
-            crate::connection_builder::paired(lang_a, lang_b),
+            Languages(vec![lang_a, lang_b]),
             vocabulary::factory::new(kit.clone()),
             kit.clone(),
         ),
