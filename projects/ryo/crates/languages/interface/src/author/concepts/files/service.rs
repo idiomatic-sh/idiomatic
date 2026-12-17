@@ -14,8 +14,15 @@ pub(super) struct FilesService<I: Instruments> {
 impl<I: Instruments> FilesService<I> {
     /// Bind the instruments selected by the composition root.
     #[must_use = "use the bound classifier"]
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) fn new(instruments: I) -> Self {
+        instruments.clone().measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(FilesService.new)
+            )),
+            || Self { instruments },
+        )
     }
 }
 

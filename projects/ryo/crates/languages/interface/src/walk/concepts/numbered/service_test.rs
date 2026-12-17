@@ -1,35 +1,65 @@
 //! Unit tests for `NumberedWalk` validation and walk error mapping.
-use super::schema::NumberedWalk;
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use super::interface::NumberedServicePort;
+use super::schema::{CheckedVocabulary, ReaderParts};
 use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::concepts::token_words::interface::TokenWordsServicePort;
+use crate::author::errors::FixedNamesError;
+use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
-use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
-use crate::connection::concepts::file_visit::types::ParsedFile;
-use crate::connection::concepts::language_connection::interface::WalkEngine as _;
+use crate::author::types_test::author_fixture;
+use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
+use crate::connection::concepts::fixed::interface::FixedServicePort as _;
+use crate::connection::concepts::parsed_file_visit::interface::{
+    ParsedFileVisitServicePort, ParsedVisitServicePort,
+};
+use crate::connection::concepts::parsed_file_visit::types::NumberedVisitState;
+use crate::connection::concepts::parsed_file_visit::types::ParsedFile;
 use crate::connection::concepts::source_words::types::SourceWords;
+use crate::connection::concepts::typed_reader::interface::{
+    ConsumeServicePort, VisitServicePort as _,
+};
 use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use crate::connection::concepts::{facts, filler_writer, parsed_file_visit};
 use crate::connection::errors::WalkError;
-use crate::connection::interface::{Connection as _, Fillers, NoSyntaxRenderer};
-use crate::connection::service::ConnectionService;
+use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
+use core::fmt::Debug;
+use instrumentation::Instruments;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
+use std::panic::AssertUnwindSafe;
+
+use crate::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use crate::connection::concepts::fillers::interface::{FileNotes, NamedFills};
+use crate::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
+};
+use crate::connection::concepts::typed_reader::types::NumberedFile;
+use crate::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
 use crate::connection::types::{
     Coverage, FieldRequest, FileCompleteness, FileRelation, FillCompleteness, LanguageNaming,
     NoteRequest, ProjectUse, Recognition, VisitRequest, WalkRequest, WordRequest,
 };
+use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkScratchServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkServicePort;
 use crate::walk::constants::NO_CONFIGURATION;
-use crate::walk::interface::{WalkProviderServicePort, WalkScratch, WalkUseCase};
-use crate::{
-    Dictionaries as _, FactSource, FieldCode, FileNotes, NamedFills, NumberedConsumer,
-    NumberedFile, NumberedReader, SymbolTableService, TableFill, TextBytes, TreeRead, TypedReader,
-};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::TextCarriage;
+use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
+use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{Count, NameText, Offset};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::FieldCode;
 use ryo_tree::tree_read::types::KindBits;
 use std::path::Path;
 use std::sync::Arc;
@@ -57,7 +87,7 @@ macro_rules! stub_walk {
             type File<'f> = ();
             type Renderer = NoSyntaxRenderer;
             ryo_relations::each_relation!(crate::no_fillers);
-            fn completeness(_: &()) -> FileCompleteness {
+            fn completeness(&self,_: &()) -> FileCompleteness {
                 FileCompleteness {
                     syntax: SyntaxCompleteness::Complete,
                     lexical: SyntaxCompleteness::Complete,
@@ -66,17 +96,17 @@ macro_rules! stub_walk {
             fn coverage(&self, _: Relation) -> Coverage {
                 Coverage::Absent(AbsenceCause::NoSuchConstruct)
             }
-            fn fills_are_complete(_: &()) -> FillCompleteness {
+            fn fills_are_complete(&self,_: &()) -> FillCompleteness {
                 FillCompleteness::Complete
             }
-            fn named<Sink>() -> crate::NamedFills<Self, Sink>
+            fn named<Sink>(&self) -> crate::connection::concepts::fillers::interface::NamedFills<Self, Sink>
             where
-                Sink: crate::TableFill + ?Sized,
+                Sink: ryo_table::table_fill::interface::TableFillServicePort + ?Sized,
             {
-                crate::NamedFills::Unsupported
+                crate::connection::concepts::fillers::interface::NamedFills::Unsupported
             }
-            fn notes() -> crate::FileNotes<Self> {
-                crate::FileNotes::Absent
+            fn notes(&self) -> crate::connection::concepts::fillers::interface::FileNotes<Self> {
+                crate::connection::concepts::fillers::interface::FileNotes::Absent
             }
             fn spells(&self, kind: KindBits) -> TextCarriage {
                 if u16::from(kind) == 2_u16 {
@@ -99,16 +129,16 @@ macro_rules! stub_walk {
         }
 
         impl WalkProviderServicePort for $name {
-            type UseCase<'a, Tree: crate::TreeRead, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
+            type UseCase<'a, Tree: ryo_tree::tree_read::interface::TreeReadServicePort, V: ParsedVisitServicePort<Self> + 'a> = WalkUseCaseImpl<(
                 &'a Self,
                 &'a mut Tree,
                 &'a mut Self::Scratch,
                 &'a mut V,
             )>;
 
-            type Scratch = ();
+            type Scratch = EmptyScratchReader;
             const KIND_COUNT: Count =
-                crate::Count(4_usize);
+                ryo_table::table::types::Count(4_usize);
             fn capabilities(&self) -> &'static [OptionalCapability] {
                 &[]
             }
@@ -138,8 +168,8 @@ macro_rules! stub_walk {
             }
         }
 
-        impl<Tree: crate::TreeRead,V: ParsedVisitServicePort<$name>> WalkUseCase
-            for WalkUseCaseImpl<(&$name, &mut Tree, &mut (), &mut V)>
+        impl<Tree: ryo_tree::tree_read::interface::TreeReadServicePort,V: ParsedVisitServicePort<$name>> WalkServicePort
+            for WalkUseCaseImpl<(&$name, &mut Tree, &mut EmptyScratchReader, &mut V)>
         {
             fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
                 $outcome
@@ -167,13 +197,13 @@ stub_walk!(
 
 #[test]
 fn a_parser_failure_propagates_library_error_through_numbered_walk() {
-    let walk = NumberedWalk::try_from((
+    let walk = numbered(
         || SpelledWalk,
-        ryo_symbols::factory::new(Off),
-        || SymbolTableService,
+        crate::author::types_test::fixture_symbols::new(Off),
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
-        crate::testing::trees::factory::new(Off),
-    ))
+        crate::author::types_test::fixture_trees::new(Off),
+    )
     .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
     let mut symbols = Symbols::default();
@@ -183,7 +213,8 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
         source: ByteSlice::from(&b"bad"[..]),
         fields: FieldRequest::Unwanted,
     };
-    let visited = reader.visit(
+    let visited = observe(
+        &mut reader,
         VisitRequest {
             request,
             naming: LanguageNaming::Detected,
@@ -191,7 +222,7 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
             words: WordRequest::Unwanted,
         },
         &mut symbols,
-        &mut |_, _| {},
+        |_, _| {},
     );
     assert_eq!(
         visited,
@@ -207,13 +238,13 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
 
 #[test]
 fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
-    let walk = NumberedWalk::try_from((
+    let walk = numbered(
         || ZeroVisitWalk,
-        ryo_symbols::factory::new(Off),
-        || SymbolTableService,
+        crate::author::types_test::fixture_symbols::new(Off),
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
-        crate::testing::trees::factory::new(Off),
-    ))
+        crate::author::types_test::fixture_trees::new(Off),
+    )
     .expect("valid vocabulary constructs NumberedWalk");
     let mut reader = walk.open();
     let mut symbols = Symbols::default();
@@ -223,7 +254,8 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
         source: ByteSlice::from(&b"ok"[..]),
         fields: FieldRequest::Unwanted,
     };
-    let visited = reader.visit(
+    let visited = observe(
+        &mut reader,
         VisitRequest {
             request,
             naming: LanguageNaming::Detected,
@@ -231,7 +263,7 @@ fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
             words: WordRequest::Unwanted,
         },
         &mut symbols,
-        &mut |_, _| {},
+        |_, _| {},
     );
     assert_eq!(
         visited,
@@ -246,7 +278,7 @@ struct TrackingScratch {
     buf: Vec<u8>,
 }
 
-impl WalkScratch for TrackingScratch {
+impl WalkScratchServicePort for TrackingScratch {
     fn reset_after_file(&mut self) {
         self.resets += 1_usize;
         self.buf.clear();
@@ -268,7 +300,7 @@ struct GatedWalk {
     recorder: Recorder,
     metadata: Metadata,
     configuration: ParseConfigurationIdentity<'static>,
-    vocabulary_reads: AtomicUsize,
+    vocabulary_reads: Arc<AtomicUsize>,
     observed_resets_before_walk: Arc<AtomicUsize>,
     observed_buf_cap_before_walk: Arc<AtomicUsize>,
 }
@@ -279,7 +311,7 @@ impl GatedWalk {
             recorder: kit.clone(),
             metadata,
             configuration: NO_CONFIGURATION,
-            vocabulary_reads: AtomicUsize::default(),
+            vocabulary_reads: Arc::default(),
             observed_resets_before_walk: Arc::default(),
             observed_buf_cap_before_walk: Arc::default(),
         }
@@ -294,7 +326,7 @@ impl Fillers for GatedWalk {
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
     ryo_relations::each_relation!(crate::no_fillers);
-    fn completeness((): &()) -> FileCompleteness {
+    fn completeness(&self, (): &()) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -307,16 +339,16 @@ impl Fillers for GatedWalk {
             Metadata::Words => Coverage::Answers,
         }
     }
-    fn fills_are_complete((): &()) -> FillCompleteness {
+    fn fills_are_complete(&self, (): &()) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -386,7 +418,7 @@ impl WalkProviderServicePort for GatedWalk {
     }
 }
 
-impl<Tree: TreeRead, V: ParsedVisitServicePort<GatedWalk>> WalkUseCase
+impl<Tree: TreeRead, V: ParsedVisitServicePort<GatedWalk>> WalkServicePort
     for WalkUseCaseImpl<(&GatedWalk, &mut Tree, &mut TrackingScratch, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
@@ -414,6 +446,11 @@ impl<Tree: TreeRead, V: ParsedVisitServicePort<GatedWalk>> WalkUseCase
             request,
             model: &mut state,
         });
+        assert_ne!(
+            <&str>::from(request.path),
+            "panic.demo",
+            "parser panic after delivery"
+        );
         if <&str>::from(request.path) == "duplicate.demo" {
             visit.visit(ParsedFile {
                 tree: finished,
@@ -443,50 +480,109 @@ fn test_visit(path: &str, file: u32, naming: LanguageNaming) -> VisitRequest<'_>
 #[derive(Default)]
 struct ForwardedVisits(usize);
 
-impl NumberedConsumer for ForwardedVisits {
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _: &mut Symbols)
-    where
-        F: FactSource + ?Sized + 'file,
-    {
-        assert_eq!(file.facts.completeness(), file.completeness);
-        self.0 += 1;
+pub(crate) struct Bound<'a, C, F>(pub(crate) &'a mut C, pub(crate) &'a mut F);
+impl<'a, C, F> From<(&'a mut C, &'a mut F)> for Bound<'a, C, F> {
+    fn from((consumer, facts): (&'a mut C, &'a mut F)) -> Self {
+        Self(consumer, facts)
     }
 }
-
+impl NumberedConsumer for ForwardedVisits {
+    type Session<'a, F>
+        = Bound<'a, Self, F>
+    where
+        F: FactSource + 'a;
+}
+impl<F: FactSource> ConsumeServicePort for Bound<'_, ForwardedVisits, F> {
+    fn consume(self, file: NumberedFile<'_>, _: &mut Symbols) {
+        assert_eq!(self.1.completeness(), file.completeness);
+        self.0.0 += 1;
+    }
+}
+struct Observe<C>(C);
+impl<C: FnMut(NumberedFile<'_>, &mut Symbols)> NumberedConsumer for Observe<C> {
+    type Session<'a, F>
+        = Bound<'a, Self, F>
+    where
+        F: FactSource + 'a,
+        Self: 'a;
+}
+impl<C: FnMut(NumberedFile<'_>, &mut Symbols), F: FactSource> ConsumeServicePort
+    for Bound<'_, Observe<C>, F>
+{
+    fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
+        assert_eq!(self.1.completeness(), file.completeness);
+        (self.0.0)(file, symbols);
+    }
+}
+pub(crate) fn observe<R>(
+    reader: &mut R,
+    request: VisitRequest<'_>,
+    symbols: &mut Symbols,
+    consume: impl FnMut(NumberedFile<'_>, &mut Symbols),
+) -> Result<(), WalkError>
+where
+    R: NumberedReader,
+{
+    R::Session::from((reader, &mut Observe(consume))).visit(request, symbols)
+}
+pub(crate) fn deliver<R, C>(
+    reader: &mut R,
+    request: VisitRequest<'_>,
+    symbols: &mut Symbols,
+    consume: &mut C,
+) -> Result<(), WalkError>
+where
+    R: NumberedReader,
+    C: NumberedConsumer,
+{
+    R::Session::from((reader, consume)).visit(request, symbols)
+}
+fn typed_visit<R, C>(
+    reader: &mut R,
+    request: VisitRequest<'_>,
+    symbols: &mut Symbols,
+    consume: &mut C,
+) -> Result<(), WalkError>
+where
+    R: TypedReader,
+    C: NumberedConsumer,
+{
+    R::Session::from((reader, consume)).visit(request, symbols)
+}
 #[test]
 fn rejects_duplicate_visit_and_reuses_the_reader() {
     let kit = Recorder::default();
     let chosen = kit.clone();
     let resets = Arc::new(AtomicUsize::new(usize::MAX));
     let seen = Arc::clone(&resets);
-    let walk = NumberedWalk::try_from((
+    let walk = numbered(
         move || GatedWalk {
             observed_resets_before_walk: Arc::clone(&seen),
             ..GatedWalk::recorded(&chosen, Metadata::Words)
         },
-        ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
-        crate::testing::trees::factory::new(kit.clone()),
-    ))
+        crate::author::types_test::fixture_trees::new(kit.clone()),
+    )
     .expect("register");
-    let mut reader = walk.open_typed();
+    let mut reader = walk.open();
     let mut symbols = Symbols::default();
     for (path, file, expected) in [
         ("duplicate.demo", 1, Err(WalkError::Unsupported)),
         ("ok.demo", 2, Ok(())),
     ] {
         let mut consumed = ForwardedVisits::default();
-        let result = NumberedReader::visit(
+        let result = deliver(
             &mut reader,
             test_visit(path, file, LanguageNaming::Detected),
             &mut symbols,
-            &mut |numbered, table| consumed.consume(numbered, table),
+            &mut consumed,
         );
         assert_eq!(result, expected);
-        assert_eq!(reader.tree.kind_codes(), &[KindBits::from(0_u16)]);
+        assert_eq!(reader.retained_kinds(), &[KindBits::from(0_u16)]);
         reader.release_tree();
-        assert_eq!(reader.tree.kind_codes(), &[]);
+        assert_eq!(reader.retained_kinds(), &[]);
         assert_eq!(consumed.0, 1, "never publish a second model for one file");
     }
     assert_eq!(
@@ -502,7 +598,7 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
 
     let mut direct = ForwardedVisits::default();
     let mut typed = walk.open_typed();
-    TypedReader::visit(
+    typed_visit(
         &mut typed,
         test_visit("ok.demo", 3, LanguageNaming::Detected),
         &mut symbols,
@@ -510,12 +606,49 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
     )
     .expect("the same consumer accepts a concrete source");
     assert_eq!(direct.0, 1);
-    assert_eq!(typed.tree.kind_codes(), &[]);
+    assert_eq!(typed.retained_kinds(), &[]);
     let duplicate = test_visit("duplicate.demo", 4, LanguageNaming::Detected);
-    let result = TypedReader::visit(&mut typed, duplicate, &mut symbols, &mut direct);
+    let result = typed_visit(&mut typed, duplicate, &mut symbols, &mut direct);
     assert_eq!(result, Err(WalkError::Unsupported));
     assert_eq!(direct.0, 2);
-    assert_eq!(typed.tree.kind_codes(), &[]);
+    assert_eq!(typed.retained_kinds(), &[]);
+}
+
+#[test]
+fn caught_parser_panic_does_not_detach_the_reader() {
+    fn exercise<R>(reader: &mut R)
+    where
+        R: TypedReader,
+    {
+        let mut consumer = ForwardedVisits::default();
+        let mut symbols = Symbols::default();
+        let mut session = R::Session::from((reader, &mut consumer));
+        let panic = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            session.visit(
+                test_visit("panic.demo", 1, LanguageNaming::Detected),
+                &mut symbols,
+            )
+        }));
+        let _payload = panic.expect_err("panic must be propagated");
+        session
+            .visit(
+                test_visit("ok.demo", 2, LanguageNaming::Detected),
+                &mut symbols,
+            )
+            .expect("reader survives unwind");
+    }
+    let kit = Recorder::default();
+    let chosen = kit.clone();
+    let walk = numbered(
+        move || GatedWalk::recorded(&chosen, Metadata::Words),
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
+        kit.clone(),
+        crate::author::types_test::fixture_trees::new(kit.clone()),
+    )
+    .expect("register");
+    exercise(&mut walk.open_typed());
+    let _snapshot = kit.snapshot().expect("both walks were closed");
 }
 
 #[test]
@@ -526,7 +659,7 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
     let count = Arc::clone(&created);
     let resets = [(); 3].map(|()| Arc::new(AtomicUsize::new(usize::MAX)));
     let seen = resets.clone();
-    let walk = NumberedWalk::try_from((
+    let walk = numbered(
         move || {
             let slot = count.fetch_add(1, Ordering::SeqCst);
             GatedWalk {
@@ -534,11 +667,11 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
                 ..GatedWalk::recorded(&chosen, Metadata::Words)
             }
         },
-        ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
-        crate::testing::trees::factory::new(kit.clone()),
-    ))
+        crate::author::types_test::fixture_trees::new(kit.clone()),
+    )
     .expect("register");
     assert_eq!(created.load(Ordering::SeqCst), 1, "one metadata instance");
     let mut first = walk.open();
@@ -549,21 +682,22 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
         (&mut second, "ok.demo", Ok(())),
     ] {
         assert_eq!(
-            reader.visit(
+            observe(
+                reader,
                 test_visit(path, 1, LanguageNaming::Detected),
                 &mut symbols,
-                &mut |_, _| {}
+                |_, _| {}
             ),
             expected,
         );
     }
-    first
-        .visit(
-            test_visit("ok.demo", 2, LanguageNaming::Detected),
-            &mut symbols,
-            &mut |_, _| {},
-        )
-        .expect("retry after failure");
+    observe(
+        &mut first,
+        test_visit("ok.demo", 2, LanguageNaming::Detected),
+        &mut symbols,
+        |_, _| {},
+    )
+    .expect("retry after failure");
     assert_eq!(created.load(Ordering::SeqCst), 3);
     assert_eq!(
         resets.map(|counter| counter.load(Ordering::SeqCst)),
@@ -585,7 +719,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
         let calls = AtomicUsize::new(0);
         let observed = Arc::new(AtomicUsize::new(usize::MAX));
         let parsed = Arc::clone(&observed);
-        let walk = NumberedWalk::try_from((
+        let walk = numbered(
             move || {
                 let first = calls.fetch_add(1, Ordering::SeqCst) == 0;
                 GatedWalk {
@@ -601,20 +735,21 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
                     )
                 }
             },
-            ryo_symbols::factory::new(kit.clone()),
-            || SymbolTableService,
+            crate::author::types_test::fixture_symbols::new(kit.clone()),
+            || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
             kit.clone(),
-            crate::testing::trees::factory::new(kit.clone()),
-        ))
+            crate::author::types_test::fixture_trees::new(kit.clone()),
+        )
         .expect("initial metadata valid");
         assert!(matches!(walk.try_worker(), Err(WalkError::WorkerMismatch)));
         let mut reader = walk.open();
         for naming in [LanguageNaming::Detected, LanguageNaming::Named] {
             assert_eq!(
-                reader.visit(
+                observe(
+                    &mut reader,
                     test_visit("ok.demo", 1, naming),
                     &mut Symbols::default(),
-                    &mut |_, _| panic!("incompatible worker lent a file")
+                    |_, _| panic!("incompatible worker lent a file")
                 ),
                 Err(WalkError::WorkerMismatch)
             );
@@ -627,19 +762,28 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
 fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
     let kit = Recorder::default();
     let chosen = kit.clone();
-    let walk = NumberedWalk::try_from((
-        move || GatedWalk::recorded(&chosen, Metadata::Words),
-        ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+    let reads = Arc::new(AtomicUsize::default());
+    let observed = Arc::clone(&reads);
+    let first = AtomicUsize::default();
+    let walk = numbered(
+        move || {
+            let mut worker = GatedWalk::recorded(&chosen, Metadata::Words);
+            if first.fetch_add(1, Ordering::SeqCst) == 0 {
+                worker.vocabulary_reads = Arc::clone(&observed);
+            }
+            worker
+        },
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
-        crate::testing::trees::factory::new(kit.clone()),
-    ))
+        crate::author::types_test::fixture_trees::new(kit.clone()),
+    )
     .expect("register");
     let _reader = walk.open_typed();
-    assert_eq!(walk.walk.vocabulary_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(reads.load(Ordering::SeqCst), 1);
     for calls in [2_usize, 3] {
         assert_eq!(walk.vocabulary().kinds.0, [NameText::from("word")]);
-        assert_eq!(walk.walk.vocabulary_reads.load(Ordering::SeqCst), calls);
+        assert_eq!(reads.load(Ordering::SeqCst), calls);
     }
 }
 
@@ -648,13 +792,13 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     let make = |metadata| {
         let kit = Recorder::default();
         let chosen = kit.clone();
-        NumberedWalk::try_from((
+        numbered(
             move || GatedWalk::recorded(&chosen, metadata),
-            ryo_symbols::factory::new(kit.clone()),
-            || SymbolTableService,
+            crate::author::types_test::fixture_symbols::new(kit.clone()),
+            || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
             kit.clone(),
-            crate::testing::trees::factory::new(kit.clone()),
-        ))
+            crate::author::types_test::fixture_trees::new(kit.clone()),
+        )
         .expect("construct walk")
     };
     let plain = make(Metadata::Deferred);
@@ -681,27 +825,26 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     );
 
     for (walk, expected, carries) in [(&plain, b"root", false), (&words, b"word", true)] {
-        let dictionaries = ryo_symbols::factory::new(Off);
+        let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
         let mut reader = walk.open();
         let mut visit = test_visit("ok.demo", 0_u32, LanguageNaming::Detected);
         visit.words = WordRequest::Wanted;
         let mut visited = false;
-        reader
-            .visit(visit, &mut Symbols::default(), &mut |file, _| {
-                visited = true;
-                assert_eq!(file.words.len(), 1);
-                assert_eq!(
-                    file.words.first() != Some(&crate::Symbol::NO_SYMBOL),
-                    carries
-                );
-                let fixed =
-                    dictionaries.intern(file.fact_words, TextBytes::from(expected.as_slice()));
-                assert_eq!(
-                    fixed,
-                    ConnectionService.fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
-                );
-            })
-            .expect("visit configured walk");
+        observe(&mut reader, visit, &mut Symbols::default(), |file, _| {
+            visited = true;
+            assert_eq!(file.words.len(), 1);
+            assert_eq!(
+                file.words.first() != Some(&ryo_relations::terms::types::Symbol::NO_SYMBOL),
+                carries
+            );
+            let fixed = dictionaries.intern(file.fact_words, TextBytes::from(expected.as_slice()));
+            assert_eq!(
+                fixed,
+                crate::connection::concepts::fixed::factory::new(Off)
+                    .fixed(&walk.vocabulary().fixed, FixedWord::from(0_u32))
+            );
+        })
+        .expect("visit configured walk");
         assert!(visited);
     }
 }
@@ -714,25 +857,26 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     let cap_seen = Arc::new(AtomicUsize::new(0_usize));
     let resets = Arc::clone(&resets_seen);
     let capacity = Arc::clone(&cap_seen);
-    let walk = NumberedWalk::try_from((
+    let walk = numbered(
         move || GatedWalk {
             observed_resets_before_walk: Arc::clone(&resets),
             observed_buf_cap_before_walk: Arc::clone(&capacity),
             ..GatedWalk::recorded(&chosen, Metadata::RecognitionOnly)
         },
-        ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
-        crate::testing::trees::factory::new(kit.clone()),
-    ))
+        crate::author::types_test::fixture_trees::new(kit.clone()),
+    )
     .expect("construct walk");
     let mut reader = walk.open();
     let mut symbols = Symbols::default();
 
-    let foreign_detected = reader.visit(
+    let foreign_detected = observe(
+        &mut reader,
         test_visit("foreign.txt", 0_u32, LanguageNaming::Detected),
         &mut symbols,
-        &mut |_, _| {},
+        |_, _| {},
     );
     assert_eq!(
         foreign_detected,
@@ -740,10 +884,11 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
         "Detected gates unrecognized path in TypedWalkReader::visit"
     );
 
-    let foreign_named = reader.visit(
+    let foreign_named = observe(
+        &mut reader,
         test_visit("foreign.txt", 1_u32, LanguageNaming::Named),
         &mut symbols,
-        &mut |_, _| {},
+        |_, _| {},
     );
     assert_eq!(foreign_named, Ok(()), "Named bypasses extension gating");
     assert_eq!(
@@ -752,10 +897,11 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
         "gate-refused Detected visit does not invoke walk or reset_after_file"
     );
 
-    let failed = reader.visit(
+    let failed = observe(
+        &mut reader,
         test_visit("fail.demo", 2_u32, LanguageNaming::Detected),
         &mut symbols,
-        &mut |_, _| {},
+        |_, _| {},
     );
     assert_eq!(
         failed,
@@ -772,10 +918,11 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
         "TrackingScratch shrunk oversized buf back to <= 64 bytes after Ok walk"
     );
 
-    let third = reader.visit(
+    let third = observe(
+        &mut reader,
         test_visit("ok.demo", 3_u32, LanguageNaming::Detected),
         &mut symbols,
-        &mut |_, _| {},
+        |_, _| {},
     );
     assert_eq!(third, Ok(()));
     assert_eq!(
@@ -796,4 +943,248 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
     assert_eq!(recorded.outcomes["library"], 1);
     assert_eq!(recorded.outcomes["unsupported"], 1);
     assert_eq!(points["language.walk.clear"].calls, 3);
+}
+
+struct StubWalk;
+
+impl Fillers for StubWalk {
+    type Instruments = Off;
+    fn instruments(&self) -> &Self::Instruments {
+        &Off
+    }
+    type File<'f> = ();
+    type Renderer = NoSyntaxRenderer;
+    ryo_relations::each_relation!(crate::no_fillers);
+    fn completeness(&self, _file: &()) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+    fn coverage(&self, _: Relation) -> Coverage {
+        Coverage::Absent(AbsenceCause::NoSuchConstruct)
+    }
+    fn fills_are_complete(&self, _file: &()) -> FillCompleteness {
+        FillCompleteness::Complete
+    }
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
+    where
+        Sink: TableFill + ?Sized,
+    {
+        NamedFills::Unsupported
+    }
+    fn notes(&self) -> FileNotes<Self> {
+        FileNotes::Absent
+    }
+    fn spells(&self, _: KindBits) -> TextCarriage {
+        TextCarriage::Omitted
+    }
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary::default()
+    }
+}
+
+impl WalkProviderServicePort for StubWalk {
+    type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
+        WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
+
+    type Scratch = EmptyScratchReader;
+    const KIND_COUNT: Count = Count(1_usize);
+    fn capabilities(&self) -> &'static [OptionalCapability] {
+        &[]
+    }
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        NO_CONFIGURATION
+    }
+    fn includes_expansions(&self, _: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+    fn recognizes(&self, _: SourcePath<'_>) -> Recognition {
+        Recognition::Declines
+    }
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        &[]
+    }
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+}
+
+impl<Tree: TreeRead, V: ParsedVisitServicePort<StubWalk>> WalkServicePort
+    for WalkUseCaseImpl<(&StubWalk, &mut Tree, &mut EmptyScratchReader, &mut V)>
+{
+    fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
+        Err(WalkError::Unsupported)
+    }
+}
+
+#[test]
+fn numbered_walk_accessors_and_debug() {
+    let numbered = numbered(
+        || StubWalk,
+        crate::author::types_test::fixture_symbols::new(Off),
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
+        Off,
+        crate::author::types_test::fixture_trees::new(Off),
+    )
+    .expect("the empty vocabulary is valid");
+    check(&numbered);
+    assert!(format!("{numbered:?}").contains("NumberedService"));
+}
+fn check(service: &impl NumberedServicePort) {
+    assert_eq!(service.uses_project(), ProjectUse::Ignores);
+    assert_eq!(service.vocabulary().fields.0.len(), 0);
+    let worker = service.try_worker().expect("matching configuration");
+    assert_eq!(worker.uses_project(), ProjectUse::Ignores);
+    let reader = service.open_typed();
+    assert!(format!("{reader:?}").contains("TypedWalkReader"));
+}
+
+pub(crate) fn numbered<I, W, D, S>(
+    workers: W,
+    dictionaries: D,
+    select_table: impl FnOnce() -> S,
+    kit: I,
+    trees: impl TreesServicePort,
+) -> Result<impl NumberedServicePort<Worker = W::Worker> + Debug, FixedNamesError>
+where
+    I: Instruments,
+    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
+    D: InternServicePort<Instruments = I>,
+    S: TokenWordsServicePort + Send + Sync + 'static,
+{
+    let cells = ryo_relations::cells::factory::new(kit.clone());
+    let checked = CheckedVocabulary::try_from((
+        workers,
+        ryo_language::author::factory::new(dictionaries, kit.clone()),
+        &kit,
+    ))?;
+    let visits = parsed_file_visit::factory::new(
+        facts::factory::new(filler_writer::factory::new(cells, kit.clone()), kit.clone()),
+        kit.clone(),
+    );
+    let catalog = crate::author::types_test::fixture_terms::catalog(kit.clone());
+    let description = ryo_relations::description::factory::new(kit.clone());
+    Ok(super::factory::new(
+        checked,
+        ReaderParts {
+            tokens: select_table(),
+            trees,
+            visits,
+        },
+        kit,
+        catalog,
+        description,
+    ))
+}
+
+/// A permissive adapter that accepts every count but never publishes a file.
+#[derive(Clone)]
+struct DroppedModel(Arc<AtomicUsize>);
+
+impl ParsedFileVisitServicePort<Recorder> for DroppedModel {
+    fn validate(&self, _: Count) -> Result<(), WalkError> {
+        Ok(())
+    }
+    type Session<'a, 'b, W, L, T, C>
+        = Self
+    where
+        Self: 'a,
+        'b: 'a,
+        W: Fillers<Instruments = Recorder> + 'a,
+        L: TreeLookupServicePort + 'a,
+        T: TokenWordsServicePort + 'a,
+        C: NumberedConsumer + 'a;
+}
+
+impl<W, L, T, C>
+    From<(
+        &Self,
+        &W,
+        &FieldNames,
+        &mut NumberedVisitState<'_>,
+        &mut C,
+        &L,
+        &T,
+    )> for DroppedModel
+{
+    fn from(
+        parts: (
+            &Self,
+            &W,
+            &FieldNames,
+            &mut NumberedVisitState<'_>,
+            &mut C,
+            &L,
+            &T,
+        ),
+    ) -> Self {
+        parts.0.clone()
+    }
+}
+
+impl<W> ParsedVisitServicePort<W> for DroppedModel
+where
+    W: Fillers,
+{
+    fn visit<'file>(&mut self, _: ParsedFile<'file, &mut W::File<'file>>)
+    where
+        W: 'file,
+    {
+        let _prior = self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn unchecked_visit_policy_cannot_hide_a_dropped_model_or_receive_the_second_callback() {
+    let kit = Recorder::default();
+    let worker_kit = kit.clone();
+    let workers = move || GatedWalk::recorded(&worker_kit, Metadata::Words);
+    let calls = Arc::new(AtomicUsize::default());
+    let checked = CheckedVocabulary::try_from((
+        workers,
+        crate::author::factory::new(
+            crate::author::types_test::fixture_symbols::new(kit.clone()),
+            kit.clone(),
+        ),
+        &kit,
+    ))
+    .expect("valid grammar");
+    let walk = super::factory::new(
+        checked,
+        ReaderParts {
+            tokens: crate::author::concepts::token_words::factory::new(
+                author_fixture::table(),
+                kit.clone(),
+            ),
+            trees: crate::author::types_test::fixture_trees::new(kit.clone()),
+            visits: DroppedModel(Arc::clone(&calls)),
+        },
+        kit.clone(),
+        crate::author::types_test::fixture_terms::catalog(kit.clone()),
+        ryo_relations::description::factory::new(kit),
+    );
+    let mut reader = walk.open();
+    let mut consumer = ForwardedVisits::default();
+    let mut symbols = Symbols::default();
+    for (path, count) in [("ok.demo", 1), ("duplicate.demo", 2)] {
+        let result = deliver(
+            &mut reader,
+            test_visit(path, 1, LanguageNaming::Detected),
+            &mut symbols,
+            &mut consumer,
+        );
+        assert_eq!(result, Err(WalkError::Unsupported));
+        assert_eq!(calls.load(Ordering::SeqCst), count);
+        assert_eq!(consumer.0, 0);
+    }
 }

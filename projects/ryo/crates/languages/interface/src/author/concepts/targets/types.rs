@@ -12,19 +12,12 @@ pub(super) struct ResolvedTargetText(pub String);
 
 /// Resolved repository-relative target path, or the original external target text.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ResolvedTarget(ResolvedTargetText);
+pub struct ResolvedTarget(pub(super) ResolvedTargetText);
 
 impl AsMut<ResolvedTargetText> for ResolvedTarget {
     #[inline]
     fn as_mut(&mut self) -> &mut ResolvedTargetText {
         &mut self.0
-    }
-}
-
-impl From<String> for ResolvedTarget {
-    #[inline]
-    fn from(value: String) -> Self {
-        Self(ResolvedTargetText(value))
     }
 }
 

@@ -1,20 +1,29 @@
-//! Stateless service implementing `Keys` structural key interning.
+//! Worker-bound structural key interning.
 
-use super::interface::{KeyBatches, Keys};
+use super::interface::KeysServicePort;
 use super::types::{
-    InternedKey, KeyBatch, KeyBucketLink, KeyDigest, KeyRecord, KeyRecordIndex, KeyState, KeyStep,
-    KeyWordIndex, KeyWordPush, RetainedKeyIndex, StructuralKeySlot, WordRange,
+    InternedKey, KeyBucketLink, KeyDigest, KeyRecord, KeyRecordIndex, KeyState, KeyWordIndex,
+    KeyWordPush, RetainedKeyIndex, WordRange,
 };
-use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
-use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
+use rustc_hash::FxHashMap;
+
+use instrumentation::Instruments;
 use rustc_hash::FxHasher;
 use ryo_table::table::types::{Count, Position};
 use std::hash::{Hash, Hasher as _};
 
-/// Stateless unit service for `Keys` operations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct KeysService;
-
+/// Records key operations on the caller's worker.
+#[derive(Clone, Debug)]
+pub(super) struct KeysService<I: Instruments> {
+    /// The recorder selected at composition.
+    instruments: I,
+}
+impl<I: Instruments> KeysService<I> {
+    /// Bind the recorder for structural key interning.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
 /// Key-index class/record/bucket capacity above which buffers shrink back to `RETAIN_KEYS` (hysteresis).
 const TRIGGER_KEYS: usize = 131_072;
 
@@ -36,23 +45,33 @@ fn shrink_key_vec<T>(vec: &mut Vec<T>, trigger: Count, retain: Count) {
     }
 }
 
-impl Keys for KeysService {
+impl<I: Instruments> KeysServicePort for KeysService<I> {
     fn clear_keys<Class, Word>(&self, index: &mut RetainedKeyIndex<Class, Word>) {
-        let trigger_keys = Count::from(TRIGGER_KEYS);
-        let retain_keys = Count::from(RETAIN_KEYS);
-        shrink_key_vec(&mut index.classes, trigger_keys, retain_keys);
-        shrink_key_vec(
-            &mut index.words,
-            Count::from(TRIGGER_KEY_WORDS),
-            Count::from(RETAIN_KEY_WORDS),
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(KeysService.clear_keys)
+            )
+            .into(),
+            || {
+                let trigger_keys = Count::from(TRIGGER_KEYS);
+                let retain_keys = Count::from(RETAIN_KEYS);
+                shrink_key_vec(&mut index.classes, trigger_keys, retain_keys);
+                shrink_key_vec(
+                    &mut index.words,
+                    Count::from(TRIGGER_KEY_WORDS),
+                    Count::from(RETAIN_KEY_WORDS),
+                );
+                shrink_key_vec(&mut index.records, trigger_keys, retain_keys);
+                index.buckets.clear();
+                if index.buckets.capacity() > TRIGGER_KEYS {
+                    index.buckets.shrink_to(RETAIN_KEYS);
+                }
+                shrink_key_vec(&mut index.scratch, trigger_keys, retain_keys);
+                index.state = KeyState::Fresh;
+            },
         );
-        shrink_key_vec(&mut index.records, trigger_keys, retain_keys);
-        index.buckets.clear();
-        if index.buckets.capacity() > TRIGGER_KEYS {
-            index.buckets.shrink_to(RETAIN_KEYS);
-        }
-        shrink_key_vec(&mut index.scratch, trigger_keys, retain_keys);
-        index.state = KeyState::Fresh;
     }
 
     fn intern_key<Class, Word>(
@@ -105,7 +124,7 @@ impl Keys for KeysService {
 }
 
 /// Reserve all three storage areas before publishing a new representative.
-pub(super) fn retain_distinct<Class, Word>(
+fn retain_distinct<Class, Word>(
     index: &mut RetainedKeyIndex<Class, Word>,
     at: Position,
     digest: KeyDigest,
@@ -146,135 +165,29 @@ where
     InternedKey::Representative(at)
 }
 
-/// Reads the equivalence class recorded at `at`, if any.
-#[must_use = "discarding the key class drops the lookup result"]
-pub(crate) fn key_class_at<Class, Word>(
-    index: &RetainedKeyIndex<Class, Word>,
-    at: Position,
-) -> Option<Class>
-where
-    Class: Copy,
-{
-    let Ok(slot) = usize::try_from(u32::from(at)) else {
-        return None;
-    };
-    index.classes.get(slot).copied().flatten()
-}
-
-/// Worker-bound reverse classification of one provider's structural keys.
-#[derive(Debug)]
-pub struct KeyBatchService<'i, I: Instruments> {
-    /// Instruments selected by the language worker.
-    instruments: &'i I,
-}
-
-impl<'i, I: Instruments> KeyBatchService<'i, I> {
-    /// Bind a single provider's worker instruments.
-    #[must_use = "returns the worker-bound key classifier"]
-    pub const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+impl<Class, Word> Default for RetainedKeyIndex<Class, Word> {
+    fn default() -> Self {
+        Self {
+            classes: Vec::new(),
+            words: Vec::new(),
+            records: Vec::new(),
+            buckets: FxHashMap::default(),
+            scratch: Vec::new(),
+            state: KeyState::default(),
+        }
     }
 }
 
-impl<I: Instruments> Keys for KeyBatchService<'_, I> {
-    fn clear_keys<Class, Word>(&self, index: &mut RetainedKeyIndex<Class, Word>) {
-        KeysService.clear_keys(index);
-    }
-    fn intern_key<Class, Word>(
-        &self,
-        index: &mut RetainedKeyIndex<Class, Word>,
-        at: Position,
-    ) -> InternedKey
-    where
-        Word: Hash + Eq + Clone,
-    {
-        KeysService.intern_key(index, at)
-    }
-    fn push_key_word<Class, Word>(
-        &self,
-        index: &mut RetainedKeyIndex<Class, Word>,
-        word: Word,
-    ) -> KeyWordPush {
-        KeysService.push_key_word(index, word)
-    }
-}
-
-impl<I: Instruments> KeyBatches for KeyBatchService<'_, I> {
-    fn classify<Word, Build>(
-        &self,
-        index: &mut RetainedKeyIndex<Position, Word>,
-        classes: &mut Vec<StructuralKeySlot>,
-        count: Count,
-        build: Build,
-    ) -> KeyBatch
-    where
-        Word: Hash + Eq + Clone,
-        Build:
-            FnMut(Position, &mut RetainedKeyIndex<Position, Word>, &[StructuralKeySlot]) -> KeyStep,
-    {
-        let start = self
-            .instruments
-            .enter(PointName::from(LanguagePoint::KeyClasses));
-        KeysService.clear_keys(index);
-        classes.clear();
-        let result = if assign_classes(index, classes, count, build).is_some() {
-            index.state = KeyState::Complete;
-            KeyBatch::Complete
-        } else {
-            classes.clear();
-            index.state = KeyState::Partial;
-            KeyBatch::Partial
-        };
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CountName::from(LanguageCount::Elements),
-                value: CountAmount::from(u64::try_from(usize::from(count)).unwrap_or(u64::MAX)),
-            }],
-        );
-        result
-    }
-}
-
-/// Children have higher positions than their parents. Refuse a partial suffix before publication.
-fn assign_classes<Word>(
+/// Exercise an oversized reservation without allocating an impossible scratch vector.
+#[cfg(test)]
+pub(super) fn reserve_for_test<Word>(
     index: &mut RetainedKeyIndex<Position, Word>,
-    classes: &mut Vec<StructuralKeySlot>,
-    count: Count,
-    mut build: impl FnMut(
-        Position,
-        &mut RetainedKeyIndex<Position, Word>,
-        &[StructuralKeySlot],
-    ) -> KeyStep,
-) -> Option<()>
+    at: Position,
+    digest: KeyDigest,
+    words: Count,
+) -> InternedKey
 where
-    Word: Hash + Eq + Clone,
+    Word: Clone,
 {
-    let count = usize::from(count);
-    if u32::try_from(count.saturating_sub(1)).is_err() || classes.try_reserve(count).is_err() {
-        return None;
-    }
-    classes.resize(count, StructuralKeySlot::Skipped);
-    for raw in (0..count).rev() {
-        let Ok(position) = u32::try_from(raw) else {
-            return None;
-        };
-        let at = Position::from(position);
-        index.scratch.clear();
-        let action = build(at, index, classes);
-        if index.state == KeyState::Partial {
-            return None;
-        }
-        match action {
-            KeyStep::Skipped => {}
-            KeyStep::Refused => return None,
-            KeyStep::Built => {
-                *classes.get_mut(raw)? = match KeysService.intern_key(index, at) {
-                    InternedKey::Representative(rep) => StructuralKeySlot::Class(rep),
-                    InternedKey::Refused => return None,
-                }
-            }
-        }
-    }
-    Some(())
+    retain_distinct(index, at, digest, words)
 }

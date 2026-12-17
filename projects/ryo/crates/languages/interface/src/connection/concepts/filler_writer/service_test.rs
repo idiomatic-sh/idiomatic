@@ -1,20 +1,26 @@
 //! Unit tests for `FillerWriter` and `run_fill` backed by the local pooled table mock.
-use super::service::{ColumnFill, FillRunner};
-use crate::connection::service_test::test_tables;
+use super::factory;
+use super::interface::{BatchServicePort as _, FillerWriterServicePort};
+use super::interface::{EmitServicePort, ProducerServicePort};
+use super::types::FillResult;
+use crate::connection::types::PartialOrigin;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
+use crate::connection::types_test::test_tables;
+use instrumentation::Off;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_relations::CellsService;
-use ryo_relations::catalog::types::{SyntaxError, SyntaxErrorRow};
-use ryo_relations::cells::interface::Cells as _;
+use ryo_relations::catalog::schema::{SyntaxError, SyntaxErrorRow};
+use ryo_relations::cells;
+use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, Symbol};
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Offset, RowNumber, ShapeColumn};
+use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_read::types::ChildOrdinal;
 use std::sync::Arc;
@@ -111,7 +117,7 @@ fn syntax_error_shape() -> Shape {
 
 fn sample_row(file: u32, ordinal: u32, message: u32) -> SyntaxErrorRow {
     SyntaxErrorRow {
-        id: CellsService.diagnostic_id(FileId::from(file), ChildOrdinal::from(ordinal)),
+        id: cells::factory::new(Off).diagnostic_id(FileId::from(file), ChildOrdinal::from(ordinal)),
         message: Symbol::from(message),
         phase: Symbol::from(10_u32),
         impact: Symbol::from(11_u32),
@@ -128,13 +134,21 @@ enum FillCase {
     TwoRowsPartialFirst,
     PartialAtFirst,
     Absent,
+    LateRefusal,
     RepeatedPartials,
 }
 
-impl FillRunner<SyntaxError> for FillCase {
-    fn call(self, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
-        match self {
-            Self::TwoRowsPartialFirst => {
+impl ProducerServicePort<SyntaxError> for FillCase {
+    type Session<'a, T>
+        = (Self, &'a mut T)
+    where
+        T: Rows<SyntaxErrorRow> + 'a;
+}
+impl<T: Rows<SyntaxErrorRow>> EmitServicePort for (FillCase, &mut T) {
+    fn emit(self) -> Fill {
+        let (case, rows) = self;
+        match case {
+            FillCase::TwoRowsPartialFirst => {
                 rows.write(sample_row(1_u32, 0_u32, 100_u32));
                 rows.partial(ReportText::from("first cause"), Missing::Any);
                 rows.partial_at(
@@ -145,7 +159,7 @@ impl FillRunner<SyntaxError> for FillCase {
                 rows.write(sample_row(1_u32, 1_u32, 200_u32));
                 Fill::Written(FillExtent::Asked)
             }
-            Self::PartialAtFirst => {
+            FillCase::PartialAtFirst => {
                 rows.partial_at(
                     FileId::from(5_u32),
                     ReportText::from("at-first"),
@@ -154,8 +168,12 @@ impl FillRunner<SyntaxError> for FillCase {
                 rows.partial(ReportText::from("later"), Missing::Any);
                 Fill::Written(FillExtent::Asked)
             }
-            Self::Absent => Fill::Absent(AbsenceCause::NotYetRead),
-            Self::RepeatedPartials => {
+            FillCase::LateRefusal => {
+                rows.write(sample_row(1, 0, 100));
+                Fill::Absent(AbsenceCause::NotYetRead)
+            }
+            FillCase::Absent => Fill::Absent(AbsenceCause::NotYetRead),
+            FillCase::RepeatedPartials => {
                 rows.partial(ReportText::from("initial partial"), Missing::Any);
                 for index in 0_u32..32_u32 {
                     rows.partial(
@@ -181,8 +199,11 @@ fn filler_writer_preserves_columns_and_partials() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let finished =
-        ColumnFill::new(&mut sink, &probe).run::<SyntaxError, 7>(FillCase::TwoRowsPartialFirst);
+    let finished = check(
+        &factory::new(cells::factory::new(Off), probe.clone()),
+        &mut sink,
+        FillCase::TwoRowsPartialFirst,
+    );
 
     assert_eq!(probe.submissions.load(Ordering::SeqCst), 1);
     assert_eq!(probe.rows.load(Ordering::SeqCst), 2);
@@ -218,6 +239,7 @@ fn filler_writer_preserves_columns_and_partials() {
     assert_eq!(
         finished.answer,
         FactAnswer::Partial(PartialRows {
+            origin: PartialOrigin::Unspecified,
             cause: FillerSentence::from("first cause".to_owned()),
             missing: Missing::Any,
         }),
@@ -225,8 +247,11 @@ fn filler_writer_preserves_columns_and_partials() {
     );
 
     let mut reverse_sink = store.write_filled(&prepared);
-    let reverse =
-        ColumnFill::new(&mut reverse_sink, &probe).run::<SyntaxError, 7>(FillCase::PartialAtFirst);
+    let reverse = check(
+        &factory::new(cells::factory::new(Off), probe.clone()),
+        &mut reverse_sink,
+        FillCase::PartialAtFirst,
+    );
     assert_eq!(
         probe.submissions.load(Ordering::SeqCst),
         2,
@@ -236,6 +261,7 @@ fn filler_writer_preserves_columns_and_partials() {
     assert_eq!(
         reverse.answer,
         FactAnswer::Partial(PartialRows {
+            origin: PartialOrigin::File(FileId::from(5_u32)),
             cause: FillerSentence::from("at-first".to_owned()),
             missing: Missing::Kind(RowKind::from("block")),
         }),
@@ -250,7 +276,11 @@ fn absent_fill_leaves_table_fill_untouched() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = ColumnFill::new(&mut sink, &probe).run::<SyntaxError, 7>(FillCase::Absent);
+    let result = check(
+        &factory::new(cells::factory::new(Off), probe.clone()),
+        &mut sink,
+        FillCase::Absent,
+    );
     assert_eq!(
         result.answer,
         FactAnswer::Refused(AbsenceCause::NotYetRead),
@@ -272,15 +302,45 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result =
-        ColumnFill::new(&mut sink, &probe).run::<SyntaxError, 7>(FillCase::RepeatedPartials);
+    let result = check(
+        &factory::new(cells::factory::new(Off), probe.clone()),
+        &mut sink,
+        FillCase::RepeatedPartials,
+    );
 
     assert_eq!(
         result.answer,
         FactAnswer::Partial(PartialRows {
+            origin: PartialOrigin::Unspecified,
             cause: FillerSentence::from("initial partial".to_owned()),
             missing: Missing::Any,
         }),
         "repeated partial and partial_at calls preserve only the first report"
     );
+}
+
+#[test]
+fn refused_rows_are_never_published() {
+    let probe = FillProbe::default();
+    let mut store = test_tables::open_worker(probe.clone());
+    let prepared = store.prepare(&syntax_error_shape());
+    let mut sink = store.write_filled(&prepared);
+    let result = check(
+        &factory::new(cells::factory::new(Off), probe.clone()),
+        &mut sink,
+        FillCase::LateRefusal,
+    );
+    assert_eq!(result.answer, FactAnswer::Refused(AbsenceCause::NotYetRead));
+    assert_eq!(u64::from(result.rows), 0);
+    assert_eq!(probe.takes(), 7);
+    assert_eq!(probe.columns(), 0);
+    assert_eq!(probe.submissions.load(Ordering::SeqCst), 0);
+}
+
+fn check<W, T>(writer: &W, sink: &mut T, case: FillCase) -> FillResult
+where
+    W: FillerWriterServicePort,
+    T: TableFillServicePort,
+{
+    W::Batch::<'_, SyntaxError, T, FillCase>::from((writer, sink, case)).run::<7>()
 }

@@ -1,15 +1,18 @@
-//! Unit tests for `LinkedProject` storage helpers and `Debug`.
-use super::types::LinkedProject;
+//! Unit tests for `LinkedService` storage helpers and `Debug`.
+use super::interface::LinkedServicePort as _;
+use super::types::RegisteredManifest;
+use crate::author::types::{EntryObservation, ObservedEntries};
 use crate::author::types::{ManifestName, PrimaryFileRole, SourcePath};
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
 use crate::connection::errors::ProjectError;
-use crate::project::interface::{NoPerFileProject, ProjectUseCase};
-use crate::project::service as project;
-use crate::{EntryObservation, ObservedEntries, PerFileHandle, ProjectEntrySource};
+use crate::project::concepts::project_entry::interface::ProjectEntrySource;
+use crate::project::concepts::provider::interface::PerFileHandle;
+use crate::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use crate::project::concepts::provider::types::NoPerFileReader;
 use instrumentation::{Instruments, Off};
-use ryo_relations::catalog::types::{
+use ryo_relations::catalog::schema::{
     AnalyzedSource, FilePackage, ManifestDiagnostic, ModuleIdentity, PackageDependency,
     ProjectNamespaceMembership, SourceDependency, WorkspaceMember,
 };
@@ -19,9 +22,9 @@ struct EmptyProjectUseCase;
 
 impl ProjectUseCase for EmptyProjectUseCase {
     type Derived = ();
-    type PerFile = NoPerFileProject;
+    type PerFile = NoPerFileReader;
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
@@ -43,37 +46,37 @@ impl ProjectUseCase for EmptyProjectUseCase {
     where
         Worker: Instruments,
     {
-        project::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
     fn workspace_member<Worker>(&self) -> Support<ManifestReader<WorkspaceMember, (), Worker>>
     where
         Worker: Instruments,
     {
-        project::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
     fn source_dependency<Worker>(&self) -> Support<ManifestReader<SourceDependency, (), Worker>>
     where
         Worker: Instruments,
     {
-        project::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
     fn analyzed_source<Worker>(&self) -> Support<ManifestReader<AnalyzedSource, (), Worker>>
     where
         Worker: Instruments,
     {
-        project::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, (), Worker>>
     where
         Worker: Instruments,
     {
-        project::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
     fn module_identity<Worker>(&self) -> Support<ManifestReader<ModuleIdentity, (), Worker>>
     where
         Worker: Instruments,
     {
-        project::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
     fn project_namespace_membership<Worker>(
         &self,
@@ -81,26 +84,23 @@ impl ProjectUseCase for EmptyProjectUseCase {
     where
         Worker: Instruments,
     {
-        project::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
     fn manifest_diagnostic<Worker>(&self) -> Support<ManifestReader<ManifestDiagnostic, (), Worker>>
     where
         Worker: Instruments,
     {
-        project::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 }
 
 #[test]
 fn linked_project_accessors_and_debug() {
-    let linked = LinkedProject::new(EmptyProjectUseCase, Off);
+    let linked = crate::link!(@compose EmptyProjectUseCase,Off,RegisteredManifest);
+    assert!(linked.manifest_names().is_empty(), "borrows ProjectUseCase");
+    assert_eq!(size_of_val(&linked), size_of::<Off>());
     assert!(
-        linked.project.manifests().is_empty(),
-        "borrows ProjectUseCase"
-    );
-    assert_eq!(format!("{:?}", linked.dispatcher.instruments), "Off");
-    assert!(
-        format!("{linked:?}").contains("LinkedProject"),
-        "Debug names LinkedProject"
+        format!("{linked:?}").contains("LinkedService"),
+        "Debug names LinkedService"
     );
 }

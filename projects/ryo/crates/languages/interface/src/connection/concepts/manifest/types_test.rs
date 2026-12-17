@@ -7,7 +7,7 @@ use crate::author::types::{
 };
 use core::marker::PhantomData;
 use instrumentation::Off;
-use ryo_relations::catalog::types::WorkspaceMember;
+use ryo_relations::catalog::schema::WorkspaceMember;
 use ryo_relations::terms::types::AbsenceCause;
 
 #[test]
@@ -58,12 +58,12 @@ fn manifest_types_round_trip_and_format() {
 
     let reads = Support::reads(reader);
     assert!(
-        matches!(reads.as_answer(), SupportAnswer::Reads(_)),
+        matches!(<&SupportAnswer<_>>::from(&reads), SupportAnswer::Reads(_)),
         "Support::reads stores Reads"
     );
-    let absent = Support::<()>::absent(AbsenceCause::NoManifests);
+    let absent = Support::<()>::from(AbsenceCause::NoManifests);
     assert_eq!(
-        absent.as_answer(),
+        <&SupportAnswer<_>>::from(&absent),
         &SupportAnswer::NotInThisLanguage(AbsenceCause::NoManifests),
         "Support::absent stores AbsenceCause"
     );

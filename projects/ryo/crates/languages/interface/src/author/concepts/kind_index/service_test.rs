@@ -1,7 +1,10 @@
 //! Unit tests for the `kinds!` macro (4 cases) and `index_kinds`.
+use super::interface::KindIndexServicePort;
 use super::service;
-use crate::author::concepts::builders::interface::Builders as _;
-use crate::author::concepts::builders::service::BuildersService;
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author::types_test::author_fixture;
+use ryo_table::table::types::NameText;
+
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
@@ -169,6 +172,9 @@ mod with_further {
 
 #[test]
 fn the_nodes_are_numbered_first_then_the_tokens_then_the_extras_and_each_reads_back() {
+    const TOKEN: KindBits = with_extras::kind_bits(Kind::Token(Token::Word));
+    assert_eq!(u16::from(TOKEN).to_le_bytes(), [3, 0]);
+    assert_eq!(with_extras::kinds().count(), 6);
     let actual: Vec<String> = with_extras::kinds()
         .map(|kind| {
             let bits = with_extras::kind_bits(kind);
@@ -254,26 +260,33 @@ fn a_number_no_kind_has_is_the_unknown_kind() {
 fn index_kinds_groups_positions_by_kind_in_order() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     {
-        let mut builder =
-            BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"ab"[..]));
-        BuildersService.enter_node(&mut builder, KindBits::from(2_u16), Offset::from(0_u32));
-        BuildersService.token(
+        let mut builder = author_fixture::writer(Off).table_builder(
+            &mut elements,
+            &mut symbols,
+            ByteSlice::from(&b"ab"[..]),
+        );
+        author_fixture::writer(Off).enter_node(
+            &mut builder,
+            KindBits::from(2_u16),
+            Offset::from(0_u32),
+        );
+        author_fixture::writer(Off).token(
             &mut builder,
             KindBits::from(1_u16),
             Offset::from(0_u32),
             Offset::from(1_u32),
         );
-        BuildersService.token(
+        author_fixture::writer(Off).token(
             &mut builder,
             KindBits::from(2_u16),
             Offset::from(1_u32),
             Offset::from(2_u32),
         );
-        BuildersService.leave_node(&mut builder, Offset::from(2_u32));
+        author_fixture::writer(Off).leave_node(&mut builder, Offset::from(2_u32));
     }
     service::index_kinds(&mut elements);
     assert_eq!(
-        elements.inner().engine.kind_start,
+        elements.as_ref().engine.kind_start,
         vec![
             Count::from(0_usize),
             Count::from(0_usize),
@@ -283,7 +296,7 @@ fn index_kinds_groups_positions_by_kind_in_order() {
         "kind_start marks cumulative buckets"
     );
     assert_eq!(
-        elements.inner().engine.kind_order,
+        elements.as_ref().engine.kind_order,
         vec![
             Position::from(1_u32),
             Position::from(0_u32),
@@ -295,6 +308,7 @@ fn index_kinds_groups_positions_by_kind_in_order() {
 
 #[test]
 fn vocabulary_batches_preserve_every_kind_in_numeric_order() {
+    check(&super::factory::new(Off));
     let kit = Off;
     for (names, expected) in [
         (kind_names(&kit), "document key-value equals word space"),
@@ -379,4 +393,10 @@ fn split_vocabulary_runs_once_under_the_collecting_module() {
         *probe.1.lock().unwrap_or_else(PoisonError::into_inner),
         [outer, inner, outer]
     );
+}
+
+fn check(service: &impl KindIndexServicePort) {
+    let names = service.collect_names(["root", "leaf", "root"].into_iter().map(NameText::from));
+    assert_eq!(names.0, ["root", "leaf", "root"].map(NameText::from));
+    assert_eq!(service.collect_names(std::iter::empty()).0.len(), 0);
 }

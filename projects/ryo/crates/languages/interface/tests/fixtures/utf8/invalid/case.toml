@@ -6,7 +6,7 @@ workload = "Read the contiguous UTF-8 prefix of one parser input."
 producer = "Handwritten source bytes and the separately specified text preceding the first malformed sequence."
 
 [components]
-"language.source.invalid" = "src/author/concepts/trees/service.rs"
+"language.source.invalid" = "src/author/concepts/source_trees/service.rs"
 
 [entry_clocks]
 "language.source.invalid" = "language.source.prefix"

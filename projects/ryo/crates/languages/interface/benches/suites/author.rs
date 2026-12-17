@@ -1,89 +1,62 @@
 //! Replay and synthetic growth workloads for `author`.
+
+use crate::author_fixture;
+use crate::author_replay::{AuthorReplay, DiagnosticsReplay, KeyReplay};
 use crate::connection_fake::DiagnosticBatch;
 use crate::language_capture;
 use crate::language_capture::{AuthorObserved, AuthorPrepared, FixtureEvent, FixtureFile};
-use instrumentation::{Instruments, Off};
-use ryo_language::{
-    Builders as _, BuildersService, ByteSlice, CellWord, Count, Decoded as _, DecodedText,
-    DiagnosticRows as _, DiagnosticRowsService, Dictionaries, ElementReads as _,
-    ElementReadsService, Elements, ExpansionId, ExpansionMarks as _, ExpansionMarksService,
-    FieldCode, FileDiagnostics, FileId, FilePath, FileTrees, FilesServicePort as _, Flag,
-    FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowService, FlowStepKind, InternedKey,
-    KeyBatch, KeyBatchService, KeyBatches as _, Keys as _, KeysService, KindBits,
-    LosslessTreesService, ManifestName, NameNote, NameText, Names as _, NamesService, Noted,
-    Notes as _, NotesService, ObservedEntries, ObservedEntryState, Offset, PlaceLookup, Position,
-    PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _, ProjectInputsServicePort as _,
-    PropertyId, ReportText, RetainedKeyIndex, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep,
-    ShapeWord, Shapes as _, ShapesServicePort as _, SourcePath, SourceTextService,
-    StructuralKeySlot, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
-    TableBuilder, TargetReach, Targets as _, TargetsService, Trees as _, WrittenTarget,
+use instrumentation::Off;
+use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
+use ryo_language::author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort as _;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use ryo_language::author::concepts::element_reads::types::{Elements, TableBuilder};
+use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as _;
+use ryo_language::author::concepts::files::interface::FilesServicePort as _;
+use ryo_language::author::concepts::flow::interface::FlowServicePort as _;
+use ryo_language::author::concepts::flow::types::{FlowEdgeKind, FlowStepKind};
+use ryo_language::author::concepts::key_classes::interface::KeyClassesServicePort as _;
+use ryo_language::author::concepts::keys::interface::KeysServicePort as _;
+use ryo_language::author::concepts::keys::types::{InternedKey, RetainedKeyIndex, ShapeWord};
+use ryo_language::author::concepts::names::interface::NamesServicePort as _;
+use ryo_language::author::concepts::notes::interface::NotesServicePort as _;
+use ryo_language::author::concepts::notes::types::Noted;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort as _;
+use ryo_language::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
+use ryo_language::author::concepts::shapes::interface::ShapesServicePort as _;
+use ryo_language::author::concepts::shapes::types::{
+    PreparedShapes, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep,
 };
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as _;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
+use ryo_language::author::concepts::targets::types::{TargetReach, WrittenTarget};
+use ryo_language::author::concepts::{
+    kind_index::{self, interface::KindIndexServicePort as _},
+    token_words::{self, interface::TokenWordsServicePort as _, types::TokenWordSpelling},
+};
+use ryo_language::author::types::{
+    ByteSlice, FilePath, ManifestName, NameNote, ObservedEntries, ObservedEntryState,
+    PrimaryFileRole, SourcePath,
+};
+use ryo_relations::cells::types::FileId;
+use ryo_relations::cells::types::Flag;
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
+use ryo_relations::row_writer::types::ReportText;
+use ryo_relations::rows::interface::RowsServicePort;
+use ryo_relations::terms::types::Symbol;
 use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayCase, ReplayError,
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::FrozenDictionary;
-
-/// Runs `BuildersService` events for one file into `elements` and `symbols`.
-fn populate_file(elements: &mut Elements, symbols: &mut Symbols, file: &FixtureFile) {
-    let builders = BuildersService;
-    builders.clear_elements(elements);
-    let mut table =
-        builders.table_builder(elements, symbols, ByteSlice::from(file.source.as_slice()));
-    for event in &file.events {
-        match event {
-            FixtureEvent::EnterNode { kind, start } => {
-                builders.enter_node(&mut table, KindBits::from(*kind), Offset::from(*start));
-            }
-            FixtureEvent::Token { kind, start, end } => {
-                builders.token(
-                    &mut table,
-                    KindBits::from(*kind),
-                    Offset::from(*start),
-                    Offset::from(*end),
-                );
-            }
-            FixtureEvent::DecodedToken {
-                kind,
-                start,
-                end,
-                decoded,
-            } => {
-                builders.decoded_token(
-                    &mut table,
-                    KindBits::from(*kind),
-                    Offset::from(*start),
-                    Offset::from(*end),
-                    NameText::from(decoded.as_str()),
-                );
-            }
-            FixtureEvent::NodeProperty { property, value } => {
-                builders.node_property(
-                    &mut table,
-                    PropertyId::from(*property),
-                    NameText::from(value.as_str()),
-                );
-            }
-            FixtureEvent::LeaveNode { end } => {
-                builders.leave_node(&mut table, Offset::from(*end));
-            }
-            FixtureEvent::Diagnose {
-                start,
-                end,
-                message,
-            } => {
-                builders.diagnose(
-                    &mut table,
-                    ReportText::from(message.as_str()),
-                    Offset::from(*start),
-                    Offset::from(*end),
-                );
-            }
-        }
-    }
-}
+use ryo_table::table::types::{CellWord, NameText, Offset, Position};
+use ryo_tree::tree_read::types::DiagnosticRows as FileDiagnostics;
+use ryo_tree::tree_read::types::{ExpansionId, FieldCode, KindBits, PropertyId};
+use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 
 /// Exercises `ShapesService` and `KeysService` over the built `elements` of one file.
 pub(crate) fn index_shapes_and_keys(
@@ -91,39 +64,43 @@ pub(crate) fn index_shapes_and_keys(
     shapes: &mut ShapeIndex,
     keys: &mut RetainedKeyIndex<Position, u32>,
 ) -> (u64, u64) {
-    let reads = ElementReadsService;
-    let shape_svc = ryo_language::factory::new(Off).shapes();
-    let key_svc = KeysService;
+    let reads = author_fixture::reads();
+    let shape_svc = crate::fixture_inputs::shapes(Off);
+    let key_svc = ryo_language::author::concepts::keys::factory::new(Off);
 
     shape_svc.clear_shapes(shapes);
     let mut classed = 0_u64;
-    let prepared = shape_svc.prepare_shapes(shapes, elements, ShapeExtent::OwnTree, |at, key| {
-        let kind = reads.kind_at(elements, at);
-        shape_svc.push_shape_word(key, ShapeWord::Kind(kind));
-        for child in reads.children(elements, at) {
-            if let ShapeClass::Class(rep) = shape_svc.child_class(key, child) {
-                shape_svc.push_shape_word(
-                    key,
-                    ShapeWord::Child {
-                        field: FieldCode::NO_FIELD,
-                        child: rep,
-                    },
-                );
-            } else {
-                let text = reads.text_at(elements, child);
-                if text != Symbol::NO_SYMBOL {
-                    shape_svc.push_shape_word(key, ShapeWord::Identifier(text));
+    let prepared = ryo_language::author::concepts::shape_classes::factory::new(
+        Off,
+        key_svc.clone(),
+        author_fixture::reads(),
+        |at, key| {
+            let kind = reads.kind_at(elements, at);
+            shape_svc.push_shape_word(key, ShapeWord::Kind(kind));
+            for child in reads.children(elements, at) {
+                if let ShapeClass::Class(rep) = shape_svc.child_class(key, child) {
+                    shape_svc.push_shape_word(
+                        key,
+                        ShapeWord::Child {
+                            field: FieldCode::NO_FIELD,
+                            child: rep,
+                        },
+                    );
+                } else {
+                    let text = reads.text_at(elements, child);
+                    if text != Symbol::NO_SYMBOL {
+                        shape_svc.push_shape_word(key, ShapeWord::Identifier(text));
+                    }
                 }
             }
-        }
-        ShapeStep::Built
-    });
+            ShapeStep::Built
+        },
+    )
+    .prepare_shapes(shapes, elements, ShapeExtent::OwnTree);
     if let PreparedShapes::Ready(classes) = prepared {
         for pos in reads.positions(elements) {
-            if matches!(
-                shape_svc.shape_class_at(&classes, pos),
-                ShapeClass::Class(_)
-            ) {
+            let class = shape_svc.shape_class_at(&classes, pos);
+            if matches!(class, ShapeClass::Class(_)) {
                 classed = classed.saturating_add(1_u64);
             }
         }
@@ -146,15 +123,16 @@ pub(crate) fn index_shapes_and_keys(
 
 /// Verifies per-element structural reads, composite names, notes, and decoded lookups for one file.
 fn verify_file_elements(elements: &Elements, symbols: &mut Symbols, source: ByteSlice<'_>) {
-    let reads = ElementReadsService;
-    let sym_svc = SymbolTableService;
-    let name_svc = NamesService;
-    let note_svc = NotesService;
-    let decoded_svc = ryo_language::factory::new(Off).decoded();
+    let reads = author_fixture::reads();
+    let sym_svc = author_fixture::table();
+    let name_svc = author_fixture::names();
+    let note_svc = ryo_language::author::concepts::notes::factory::new(Off);
+    let decoded_svc = crate::fixture_inputs::decoded(Off);
 
+    let reports = reads.diagnostics(elements).count();
+    let expected = usize::from(reads.diagnostic_count(elements));
     assert_eq!(
-        usize::from(reads.diagnostic_count(elements)),
-        reads.diagnostics(elements).count(),
+        expected, reports,
         "diagnostic_count matches diagnostics iterator length"
     );
     let mut noted_any = false;
@@ -219,8 +197,9 @@ fn verify_file_elements(elements: &Elements, symbols: &mut Symbols, source: Byte
         );
     }
     if noted_any {
+        let noted = note_svc.has_noted_words(symbols);
         assert_eq!(
-            note_svc.has_noted_words(symbols),
+            noted,
             Noted::Words,
             "has_noted_words reports Words after note_word"
         );
@@ -235,26 +214,26 @@ fn exercise_file_services(
     file: &FixtureFile,
     fixed_names: &[String],
 ) -> (u64, u64, u64) {
-    let sym_svc = SymbolTableService;
-    let note_svc = NotesService;
-    let target_svc = TargetsService;
-    let decoded_svc = ryo_language::factory::new(Off).decoded();
-    let flow_svc = FlowService;
+    let sym_svc = author_fixture::table();
+    let note_svc = ryo_language::author::concepts::notes::factory::new(Off);
+    let target_svc = ryo_language::author::concepts::targets::factory::new(Off);
+    let decoded_svc = crate::fixture_inputs::decoded(Off);
+    let flow_svc = ryo_language::author::concepts::flow::factory::new(Off);
     let source = ByteSlice::from(file.source.as_slice());
 
     for (idx, fixed) in fixed_names.iter().enumerate() {
         let code = KindBits::from(u16::try_from(idx).unwrap_or(u16::MAX));
         let sym = sym_svc.vocabulary_symbol(symbols, source, code, NameText::from(fixed.as_str()));
+        let interned = sym_svc.intern_derived(symbols, source, NameText::from(fixed.as_str()));
         assert_eq!(
-            sym_svc.intern_derived(symbols, source, NameText::from(fixed.as_str())),
-            sym,
+            interned, sym,
             "fixed and derived spellings must share a symbol"
         );
         let expected_note = NameNote::from(u32::try_from(idx).unwrap_or(u32::MAX));
         note_svc.set_note(symbols, sym, expected_note);
+        let assigned = note_svc.note_of(symbols, sym);
         assert_eq!(
-            note_svc.note_of(symbols, sym),
-            expected_note,
+            assigned, expected_note,
             "note_of returns note stored by set_note"
         );
     }
@@ -299,7 +278,7 @@ fn exercise_file_services(
 
 /// Emits a filler token across uncovered source gaps for lossless tree coverage.
 fn emit_gap(builder: &mut TableBuilder<'_>, from: Offset, to: Offset) {
-    BuildersService.token(builder, KindBits::from(3_u16), from, to);
+    author_fixture::writer(Off).token(builder, KindBits::from(3_u16), from, to);
 }
 
 /// Builds a scratch lossless tree, attaches a formatted scalar property, and exercises expansion marks.
@@ -309,27 +288,25 @@ fn build_lossless_scratch(
     source: ByteSlice<'_>,
     source_len: usize,
 ) -> Offset {
-    let builders = BuildersService;
-    let marks = ExpansionMarksService;
-    let trees_svc = LosslessTreesService;
+    let builders = author_fixture::writer(Off);
+    let marks = author_fixture::marks(Off);
+    let mut trees_svc = ryo_language::author::concepts::source_trees::factory::new(
+        Off,
+        author_fixture::writer(Off),
+        emit_gap,
+    );
     let end_offset = Offset::from(u32::try_from(source_len).unwrap_or(u32::MAX));
     let mid_offset = Offset::from(u32::from(end_offset).min(1_u32));
     let mut tb = builders.table_builder(scratch_elements, scratch_symbols, source);
-    let mut gap = emit_gap;
+
     {
         let mut lossless = trees_svc.lossless(&mut tb, Offset::from(0_u32));
-        trees_svc.lossless_enter(
-            &mut lossless,
-            KindBits::from(0_u16),
-            Offset::from(0_u32),
-            &mut gap,
-        );
+        trees_svc.lossless_enter(&mut lossless, KindBits::from(0_u16), Offset::from(0_u32));
         trees_svc.lossless_token(
             &mut lossless,
             KindBits::from(1_u16),
             Offset::from(0_u32),
             mid_offset,
-            &mut gap,
         );
         trees_svc.lossless_decoded_token(
             &mut lossless,
@@ -337,10 +314,9 @@ fn build_lossless_scratch(
             mid_offset,
             end_offset,
             NameText::from("decoded"),
-            &mut gap,
         );
-        trees_svc.fill_to(&mut lossless, end_offset, &mut gap);
-        trees_svc.lossless_leave(&mut lossless, end_offset, &mut gap);
+        trees_svc.fill_to(&mut lossless, end_offset);
+        trees_svc.lossless_leave(&mut lossless, end_offset);
     }
     builders.enter_node(&mut tb, KindBits::from(0_u16), Offset::from(0_u32));
     let formatted = builders.node_property_fmt(
@@ -372,13 +348,16 @@ fn build_lossless_scratch(
 /// `SymbolTable::{clear_symbols,place_of}`, and `Trees`) on scratch buffers without altering
 /// oracle counts.
 fn exercise_author_contract_coverage(file: &FixtureFile) {
-    let decoded_svc = ryo_language::factory::new(Off).decoded();
-    let reads = ElementReadsService;
-    let files_svc = ryo_language::factory::new(Off).files();
-    let name_svc = NamesService;
-    let project_ctx = ryo_language::factory::new(Off).context();
-    let sym_svc = SymbolTableService;
-    let trees_svc = LosslessTreesService;
+    let decoded_svc = crate::fixture_inputs::decoded(Off);
+    let reads = author_fixture::reads();
+    let files_svc = crate::fixture_inputs::files(Off);
+    let name_svc = author_fixture::names();
+    let sym_svc = author_fixture::table();
+    let trees_svc = ryo_language::author::concepts::source_trees::factory::new(
+        Off,
+        author_fixture::writer(Off),
+        emit_gap,
+    );
 
     let source = ByteSlice::from(file.source.as_slice());
     let readable = trees_svc.readable_text(source);
@@ -399,13 +378,6 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
         role, expected_role,
         "primary_role_from_manifests classifies manifest vs source role"
     );
-    let observed_entries = ObservedEntries::default();
-    let receipt = project_ctx.receipt(&observed_entries);
-    assert_eq!(receipt, [], "empty receipt");
-    let unobserved = FilePath::default();
-    let state = project_ctx.state(&observed_entries, &unobserved);
-    assert_eq!(state, ObservedEntryState::Unknown, "absent path");
-
     let mut scratch_elements = Elements::default();
     let mut scratch_symbols = Symbols::default();
     sym_svc.clear_symbols(&mut scratch_symbols);
@@ -452,7 +424,7 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     );
     let derived = name_svc.derived_of(&scratch_symbols);
     assert!(
-        <&[u8]>::from(derived.as_slice()).len() >= "::span".len(),
+        derived.as_ref().len() >= "::span".len(),
         "derived arena retains pushed span + suffix bytes"
     );
     let places = name_svc.places_of(&scratch_symbols);
@@ -474,38 +446,21 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     );
 }
 
-/// Replay language author across all files in each of the four standard corpora.
-pub(crate) struct AuthorReplay;
-
-impl<I: Instruments> ReplayCase<I> for AuthorReplay {
-    const OPERATION: OperationId = OperationId::new("language.author.build_and_index");
-    type Prepared = AuthorPrepared;
-    type Expected = AuthorObserved;
-    type Output<'a> = AuthorObserved;
-
-    fn prepare(
-        capture: &Capture,
-        _kit: I,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = language_capture::decode_capture(capture)?;
-        language_capture::check_operation_count(
-            capture,
-            <Self as ReplayCase<I>>::OPERATION,
-            fixture.files.len(),
-        )?;
-        let expected = AuthorObserved::expected(&fixture);
-        Ok(Preparation {
-            prepared: AuthorPrepared::from(fixture),
-            expected,
-        })
+impl AuthorReplay {
+    /// Check independent controls outside the measured file loop.
+    pub(crate) fn verify_controls(file: &FixtureFile) -> Result<(), ReplayError> {
+        exercise_author_contract_coverage(file);
+        verify_vocabulary()
     }
 
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let reads = ElementReadsService;
-        let name_svc = NamesService;
+    /// Measure only captured file work.
+    pub(crate) fn measure(state: &mut AuthorPrepared) -> AuthorObserved {
+        let reads = author_fixture::reads();
+        let name_svc = author_fixture::names();
+
         let mut observed = AuthorObserved::default();
         for file in &state.fixture.files {
-            populate_file(&mut state.elements, &mut state.symbols, file);
+            file.populate_file(&mut state.elements, &mut state.symbols);
             let file_elements = u64::from(u32::from(reads.end_of(&state.elements)));
             observed.elements = observed.elements.saturating_add(file_elements);
 
@@ -527,97 +482,18 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
                 u64::try_from(usize::from(name_svc.name_count(&state.symbols))).unwrap_or(u64::MAX);
             observed.symbols = observed.symbols.saturating_add(file_symbols);
         }
-        if let Some(first_file) = state.fixture.files.first() {
-            exercise_author_contract_coverage(first_file);
-        }
         observed
-    }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        for (name, wanted, observed) in expected.comparisons(actual) {
-            checks.check(
-                name,
-                (wanted == observed).then_some(()).ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "author {name} mismatch: expected {wanted}, observed {observed}"
-                    ))
-                }),
-            );
-        }
-    }
-}
-
-/// Project the captured parser diagnostic of the last file in each corpus.
-pub(crate) struct DiagnosticsReplay;
-impl<D: Dictionaries, T: FileTrees> ReplayCase<RecordingKit, (ComponentKit, D, T)>
-    for DiagnosticsReplay
-{
-    const OPERATION: OperationId = OperationId::new("language.diagnostics.rows");
-    type Prepared = (
-        T::File,
-        FileId,
-        Dictionary,
-        DiagnosticBatch,
-        DiagnosticRowsService<ComponentKit, D>,
-    );
-    type Output<'a> = (&'a DiagnosticBatch, &'a Dictionary);
-    type Expected = Vec<String>;
-    fn prepare(
-        capture: &Capture,
-        (kit, dictionaries, trees): (ComponentKit, D, T),
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        language_capture::check_operation_count(
-            capture,
-            <Self as ReplayCase<RecordingKit, (ComponentKit, D, T)>>::OPERATION,
-            1,
-        )?;
-
-        let (tree, id, expected) = crate::connection_fake::diagnostic_input(&trees, capture)?;
-        let words = dictionaries.layer(&FrozenDictionary::default());
-        Ok(Preparation {
-            prepared: (
-                tree,
-                id,
-                words,
-                DiagnosticBatch::default(),
-                DiagnosticRowsService::new(kit, dictionaries),
-            ),
-            expected,
-        })
-    }
-    fn run((tree, file, words, rows, service): &mut Self::Prepared) -> Self::Output<'_> {
-        service.write_diagnostics(FileDiagnostics::from(tree.as_ref()), *file, words, rows);
-        (rows, words)
-    }
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        let (rows, words) = actual;
-        checks.check(
-            "diagnostic-rows",
-            rows.decoded(words).and_then(|decoded| {
-                (decoded == *expected)
-                    .then_some(())
-                    .ok_or_else(|| ReplayError::new("diagnostic IDs, spans or spellings differ"))
-            }),
-        );
-        checks.check(
-            "complete-batch",
-            (!rows.incomplete)
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("unexpected partial report")),
-        );
     }
 }
 
 /// Build the cold shape index of the largest complete captured event stream.
-pub(crate) struct ShapeReplay<const SELECT: bool = false>;
-impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
-    const OPERATION: OperationId = OperationId::new(if SELECT {
+pub(crate) struct ShapeReplay<const SELECT: bool = false, const CLEAR: bool = false>;
+impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
+    for ShapeReplay<SELECT, CLEAR>
+{
+    const OPERATION: OperationId = OperationId::new(if CLEAR {
+        "language.shapes.clear"
+    } else if SELECT {
         "language.project_inputs.shapes"
     } else {
         "language.shapes.index"
@@ -632,35 +508,69 @@ impl<const SELECT: bool> ReplayCase<RecordingKit> for ShapeReplay<SELECT> {
         language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
         let (file, expected) = language_capture::shape_input(capture)?;
         let mut elements = Elements::default();
-        populate_file(&mut elements, &mut Symbols::default(), &file);
-        let point = if SELECT {
-            "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
+        file.populate_file(&mut elements, &mut Symbols::default());
+        let point = if CLEAR {
+            "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
+        } else if SELECT {
+            "ryo_language::author::concepts::shapes::service::ShapesService.new"
         } else {
             "language.shapes.index"
         };
+        let index = ShapeIndex::default();
+        if CLEAR {
+            // Populate a real index with one shared key. A no-op clear would keep
+            // these stale representatives when the captured tree is reclassified.
+            let shapes = crate::fixture_inputs::shapes(Off);
+            let stale = ryo_language::author::concepts::shape_classes::factory::new(
+                Off,
+                ryo_language::author::concepts::keys::factory::new(Off),
+                author_fixture::reads(),
+                |_, key| {
+                    shapes.push_shape_word(key, ShapeWord::Kind(KindBits::from(0_u16)));
+                    ShapeStep::Built
+                },
+            )
+            .prepare_shapes(&index, &elements, ShapeExtent::OwnTree);
+            if !matches!(stale, PreparedShapes::Ready(_))
+                || language_capture::verify_shapes(&elements, stale, &expected).is_ok()
+            {
+                return Err(ReplayError::new(
+                    "shape fixture cannot detect a skipped clear",
+                ));
+            }
+        }
         Ok(Preparation {
-            prepared: (elements, ShapeIndex::default(), kit.at_point(point)),
+            prepared: (elements, index, kit.at_point(point)),
             expected,
         })
     }
     fn run((elements, index, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let reads = ElementReadsService;
-        let shapes = ryo_language::factory::new(kit.clone()).shapes();
-        let classes = shapes.prepare_shapes(index, elements, ShapeExtent::OwnTree, |at, key| {
-            shapes.push_shape_word(key, ShapeWord::Kind(reads.kind_at(elements, at)));
-            for child in reads.children(elements, at) {
-                if let ShapeClass::Class(rep) = shapes.child_class(key, child) {
-                    shapes.push_shape_word(
-                        key,
-                        ShapeWord::Child {
-                            field: FieldCode::NO_FIELD,
-                            child: rep,
-                        },
-                    );
+        let reads = author_fixture::reads();
+        let shapes = crate::fixture_inputs::shapes(kit.clone());
+        if CLEAR {
+            shapes.clear_shapes(index);
+        }
+        let classes = ryo_language::author::concepts::shape_classes::factory::new(
+            kit.clone(),
+            ryo_language::author::concepts::keys::factory::new(kit.clone()),
+            author_fixture::reads(),
+            |at, key| {
+                shapes.push_shape_word(key, ShapeWord::Kind(reads.kind_at(elements, at)));
+                for child in reads.children(elements, at) {
+                    if let ShapeClass::Class(rep) = shapes.child_class(key, child) {
+                        shapes.push_shape_word(
+                            key,
+                            ShapeWord::Child {
+                                field: FieldCode::NO_FIELD,
+                                child: rep,
+                            },
+                        );
+                    }
                 }
-            }
-            ShapeStep::Built
-        });
+                ShapeStep::Built
+            },
+        )
+        .prepare_shapes(index, elements, ShapeExtent::OwnTree);
         (elements, classes)
     }
     fn verify<'a>(
@@ -703,10 +613,14 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
         })
     }
     fn run((bytes, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        SourceTextService::new(kit)
-            .readable_text(ByteSlice::from(bytes.as_slice()))
-            .0
-            .into()
+        ryo_language::author::concepts::source_trees::factory::new(
+            kit.clone(),
+            author_fixture::writer(Off),
+            emit_gap,
+        )
+        .readable_text(ByteSlice::from(bytes.as_slice()))
+        .0
+        .into()
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -721,68 +635,155 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
     }
 }
 
-/// Reverse structural keys of one captured file, checked against the pinned class vector.
-pub(crate) struct KeyReplay;
-impl ReplayCase<RecordingKit> for KeyReplay {
-    const OPERATION: OperationId = OperationId::new("language.keys.classify");
-    type Prepared = (
-        Elements,
-        RetainedKeyIndex<Position, ShapeWord>,
-        Vec<StructuralKeySlot>,
-        Count,
-        ComponentKit,
-    );
-    type Output<'a> = (KeyBatch, &'a [StructuralKeySlot]);
-    type Expected = Vec<Option<u32>>;
-    fn prepare(
-        capture: &Capture,
-        kit: RecordingKit,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        language_capture::check_operation_count(capture, Self::OPERATION, 1)?;
-        let (file, expected) = language_capture::shape_input(capture)?;
-        let mut elements = Elements::default();
-        populate_file(&mut elements, &mut Symbols::default(), &file);
-        let count = Count::from(ElementReadsService.positions(&elements).count());
-        Ok(Preparation {
-            prepared: (
-                elements,
-                RetainedKeyIndex::default(),
-                Vec::new(),
-                count,
-                kit.at_point("language.keys.classify"),
-            ),
-            expected,
-        })
-    }
-    fn run((elements, index, classes, count, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let keys = KeyBatchService::new(kit);
-        let state = keys.classify(index, classes, *count, |at, index, assigned| {
-            language_capture::describe_key(&keys, elements, at, index, assigned)
-        });
+impl<const CLEAR: bool> KeyReplay<CLEAR> {
+    /// Classify the captured keys using the selected worker recorder.
+    pub(crate) fn measure(
+        (elements, index, classes, count, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
+    ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
+        let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
+        let state = ryo_language::author::concepts::key_classes::factory::new(
+            kit.clone(),
+            keys.clone(),
+            index,
+            classes,
+            |at, index, assigned| {
+                language_capture::describe_key(&keys, elements, at, index, assigned)
+            },
+        )
+        .classify(*count);
         (state, classes)
-    }
-    fn verify<'a>(
-        expected: &Self::Expected,
-        (state, classes): Self::Output<'a>,
-        checks: &mut OracleChecks,
-    ) where
-        Self::Prepared: 'a,
-    {
-        checks.check(
-            "complete",
-            (state == KeyBatch::Complete)
-                .then_some(())
-                .ok_or_else(|| ReplayError::new("incomplete key pass")),
-        );
-        checks.check(
-            "representatives",
-            language_capture::verify_keys(classes, expected),
-        );
     }
 }
 
-impl Counterexample<AuthorReplay> for AuthorObserved {
-    fn change(&mut self) -> Result<(), ReplayError> {
-        Counterexample::<AuthorReplay>::change(&mut self.elements)
+impl DiagnosticsReplay {
+    /// Record projection and cell encoding for the same diagnostic batch.
+    pub(crate) fn measure<'a, D, T>(
+        tree: &mut T::File,
+        file: &mut FileId,
+        words: &'a mut Dictionary,
+        rows: &'a mut DiagnosticBatch,
+        kit: &mut ComponentKit,
+        dictionaries: &mut D,
+    ) -> (&'a DiagnosticBatch, &'a Dictionary)
+    where
+        D: Dictionaries,
+        T: FileTrees,
+    {
+        let service = ryo_language::author::concepts::diagnostics::factory::new(
+            kit.clone(),
+            dictionaries.clone(),
+            ryo_relations::cells::factory::new(kit.clone()),
+        );
+        for row in service.write_diagnostics(FileDiagnostics::from(tree.as_ref()), *file, words) {
+            RowsServicePort::write(rows, row);
+        }
+        (rows, words)
     }
+}
+
+impl FixtureFile {
+    /// Runs `BuildersService` events for one file into `elements` and `symbols`.
+    pub(crate) fn populate_file(&self, elements: &mut Elements, symbols: &mut Symbols) {
+        let file = self;
+        let builders = author_fixture::writer(Off);
+        builders.clear_elements(elements);
+        let mut table =
+            builders.table_builder(elements, symbols, ByteSlice::from(file.source.as_slice()));
+        for event in &file.events {
+            match event {
+                FixtureEvent::EnterNode { kind, start } => {
+                    builders.enter_node(&mut table, KindBits::from(*kind), Offset::from(*start));
+                }
+                FixtureEvent::Token { kind, start, end } => {
+                    builders.token(
+                        &mut table,
+                        KindBits::from(*kind),
+                        Offset::from(*start),
+                        Offset::from(*end),
+                    );
+                }
+                FixtureEvent::DecodedToken {
+                    kind,
+                    start,
+                    end,
+                    decoded,
+                } => {
+                    builders.decoded_token(
+                        &mut table,
+                        KindBits::from(*kind),
+                        Offset::from(*start),
+                        Offset::from(*end),
+                        NameText::from(decoded.as_str()),
+                    );
+                }
+                FixtureEvent::NodeProperty { property, value } => {
+                    builders.node_property(
+                        &mut table,
+                        PropertyId::from(*property),
+                        NameText::from(value.as_str()),
+                    );
+                }
+                FixtureEvent::LeaveNode { end } => {
+                    builders.leave_node(&mut table, Offset::from(*end));
+                }
+                FixtureEvent::Diagnose {
+                    start,
+                    end,
+                    message,
+                } => {
+                    builders.diagnose(
+                        &mut table,
+                        ReportText::from(message.as_str()),
+                        Offset::from(*start),
+                        Offset::from(*end),
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// Check empty project state outside the file-processing measurement.
+fn verify_empty_context() {
+    let project_ctx = crate::fixture_inputs::context(Off);
+    let observed_entries = ObservedEntries::default();
+    let receipt = project_ctx.receipt(&observed_entries);
+    assert_eq!(receipt, [], "empty receipt");
+    let unobserved = FilePath::default();
+    let state = project_ctx.state(&observed_entries, &unobserved);
+    assert_eq!(state, ObservedEntryState::Unknown, "absent path");
+}
+
+/// Validate the vocabulary controls before timing any captured file.
+fn verify_vocabulary() -> Result<(), ReplayError> {
+    verify_empty_context();
+    let kinds = kind_index::factory::new(Off)
+        .collect_names(["root", "leaf"].into_iter().map(NameText::from));
+    if kinds.0 != ["root", "leaf"].map(NameText::from) {
+        return Err(ReplayError::new("kind names changed order"));
+    }
+    let mut vocabulary = Symbols::default();
+    let source = ByteSlice::from(&b"root"[..]);
+    let root = author_fixture::table().intern_source(
+        &mut vocabulary,
+        source,
+        Offset::from(0),
+        Offset::from(4),
+    );
+    if root != Symbol::from(0_u32) {
+        return Err(ReplayError::new(
+            "first spelling was not assigned the first symbol",
+        ));
+    }
+    let mut buffer = Vec::new();
+    let batch = token_words::factory::new(author_fixture::table(), Off).collect_words(
+        &mut vocabulary,
+        source,
+        kinds.0.iter().copied().map(TokenWordSpelling::Text),
+        &mut buffer,
+    );
+    if batch != [Symbol::from(0_u32), Symbol::from(1_u32)] {
+        return Err(ReplayError::new("token batch lost its spelling order"));
+    }
+    Ok(())
 }

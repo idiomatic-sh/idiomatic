@@ -39,7 +39,11 @@ include = ["crates/kernel"]
 
 [[specs]]
 spec = "idiomatic.ryo/domain-adapter-crate"
-include = ["crates/engine", "crates/languages/interface"]
+include = ["crates/engine"]
+
+[[specs]]
+spec = "idiomatic.ryo/domain-crate"
+include = ["crates/languages/interface"]
 
 [[specs]]
 spec = "idiomatic.ryo/workflow-crate"

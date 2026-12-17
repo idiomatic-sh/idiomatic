@@ -1,39 +1,41 @@
 //! Unit tests for language author entry helpers and `kinds!` const conversions.
-use super::concepts::builders::interface::Builders as _;
-use super::concepts::decoded::interface::DecodedServicePort as _;
-use super::concepts::decoded::types::{FloatBits, FloatBuffer};
-use super::concepts::element_reads::interface::ElementReads as _;
-use super::concepts::element_reads::types::{Elements, TableBuilder};
-use super::concepts::files::interface::FilesServicePort as _;
-use super::concepts::flow::interface::Flow as _;
-use super::concepts::flow::types::FlowEdgeKind;
-use super::concepts::keys::interface::Keys as _;
-use super::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
-use super::concepts::names::interface::Names as _;
-use super::concepts::notes::interface::Notes as _;
-use super::concepts::notes::types::Noted;
-use super::concepts::project_context::interface::ProjectContextServicePort as _;
-use super::concepts::shapes::types::{PreparedShapes, ShapeExtent, ShapeIndex, ShapeStep};
-use super::concepts::symbol_table::interface::SymbolTable as _;
-use super::concepts::symbol_table::types::{SymbolText, Symbols};
-use super::concepts::targets::interface::Targets as _;
-use super::concepts::targets::types::{TargetReach, WrittenTarget};
-use super::concepts::trees::interface::Trees as _;
-use super::service::{count_to_u16, kind_bits_from_le_bytes};
-use super::types::{
-    ByteSlice, CheckedNames, FilePath, ManifestName, ObservedEntries, ObservedEntryState,
-    PrimaryFileRole, SourcePath,
+
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author::concepts::decoded::interface::DecodedServicePort as _;
+use crate::author::concepts::decoded::types::{FloatBits, FloatBuffer};
+use crate::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
+use crate::author::concepts::files::interface::FilesServicePort as _;
+use crate::author::concepts::flow::interface::FlowServicePort as _;
+use crate::author::concepts::flow::types::FlowEdgeKind;
+use crate::author::concepts::keys::interface::KeysServicePort as _;
+use crate::author::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
+use crate::author::concepts::names::interface::NamesServicePort as _;
+use crate::author::concepts::notes::interface::NotesServicePort as _;
+use crate::author::concepts::notes::types::Noted;
+use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
+use crate::author::concepts::shapes::types::{PreparedShapes, ShapeExtent, ShapeIndex, ShapeStep};
+use crate::author::concepts::source_trees::interface::SourceTreesServicePort as _;
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
+use crate::author::concepts::targets::interface::TargetsServicePort as _;
+use crate::author::concepts::targets::types::{TargetReach, WrittenTarget};
+use crate::author::schema::CheckedNames;
+
+use crate::author::types::{
+    ByteSlice, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
+    SourcePath,
 };
-use crate::FrozenDictionary;
-use crate::walk::interface::AuthorServicePort;
-use crate::{
-    BuildersService, Dictionaries as _, ElementReadsService, FlowService, KeysService,
-    LosslessTreesService, NamesService, NotesService, ProjectInputsServicePort as _, Shapes as _,
-    ShapesServicePort as _, SymbolTableService, TargetsService,
-};
+use crate::author::types_test::author_fixture;
+
+use super::interface::AuthorServicePort;
+use crate::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
+use crate::author::concepts::shapes::interface::ShapesServicePort as _;
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::table::types::{CellWord, NameText, Offset, Position};
 use ryo_tree::tree_read::types::KindBits;
@@ -43,43 +45,41 @@ fn author_components_share_tree_symbols_and_names() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let source = ByteSlice::from(&b"ab"[..]);
     {
-        let mut builder = BuildersService.table_builder(&mut elements, &mut symbols, source);
-        let mut tree = LosslessTreesService.lossless(&mut builder, Offset::from(0_u32));
-        let mut gap = |_builder: &mut TableBuilder<'_>, _start: Offset, _end: Offset| {};
-        LosslessTreesService.lossless_enter(
-            &mut tree,
-            KindBits::from(1_u16),
-            Offset::from(0_u32),
-            &mut gap,
-        );
-        LosslessTreesService.lossless_token(
+        let writer = author_fixture::writer(Off);
+        let mut builder = writer.table_builder(&mut elements, &mut symbols, source);
+
+        let gap = |_builder: &mut TableBuilder<'_>, _start: Offset, _end: Offset| {};
+        let mut worker = crate::author::concepts::source_trees::factory::new(Off, writer, gap);
+        let mut tree = worker.lossless(&mut builder, Offset::from(0_u32));
+        worker.lossless_enter(&mut tree, KindBits::from(1_u16), Offset::from(0_u32));
+        worker.lossless_token(
             &mut tree,
             KindBits::from(2_u16),
             Offset::from(0_u32),
             Offset::from(2_u32),
-            &mut gap,
         );
-        LosslessTreesService.lossless_leave(&mut tree, Offset::from(2_u32), &mut gap);
+        worker.lossless_leave(&mut tree, Offset::from(2_u32));
     }
     assert_eq!(
-        ElementReadsService.positions(&elements).count(),
+        author_fixture::reads().positions(&elements).count(),
         2_usize,
         "lossless tree wrote root and token"
     );
-    let token_sym = ElementReadsService.text_at(&elements, Position::from(1_u32));
+    let token_sym = author_fixture::reads().text_at(&elements, Position::from(1_u32));
     assert_eq!(
-        SymbolTableService.text_of(&symbols, source, token_sym),
+        author_fixture::table().text_of(&symbols, source, token_sym),
         SymbolText::Text(NameText::from("ab")),
         "token text round-trips through SymbolTable"
     );
 
-    let start = NamesService.begin_name(&symbols);
-    NamesService.push_text(&mut symbols, NameText::from("xy"));
-    let _named = NamesService.end_name(&mut symbols, source, start);
+    let start = author_fixture::names().begin_name(&symbols);
+    author_fixture::names().push_text(&mut symbols, NameText::from("xy"));
+    let _named = author_fixture::names().end_name(&mut symbols, source, start);
 
-    NotesService.note_word(&mut symbols, CellWord::from(1_u64));
+    crate::author::concepts::notes::factory::new(Off)
+        .note_word(&mut symbols, CellWord::from(1_u64));
     assert_eq!(
-        NotesService.has_noted_words(&symbols),
+        crate::author::concepts::notes::factory::new(Off).has_noted_words(&symbols),
         Noted::Words,
         "notes track noted words"
     );
@@ -87,15 +87,14 @@ fn author_components_share_tree_symbols_and_names() {
     let mut float_buf = FloatBuffer::default();
     assert_eq!(
         <&str>::from(
-            crate::factory::new(Off)
-                .decoded()
+            crate::author::types_test::fixture_inputs::decoded(Off)
                 .binary64_text(FloatBits::from(2.0_f64.to_bits()), &mut float_buf)
         ),
         "2.0",
         "decoded formats binary64"
     );
     assert_eq!(
-        super::concepts::files::factory::new(Off).primary_role_from_manifests(
+        crate::author::concepts::files::factory::new(Off).primary_role_from_manifests(
             SourcePath::from("pkg/manifest.cfg"),
             [ManifestName::from("manifest.cfg")].into_iter(),
         ),
@@ -103,66 +102,58 @@ fn author_components_share_tree_symbols_and_names() {
         "files classifies manifest"
     );
     assert_eq!(
-        <&str>::from(FlowService.flow_edge_word(FlowEdgeKind::Normal)),
+        <&str>::from(
+            crate::author::concepts::flow::factory::new(Off).flow_edge_word(FlowEdgeKind::Normal)
+        ),
         "normal",
         "flow maps edge kind"
     );
 
     let mut keys = RetainedKeyIndex::<Position, ShapeWord>::default();
     assert_eq!(
-        KeysService.push_key_word(&mut keys, ShapeWord::Identifier(Symbol::from(0_u32))),
+        crate::author::concepts::keys::factory::new(Off)
+            .push_key_word(&mut keys, ShapeWord::Identifier(Symbol::from(0_u32))),
         KeyWordPush::Pushed,
         "keys accepts shape word"
     );
-    let _class = KeysService.intern_key(&mut keys, Position::from(0_u32));
+    let _class = crate::author::concepts::keys::factory::new(Off)
+        .intern_key(&mut keys, Position::from(0_u32));
 
     let mut shapes = ShapeIndex::default();
-    let prepared = crate::factory::new(Off).shapes().prepare_shapes(
-        &shapes,
-        &elements,
-        ShapeExtent::Table,
+    let prepared = crate::author::concepts::shape_classes::factory::new(
+        Off,
+        crate::author::concepts::keys::factory::new(Off),
+        author_fixture::reads(),
         |_, _| ShapeStep::Built,
-    );
+    )
+    .prepare_shapes(&shapes, &elements, ShapeExtent::Table);
     assert!(
         matches!(prepared, PreparedShapes::Ready(_)),
         "shapes prepares complete tree"
     );
     drop(prepared);
-    crate::factory::new(Off).shapes().clear_shapes(&mut shapes);
+    crate::author::types_test::fixture_inputs::shapes(Off).clear_shapes(&mut shapes);
     assert_eq!(shapes, ShapeIndex::default());
 
-    let batch = ObservedEntries::new(Vec::new());
+    let batch = ObservedEntries::from(Vec::new());
     assert_eq!(
-        super::concepts::project_context::factory::new(Off)
+        crate::author::concepts::project_context::factory::new(Off)
             .state(&batch, &FilePath::from("a".to_owned())),
         ObservedEntryState::Unknown,
         "empty batch reports Unknown"
     );
     assert_eq!(
-        TargetsService.reach_of(WrittenTarget(NameText::from("docs/a.txt"))),
+        crate::author::concepts::targets::factory::new(Off)
+            .reach_of(WrittenTarget(NameText::from("docs/a.txt"))),
         TargetReach::Inside,
         "relative target reaches inside"
     );
 }
 
 #[test]
-fn const_kind_helpers_round_trip() {
-    assert_eq!(
-        kind_bits_from_le_bytes(42_u16.to_le_bytes()),
-        KindBits::from(42_u16),
-        "kind_bits_from_le_bytes constructs matching KindBits"
-    );
-    assert_eq!(
-        count_to_u16(123_usize),
-        123_u16,
-        "count_to_u16 converts small counts"
-    );
-}
-
-#[test]
 fn fixed_vocabulary_preserves_empty_slot_and_declaration_order_for_both_layers() {
-    let dictionaries = ryo_symbols::factory::new(Off);
-    check(&super::factory::new(&dictionaries, &Off));
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
+    check(&super::factory::new(dictionaries, Off));
 }
 
 /// Compare actual IDs and spellings independently of snapshot allocation identity.
@@ -171,7 +162,7 @@ struct ExpectedWords<const N: usize>([&'static str; N]);
 
 impl<const N: usize> PartialEq<ExpectedWords<N>> for FrozenDictionary {
     fn eq(&self, other: &ExpectedWords<N>) -> bool {
-        let reader = ryo_symbols::factory::new(Off);
+        let reader = crate::author::types_test::fixture_symbols::new(Off);
         let words = reader.layer(self);
         u64::from(reader.count(&words)) == u64::try_from(N).expect("small fixture")
             && (0_u32..).zip(other.0).all(|(slot, text)| {
@@ -182,13 +173,13 @@ impl<const N: usize> PartialEq<ExpectedWords<N>> for FrozenDictionary {
 
 fn check(service: &impl AuthorServicePort) {
     let empty = ExpectedWords([""]);
-    assert_eq!(service.freeze(CheckedNames::default()), empty);
+    assert_eq!(service.freeze(CheckedNames::default()).0, empty);
     let names = [NameText::from("zeta"), NameText::from("alpha")];
     let checked = CheckedNames::try_from(names.as_slice()).expect("distinct names");
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let expected = ExpectedWords(["", "zeta", "alpha"]);
-    assert_eq!(service.freeze(checked), expected);
-    let base = service.freeze(checked);
+    assert_eq!(service.freeze(checked).0, expected);
+    let (base, _) = service.freeze(checked);
     for layer in [dictionaries.layer(&base), dictionaries.layer(&base)] {
         assert_eq!(u64::from(dictionaries.count(&layer)), 3);
         for (slot, spelling) in (0_u32..).zip(["", "zeta", "alpha"]) {
@@ -201,16 +192,17 @@ fn check(service: &impl AuthorServicePort) {
 }
 
 #[cfg(test)]
-pub(super) mod completion;
+pub(crate) mod completion;
 #[cfg(test)]
 mod flow_table;
+
 #[cfg(test)]
 mod words;
 
 #[cfg(feature = "testing")]
 #[test]
 fn provider_dictionary_fixture_keeps_file_writes_out_of_the_shared_vocabulary() {
-    let dictionaries = crate::testing::dictionaries::factory::new(Off);
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let frozen = FrozenDictionary::default();
     let mut file = dictionaries.layer(&frozen);
     let local = TextBytes::from(b"file-local".as_slice());

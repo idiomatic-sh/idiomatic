@@ -1,572 +1,304 @@
-//! Unit tests for `ConnectionService`, `FactSource`, `fixed`, `syntax_error_rows`,
-//! `filled`, `filled_keyed`, `render`, and `named`.
-use super::concepts::vocabulary::types::WalkVocabulary;
-use super::constants::UNRENDERED_LANGUAGE_REASON;
-use super::errors::WalkError;
-use super::interface::{
-    Connection as _, FactSource as _, Fillers, NoSyntaxRenderer, SyntaxRenderer,
+//! Unit tests for `LanguageConnection`.
+
+use super::types::LanguageConnection;
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::{
+    Bytes, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries, SourcePath,
 };
-use super::service::ConnectionService;
-use super::types::{
-    Coverage, FactAnswer, FileColumn, FileCompleteness, FileRelation, FileRows, Fill,
-    FillCompleteness, FillExtent, NamedRequest,
+use crate::connection as language_connection;
+use crate::connection::concepts::languages::interface::LanguagesServicePort as _;
+use crate::connection::concepts::languages::types::Languages;
+use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::connection::concepts::source_words::types::SourceWords;
+use crate::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
 };
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
-use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord, ToolMessage};
-use crate::{
-    DiagnosticRows as _, Dictionaries, FieldCode, FileTrees as _, NamedFills, SyntaxWriter,
-    TableFill, TreeRead as _,
+use crate::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
-use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
-use ryo_operators::{
-    ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
+use crate::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
 };
-use ryo_relations::catalog::interface::{Catalog as _, RelationsItem as _};
-use ryo_relations::catalog::types::{
-    Column, Relation, SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow,
+use crate::connection::concepts::{languages, vocabulary};
+use crate::connection::errors::{ProjectError, WalkError};
+use crate::connection::interface::ConnectionServicePort;
+use crate::connection::types::LanguageBuild;
+use crate::connection::types::{
+    Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
-use ryo_relations::cells::interface::Cells as _;
-use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::Rows;
-use ryo_relations::row_writer::types::{Missing, ReportText};
-use ryo_relations::terms::types::{AbsenceCause, Symbol};
-use ryo_relations::{CatalogService, CellsService};
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::interface::LookupServicePort as _;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
-use ryo_table::column_read::interface::ColumnReadServicePort as _;
-use ryo_table::fill_writer::interface::FillWriterServicePort as _;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{
-    ByteSpan, CellKind, CellWord, Count, NameText, Offset, Position, RowNumber, ShapeColumn,
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use instrumentation::Off;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::{
+    catalog::types::{Expansions, OptionalCapability, Relation},
+    cells::types::FileId,
+    description::types::LanguageName,
+    terms::types::{AbsenceCause, UnknownName},
 };
-use ryo_table::table_columns::interface::TableColumnsServicePort as _;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
-use ryo_tree::tree_read::types::{
-    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, KindBits, TreeImpact,
-};
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::KindBits;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[cfg(test)]
-#[path = "../../tests/support/tables/fake.rs"]
-pub(crate) mod test_tables;
-
-macro_rules! compact_methods {
-    ($(fn $name:ident($($params:tt)*) $(-> $ret:ty)? { $($body:tt)* })*) => {
-        $(fn $name($($params)*) $(-> $ret)? { $($body)* })*
-    };
+struct CountingWalk {
+    skips: &'static [SkippedDirectory],
+    calls: Arc<AtomicUsize>,
 }
 
-macro_rules! static_items {
-    ($($item:item)*) => { $($item)* };
-}
+struct StubReader;
 
-fn catalog_shape(relation: Relation) -> Shape {
-    let cols: Vec<ShapeColumn> = CatalogService
-        .columns(relation)
-        .iter()
-        .map(|&column| ShapeColumn {
-            name: <&str>::from(CatalogService.column_name(column))
-                .to_owned()
-                .into(),
-            kind: CatalogService.kind(column),
-        })
-        .collect();
-    Shape::from(cols)
-}
-
-#[derive(Clone, Default)]
-struct FillProbe {
-    takes: Arc<AtomicUsize>,
-    columns: Arc<AtomicUsize>,
-}
-impl FillProbe {
-    compact_methods! {
-        fn counts(&self) -> (usize, usize) { (self.takes.load(Ordering::SeqCst), self.columns.load(Ordering::SeqCst)) }
-        fn reset(&self) { self.takes.store(0_usize, Ordering::SeqCst); self.columns.store(0_usize, Ordering::SeqCst); }
-    }
-}
-impl Instruments for FillProbe {
-    type Start = ();
-    compact_methods! {
-        fn enter(&self, point: PointName) -> Self::Start {
-            if point == point_literal(b"store.fill.take") { let _prev = self.takes.fetch_add(1_usize, Ordering::SeqCst); }
-            if point == point_literal(b"store.fill.column") { let _prev = self.columns.fetch_add(1_usize, Ordering::SeqCst); }
-        }
-        fn leave(&self, (): Self::Start, _: &[MeasurementCount]) {}
-        fn outcome(&self, _: PointName, _: OutcomeName) {}
-    }
-}
-
-#[derive(Default)]
-struct KeptDiagnostics(Vec<SyntaxErrorRow>);
-impl Rows<SyntaxErrorRow> for KeptDiagnostics {
-    compact_methods! {
-        fn write(&mut self, row: SyntaxErrorRow) { self.0.push(row); }
-        fn partial(&mut self, _: ReportText<'_>, _: Missing) {}
-        fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
-    }
-}
-
-compact_methods! {
-    fn shape_for(columns: &[(&str, CellKind)]) -> Shape {
-        Shape::from(columns.iter().map(|&(name, kind)| ShapeColumn { name: name.to_owned().into(), kind }).collect::<Vec<_>>())
-    }
-    fn token_link_shape() -> Shape {
-        catalog_shape(Relation::TokenLink)
-    }
-    fn link_row(file: FileId, pos: u32) -> TokenLinkRow {
-        let span = ByteSpan { start: Offset::from(pos), end: Offset::from(pos + 1_u32) };
-        TokenLinkRow { source: CellsService.node_id(file, Position::from(pos)), target: CellsService.node_id(file, Position::from(pos + 1_u32)), link_kind: Symbol::from(1_u32), file, span }
-    }
-    fn key_of(col: u32, raw: u64) -> Demand {
-        Demand::Key { column: ColumnNumber::from(col), key: CellWord::from(raw) }
-    }
-    fn fixed_setup(items: &[&'static str]) -> (FixedNames, FrozenDictionary) {
-        let dictionaries=ryo_symbols::factory::new(Off);
-        let names = FixedNames(items.iter().map(|&text| NameText::from(text)).collect());
-        let mut base = dictionaries.layer(&FrozenDictionary::default());
-        let _empty = dictionaries.intern(&mut base,TextBytes::from(&b""[..]));
-        for &entry in &names.0 { let _id = dictionaries.intern(&mut base,TextBytes::from(<&str>::from(entry).as_bytes())); }
-        (names, dictionaries.freeze(base))
-    }
-    fn verify_fixed_in_own_words() {
-        let dictionaries=ryo_symbols::factory::new(Off);
-        let (names, frozen) = fixed_setup(&["next-token", "other"]);
-        let mut words = dictionaries.layer(&frozen);
-        let first = ConnectionService.fixed(&names, FixedWord::from(0_u32));
-        assert_eq!(first, TextId::from(1_u32), "first fixed word is place 1");
-        assert_eq!(dictionaries.intern(&mut words,TextBytes::from(&b"next-token"[..])), first, "interning matches fixed id");
-        dictionaries.clear(&mut words);
-        assert_eq!(ConnectionService.fixed(&names, FixedWord::from(0_u32)), first, "fixed word survives clear");
-    }
-    fn verify_fixed_after_empty() {
-        let dictionaries=ryo_symbols::factory::new(Off);
-        let (names, frozen) = fixed_setup(&["alpha", "beta", "gamma"]);
-        let mut words = dictionaries.layer(&frozen);
-        assert_eq!(dictionaries.intern(&mut words,TextBytes::from(&b""[..])), TextId::from(0_u32), "empty at 0");
-        for place in 0_u32..3_u32 { assert_eq!(ConnectionService.fixed(&names, FixedWord::from(place)), TextId::from(place + 1_u32), "place + 1"); }
-    }
-    fn verify_fixed_same_cell_every_file() {
-        let dictionaries=ryo_symbols::factory::new(Off);
-        let (names, frozen) = fixed_setup(&["next-token", "tail"]);
-        let (mut file_a, mut file_b) = (dictionaries.layer(&frozen), dictionaries.layer(&frozen));
-        let (_a, _b) = (dictionaries.intern(&mut file_a,TextBytes::from(&b"only-in-a"[..])), dictionaries.intern(&mut file_b,TextBytes::from(&b"only-in-b"[..])));
-        let (expected, tail) = (ConnectionService.fixed(&names, FixedWord::from(1_u32)), TextBytes::from(&b"tail"[..]));
-        assert_eq!((dictionaries.intern(&mut file_a,tail), dictionaries.intern(&mut file_b,tail)), (expected, expected), "same fixed cell in every file");
-        dictionaries.clear(&mut file_a);
-        let _after = dictionaries.intern(&mut file_a,TextBytes::from(&b"file-c-word"[..]));
-        assert_eq!(dictionaries.intern(&mut file_a,tail), expected, "cleared layer keeps fixed cell");
-    }
-    fn verify_fixed_interns_to_text() {
-        let dictionaries=ryo_symbols::factory::new(Off);
-        let (names, frozen) = fixed_setup(&["first", "second"]);
-        let mut words = dictionaries.layer(&frozen);
-        for (idx, &entry) in names.0.iter().enumerate() {
-            let fixed_id = ConnectionService.fixed(&names, FixedWord::from(u32::try_from(idx).unwrap_or(0_u32)));
-            let bytes = TextBytes::from(<&str>::from(entry).as_bytes());
-            assert_eq!((dictionaries.intern(&mut words,bytes), dictionaries.text(&words,fixed_id)), (fixed_id, bytes), "fixed matches intern and spelling");
-        }
-    }
-    fn verify_syntax_error_rows() {
-        let dictionaries=ryo_symbols::factory::new(Off);
-        let mut tree = crate::testing::trees::factory::new(Off).empty();
-        let writer = tree.writer(Count::from(2_usize));
-        writer.enter_node(KindBits::from(1_u16), FieldCode::NO_FIELD, Offset::from(0_u32));
-        let meta = DiagnosticMetadata { phase: DiagnosticPhase::Validation, impact: TreeImpact::Preserved, code: DiagnosticCode::from("E001") };
-        let (start, end) = (Offset::from(2_u32), Offset::from(5_u32));
-        writer.diagnose_with_metadata(start, end, NameText::from("bad token"), meta);
-        writer.leave_node(end);
-        let finished = writer.finished().as_ref();
-        let (mut words, mut kept) = (dictionaries.layer(&FrozenDictionary::default()), KeptDiagnostics::default());
-        crate::DiagnosticRowsService::new(Off,dictionaries.clone()).syntax_error_rows(crate::FileDiagnostics::from(finished), FileId::from(3_u32), &mut words, &mut kept);
-        assert_eq!(kept.0.len(), 1_usize, "emits one row per tree diagnostic");
-        if let Some(row) = kept.0.first() {
-            assert_eq!(row.file, FileId::from(3_u32), "preserves file id");
-            for (sym, text) in [(row.message, &b"bad token"[..]), (row.phase, &b"validation"[..]), (row.impact, &b"preserved"[..]), (row.code, &b"E001"[..])] {
-                assert_eq!(dictionaries.text(&words,TextId::from(u32::from(sym))), TextBytes::from(text), "diag text");
-            }
-        }
-    }
-    fn verify_render_outcomes() {
-        let (mut state, mut words, context) = (MockState::new(0_u32), ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
-        let selected = MockWalk(Off,ryo_symbols::factory::new(Off));
-        let mut source = crate::connection::factory::new(&selected, &mut state);
-        let mut render = |node: u32| source.render(RenderRequest { node: Position::from(node), context: &context }, &mut words);
-        assert!(matches!(render(0_u32), Ok(RenderOutcome::Rendered(_))), "rendered");
-        assert!(matches!(render(1_u32), Ok(RenderOutcome::NotApplicable)), "na");
-        assert!(matches!(render(2_u32), Ok(RenderOutcome::Unsupported(_))), "unsup");
-        assert_eq!(render(3_u32).err(), Some(WalkError::Library), "library error");
-        drop(source);
-        assert_eq!(state.seen_renders.len(), 4_usize, "observed four");
-    }
-    fn verify_every_cell_for_demands(demands: &[Demand]) {
-        let probe = FillProbe::default();
-        let mut store = test_tables::open_worker(probe.clone());
-        let prepared = store.prepare(&token_link_shape());
-        let (mut state, mut words) = (MockState::new(7_u32), ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()));
-        let selected = MockWalk(Off,ryo_symbols::factory::new(Off));
-        let mut source = crate::connection::factory::new(&selected, &mut state);
-        for demand in demands {
-            probe.reset();
-            let mut sink = store.write_filled(&prepared);
-            let answer = source.fill(Relation::TokenLink, demand, &mut words, &mut sink);
-            assert_eq!((answer, probe.counts()), (FactAnswer::Answered(FillExtent::Asked), (5_usize, 5_usize)), "asked + 5 cols");
-            let Ok(slot) = sink.filled() else { panic!("filled failed"); };
-            let reader = store.raw(&slot);
-            assert_eq!(usize::from(reader.rows()), 3_usize, "writes every row");
-            for row_idx in 0_u32..3_u32 {
-                for (col_idx, &want) in TokenLink::words(link_row(FileId::from(7_u32), row_idx)).iter().enumerate() {
-                    let col = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
-                    assert_eq!(reader.column(col).at(RowNumber::from(row_idx)), want, "col {col_idx} row {row_idx}");
-                }
-            }
-        }
-    }
-    fn verify_crossing_and_keyed_fills() {
-        let probe = FillProbe::default();
-        let mut store = test_tables::open_worker(probe.clone());
-        let prepared = store.prepare(&token_link_shape());
-        let kit = instrumentation::recording::Recorder::default();
-        let storage = instrumentation::recording::Recorder::default();
-        let (mut state, mut words) = (MockState::new(4_u32), ryo_symbols::factory::new(storage.clone()).layer(&FrozenDictionary::default()));
-        let selected = MockWalk(kit.clone(),ryo_symbols::factory::new(storage.clone()));
-        let mut source = crate::connection::factory::new(&selected, &mut state);
-        let mut expect = |rel: Relation, demand: &Demand, want: (FactAnswer, usize)| {
-            let mut sink = store.write_filled(&prepared);
-            let answer = source.fill(rel, demand, &mut words, &mut sink);
-            let rows = if matches!(answer, FactAnswer::Answered(_) | FactAnswer::Partial(_)) {
-                let Ok(slot) = sink.filled() else { panic!("filled failed"); };
-                usize::from(store.raw(&slot).rows())
-            } else { 0_usize };
-            assert_eq!((answer, rows), want, "fill result for {rel:?}");
-        };
-        let subset = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
-        let asked = FactAnswer::Answered(FillExtent::Asked);
-        expect(Relation::TokenLink, &subset, (asked.clone(), 3_usize));
-        assert_eq!(probe.counts(), (5_usize, 5_usize), "5 takes and 5 cols");
-        probe.reset();
-        let node = u64::from(CellsService.node_id(FileId::from(4_u32), Position::from(1_u32)));
-        expect(Relation::TokenLink, &key_of(0_u32, node), (asked, 1_usize));
-        expect(Relation::TokenLink, &key_of(2_u32, 1_u64), (FactAnswer::Answered(FillExtent::Whole), 3_usize));
-        probe.reset();
-        expect(Relation::SyntaxTree, &Demand::Exists, (FactAnswer::Refused(AbsenceCause::NoSuchConstruct), 0_usize));
-        assert_eq!(probe.counts().0, 0_usize, "refused touches no sink");
-        let snapshot = kit.snapshot().expect("all dispatches completed");
-        let points = &snapshot.threads[&std::thread::current().id()].points;
-        let fill = &points["language.fill.token_link"];
-        assert_eq!(fill.calls, 3);
-        let whole = concat!(module_path!(), "::TokenLinkFill.fill");
-        let keyed = concat!(module_path!(), "::TokenLinkFill.fill_key");
-        assert_eq!(points[whole].calls, 2);
-        assert_eq!(points[keyed].calls, 1);
-        let dictionary = storage.snapshot().expect("dictionary measurements closed");
-        for name in [whole, keyed, "language.fill.token_link"] {
-            assert!(dictionary.threads.values().all(|log| !log.points.contains_key(name)));
-        }
-        assert_eq!(fill.counts["rows"], 7);
-        assert_eq!(fill.outcomes["written"], 3);
-        let refused = &points["language.fill.syntax_tree"];
-        assert_eq!(refused.counts["rows"], 0);
-        assert_eq!(refused.outcomes["absent"], 1);
-    }
-    fn verify_named_relations() {
-        static_items! {
-            use ryo_relations::catalog::types::NameRef;
-            static COLS: &[FileColumn] = &[FileColumn { name: NameRef::literal("label"), kind: CellKind::Symbol }, FileColumn { name: NameRef::literal("file"), kind: CellKind::File }, FileColumn { name: NameRef::literal("rank"), kind: CellKind::Number }];
-            static SCHEMA_A: FileRelation = FileRelation { name: NameRef::literal("alpha"), columns: COLS };
-            static SCHEMA_B: FileRelation = FileRelation { name: NameRef::literal("beta"), columns: COLS };
-        }
-        let probe = FillProbe::default();
-        let mut store = test_tables::open_worker(probe.clone());
-        let prepared = store.prepare(&shape_for(&[("label", CellKind::Symbol), ("file", CellKind::File), ("rank", CellKind::Number)]));
-        let mut state = MockState::new(2_u32);
-        let mut named_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-        let named_worker = MockWalk(Off,ryo_symbols::factory::new(Off));
-        let mut run_named = |mock: &mut MockState| {
-            let mut source = crate::connection::factory::new(&named_worker, mock);
-            let (mut sink_a, mut sink_b) = (store.write_filled(&prepared), store.write_filled(&prepared));
-            let req = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut named_words };
-            source.named(req, &mut [&mut sink_a, &mut sink_b])
-        };
-        let replies = run_named(&mut state);
-        assert_eq!(replies, vec![Ok(FileRows::Complete), Ok(FileRows::Partial(ToolMessage::from("incomplete named".to_owned())))], "named replies");
-        assert_eq!(probe.counts(), (6_usize, 6_usize), "3 takes and 3 cols");
-        state.short_named = true;
-        assert_eq!(run_named(&mut state), vec![Err(WalkError::Library), Err(WalkError::Library)], "short reply refuses every schema");
-        probe.reset();
-        let kit = instrumentation::recording::Recorder::default();
-        let mut file = ();
-        let mut unsupported_words=ryo_symbols::factory::new(kit.clone()).layer(&FrozenDictionary::default());
-        let selected = UnrenderedWalk(kit.clone());
-        let mut unsupported = crate::connection::factory::new(&selected, &mut file);
-        let mut sink = store.write_filled(&prepared);
-        let request = NamedRequest { relations: &[&SCHEMA_A, &SCHEMA_B], words: &mut unsupported_words };
-        assert_eq!(unsupported.named(request, &mut [&mut sink]), vec![Err(WalkError::Unsupported), Err(WalkError::Unsupported)]);
-        assert_eq!(probe.counts(), (0, 0), "unsupported requests leave sinks untouched");
-        let snapshot = kit.snapshot().expect("named dispatch completed");
-        let point = &snapshot.threads[&std::thread::current().id()].points["language.named"];
-        assert_eq!(point.calls, 1);
-        assert_eq!(point.counts["relations"], 2);
-        let empty = NamedRequest { relations: &[], words: &mut unsupported_words };
-        assert_eq!(unsupported.named(empty, &mut []), Vec::new());
-    }
-}
-
-struct MockWalk<I, D>(I, D);
-struct MockState {
-    file: FileId,
-    short_named: bool,
-    seen_renders: Vec<Position>,
-}
-impl MockState {
-    compact_methods! {
-        fn new(file: u32) -> Self { Self {file: FileId::from(file), short_named: false, seen_renders: Vec::new() } }
-    }
-}
-
-struct TokenLinkFill<'a, I> {
-    instruments: &'a I,
-}
-crate::fills! {
-    TokenLinkFill<'_, I> => TokenLink, file<'f>(FileId) |file, _words, rows| {
-        for index in 0_u32..3_u32 { rows.write(link_row(*file, index)); }
-    }
-    key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
-        let pos = u32::from(CellsService.node_position(ryo_relations::cells::types::NodeId::from(u64::from(key))));
-        if pos < 3_u32 { rows.write(link_row(*file, pos)); }
-    }
-}
-
-macro_rules! no_filler_unless_token_link {
-    (token_link $($rest:tt)*) => {};
-    ($module:ident $($rest:tt)*) => { $crate::no_filler!($module $($rest)*); };
-}
-macro_rules! no_fillers_except_token_link_group {
-    ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        $( $( ::ryo_relations::$module!(no_filler_unless_token_link, $module); )* )*
-    };
-}
-
-impl<I: Instruments, D: Dictionaries> SyntaxRenderer<MockWalk<I, D>> for MockWalk<I, D> {
-    const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, file, request, words| {
-        file.seen_renders.push(request.node);
-        match u32::from(request.node) {
-            0_u32 => Ok(RenderOutcome::Rendered(
-                worker.1.intern(words, TextBytes::from(&b"rendered"[..])),
-            )),
-            1_u32 => Ok(RenderOutcome::NotApplicable),
-            2_u32 => Ok(RenderOutcome::Unsupported(RenderReason::from(7_u8))),
-            _ => Err(WalkError::Library),
-        }
-    });
-}
-
-impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
-    type Instruments = I;
-    fn instruments(&self) -> &Self::Instruments {
-        &self.0
-    }
-    type File<'f> = MockState;
-    type Renderer = Self;
-    ryo_relations::each_relation!(no_fillers_except_token_link_group);
-
-    fn named<Sink>() -> NamedFills<Self, Sink>
+impl NumberedReader for StubReader {
+    type Session<'a, C>
+        = Self
     where
-        Sink: TableFill + ?Sized,
-    {
-        NamedFills::Provider(|worker, file, request, out| {
-            if file.short_named {
-                return vec![Ok(FileRows::Complete)];
-            }
-            let mut results = Vec::with_capacity(request.relations.len());
-            for (idx, (schema, sink)) in request.relations.iter().zip(out.iter_mut()).enumerate() {
-                let word = worker.1.intern(
-                    request.words,
-                    TextBytes::from(<&str>::from(schema.name).as_bytes()),
-                );
-                for column in schema.columns {
-                    let mut cells = sink.take();
-                    cells.clear();
-                    cells.push(match column.kind {
-                        CellKind::Symbol => CellWord::from(u64::from(u32::from(word))),
-                        CellKind::File => CellWord::from(u64::from(u32::from(file.file))),
-                        CellKind::Number | CellKind::Node | CellKind::Span | CellKind::Flag => {
-                            CellWord::from(u64::try_from(idx).unwrap_or(0_u64))
-                        }
-                    });
-                    sink.column(cells);
-                }
-                results.push(if idx == 1_usize {
-                    Ok(FileRows::Partial(ToolMessage::from(
-                        "incomplete named".to_owned(),
-                    )))
-                } else {
-                    Ok(FileRows::Complete)
-                });
-            }
-            results
-        })
+        C: NumberedConsumer + 'a;
+    fn release_tree(&mut self) {}
+    fn retained_kinds(&self) -> &[KindBits] {
+        &[]
     }
-
-    compact_methods! {
-        fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            crate::KeyedFillDispatch::filled_keyed(&TokenLinkFill { instruments: &self.0 }, &mut file.file, words, demand, rows)
-        }
-        fn completeness(_: &Self::File<'_>) -> FileCompleteness {
-            FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
-        }
-        fn coverage(&self, relation: Relation) -> Coverage {
-            if relation == Relation::TokenLink { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
-        }
-        fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes() -> crate::FileNotes<Self> {
-            crate::FileNotes::FromSource(|file, tree, bytes, out| {
-
-                assert_eq!(file.file, FileId::from(7_u32));
-                assert_eq!(crate::FileSummary::from(tree).elements, Count::from(1_usize));
-                let mut buffer = Vec::from(core::mem::take(out));
-                buffer.extend_from_slice(<&[u8]>::from(bytes));
-                *out = Bytes::from(buffer);
-            })
-        }
-        fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }
-        fn vocabulary(&self) -> WalkVocabulary { WalkVocabulary::default() }
+}
+impl<C: NumberedConsumer> From<(&mut StubReader, &mut C)> for StubReader {
+    fn from(_: (&mut Self, &mut C)) -> Self {
+        Self
+    }
+}
+impl VisitServicePort for StubReader {
+    fn visit(&mut self, _: VisitRequest<'_>, _: &mut Symbols) -> Result<(), WalkError> {
+        Err(WalkError::Unsupported)
     }
 }
 
-#[test]
-fn a_fixed_word_is_its_place_in_each_languages_own_words() {
-    verify_fixed_in_own_words();
-}
-
-#[test]
-fn a_fixed_word_is_its_place_after_the_empty_text() {
-    verify_fixed_after_empty();
-}
-
-#[test]
-fn a_fixed_word_is_the_same_cell_in_every_file_of_the_run() {
-    verify_fixed_same_cell_every_file();
-}
-
-#[test]
-fn a_fixed_word_is_the_word_its_text_interns_to() {
-    verify_fixed_interns_to_text();
-}
-
-#[test]
-#[should_panic(expected = "is past the 1 fixed names")]
-fn a_handle_past_the_fixed_names_panics_the_assertion_of_a_test_build() {
-    let names = FixedNames(vec![NameText::from("only-one")]);
-    let _id = ConnectionService.fixed(&names, FixedWord::from(1_u32));
-}
-
-#[test]
-fn syntax_error_rows_writes_tree_diagnostics() {
-    verify_syntax_error_rows();
-}
-
-#[test]
-fn a_fill_writes_every_column_of_every_row() {
-    let subset = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
-    let all_cols = [0_u32, 1_u32, 2_u32, 3_u32, 4_u32].map(ColumnNumber::from);
-    let all = Demand::Columns(ColumnSet(Box::new(all_cols)));
-    verify_every_cell_for_demands(&[subset, Demand::Exists, all]);
-}
-
-#[test]
-fn a_fill_crosses_once_per_column_and_writes_every_column() {
-    verify_crossing_and_keyed_fills();
-}
-
-#[test]
-fn file_source_forwards_render_outcomes() {
-    verify_render_outcomes();
-}
-
-struct UnrenderedWalk<I>(I);
-
-impl<I: Instruments> Fillers for UnrenderedWalk<I> {
-    type Instruments = I;
-    fn instruments(&self) -> &Self::Instruments {
-        &self.0
+impl WalkEngine for CountingWalk {
+    type Reader<'a> = StubReader;
+    fn capabilities(&self) -> Vec<OptionalCapability> {
+        Vec::new()
     }
-    type File<'f> = ();
-    type Renderer = NoSyntaxRenderer;
-    ryo_relations::each_relation!(crate::no_fillers);
-    fn named<Sink>() -> NamedFills<Self, Sink>
-    where
-        Sink: TableFill + ?Sized,
-    {
-        NamedFills::Unsupported
+    fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
+        ParseConfigurationIdentity::from("cfg-1")
     }
-
-    compact_methods! {
-        fn completeness((): &()) -> FileCompleteness {
-            FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
-        }
-        fn coverage(&self, _: Relation) -> Coverage { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
-        fn fills_are_complete((): &()) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes() -> crate::FileNotes<Self> {
-            crate::FileNotes::Absent
-        }
-        fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }
-        fn vocabulary(&self) -> WalkVocabulary { WalkVocabulary::default() }
+    fn coverage(&self, _relation: Relation) -> Coverage {
+        Coverage::Absent(AbsenceCause::NoSuchConstruct)
+    }
+    fn includes_expansions(&self, _relation: Relation) -> Expansions {
+        Expansions::Excluded
+    }
+    fn kind_count(&self) -> Count {
+        let _previous = self.calls.fetch_add(1_usize, Ordering::SeqCst);
+        Count::from(3_usize)
+    }
+    fn named_declarations(&self) -> &'static [FileRelation] {
+        &[]
+    }
+    fn open(&self) -> Self::Reader<'_> {
+        StubReader
+    }
+    fn projections(&self) -> &'static [Relation] {
+        &[]
+    }
+    fn recognizes(&self, _path: SourcePath<'_>) -> Recognition {
+        Recognition::Declines
+    }
+    fn render_support(&self) -> RenderSupport {
+        RenderSupport::Unsupported
+    }
+    fn skips(&self) -> &'static [SkippedDirectory] {
+        self.skips
+    }
+    fn source_words(&self) -> SourceWords {
+        SourceWords::Undeclared
+    }
+    fn spells(&self, _kind: KindBits) -> TextCarriage {
+        TextCarriage::Omitted
+    }
+    fn unknown_reasons(&self) -> &'static [UnknownName] {
+        &[]
+    }
+    fn uses_project(&self) -> ProjectUse {
+        ProjectUse::Ignores
+    }
+    fn vocabulary(&self) -> WalkVocabulary {
+        WalkVocabulary::default()
     }
 }
 
+struct StubProject {
+    manifests: &'static [ManifestName],
+}
+
+impl ProjectEngine for StubProject {
+    fn coverage(&self, _relation: Relation) -> Coverage {
+        Coverage::Absent(AbsenceCause::NoManifests)
+    }
+    fn per_file_support(&self) -> PerFileSupport {
+        PerFileSupport::Unsupported
+    }
+
+    fn per_file_relations(&self) -> &'static [Relation] {
+        &[]
+    }
+    fn file_entries(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _entries: &mut ProjectEntries,
+    ) {
+    }
+    fn file_rows(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _file: FileId,
+        _bytes: &Bytes,
+        _observed: &ObservedEntries,
+        _symbols: &mut Symbols,
+        _rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        Err(ProjectError::Unsupported)
+    }
+    fn manifest_names(&self) -> &'static [ManifestName] {
+        self.manifests
+    }
+    fn primary_role(&self, _path: SourcePath<'_>) -> PrimaryFileRole {
+        PrimaryFileRole::Source
+    }
+    fn project(
+        &self,
+        _request: &ProjectRequest<'_>,
+        _symbols: &mut Symbols,
+        _out: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError> {
+        Ok(Resolved::default())
+    }
+    fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
+}
+
 #[test]
-fn unsupported_renderer_returns_canonical_unrendered_outcome() {
-    let mut state = ();
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let selected = UnrenderedWalk(Off);
-    let mut source = crate::connection::factory::new(&selected, &mut state);
-    let context = RenderContext::from("expr".to_owned());
-    let outcome = source
-        .render(
-            RenderRequest {
-                node: Position::from(0_u32),
-                context: &context,
-            },
-            &mut words,
-        )
-        .expect("wrapper answers unsupported without WalkError");
-    assert!(
-        matches!(outcome, RenderOutcome::Unsupported(reason) if u8::from(reason) == UNRENDERED_LANGUAGE_REASON),
-        "non-rendering language must return canonical UNRENDERED_LANGUAGE_REASON"
+fn a_connection_clones_and_answers_both_engines() {
+    static MANIFESTS: &[ManifestName] = &[ManifestName::literal(b"pkg.cfg")];
+    let calls = Arc::new(AtomicUsize::new(0_usize));
+    let original = registration(
+        LanguageName::from("alpha".to_owned()),
+        LanguageBuild::from("1.2.3".to_owned()),
+        CountingWalk {
+            skips: &[],
+            calls: Arc::clone(&calls),
+        },
+        StubProject {
+            manifests: MANIFESTS,
+        },
+    );
+    let cloned = original.clone();
+
+    assert_eq!(
+        original.as_ref().identity.name.as_ref(),
+        "alpha",
+        "original name matches"
+    );
+    assert_eq!(
+        cloned.as_ref().identity.name.as_ref(),
+        "alpha",
+        "cloned name matches"
+    );
+    assert_eq!(
+        original.as_ref().identity.build.as_ref(),
+        "1.2.3",
+        "original build matches"
+    );
+    assert_eq!(
+        cloned.as_ref().identity.build.as_ref(),
+        "1.2.3",
+        "cloned build matches"
+    );
+    assert_eq!(
+        usize::from(original.as_ref().walk.kind_count()),
+        3_usize,
+        "original walk reports kind count"
+    );
+    assert_eq!(
+        usize::from(cloned.as_ref().walk.kind_count()),
+        3_usize,
+        "cloned walk reports kind count"
+    );
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2_usize,
+        "clone shares the same walk engine instance"
+    );
+    assert_eq!(
+        cloned.as_ref().project.manifest_names(),
+        MANIFESTS,
+        "cloned project reports manifests"
     );
 }
 
 #[test]
-fn a_named_relation_writes_its_declared_columns_in_order() {
-    verify_named_relations();
+fn shared_skip_directory() {
+    static SHARED: &[SkippedDirectory] = &[SkippedDirectory::literal(b"vendor")];
+    let first = registration(
+        LanguageName::from("alpha".to_owned()),
+        LanguageBuild::from("0.1.0".to_owned()),
+        CountingWalk {
+            skips: SHARED,
+            calls: Arc::new(AtomicUsize::new(0_usize)),
+        },
+        StubProject { manifests: &[] },
+    );
+    let second = registration(
+        LanguageName::from("beta".to_owned()),
+        LanguageBuild::from("0.1.0".to_owned()),
+        CountingWalk {
+            skips: SHARED,
+            calls: Arc::new(AtomicUsize::new(0_usize)),
+        },
+        StubProject { manifests: &[] },
+    );
+    let languages = languages::factory::new(
+        Languages(vec![first, second]),
+        vocabulary::factory::new(Off),
+        Off,
+    );
+    let skipped = languages.skipped();
+    let owners = skipped.get(&SkippedDirectory::literal(b"vendor"));
+    let expected_first = LanguageName::from("alpha".to_owned());
+    let expected_second = LanguageName::from("beta".to_owned());
+    assert_eq!(
+        owners,
+        Some(&vec![&expected_first, &expected_second]),
+        "shared skip directory preserves both owners in link order"
+    );
+}
+
+fn registration<W, P>(
+    name: LanguageName,
+    build: LanguageBuild,
+    walk: W,
+    project: P,
+) -> LanguageConnection<W, P>
+where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
+    language_connection::factory::new(walk, project, Off).connect(name, build)
 }
 
 #[test]
-fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
-    let mut tree = crate::testing::trees::factory::new(Off).empty();
-    let writer = tree.writer(Count::from(1_usize));
-    writer.enter_node(
-        KindBits::from(1_u16),
-        FieldCode::NO_FIELD,
-        Offset::from(0_u32),
+fn registration_preserves_identity() {
+    check(language_connection::factory::new(
+        CountingWalk {
+            skips: &[],
+            calls: Arc::default(),
+        },
+        StubProject { manifests: &[] },
+        Off,
+    ));
+}
+
+fn check(service: impl ConnectionServicePort) {
+    let connection = service.connect(
+        LanguageName::from("one".to_owned()),
+        LanguageBuild::from("two".to_owned()),
     );
-    writer.leave_node(Offset::from(5_u32));
-    let finished = writer.finished().as_ref();
-    let bytes = ByteSlice::from(&b"hello"[..]);
-    let mut output = Bytes::from(b"kept:".to_vec());
-    let mut empty = ();
-    let unrendered = UnrenderedWalk(Off);
-    let mut absent = crate::connection::factory::new(&unrendered, &mut empty);
-    absent.notes(finished, bytes, &mut output);
-    assert_eq!(output, Bytes::from(b"kept:".to_vec()));
-    let mut state = MockState::new(7);
-    let selected = MockWalk(Off, ryo_symbols::factory::new(Off));
-    let mut source = crate::connection::factory::new(&selected, &mut state);
-    source.notes(finished, bytes, &mut output);
-    assert_eq!(output, Bytes::from(b"kept:hello".to_vec()));
+    assert_eq!(connection.as_ref().identity.name.as_ref(), "one");
+    assert_eq!(connection.as_ref().identity.build.as_ref(), "two");
 }

@@ -1,0 +1,34 @@
+format = 1
+corpus = "One checked vocabulary with two fixed words"
+corpus_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+engine_revision = "ae48ec9c5eeb5b126cecf40c586c9ba2f91816ba"
+workload = "Read the second registered spelling."
+producer = "Handwritten zero-based word index and two fixed spellings. Dictionary ID zero is reserved for the empty spelling."
+
+[components]
+"language.fixed" = "src/connection/concepts/fixed/service.rs"
+
+[entry_clocks]
+"language.fixed" = "ryo_language::connection::concepts::fixed::service::FixedService.fixed"
+
+[operations]
+"language.fixed" = 1
+
+[expected_outputs]
+"language.fixed" = ["text-id"]
+
+[[points]]
+operation = "language.fixed"
+point = "ryo_language::connection::concepts::fixed::service::FixedService.fixed"
+calls = 1
+counts = {}
+
+[[files]]
+path = "request.txt"
+roles = ["input"]
+sha256 = "30e427c8949a652fa7651abb37ad0dfe35dcb61b32fe9ce1925ed1655208d849"
+
+[[files]]
+path = "answer.txt"
+roles = ["expected"]
+sha256 = "53c234e5e8472b6ac51c1ae1cab3fe06fad053beb8ebfd8977b010655bfdd3c3"

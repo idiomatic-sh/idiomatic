@@ -2,8 +2,8 @@
 
 use super::constants::{OBSERVATION_RECEIPT_DIFFERS, TWO_LANGUAGES_UNLISTED};
 use super::errors::LanguageError;
-use super::interface::LanguagePort as _;
-use super::service::LanguagePortService;
+use super::factory;
+use super::interface::LanguagePortServicePort;
 use super::types::{
     FileNote, LanguageNumber, ManifestReading, ProjectAnswer, ProjectToRead, RefusedManifest,
 };
@@ -14,33 +14,42 @@ use crate::author::types::{
     ProjectDependencyState, ProjectEntries, ProjectSearchScope, Repository, RootPath, SourcePath,
     ToolMessage,
 };
-use crate::connection::concepts::language_connection::interface::{NumberedReader, WalkEngine};
-use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection as language_connection;
 use crate::connection::concepts::languages::types::Languages;
-use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
     PerFileSupport, ProjectRequest, Refused, Resolved,
 };
+use crate::connection::concepts::project_rows::types::Delivery;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
-use crate::connection::concepts::typed_reader::types::NumberedFile;
-use crate::connection::concepts::vocabulary::types::{
-    FieldNames, LanguageBuild, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
-    WalkVocabulary,
+use crate::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, VisitServicePort,
 };
+use crate::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
+};
+use crate::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
+};
+use crate::connection::concepts::{languages, project_rows, vocabulary};
 use crate::connection::errors::{ProjectError, WalkError};
+use crate::connection::interface::ConnectionServicePort as _;
+use crate::connection::types::LanguageBuild;
+use crate::connection::types::LanguageConnection;
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::TextCarriage;
-use ryo_relations::catalog::types::WorkspaceMemberRow;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::schema::WorkspaceMemberRow;
 use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
     cells::types::FileId,
     description::types::LanguageName,
-    row_writer::interface::Rows,
     row_writer::types::{Missing, ReportText},
+    rows::interface::RowsServicePort as Rows,
     terms::types::{AbsenceCause, UnknownName},
 };
 use ryo_table::table::types::{Count, NameText};
@@ -56,17 +65,29 @@ macro_rules! compact_methods {
 
 struct NoopReader;
 impl NumberedReader for NoopReader {
-    compact_methods! {
-        fn release_tree(&mut self) {}
-
-        fn visit(&mut self, _: VisitRequest<'_>, _: &mut Symbols, _: &mut dyn FnMut(NumberedFile<'_>, &mut Symbols)) -> Result<(), WalkError> {
-            Err(WalkError::Unsupported)
-        }
+    type Session<'a, C>
+        = Self
+    where
+        C: NumberedConsumer + 'a;
+    fn release_tree(&mut self) {}
+    fn retained_kinds(&self) -> &[KindBits] {
+        &[]
+    }
+}
+impl<C: NumberedConsumer> From<(&mut NoopReader, &mut C)> for NoopReader {
+    fn from(_: (&mut Self, &mut C)) -> Self {
+        Self
+    }
+}
+impl VisitServicePort for NoopReader {
+    fn visit(&mut self, _: VisitRequest<'_>, _: &mut Symbols) -> Result<(), WalkError> {
+        Err(WalkError::Unsupported)
     }
 }
 
 struct StubWalk(&'static [UnknownName]);
 impl WalkEngine for StubWalk {
+    type Reader<'a> = NoopReader;
     compact_methods! {
         fn capabilities(&self) -> Vec<OptionalCapability> { Vec::new() }
         fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> { ParseConfigurationIdentity::from("") }
@@ -74,7 +95,7 @@ impl WalkEngine for StubWalk {
         fn includes_expansions(&self, _: Relation) -> Expansions { Expansions::Excluded }
         fn kind_count(&self) -> Count { Count::from(1_usize) }
         fn named_declarations(&self) -> &'static [FileRelation] { &[] }
-        fn open(&self) -> Box<dyn NumberedReader + '_> { Box::new(NoopReader) }
+        fn open(&self) -> Self::Reader<'_> { NoopReader }
         fn projections(&self) -> &'static [Relation] { &[] }
         fn recognizes(&self, _: SourcePath<'_>) -> Recognition { Recognition::Declines }
         fn render_support(&self) -> RenderSupport { RenderSupport::Unsupported }
@@ -156,7 +177,7 @@ impl ProjectEngine for MockProject {
                         refused: reply.refused.clone(),
                         unlisted: reply.unlisted.clone(),
                         consulted: reply.consulted.clone(),
-                        observed_entries: request.observed_entries.as_slice().to_vec(),
+                        observed_entries: request.observed_entries.as_ref().to_vec(),
                         ..Resolved::default()
                     })
                 }
@@ -185,8 +206,8 @@ struct CountingWriter {
 macro_rules! noop_rows {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<::ryo_relations::catalog::types::$row> for CountingWriter {
-                fn write(&mut self, _: ::ryo_relations::catalog::types::$row) {
+            impl Rows<::ryo_relations::catalog::schema::$row> for CountingWriter {
+                fn write(&mut self, _: ::ryo_relations::catalog::schema::$row) {
                     if Relation::$variant == Relation::WorkspaceMember { self.workspace_rows += 1_usize; }
                 }
                 fn partial(&mut self, _: ReportText<'_>, _: Missing) { self.partials += 1_usize; }
@@ -210,15 +231,15 @@ compact_methods! {
         entries: &[&str],
         seen_notes: NoteLog,
         mode: ReplyMode,
-    ) -> LanguageConnection {
-        LanguageConnection::new(
+    ) -> LanguageConnection<StubWalk,MockProject> {
+        registration(
             LanguageName::from(meta.0.to_owned()),
             LanguageBuild::from(meta.1.to_owned()),
             StubWalk(reasons),
             MockProject { manifests, candidate_buffer: Arc::default(), entries: entries.iter().map(|entry| file_path(entry)).collect(), seen_notes, mode },
         )
     }
-    fn conn(name: &str, mode: ReplyMode) -> LanguageConnection {
+    fn conn(name: &str, mode: ReplyMode) -> LanguageConnection<StubWalk,MockProject> {
         make_conn((name, "0.1.0"), &[], &[], &[], NoteLog::default(), mode)
     }
     fn with_req<R>(files: &[FilePath], notes: &[FileNote], body: impl FnOnce(&ProjectToRead<'_>) -> R) -> R {
@@ -226,20 +247,20 @@ compact_methods! {
         let req = ProjectToRead { root: &root, repository: Repository::Given, search_scope: &scope, given_inventory: &inventory, observed_entries: &observed, manifests: &[], files, notes, wanted: &[Relation::WorkspaceMember] };
         body(&req)
     }
-    fn run_project_with_counts(connections: Vec<LanguageConnection>, files: &[FilePath], notes: &[FileNote]) -> (Result<ProjectAnswer, LanguageError>, usize, usize) {
-        let port = LanguagePortService::new(Languages(connections), Recorder::default());
+    fn run_project_with_counts(connections: Vec<LanguageConnection<StubWalk,MockProject>>, files: &[FilePath], notes: &[FileNote]) -> (Result<ProjectAnswer, LanguageError>, usize, usize) {
+        let port = port(Languages(connections), Recorder::default());
         with_req(files, notes, |req| {
             let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
-            let mut rows = ProjectFileRows::new();
+            let mut rows = ProjectFileRows::default();
             let result = port.project(req, &mut symbols, &mut rows);
-            rows.drain_into(&mut writer);
+            let _delivered=Delivery::from((&mut rows,&mut writer));
             (result, writer.workspace_rows, writer.partials)
         })
     }
-    fn run_project(connections: Vec<LanguageConnection>, files: &[FilePath], notes: &[FileNote]) -> Result<ProjectAnswer, LanguageError> {
+    fn run_project(connections: Vec<LanguageConnection<StubWalk,MockProject>>, files: &[FilePath], notes: &[FileNote]) -> Result<ProjectAnswer, LanguageError> {
         run_project_with_counts(connections, files, notes).0
     }
-    fn assert_manifest_err(connections: Vec<LanguageConnection>, expected: &str, label: &str) {
+    fn assert_manifest_err(connections: Vec<LanguageConnection<StubWalk,MockProject>>, expected: &str, label: &str) {
         let err = Err(LanguageError::Manifest { reason: tool_msg(expected) });
         assert_eq!(run_project(connections, &[], &[]), err, "{label}");
     }
@@ -258,7 +279,7 @@ compact_methods! {
         let first = make_conn(("alpha", "1.0.0"), REASONS_A, MANIFESTS_A, &["b.cfg", "a.cfg"], NoteLog::default(), ok_mode(refused, Vec::new(), true));
         let second = make_conn(("beta", "2.0.0"), REASONS_B, &[], &["a.cfg"], NoteLog::default(), ok_mode(Vec::new(), Vec::new(), true));
         let kit = Recorder::default();
-        let port = LanguagePortService::new(Languages(vec![first, second]), kit.clone());
+        let port = port(Languages(vec![first, second]), kit.clone());
         assert_eq!(port.connections().len(), 2_usize, "preserves link count");
         let linked_vals = port.linked();
         let names: Vec<_> = linked_vals.0.iter().map(AsRef::as_ref).collect();
@@ -270,11 +291,11 @@ compact_methods! {
         with_req(&[], &[], |req| {
             assert_eq!(port.project_entries(req).0, vec![file_path("a.cfg"), file_path("b.cfg")], "entries");
             let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
-            let mut rows = ProjectFileRows::new();
+            let mut rows = ProjectFileRows::default();
             let answer = port
                 .project(req, &mut symbols, &mut rows)
                 .expect("mixed refusal succeeds");
-            rows.drain_into(&mut writer);
+            let _delivered=Delivery::from((&mut rows,&mut writer));
             let want = vec![RefusedManifest { language: LanguageName::from("alpha".to_owned()), path: file_path("bad/pkg.cfg"), reason: tool_msg("syntax issue") }];
             assert_eq!(answer.refused, want, "refused manifest tagged");
             assert_eq!(writer.workspace_rows, 2_usize, "rows from both retained");
@@ -332,7 +353,7 @@ compact_methods! {
 #[test]
 fn candidate_inventory_removes_nonadjacent_repeats_without_collapsing_distinct_paths() {
     let candidate_buffer = Arc::new(AtomicUsize::new(0));
-    let language = LanguageConnection::new(
+    let language = registration(
         LanguageName::from("alpha".to_owned()),
         LanguageBuild::from("1".to_owned()),
         StubWalk(&[]),
@@ -344,7 +365,7 @@ fn candidate_inventory_removes_nonadjacent_repeats_without_collapsing_distinct_p
             mode: ok_mode(Vec::new(), Vec::new(), false),
         },
     );
-    let port = LanguagePortService::new(Languages(vec![language]), Recorder::default());
+    let port = port(Languages(vec![language]), Recorder::default());
     let candidates = with_req(&[], &[], |request| port.project_entries(request));
     assert_eq!(
         candidates.0,
@@ -402,7 +423,7 @@ fn unlisted_manifests_agree_regardless_of_order_and_consulted_dedups_non_adjacen
 #[test]
 fn unrelated_wanted_relations_short_circuit_language_project_and_entries() {
     let failing = conn("alpha", ReplyMode::FailManifest("must not run"));
-    let port = LanguagePortService::new(Languages(vec![failing]), Recorder::default());
+    let port = port(Languages(vec![failing]), Recorder::default());
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let inventory = GivenProjectInventory::default();
@@ -425,11 +446,11 @@ fn unrelated_wanted_relations_short_circuit_language_project_and_entries() {
         "unrelated wanted relations must skip project_entries"
     );
     let (mut symbols, mut writer) = (Symbols::default(), CountingWriter::default());
-    let mut rows = ProjectFileRows::new();
+    let mut rows = ProjectFileRows::default();
     let answer = port
         .project(&req, &mut symbols, &mut rows)
         .expect("unrelated wanted relations must short-circuit before failing adapter");
-    rows.drain_into(&mut writer);
+    let _delivered = Delivery::from((&mut rows, &mut writer));
     assert_eq!(answer.refused.len(), 0_usize);
     assert_eq!(writer.workspace_rows, 0_usize);
 }
@@ -444,7 +465,7 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
         NoteLog::default(),
         ok_mode(Vec::new(), Vec::new(), true),
     );
-    let port = LanguagePortService::new(Languages(vec![connection]), Recorder::default());
+    let port = port(Languages(vec![connection]), Recorder::default());
     with_req(&[], &[], |requested| {
         let empty = ProjectToRead {
             wanted: &[],
@@ -452,12 +473,12 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
         };
         let mut symbols = Symbols::default();
         let mut sink = CountingWriter::default();
-        let mut rows = ProjectFileRows::new();
+        let mut rows = ProjectFileRows::default();
         assert_eq!(port.project_entries(&empty).0.len(), 0);
         let _skipped = port
             .project(&empty, &mut symbols, &mut rows)
             .expect("no demand");
-        rows.drain_into(&mut sink);
+        let _delivered = Delivery::from((&mut rows, &mut sink));
         assert_eq!(sink.workspace_rows, 0);
         assert_eq!(
             port.project_entries(requested).0,
@@ -466,7 +487,7 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
         let _answered = port
             .project(requested, &mut symbols, &mut rows)
             .expect("requested");
-        rows.drain_into(&mut sink);
+        let _next_delivery = Delivery::from((&mut rows, &mut sink));
         assert_eq!(sink.workspace_rows, 1);
     });
 }
@@ -475,23 +496,23 @@ fn empty_demand_skips_the_same_project_that_answers_requested_entries_and_rows()
 fn validated_batches_append_in_order_and_a_failed_read_preserves_prior_rows() {
     let success = conn("alpha", ok_mode(Vec::new(), Vec::new(), true));
     let failure = conn("beta", ReplyMode::AlteredReceipt { emit: true });
-    let accepted = LanguagePortService::new(Languages(vec![success]), Recorder::default());
-    let rejected = LanguagePortService::new(Languages(vec![failure]), Recorder::default());
-    let failing = LanguagePortService::new(
+    let accepted = port(Languages(vec![success]), Recorder::default());
+    let rejected = port(Languages(vec![failure]), Recorder::default());
+    let failing = port(
         Languages(vec![conn(
             "gamma",
             ReplyMode::FailManifest("after writing"),
         )]),
         Recorder::default(),
     );
-    let mut rows = ProjectFileRows::new();
+    let mut rows = ProjectFileRows::default();
     let mut symbols = Symbols::default();
     let prior = WorkspaceMemberRow {
         workspace: FileId::from(3),
         package: FileId::from(4),
     };
     rows.write(prior);
-    let mut expected = ProjectFileRows::new();
+    let mut expected = ProjectFileRows::default();
     expected.write(prior);
     expected.write(WorkspaceMemberRow {
         workspace: FileId::from(0),
@@ -513,4 +534,42 @@ fn validated_batches_append_in_order_and_a_failed_read_preserves_prior_rows() {
         assert!(matches!(error, LanguageError::Manifest { .. }));
         assert_eq!(rows, expected);
     });
+}
+
+fn registration<W, P>(
+    name: LanguageName,
+    build: LanguageBuild,
+    walk: W,
+    project: P,
+) -> LanguageConnection<W, P>
+where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
+    language_connection::factory::new(walk, project, Off).connect(name, build)
+}
+
+fn port(
+    languages: Languages<StubWalk, MockProject>,
+    kit: Recorder,
+) -> impl LanguagePortServicePort<Walk = StubWalk, Project = MockProject, Instruments = Recorder> {
+    factory::new(
+        languages::factory::new(
+            languages,
+            vocabulary::factory::new(kit.clone()),
+            kit.clone(),
+        ),
+        project_rows::factory::new(kit.clone()),
+        kit,
+    )
+}
+
+#[test]
+fn empty_registry_has_no_languages() {
+    check(&port(Languages::default(), Recorder::default()));
+}
+
+fn check(service: &impl LanguagePortServicePort) {
+    assert!(service.connections().is_empty());
+    assert_eq!(service.linked().0.len(), 0);
 }

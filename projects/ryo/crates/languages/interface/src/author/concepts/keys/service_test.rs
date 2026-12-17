@@ -1,16 +1,11 @@
 //! Unit tests for `KeysService`: deduplication, hash collisions, and capacity retention.
-use super::interface::{KeyBatches as _, Keys as _};
-use super::service::{KeyBatchService, KeysService, key_class_at};
-use super::types::{
-    InternedKey, KeyBatch, KeyDigest, KeyState, KeyStep, KeyWordPush, RetainedKeyIndex, ShapeWord,
-    StructuralKeySlot,
-};
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
+use super::interface::KeysServicePort;
+
+use super::types::{InternedKey, KeyDigest, KeyState, KeyWordPush, RetainedKeyIndex, ShapeWord};
+use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
 use ryo_table::table::types::{Count, Position};
 use std::hash::{Hash, Hasher};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Test word whose values all share a hash digest to force collision chains.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,15 +21,18 @@ impl Hash for Colliding {
 
 #[test]
 fn equal_keys_share_the_first_occurrence() {
+    check(&super::factory::new(Off));
+}
+fn check(service: &impl KeysServicePort) {
     let mut index = RetainedKeyIndex::<Position, ShapeWord>::default();
     let mut observed = Vec::new();
     for (at, word) in [(2_u32, 1_u32), (6_u32, 2_u32), (9_u32, 1_u32)] {
         assert_eq!(
-            KeysService.push_key_word(&mut index, ShapeWord::Identifier(Symbol::from(word))),
+            service.push_key_word(&mut index, ShapeWord::Identifier(Symbol::from(word))),
             KeyWordPush::Pushed,
             "pushing a word should succeed"
         );
-        observed.push(KeysService.intern_key(&mut index, Position::from(at)));
+        observed.push(service.intern_key(&mut index, Position::from(at)));
     }
     assert_eq!(
         observed,
@@ -58,11 +56,11 @@ fn colliding_digests_stay_distinct_classes() {
     let mut observed = Vec::new();
     for (at, word) in [(2_u32, 10_u32), (5_u32, 11_u32), (8_u32, 10_u32)] {
         assert_eq!(
-            KeysService.push_key_word(&mut index, Colliding(word)),
+            super::factory::new(Off).push_key_word(&mut index, Colliding(word)),
             KeyWordPush::Pushed,
             "pushing colliding word should succeed"
         );
-        observed.push(KeysService.intern_key(&mut index, Position::from(at)));
+        observed.push(super::factory::new(Off).intern_key(&mut index, Position::from(at)));
     }
     assert_eq!(
         observed,
@@ -92,21 +90,21 @@ fn clearing_empties_every_field_and_keeps_capacity() {
         ..RetainedKeyIndex::default()
     };
     assert_eq!(
-        KeysService.push_key_word(&mut index, ShapeWord::Literal(Symbol::from(3_u32))),
+        super::factory::new(Off).push_key_word(&mut index, ShapeWord::Literal(Symbol::from(3_u32))),
         KeyWordPush::Pushed,
         "pushing literal word should succeed"
     );
-    let _rep = KeysService.intern_key(&mut index, Position::from(1_u32));
+    let _rep = super::factory::new(Off).intern_key(&mut index, Position::from(1_u32));
     index.state = KeyState::Complete;
     let kept_capacity = index.words.capacity();
     assert_eq!(
-        key_class_at(&index, Position::from(1_u32)),
+        index.classes.get(1).copied().flatten(),
         Some(Position::from(1_u32)),
         "class is readable before clear"
     );
-    KeysService.clear_keys(&mut index);
+    super::factory::new(Off).clear_keys(&mut index);
     assert_eq!(
-        key_class_at(&index, Position::from(1_u32)),
+        index.classes.get(1).copied().flatten(),
         None,
         "class is absent after clear"
     );
@@ -130,40 +128,40 @@ fn intern_key_clears_scratch_between_public_trait_calls() {
     let word_b = ShapeWord::Identifier(Symbol::from(20_u32));
 
     assert_eq!(
-        KeysService.push_key_word(&mut index, word_a),
+        super::factory::new(Off).push_key_word(&mut index, word_a),
         KeyWordPush::Pushed,
         "first push of word A succeeds"
     );
     assert_eq!(
-        KeysService.intern_key(&mut index, Position::from(0_u32)),
+        super::factory::new(Off).intern_key(&mut index, Position::from(0_u32)),
         InternedKey::Representative(Position::from(0_u32)),
         "first key interns to position 0"
     );
 
     assert_eq!(
-        KeysService.push_key_word(&mut index, word_b),
+        super::factory::new(Off).push_key_word(&mut index, word_b),
         KeyWordPush::Pushed,
         "push of word B succeeds after intern_key clears scratch"
     );
     assert_eq!(
-        KeysService.intern_key(&mut index, Position::from(1_u32)),
+        super::factory::new(Off).intern_key(&mut index, Position::from(1_u32)),
         InternedKey::Representative(Position::from(1_u32)),
         "second distinct key interns to position 1"
     );
 
     assert_eq!(
-        KeysService.push_key_word(&mut index, word_a),
+        super::factory::new(Off).push_key_word(&mut index, word_a),
         KeyWordPush::Pushed,
         "second push of word A succeeds"
     );
     assert_eq!(
-        KeysService.intern_key(&mut index, Position::from(2_u32)),
+        super::factory::new(Off).intern_key(&mut index, Position::from(2_u32)),
         InternedKey::Representative(Position::from(0_u32)),
         "repeated word A matches position 0 without manual scratch clearing"
     );
 
-    let empty_first = KeysService.intern_key(&mut index, Position::from(3_u32));
-    let empty_second = KeysService.intern_key(&mut index, Position::from(4_u32));
+    let empty_first = super::factory::new(Off).intern_key(&mut index, Position::from(3_u32));
+    let empty_second = super::factory::new(Off).intern_key(&mut index, Position::from(4_u32));
     assert_eq!(
         empty_first,
         InternedKey::Representative(Position::from(3_u32)),
@@ -182,7 +180,7 @@ fn refused_arena_reservation_cannot_publish_a_fabricated_representative() {
     let at = Position::from(47_u32);
     index.scratch.push(9);
     let representative =
-        super::service::retain_distinct(&mut index, at, KeyDigest(5), Count::from(usize::MAX));
+        super::service::reserve_for_test(&mut index, at, KeyDigest(5), Count::from(usize::MAX));
     assert_eq!(index.state, KeyState::Partial);
     assert_eq!(index.records.len(), 0);
     assert_eq!(index.words.len(), 0);
@@ -194,133 +192,20 @@ fn refused_arena_reservation_cannot_publish_a_fabricated_representative() {
         "a failed insertion did not retain a representative"
     );
     assert_eq!(
-        KeysService.push_key_word(&mut index, 9),
+        super::factory::new(Off).push_key_word(&mut index, 9),
         KeyWordPush::IndexPartial
     );
-    assert_eq!(KeysService.intern_key(&mut index, at), InternedKey::Refused);
-    KeysService.clear_keys(&mut index);
     assert_eq!(
-        KeysService.push_key_word(&mut index, 9),
+        super::factory::new(Off).intern_key(&mut index, at),
+        InternedKey::Refused
+    );
+    super::factory::new(Off).clear_keys(&mut index);
+    assert_eq!(
+        super::factory::new(Off).push_key_word(&mut index, 9),
         KeyWordPush::Pushed
     );
     assert_eq!(
-        KeysService.intern_key(&mut index, at),
+        super::factory::new(Off).intern_key(&mut index, at),
         InternedKey::Representative(at)
     );
-}
-
-#[derive(Clone, Default)]
-struct BatchProbe(Arc<AtomicUsize>);
-impl Instruments for BatchProbe {
-    type Start = PointName;
-    fn enter(&self, point: Self::Start) -> Self::Start {
-        assert_eq!(
-            point,
-            instrumentation::point_literal(b"language.keys.classify")
-        );
-        point
-    }
-    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]) {
-        assert_eq!(
-            start,
-            instrumentation::point_literal(b"language.keys.classify")
-        );
-        let [count] = counts else {
-            panic!("missing key batch size")
-        };
-        assert_eq!(count.name, instrumentation::count_literal(b"elements"));
-        let _previous = self.0.fetch_add(1, Ordering::SeqCst);
-    }
-    fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
-}
-
-#[test]
-fn reverse_key_pass_keeps_collisions_distinct_and_clears_skipped_scratch() {
-    let probe = BatchProbe::default();
-    let service = KeyBatchService::new(&probe);
-    let mut index = RetainedKeyIndex::default();
-    let mut classes = vec![StructuralKeySlot::Class(Position::from(88))];
-    let mut visits = Vec::new();
-    let answer = service.classify(
-        &mut index,
-        &mut classes,
-        Count::from(4_usize),
-        |at, index, assigned| {
-            let raw = u32::from(at);
-            visits.push(raw);
-            if raw == 0 {
-                assert_eq!(
-                    assigned.get(1),
-                    Some(&StructuralKeySlot::Class(Position::from(3)))
-                );
-            }
-            let word = if raw == 0 { 2 } else { 1 };
-            assert_eq!(
-                KeysService.push_key_word(index, Colliding(word)),
-                KeyWordPush::Pushed
-            );
-            if raw == 2 {
-                KeyStep::Skipped
-            } else {
-                KeyStep::Built
-            }
-        },
-    );
-    assert_eq!(answer, KeyBatch::Complete);
-    assert_eq!(visits, [3, 2, 1, 0]);
-    assert_eq!(
-        classes,
-        [
-            StructuralKeySlot::Class(Position::from(0)),
-            StructuralKeySlot::Class(Position::from(3)),
-            StructuralKeySlot::Skipped,
-            StructuralKeySlot::Class(Position::from(3))
-        ]
-    );
-    assert_eq!(probe.0.load(Ordering::SeqCst), 1);
-}
-
-#[test]
-fn refused_key_pass_withholds_suffix_and_clears_on_the_next_empty_file() {
-    let probe = BatchProbe::default();
-    let service = KeyBatchService::new(&probe);
-    let mut index = RetainedKeyIndex::<Position, u32>::default();
-    let mut classes = Vec::new();
-    let result = service.classify(
-        &mut index,
-        &mut classes,
-        Count::from(2_usize),
-        |at, _, _| {
-            if u32::from(at) == 0 {
-                KeyStep::Refused
-            } else {
-                KeyStep::Built
-            }
-        },
-    );
-    assert_eq!(result, KeyBatch::Partial);
-    assert_eq!(classes.len(), 0);
-    assert_eq!(index.state, KeyState::Partial);
-    assert_eq!(
-        service.classify(
-            &mut index,
-            &mut classes,
-            Count::from(usize::MAX),
-            |_, _, _| panic!("invalid size")
-        ),
-        KeyBatch::Partial
-    );
-    assert_eq!(classes.len(), 0);
-    assert_eq!(
-        service.classify(
-            &mut index,
-            &mut classes,
-            Count::from(0_usize),
-            |_, _, _| panic!("empty file")
-        ),
-        KeyBatch::Complete
-    );
-    assert_eq!(classes.len(), 0);
-    assert_eq!(index.records.len(), 0);
-    assert_eq!(probe.0.load(Ordering::SeqCst), 3);
 }

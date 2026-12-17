@@ -1,16 +1,42 @@
 //! Captured linked adapter for language interface replays.
+use crate::author_fixture;
+use crate::connection_fake::ConnFactory;
 use crate::language_capture::FixtureManifest;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::{
-    AbsenceCause, AnalyzedSource, AnalyzedSourceRow, ByteSlice, Bytes, DependencyKind,
-    DependencyOrigin, EntryObservation, FileId, FilePackage, FilePath, Flag, Instruments,
-    ManifestDiagnostic, ManifestName, ManifestReader, Missing, ModuleIdentity, NameText,
-    ObservedEntries, Optionality, PackageDependency, PackageDependencyRow, PerFileHandle,
-    PerFileProject, PerFileSupport, PrimaryFileRole, ProjectEntries, ProjectEntrySource,
-    ProjectError, ProjectNamespaceMembership, ProjectRequest, Refused, Relation, ReportText,
-    Resolved, RowWriter, Rows, SourceDependency, SourcePath, Support, Symbol, SymbolTable as _,
-    SymbolTableService, Symbols, ToolMessage, WorkspaceMember, WorkspaceMemberRow,
+use core::marker::PhantomData;
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::{
+    ByteSlice, Bytes, EntryObservation, FilePath, ManifestName, ObservedEntries, PrimaryFileRole,
+    ProjectEntries, SourcePath, ToolMessage,
 };
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
+use ryo_language::connection::concepts::languages::types::Languages;
+use ryo_language::connection::concepts::manifest::types::{
+    ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
+};
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::{language_port, languages, project_rows, vocabulary};
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::PerFileServicePort as PerFileProject;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_relations::catalog::schema::{
+    AnalyzedSource, AnalyzedSourceRow, FilePackage, ManifestDiagnostic, ModuleIdentity,
+    PackageDependency, PackageDependencyRow, ProjectNamespaceMembership, SourceDependency,
+    WorkspaceMember, WorkspaceMemberRow,
+};
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::{FileId, Flag};
+use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_relations::terms::types::{
+    AbsenceCause, DependencyKind, DependencyOrigin, Optionality, Symbol,
+};
+use ryo_replay::{OperationId, RecordingKit, ReplayError};
+use ryo_table::table::types::NameText;
 
 /// Manifest basenames recognized across the four corpora.
 pub(crate) static MANIFEST_NAMES: &[ManifestName] = &[
@@ -68,7 +94,7 @@ ryo_language::reads! {
     PackageDepsReader => PackageDependency, manifests(DerivedProject) |input, symbols|
     model deps: &[DerivedDependency] = (Some(input.derived.dependencies.as_slice())) {
         each (deps.iter()) as dep {
-            given dep_sym = SymbolTableService.intern_derived(
+            given dep_sym = author_fixture::table().intern_derived(
                 symbols,
                 ByteSlice::default(),
                 NameText::from(dep.package_name.as_str()),
@@ -125,7 +151,7 @@ impl PerFileProject for BenchProject {
         _bytes: &Bytes,
         _observed: &ObservedEntries,
         _symbols: &mut Symbols,
-        rows: &mut impl RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         let index = usize::try_from(u32::from(file)).unwrap_or(usize::MAX);
         if let Some(manifest) = self.manifests.get(index) {
@@ -144,7 +170,7 @@ impl PerFileProject for BenchProject {
             refused: Vec::new(),
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             derived: (),
         })
     }
@@ -155,7 +181,7 @@ impl ProjectUseCase for BenchProject {
     type PerFile = Self;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
@@ -217,7 +243,7 @@ impl ProjectUseCase for BenchProject {
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             derived,
         })
     }
@@ -228,7 +254,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<PackageDepsReader, _>()
+        Support::from(PhantomData::<(PackageDepsReader, _)>)
     }
 
     fn workspace_member<Worker>(
@@ -237,7 +263,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::reads_manifests::<WorkspaceMembersReader, _>()
+        Support::from(PhantomData::<(WorkspaceMembersReader, _)>)
     }
 
     fn source_dependency<Worker>(
@@ -246,7 +272,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(
@@ -255,14 +281,14 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(
@@ -271,7 +297,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn project_namespace_membership<Worker>(
@@ -280,7 +306,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(
@@ -289,7 +315,7 @@ impl ProjectUseCase for BenchProject {
     where
         Worker: Instruments,
     {
-        ryo_language::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 }
 
@@ -312,8 +338,8 @@ macro_rules! project_sink_arm {
     (analyzed_source $($rest:tt)*) => {};
     (package_dependency $($rest:tt)*) => {};
     ($module:ident item $item:ident, row { $( #[$doc:meta] )* $row:ident }, $($rest:tt)*) => {
-        impl Rows<::ryo_relations::catalog::types::$row> for ProjectRowCounter {
-            fn write(&mut self, _row: ::ryo_relations::catalog::types::$row) {
+        impl Rows<::ryo_relations::catalog::schema::$row> for ProjectRowCounter {
+            fn write(&mut self, _row: ::ryo_relations::catalog::schema::$row) {
                 self.unexpected = true;
             }
             fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {
@@ -373,4 +399,35 @@ impl Rows<PackageDependencyRow> for ProjectRowCounter {
     fn partial_at(&mut self, _file: FileId, _report: ReportText<'_>, _missing: Missing) {
         self.unexpected = true;
     }
+}
+
+/// Compose one registered language around the selected project provider.
+pub(crate) fn binding<P>(
+    kit: &RecordingKit,
+    name: &'static str,
+    operation: OperationId,
+    project: P,
+) -> Result<impl LanguagePortServicePort + use<P>, ReplayError>
+where
+    P: ProjectUseCase + 'static,
+{
+    let kit = kit.at_point(operation.into());
+    let dictionaries = crate::fixture_symbols::new(kit.clone());
+    let connection=ryo_language::link!(
+            name,walk:ConnFactory(kit.clone(),dictionaries.clone()),
+            project:project,dictionaries:dictionaries.clone(),cells:crate::connection_builder::cells(),
+            catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),instruments:kit.clone(),
+            register:&mut ryo_language::walk::concepts::registrar::factory::new(
+                ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone()),kit.clone()),
+        ).map_err(|error|ReplayError::new(error.to_string()))?;
+    let registry = languages::factory::new(
+        Languages(vec![connection]),
+        vocabulary::factory::new(kit.clone()),
+        kit.clone(),
+    );
+    Ok(language_port::factory::new(
+        registry,
+        project_rows::factory::new(kit.clone()),
+        kit,
+    ))
 }

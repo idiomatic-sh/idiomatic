@@ -1,10 +1,9 @@
 //! Unit tests for `NamesService`, exported places, and local spelling collision detection.
-use super::interface::Names as _;
-use super::service;
-use super::service::{NameCompletionService, NamesService};
-use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service as symbol_table;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+use super::interface::NamesServicePort;
+use crate::author::types_test::author_fixture;
+
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use crate::author::concepts::symbol_table::service_test as symbol_table;
 use crate::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::{ByteSlice, Bytes};
@@ -32,16 +31,17 @@ fn check_local_pair(
     across: &Symbols,
 ) -> SpellingCheck {
     let read_place = |name: Name| -> Option<&[u8]> {
-        let PlaceLookup::Found(place) = SymbolTableService.place_of(name, places, across) else {
+        let PlaceLookup::Found(place) = author_fixture::table().place_of(name, places, across)
+        else {
             return None;
         };
         let start = usize::try_from(u32::from(place.start)).ok()?;
         let end = usize::try_from(u32::from(place.end)).ok()?;
         let bytes = match place.origin {
             Origin::Derived(worker) if worker == WorkerNumber::CROSS_FILE => {
-                <&[u8]>::from(NamesService.derived_of(across).as_slice())
+                author_fixture::names().derived_of(across).as_ref()
             }
-            Origin::Derived(_) | Origin::Source => <&[u8]>::from(arena.as_slice()),
+            Origin::Derived(_) | Origin::Source => arena.as_ref(),
         };
         bytes.get(start..end)
     };
@@ -54,38 +54,43 @@ fn check_local_pair(
 
 #[test]
 fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
+    let kit = LeafLog::default();
+    check(
+        &super::factory::new(author_fixture::table(), kit.clone()),
+        &kit,
+    );
+}
+fn check(names: &impl NamesServicePort, kit: &LeafLog) {
     let source = ByteSlice::from(&b"ab.cd"[..]);
     let mut symbols = Symbols::default();
-    let first = symbol_table::intern(
+    let first = author_fixture::table().intern_source(
         &mut symbols,
         source,
         Offset::from(0_u32),
         Offset::from(2_u32),
     );
-    let start = NamesService.begin_name(&symbols);
-    NamesService.push_name(&mut symbols, source, first);
-    NamesService.push_text(&mut symbols, NameText::from("."));
-    NamesService.push_span(
+    let start = names.begin_name(&symbols);
+    names.push_name(&mut symbols, source, first);
+    names.push_text(&mut symbols, NameText::from("."));
+    names.push_span(
         &mut symbols,
         source,
         Offset::from(3_u32),
         Offset::from(5_u32),
     );
-    let kit = LeafLog::default();
-    let names = NameCompletionService::new(&kit);
+
     let made = names.end_name(&mut symbols, source, start);
 
-    let second_start = NamesService.begin_name(&symbols);
-    NamesService.push_text(&mut symbols, NameText::from("ab.cd"));
+    let second_start = names.begin_name(&symbols);
+    names.push_text(&mut symbols, NameText::from("ab.cd"));
     let again = names.end_name(&mut symbols, source, second_start);
     assert_eq!(
-        <&[u8]>::from(NamesService.derived_of(&symbols).as_slice()),
+        names.derived_of(&symbols).as_ref(),
         b"ab.cd",
         "duplicate name releases only the staged suffix"
     );
-    let point = PointName::from(
-        "ryo_language::author::concepts::names::service::NameCompletionService.end_name",
-    );
+    let point =
+        PointName::from("ryo_language::author::concepts::names::service::NamesService.end_name");
     assert_eq!(
         *kit.0
             .lock()
@@ -95,13 +100,13 @@ fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
     );
 
     assert_eq!(
-        SymbolTableService.text_of(&symbols, source, made),
+        author_fixture::table().text_of(&symbols, source, made),
         SymbolText::Text(NameText::from("ab.cd")),
         "composed pieces form the whole text"
     );
     assert_eq!(made, again, "duplicate composed text reuses its symbol");
     assert_eq!(
-        NamesService.name_count(&symbols),
+        names.name_count(&symbols),
         Count::from(2_usize),
         "only two symbols exist"
     );
@@ -111,16 +116,16 @@ fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
 fn a_name_leaves_its_file_as_a_place_or_a_copy() {
     let source = ByteSlice::from(&b"main"[..]);
     let mut symbols = Symbols::default();
-    let in_file = symbol_table::intern(
+    let in_file = author_fixture::table().intern_source(
         &mut symbols,
         source,
         Offset::from(0_u32),
         Offset::from(4_u32),
     );
-    let made = SymbolTableService.intern_derived(&mut symbols, source, NameText::from("made"));
+    let made = author_fixture::table().intern_derived(&mut symbols, source, NameText::from("made"));
     let mut arena = Bytes::default();
     let mut places = Vec::new();
-    let in_file_name = service::name_of(
+    let in_file_name = symbol_table::name_of(
         &symbols,
         source,
         in_file,
@@ -129,7 +134,7 @@ fn a_name_leaves_its_file_as_a_place_or_a_copy() {
         &mut arena,
         &mut places,
     );
-    let copied = service::name_of(
+    let copied = symbol_table::name_of(
         &symbols,
         source,
         made,
@@ -141,18 +146,14 @@ fn a_name_leaves_its_file_as_a_place_or_a_copy() {
     assert!(in_file_name.is_some(), "source symbol leaves as a place");
     assert!(copied.is_some(), "derived symbol leaves as a copy");
     assert_eq!(places.len(), 2_usize, "two places were logged");
+    assert_eq!(arena.as_ref(), b"made", "arena copies only derived bytes");
     assert_eq!(
-        <&[u8]>::from(arena.as_slice()),
-        b"made",
-        "arena copies only derived bytes"
-    );
-    assert_eq!(
-        <&[u8]>::from(NamesService.derived_of(&symbols).as_slice()),
+        author_fixture::names().derived_of(&symbols).as_ref(),
         b"made",
         "derived_of exposes the derived buffer"
     );
     assert!(
-        NamesService.places_of(&symbols).is_empty(),
+        author_fixture::names().places_of(&symbols).is_empty(),
         "unused internal places log starts empty"
     );
 }
@@ -181,7 +182,7 @@ fn local_spelling_collision_cases_and_cross_place_resolution() {
         },
     ];
     let mut across = Symbols::default();
-    let derived_bee = SymbolTableService.intern_derived(
+    let derived_bee = author_fixture::table().intern_derived(
         &mut across,
         ByteSlice::from(&[][..]),
         NameText::from("bee"),

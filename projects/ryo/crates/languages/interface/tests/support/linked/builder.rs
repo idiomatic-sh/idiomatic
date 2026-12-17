@@ -1,10 +1,9 @@
 //! Captured primary file roles and project entry inventories.
 use crate::language_capture;
 use crate::linked_fake::MANIFEST_NAMES;
-use ryo_language::{
-    BoundWalkServicePort as _, FilePath, FilesServicePort, PrimaryFileRole, ProjectDependencies,
-    ProjectInputsServicePort as _, SourcePath, WalkDependenciesServicePort, WalkSelection,
-};
+use ryo_language::author::concepts::files::interface::FilesServicePort as _;
+use ryo_language::author::types::{FilePath, PrimaryFileRole, ProjectDependencies, SourcePath};
+
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
     ReplayCase, ReplayError,
@@ -44,7 +43,7 @@ impl<const MANIFEST: bool, const SELECT: bool> ReplayCase<RecordingKit>
             _ => return Err(ReplayError::new("invalid expected role")),
         };
         let point = if SELECT {
-            "ryo_language::project::concepts::inputs::service::ProjectInputsService.files"
+            "ryo_language::author::concepts::files::service::FilesService.new"
         } else {
             "ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests"
         };
@@ -54,12 +53,10 @@ impl<const MANIFEST: bool, const SELECT: bool> ReplayCase<RecordingKit>
         })
     }
     fn run((path, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        ryo_language::factory::new(kit.clone())
-            .files()
-            .primary_role_from_manifests(
-                SourcePath::from(path.as_str()),
-                MANIFEST_NAMES.iter().copied(),
-            )
+        crate::fixture_inputs::files(kit.clone()).primary_role_from_manifests(
+            SourcePath::from(path.as_str()),
+            MANIFEST_NAMES.iter().copied(),
+        )
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -100,10 +97,14 @@ impl<const MANIFEST: bool, const SELECT: bool> Counterexample<FileRoleReplay<MAN
 }
 
 /// The selected worker and its project must recognize the same manifest.
-pub(crate) struct BindingReplay;
+pub(crate) struct BindingReplay<const PROJECT: bool = false>;
 
-impl ReplayCase<RecordingKit> for BindingReplay {
-    const OPERATION: OperationId = OperationId::new("language.walk_dependencies.parts");
+impl<const PROJECT: bool> ReplayCase<RecordingKit> for BindingReplay<PROJECT> {
+    const OPERATION: OperationId = OperationId::new(if PROJECT {
+        "language.walk_dependencies.project"
+    } else {
+        "language.walk_dependencies.parts"
+    });
     type Prepared = (String, ComponentKit);
     type Output<'a> = [PrimaryFileRole; 2];
     type Expected = PrimaryFileRole;
@@ -124,20 +125,29 @@ impl ReplayCase<RecordingKit> for BindingReplay {
             b"configuration\n" => PrimaryFileRole::Configuration,
             _ => return Err(ReplayError::new("invalid expected role")),
         };
-        Ok(Preparation{prepared:(path.to_owned(),kit.at_point("ryo_language::walk::concepts::walk_dependencies::service::BoundWalkService.parts")),expected})
+        Ok(Preparation {
+            prepared: (
+                path.to_owned(),
+                kit.at_point(if PROJECT {
+                    "ryo_language::project::service::ProjectService.project"
+                } else {
+                    "ryo_language::walk::concepts::bound_walk::service::BoundWalkService.parts"
+                }),
+            ),
+            expected,
+        })
     }
 
     fn run((path, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let service = ryo_language::factory::new(WalkSelection {
-            instruments: kit.clone(),
-            project: || ProjectDependencies {
-                files: ryo_language::factory::new(kit.clone()).files(),
-                context: ryo_language::factory::new(kit.clone()).context(),
+        let service = ryo_language::factory::new(
+            kit.clone(),
+            || ProjectDependencies {
+                files: crate::fixture_inputs::files(kit.clone()),
+                context: crate::fixture_inputs::context(kit.clone()),
             },
-            worker: |recorder: ComponentKit| ryo_language::factory::new(recorder).files(),
-        })
-        .registration();
-        bound_roles(service, path)
+            |recorder: ComponentKit| crate::fixture_inputs::files(recorder),
+        );
+        Self::bound_roles(service, path)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -157,33 +167,7 @@ impl ReplayCase<RecordingKit> for BindingReplay {
     }
 }
 
-/// Apply the selected policy over the captured name, using the provider's declared manifests.
-fn classify<F>(classifier: &F, path: &str) -> PrimaryFileRole
-where
-    F: FilesServicePort,
-{
-    classifier.primary_role_from_manifests(SourcePath::from(path), MANIFEST_NAMES.iter().copied())
-}
-
-/// Bind the manifest reader as a private constructor before requesting a worker.
-fn bound_roles<D, F, C, W>(service: D, path: &str) -> [PrimaryFileRole; 2]
-where
-    D: WalkDependenciesServicePort<ComponentKit>,
-    D::Project: Fn() -> ProjectDependencies<F, C>,
-    D::Worker: Fn(ComponentKit) -> W + Send + Sync + 'static,
-    F: FilesServicePort,
-    W: FilesServicePort + 'static,
-{
-    let project = service.project();
-    let bound = D::Bound::from((service, classify::<W>));
-    let worker = bound.parts();
-    [
-        classify(&project.files, path),
-        (worker.constructors)(&worker.roles, path),
-    ]
-}
-
-impl Counterexample<BindingReplay> for PrimaryFileRole {
+impl<const PROJECT: bool> Counterexample<BindingReplay<PROJECT>> for PrimaryFileRole {
     fn change(&mut self) -> Result<(), ReplayError> {
         *self = match self {
             Self::Source => Self::Configuration,

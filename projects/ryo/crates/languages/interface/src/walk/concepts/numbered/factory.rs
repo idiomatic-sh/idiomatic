@@ -1,76 +1,34 @@
-//! Bind one checked walk and project to the caller's registration policy.
+//! Validate a single grammar and freeze its vocabulary once per registration.
+use super::interface::NumberedServicePort;
+use super::schema::{CheckedVocabulary, ReaderParts};
+use super::service::NumberedService;
+use crate::author::concepts::token_words::interface::TokenWordsServicePort;
+use core::fmt::Debug;
 
-use super::service::RegistrationService;
-use crate::author::concepts::symbol_table::interface::{SymbolTable, TokenWordWorkers};
-use crate::walk::interface::WalkProviderServicePort;
-use crate::{
-    Dictionaries, Instruments, LanguageBuild, LanguageConnection, LanguageName,
-    LanguageRegistration, NumberedWalk, OrdinaryRegistration, ProjectEngine,
-    RegistrationServicePort, WalkFactoryServicePort,
-};
+use crate::connection::concepts::parsed_file_visit::interface::ParsedFileVisitServicePort;
+use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use instrumentation::Instruments;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::description::interface::DescriptionServicePort;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
 
-/// Bind the checked engines. The ordinary registrar needs its concrete pending type for From.
-pub(crate) fn new<I, W, P, D, S, Trees>(
-    name: LanguageName,
-    build: LanguageBuild,
-    walk: NumberedWalk<W, I, D, S, Trees>,
-    project: P,
-) -> impl RegistrationServicePort<Registered = LanguageConnection>
-+ for<'a> Into<<OrdinaryRegistration<S, Trees> as LanguageRegistration<I>>::Pending<'a, W, P, D>>
+/// Bind the worker factory to its grammar and the caller's visit policies.
+pub fn new<I, W, D, S, T, E>(
+    checked: CheckedVocabulary<W, W::Worker, D>,
+    readers: ReaderParts<S, T, E>,
+    instruments: I,
+    catalog: impl CatalogServicePort + Send + Sync + 'static,
+    description: impl DescriptionServicePort + Send + Sync + 'static,
+) -> impl NumberedServicePort<Worker = W::Worker> + Debug
 where
     I: Instruments,
-    Trees: TreesServicePort,
-    S: SymbolTable + Clone + Send + Sync + 'static,
+    T: TreesServicePort,
+    E: ParsedFileVisitServicePort<I> + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: Dictionaries<Instruments = I>,
-    P: ProjectEngine + 'static,
+    D: InternServicePort<Instruments = I>,
+    S: TokenWordsServicePort + Send + Sync + 'static,
 {
-    RegistrationService {
-        name,
-        build,
-        walk,
-        project,
-    }
-}
-
-impl<W, I, D, P, S, Trees>
-    From<(
-        &mut OrdinaryRegistration<S, Trees>,
-        LanguageName,
-        LanguageBuild,
-        NumberedWalk<W, I, D, S, Trees>,
-        P,
-    )> for RegistrationService<W, I, D, P, S, Trees>
-where
-    I: Instruments,
-    Trees: TreesServicePort,
-    S: SymbolTable + Clone + Send + Sync + 'static,
-    D: Dictionaries<Instruments = I>,
-    P: ProjectEngine + 'static,
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-{
-    fn from(
-        (_, name, build, walk, project): (
-            &mut OrdinaryRegistration<S, Trees>,
-            LanguageName,
-            LanguageBuild,
-            NumberedWalk<W, I, D, S, Trees>,
-            P,
-        ),
-    ) -> Self {
-        new(name, build, walk, project).into()
-    }
-}
-
-impl<W, I, D, S: SymbolTable, Trees> NumberedWalk<W, I, D, S, Trees>
-where
-    Trees: TreesServicePort,
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    I: Instruments,
-{
-    /// Bind a fresh collector to this registration's original recorder.
-    pub(super) fn token_words(&self) -> <Self as TokenWordWorkers>::Collector<'_> {
-        crate::author::concepts::symbol_table::factory::new(&self.table, &self.instruments)
-    }
+    NumberedService::new(checked, readers, instruments, catalog, description)
 }

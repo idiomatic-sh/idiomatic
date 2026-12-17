@@ -1,8 +1,8 @@
 //! Per-file expression-shape equivalence classes built bottom-up over `Elements`.
 
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

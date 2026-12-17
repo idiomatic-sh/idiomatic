@@ -1,13 +1,14 @@
 //! Uniform syntax-only parse-memory multiplier contract shared by every language adapter.
 
-pub(crate) mod constants;
-pub(crate) mod errors;
+pub mod constants;
+pub mod errors;
 #[cfg(test)]
 mod errors_test;
-pub(crate) mod interface;
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;
-pub(crate) mod types;
+pub mod types;
 #[cfg(test)]
 mod types_test;

@@ -12,8 +12,15 @@ pub(super) struct ProjectContextService<I> {
 
 impl<I: Instruments> ProjectContextService<I> {
     /// Keep the selected recorder for both access paths.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) fn new(instruments: I) -> Self {
+        instruments.clone().measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ProjectContextService.new)
+            )),
+            || Self { instruments },
+        )
     }
 }
 
@@ -28,7 +35,7 @@ where
                 stringify!(::),
                 stringify!(ProjectContextService.receipt)
             )),
-            || entries.as_slice(),
+            || entries.as_ref(),
         )
     }
 
@@ -40,7 +47,7 @@ where
                 stringify!(ProjectContextService.state)
             )),
             || {
-                let slice = entries.as_slice();
+                let slice = entries.as_ref();
                 let Ok(index) = slice.binary_search_by(|entry| entry.path.cmp(path)) else {
                     return ObservedEntryState::Unknown;
                 };

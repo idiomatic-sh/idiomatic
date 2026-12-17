@@ -9,7 +9,7 @@ producer = "Handwritten author request with independent expected answers."
 "language.builders.reopen" = "src/author/concepts/builders/service.rs"
 
 [entry_clocks]
-"language.builders.reopen" = "ryo_language::author::concepts::builders::service::TableBuilderService.table_builder"
+"language.builders.reopen" = "ryo_language::author::concepts::builders::service::BuildersService.table_builder"
 
 [operations]
 "language.builders.reopen" = 1
@@ -19,7 +19,7 @@ producer = "Handwritten author request with independent expected answers."
 
 [[points]]
 operation = "language.builders.reopen"
-point = "ryo_language::author::concepts::builders::service::TableBuilderService.table_builder"
+point = "ryo_language::author::concepts::builders::service::BuildersService.table_builder"
 calls = 1
 counts = {}
 

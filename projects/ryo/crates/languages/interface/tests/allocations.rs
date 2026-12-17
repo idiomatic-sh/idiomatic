@@ -32,10 +32,37 @@ fn live_bytes() -> usize {
 fn main() -> IoResult<()> {
     ryo_replay::run_allocations(&[
         suites::author::allocations::ALLOCATION_CASES,
-        suites::fill::allocations::ALLOCATION_CASES,
-        suites::language::allocations::ALLOCATION_CASES,
+        suites::connection::allocations::ALLOCATION_CASES,
+        suites::rows::allocations::ALLOCATION_CASES,
+        suites::frozen::allocations::ALLOCATION_CASES,
+        suites::project::allocations::ALLOCATION_CASES,
+        suites::walk::allocations::ALLOCATION_CASES,
     ])
 }
 
 #[path = "support/trees/builder.rs"]
 mod fixture_trees;
+
+#[path = "support/terms/builder.rs"]
+mod fixture_terms;
+
+#[path = "support/spellings/builder.rs"]
+mod author_fixture;
+
+#[path = "support/symbols/builder.rs"]
+mod fixture_symbols;
+
+#[path = "support/batch/builder.rs"]
+mod sample_rows;
+
+#[path = "support/visit/builder.rs"]
+mod visit_fixture;
+
+#[path = "support/fill/fake.rs"]
+mod fill_fixture;
+
+#[path = "support/language/fake.rs"]
+mod language_fixture;
+
+#[path = "support/numbering/builder.rs"]
+mod numbering;

@@ -1,12 +1,15 @@
 //! Registration rejects invalid names before selecting the symbol table.
-use super::schema::NumberedWalk;
+use super::schema::CheckedVocabulary;
+use super::service_test;
 use super::service_test::{DuplicateFixedWalk, EmptyFixedWalk, SpelledWalk};
 use crate::author::errors::FixedNamesError;
 use crate::author::types::FixedWord;
-use crate::{Dictionaries as _, SymbolTableService};
+use crate::author::types_test::author_fixture;
 use instrumentation::Off;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -18,21 +21,20 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
         let _previous = observed.fetch_add(1, Ordering::Relaxed);
         SpelledWalk
     };
-    let walk = NumberedWalk::try_from((
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
+    let walk = CheckedVocabulary::try_from((
         workers,
-        ryo_symbols::factory::new(Off),
-        || SymbolTableService,
-        Off,
-        crate::testing::trees::factory::new(Off),
+        crate::author::factory::new(dictionaries.clone(), Off),
+        &Off,
     ))
     .expect("unique vocabulary");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
-    let layer = walk.dictionaries.layer(&walk.base);
+    let layer = dictionaries.layer(&walk.base);
     // Registration reserves slot zero for empty text before the one declared spelling.
-    assert_eq!(u64::from(walk.dictionaries.count(&layer)), 2);
+    assert_eq!(u64::from(dictionaries.count(&layer)), 2);
     for (slot, spelling) in (0_u32..).zip(["", "alpha"]) {
         assert_eq!(
-            walk.dictionaries.text(&layer, TextId::from(slot)),
+            dictionaries.text(&layer, TextId::from(slot)),
             TextBytes::from(spelling.as_bytes())
         );
     }
@@ -44,18 +46,18 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
 
 #[test]
 fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
-    let mut selected = false;
-    let result = NumberedWalk::try_from((
+    let selected = Cell::new(false);
+    let result = service_test::numbered(
         || DuplicateFixedWalk,
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || {
-            selected = true;
-            SymbolTableService
+            selected.set(true);
+            crate::author::concepts::token_words::factory::new(author_fixture::table(), Off)
         },
         Off,
-        crate::testing::trees::factory::new(Off),
-    ));
-    assert!(!selected, "invalid grammar must not select a table");
+        crate::author::types_test::fixture_trees::new(Off),
+    );
+    assert!(!selected.get(), "invalid grammar must not select a table");
     assert_eq!(
         result.err(),
         Some(FixedNamesError::Twice {
@@ -68,13 +70,13 @@ fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
 
 #[test]
 fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
-    let result = NumberedWalk::try_from((
+    let result = service_test::numbered(
         || DuplicateFixedWalk,
-        ryo_symbols::factory::new(Off),
-        || SymbolTableService,
+        crate::author::types_test::fixture_symbols::new(Off),
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
-        crate::testing::trees::factory::new(Off),
-    ));
+        crate::author::types_test::fixture_trees::new(Off),
+    );
     assert_eq!(
         result.err().map(|error| error.to_string()),
         Some("the fixed name at place 2 is stated before, at place 0".to_owned()),
@@ -84,18 +86,18 @@ fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
 
 #[test]
 fn an_empty_fixed_name_is_refused_at_link() {
-    let mut selected = false;
-    let result = NumberedWalk::try_from((
+    let selected = Cell::new(false);
+    let result = service_test::numbered(
         || EmptyFixedWalk,
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || {
-            selected = true;
-            SymbolTableService
+            selected.set(true);
+            crate::author::concepts::token_words::factory::new(author_fixture::table(), Off)
         },
         Off,
-        crate::testing::trees::factory::new(Off),
-    ));
-    assert!(!selected, "invalid grammar must not select a table");
+        crate::author::types_test::fixture_trees::new(Off),
+    );
+    assert!(!selected.get(), "invalid grammar must not select a table");
     assert_eq!(
         result.err(),
         Some(FixedNamesError::Empty {

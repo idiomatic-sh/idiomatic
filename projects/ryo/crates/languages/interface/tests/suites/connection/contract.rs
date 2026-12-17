@@ -1,21 +1,63 @@
 //! Instrumentation point coverage, multi-language linking, shared skips, and fixed-word stability (`tests.tsv:94`).
+use crate::connection_builder;
 use crate::project_fixture::{FIXTURE_MANIFEST, FixtureProject, ProjectMode, ProjectRowSink};
 use crate::recorder::PointLog;
 use crate::second_fixture::SecondWalk;
-use crate::subject::{
-    AbsenceCause, ByteSlice, Bytes, Connection as _, ConnectionService, Demand, FactAnswer,
-    FactSource, FieldRequest, FileId, FileNote, FilePath, FileRows, FillExtent, Fillers, FixedWord,
-    GivenProjectInventory, LanguageConnection, LanguageName, LanguageNaming, LanguageNumber,
-    LanguagePort as _, LanguagePortService, Languages, ManifestFile, ManifestReading, ManifestText,
-    NamedRequest, NoteRequest, NumberedConsumer, NumberedFile, NumberedWalk, ObservedEntries,
-    PointName, ProjectEntries, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectToRead,
-    ReasonName, Recognition, Relation, Repository, RootPath, SourcePath, Symbols, TextBytes,
-    TextId, TypedReader, UnknownName, UnknownReason, VisitRequest, WalkRequest, WordRequest,
+use crate::subject::author::concepts::symbol_table::types::Symbols;
+use crate::subject::author::concepts::token_words;
+use crate::subject::author::types::{
+    ByteSlice, Bytes, FilePath, FixedWord, GivenProjectInventory, ObservedEntries, ProjectEntries,
+    ProjectSearchScope, Repository, RootPath, SourcePath,
 };
+use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use crate::subject::connection::concepts::facts::interface::{
+    CatalogFillServicePort as _, NamedFillServicePort as _,
+};
+use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::subject::connection::concepts::fixed::interface::FixedServicePort as _;
+use crate::subject::connection::concepts::language_port::interface::LanguagePortServicePort as _;
+use crate::subject::connection::concepts::language_port::types::{
+    FileNote, LanguageNumber, ManifestReading, ProjectToRead,
+};
+use crate::subject::connection::concepts::languages::interface::LanguagesServicePort as _;
+use crate::subject::connection::concepts::languages::types::Languages;
+use crate::subject::connection::concepts::manifest::types::{
+    ManifestFile, ManifestText, ProjectRequest,
+};
+use crate::subject::connection::concepts::project_rows::types::Delivery;
+use crate::subject::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::subject::connection::concepts::typed_reader::interface::{
+    ConsumeServicePort, VisitServicePort as _,
+};
+use crate::subject::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
+};
+use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
+use crate::subject::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
+};
+use crate::subject::connection::concepts::{
+    fixed, language_port, languages, project_rows, vocabulary,
+};
+use crate::subject::connection::types::LanguageConnection;
+use crate::subject::connection::types::{
+    FactAnswer, FieldRequest, FileRows, FillExtent, LanguageNaming, NamedRequest, NoteRequest,
+    Recognition, VisitRequest, WalkRequest, WordRequest,
+};
+use crate::subject::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use crate::subject::walk::concepts::numbered::interface::NumberedServicePort as _;
 use crate::walk_fixture::{FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP};
 use crate::{store_table, walk_fixture};
+use instrumentation::PointName;
 use instrumentation::{Off, outcome_literal};
-use ryo_language::{Dictionaries, SymbolTableService};
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
+use ryo_operators::prepare::types::Demand;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::terms::types::{AbsenceCause, ReasonName, UnknownName, UnknownReason};
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -63,45 +105,65 @@ where
 }
 
 /// Fills `relation` into `store`, asserts `expected`, and releases the bound table when answered.
-fn fill_and_check<T>(
+fn fill_and_check<T, F>(
     store: &mut T,
     shape: &T::Prepared,
     file: &mut NumberedFile<'_>,
+    facts: &mut F,
     relation: Relation,
     expected: &FactAnswer,
 ) where
     T: Tables,
+    F: FactSource,
 {
     let mut writer = store.write_filled(shape);
-    let answer = file
-        .facts
-        .fill(relation, &Demand::Exists, file.fact_words, &mut writer);
+    let answer =
+        F::Fill::from((facts, &mut writer)).fill(relation, &Demand::Exists, file.fact_words);
     assert_eq!(&answer, expected, "fill answer for {relation:?}");
     if matches!(answer, FactAnswer::Answered(_)) {
         release_filled(store, writer);
     }
 }
 
-/// Runs walk, `token_words`, notes, catalog fills, and named fills on `connection`, returning written notes.
-fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) -> Bytes {
-    let mut store = store_table::open_worker(Off);
-    let fn_shape = store.prepare(&crate::catalog_shape(Relation::Function));
-    let comment_shape = store.prepare(&crate::catalog_shape(Relation::Comment));
-    let tag = walk_fixture::fixture_tag();
-    let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
-    let mut reader = connection.walk().open();
-    let request = walk_req("src/main.fx", 1_u32);
-    let mut notes = Bytes::default();
-    let mut on_file = |mut file: NumberedFile<'_>, _syms: &mut Symbols| {
+struct Bound<'a, C, F>(&'a mut C, &'a mut F);
+impl<'a, C, F> From<(&'a mut C, &'a mut F)> for Bound<'a, C, F> {
+    fn from((consumer, facts): (&'a mut C, &'a mut F)) -> Self {
+        Self(consumer, facts)
+    }
+}
+#[derive(Default)]
+struct OnFile(Bytes);
+impl NumberedConsumer for OnFile {
+    type Session<'a, F>
+        = Bound<'a, Self, F>
+    where
+        Self: 'a,
+        F: FactSource + 'a;
+}
+impl<F: FactSource> ConsumeServicePort for Bound<'_, OnFile, F> {
+    fn consume(self, mut file: NumberedFile<'_>, _: &mut Symbols) {
+        let mut store = store_table::open_worker(Off);
+        let fn_shape = store.prepare(&crate::catalog_shape(Relation::Function));
+        let comment_shape = store.prepare(&crate::catalog_shape(Relation::Comment));
+        let tag = walk_fixture::fixture_tag();
+        let tag_shape = store.prepare(&walk_fixture::named_shape(tag));
         assert_eq!(file.words.len(), 3_usize, "token words populated");
-        notes = file.notes.clone();
+        self.0.0 = file.notes.clone();
         let asked = FactAnswer::Answered(FillExtent::Asked);
         let refused = FactAnswer::Refused(AbsenceCause::NoSuchConstruct);
-        fill_and_check(&mut store, &fn_shape, &mut file, Relation::Function, &asked);
+        fill_and_check(
+            &mut store,
+            &fn_shape,
+            &mut file,
+            &mut *self.1,
+            Relation::Function,
+            &asked,
+        );
         fill_and_check(
             &mut store,
             &comment_shape,
             &mut file,
+            &mut *self.1,
             Relation::Comment,
             &refused,
         );
@@ -111,11 +173,20 @@ fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) 
             relations: &[tag],
             words: file.named_words,
         };
-        let replies = file.facts.named(named_req, &mut [&mut tag_fill]);
+        let replies = F::Named::from((self.1, &mut [&mut tag_fill][..])).named(named_req);
         assert_eq!(replies, vec![Ok(FileRows::Complete)], "named fills");
         release_filled(&mut store, tag_fill);
-    };
-    reader
+    }
+}
+/// Runs walk, `token_words`, notes, catalog fills, and named fills on `connection`, returning written notes.
+fn exercise_walk_points<W, P>(connection: &LanguageConnection<W, P>, symbols: &mut Symbols) -> Bytes
+where
+    W: WalkEngine,
+{
+    let mut reader = connection.as_ref().walk.open();
+    let request = walk_req("src/main.fx", 1_u32);
+    let mut on_file = OnFile::default();
+    <W::Reader<'_> as NumberedReader>::Session::from((&mut reader, &mut on_file))
         .visit(
             VisitRequest {
                 request,
@@ -124,28 +195,31 @@ fn exercise_walk_points(connection: &LanguageConnection, symbols: &mut Symbols) 
                 words: WordRequest::Wanted,
             },
             symbols,
-            &mut on_file,
         )
         .expect("walk visit succeeds");
-    let got_notes = <&[u8]>::from(notes.as_slice());
+    let notes = on_file.0;
+    let got_notes = <&[u8]>::from(ByteSlice::from(&notes));
     assert_eq!(got_notes, b"fixture:src/main.fx", "notes written");
     notes
 }
 
 /// Runs `file_entries`, `file_rows`, `project_entries`, and `project` on `connection` through `LanguagePort`.
-fn exercise_project_points(
-    connection: LanguageConnection,
+fn exercise_project_points<W, P>(
+    connection: LanguageConnection<W, P>,
     notes_bytes: Bytes,
     kit: PointLog,
     symbols: &mut Symbols,
-) {
+) where
+    W: WalkEngine,
+    P: ProjectEngine,
+{
     let main_fx = FilePath::from("src/main.fx".to_owned());
     let root = RootPath::from("/repo".to_owned());
     let search_scope = ProjectSearchScope::Undeclared;
     let given_inventory = GivenProjectInventory::default();
     let obs = ObservedEntries::default();
     let files = [main_fx];
-    let raw_notes = [notes_bytes.as_slice()];
+    let raw_notes = [ByteSlice::from(&notes_bytes)];
     let wanted = [Relation::WorkspaceMember];
     let raw = ProjectRequest {
         root: &root,
@@ -159,7 +233,7 @@ fn exercise_project_points(
         wanted: &wanted,
     };
     let (mut entries, mut rows) = (ProjectEntries::default(), ProjectFileRows::default());
-    let (proj, fid) = (connection.project(), FileId::from(1_u32));
+    let (proj, fid) = (&connection.as_ref().project, FileId::from(1_u32));
     proj.file_entries(&raw, fid, &notes_bytes, &mut entries);
     assert_eq!(entries.0.len(), 1_usize, "file_entries appended");
     let resolved = proj
@@ -167,7 +241,15 @@ fn exercise_project_points(
         .expect("file_rows resolves");
     assert!(resolved.refused.is_empty(), "file_rows had no refusals");
 
-    let port = LanguagePortService::new(Languages(vec![connection]), kit);
+    let port = language_port::factory::new(
+        languages::factory::new(
+            Languages(vec![connection]),
+            vocabulary::factory::new(kit.clone()),
+            kit.clone(),
+        ),
+        project_rows::factory::new(kit.clone()),
+        kit,
+    );
     let manifests = [ManifestFile {
         path: FilePath::from("fixture.toml".to_owned()),
         text: ManifestText::from("ok".to_owned()),
@@ -190,9 +272,9 @@ fn exercise_project_points(
     let got_entries = port.project_entries(&to_read);
     assert!(!got_entries.0.is_empty(), "project_entries returned");
     let mut sink = ProjectRowSink::default();
-    let mut batch = ProjectFileRows::new();
+    let mut batch = ProjectFileRows::default();
     let answer = port.project(&to_read, symbols, &mut batch).expect("ok");
-    batch.drain_into(&mut sink);
+    let _delivered = Delivery::from((&mut batch, &mut sink));
     assert!(answer.refused.is_empty(), "no refusals");
     assert_eq!(sink.members().len(), 1_usize, "wrote one member row");
 }
@@ -200,13 +282,15 @@ fn exercise_project_points(
 #[test]
 fn language_enters_every_point() {
     let kit = PointLog::default();
-    let connection = ryo_language::link!(
+    let connection = crate::subject::link!(
         "fixture",
-        walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
+        walk: FixtureWalk::factory(kit.clone(),crate::fixture_symbols::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Normal),
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        dictionaries: crate::fixture_symbols::new(kit.clone()),
+        cells: connection_builder::cells(),
+        catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(SymbolTableService,crate::fixture_trees::new(Off)),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("fixture language links");
 
@@ -238,26 +322,36 @@ fn language_enters_every_point() {
 #[test]
 fn multi_language_linking_and_shared_skips() {
     let kit = PointLog::default();
-    let first = ryo_language::link!(
+    let first = crate::subject::link!(
         "alpha",
-        walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
+        walk: FixtureWalk::factory(kit.clone(),crate::fixture_symbols::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Normal),
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        dictionaries: crate::fixture_symbols::new(kit.clone()),
+        cells: connection_builder::cells(),
+        catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(SymbolTableService,crate::fixture_trees::new(Off)),
+        route: connection_builder::Choice::First,
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("alpha links");
-    let second = ryo_language::link!(
+    let second = crate::subject::link!(
         "beta",
         walk: SecondWalk::factory(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Normal),
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        dictionaries: crate::fixture_symbols::new(kit.clone()),
+        cells: connection_builder::cells(),
+        catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
         instruments: kit.clone(),
-        register: &mut ryo_language::OrdinaryRegistration(SymbolTableService,crate::fixture_trees::new(Off)),
+        route: connection_builder::Choice::Second,
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off),kit.clone()),
     )
     .expect("beta links");
 
-    let languages = Languages(vec![first, second]);
+    let languages = languages::factory::new(
+        Languages(vec![first, second]),
+        vocabulary::factory::new(kit.clone()),
+        kit.clone(),
+    );
     for (path, expected) in [
         ("a.fx", Recognition::Reads),
         ("b.sec", Recognition::Reads),
@@ -279,7 +373,7 @@ fn multi_language_linking_and_shared_skips() {
         assert_eq!(got, Some(expected.as_slice()), "{label}");
     }
 
-    let port = LanguagePortService::new(languages, kit);
+    let port = language_port::factory::new(languages, project_rows::factory::new(kit.clone()), kit);
     assert_eq!(port.connections().len(), 2_usize, "two linked connections");
     assert_eq!(port.linked().0.len(), 2_usize, "two linked names");
     assert_eq!(
@@ -316,22 +410,29 @@ struct FixedCheck<D> {
 }
 
 impl<D: Dictionaries> NumberedConsumer for FixedCheck<D> {
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, _symbols: &mut Symbols)
+    type Session<'a, F>
+        = Bound<'a, Self, F>
     where
-        F: FactSource + ?Sized + 'file,
-    {
+        Self: 'a,
+        F: FactSource + 'a;
+}
+impl<D: Dictionaries, F: FactSource> ConsumeServicePort for Bound<'_, FixedCheck<D>, F> {
+    fn consume(self, file: NumberedFile<'_>, _: &mut Symbols) {
         let got_pub = self
+            .0
             .dictionaries
             .intern(file.fact_words, TextBytes::from(&b"pub"[..]));
         let got_other = self
+            .0
             .dictionaries
-            .intern(file.fact_words, TextBytes::from(self.other_text));
+            .intern(file.fact_words, TextBytes::from(self.0.other_text));
         let transient = self
+            .0
             .dictionaries
             .intern(file.fact_words, TextBytes::from(&b"ephemeral"[..]));
-        assert_eq!(got_pub, self.expected_pub, "pub fixed word stays stable");
-        assert_eq!(got_other, self.expected_other, "other word stays stable");
-        assert_ne!(transient, self.expected_pub, "file words follow fixed");
+        assert_eq!(got_pub, self.0.expected_pub, "pub fixed word stays stable");
+        assert_eq!(got_other, self.0.expected_other, "other word stays stable");
+        assert_ne!(transient, self.0.expected_pub, "file words follow fixed");
     }
 }
 
@@ -346,7 +447,7 @@ fn visit_fixed<R>(
     R: TypedReader,
 {
     let req = walk_req(path, index);
-    reader
+    R::Session::from((reader, check))
         .visit(
             VisitRequest {
                 request: req,
@@ -355,7 +456,6 @@ fn visit_fixed<R>(
                 words: WordRequest::Unwanted,
             },
             &mut ctx.1,
-            check,
         )
         .expect("language walks");
 }
@@ -363,43 +463,45 @@ fn visit_fixed<R>(
 #[test]
 fn fixed_words_remain_stable_across_files_and_languages() {
     let kit = PointLog::default();
-    let provider_a = FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone()));
+    let provider_a = FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone()));
     let provider_b = SecondWalk::factory(kit.clone());
-    let vocab_a = Fillers::vocabulary(&provider_a());
+    let vocab_a = Fillers::vocabulary(&provider_a.worker());
     let vocab_b = Fillers::vocabulary(&provider_b());
-    let first = NumberedWalk::try_from((
+    let first = crate::numbering::new(
         provider_a,
-        ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        crate::fixture_symbols::new(kit.clone()),
+        || token_words::factory::new(crate::author_fixture::table(), kit.clone()),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
-    ))
+        connection_builder::cells(),
+    )
     .expect("first");
-    let second = NumberedWalk::try_from((
+    let second = crate::numbering::new(
         provider_b,
-        ryo_symbols::factory::new(kit.clone()),
-        || SymbolTableService,
+        crate::fixture_symbols::new(kit.clone()),
+        || token_words::factory::new(crate::author_fixture::table(), kit.clone()),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
-    ))
+        connection_builder::cells(),
+    )
     .expect("second");
 
-    let pub_a = ConnectionService.fixed(&vocab_a.fixed, FixedWord::from(0_u32));
-    let fn_a = ConnectionService.fixed(&vocab_a.fixed, FixedWord::from(1_u32));
-    let let_b = ConnectionService.fixed(&vocab_b.fixed, FixedWord::from(0_u32));
-    let pub_b = ConnectionService.fixed(&vocab_b.fixed, FixedWord::from(1_u32));
+    let pub_a = fixed::factory::new(Off).fixed(&vocab_a.fixed, FixedWord::from(0_u32));
+    let fn_a = fixed::factory::new(Off).fixed(&vocab_a.fixed, FixedWord::from(1_u32));
+    let let_b = fixed::factory::new(Off).fixed(&vocab_b.fixed, FixedWord::from(0_u32));
+    let pub_b = fixed::factory::new(Off).fixed(&vocab_b.fixed, FixedWord::from(1_u32));
     assert_ne!(pub_a, pub_b, "independent fixed word numbering");
 
     let (mut r_a, mut r_b) = (first.open_typed(), second.open_typed());
     let mut ctx = (NoProject::undeclared(), Symbols::default());
     let mut check_a = FixedCheck {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::fixture_symbols::new(Off),
         expected_pub: pub_a,
         expected_other: fn_a,
         other_text: b"fn",
     };
     let mut check_b = FixedCheck {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::fixture_symbols::new(Off),
         expected_pub: pub_b,
         expected_other: let_b,
         other_text: b"let",

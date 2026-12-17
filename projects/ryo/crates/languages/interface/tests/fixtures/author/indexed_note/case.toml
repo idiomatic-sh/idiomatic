@@ -9,7 +9,7 @@ producer = "Handwritten request and independent expected answers from the langua
 "language.notes.assign" = "src/author/concepts/notes/service.rs"
 
 [entry_clocks]
-"language.notes.assign" = "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note"
+"language.notes.assign" = "ryo_language::author::concepts::notes::service::NotesService.set_note"
 
 [operations]
 "language.notes.assign" = 1
@@ -19,7 +19,7 @@ producer = "Handwritten request and independent expected answers from the langua
 
 [[points]]
 operation = "language.notes.assign"
-point = "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note"
+point = "ryo_language::author::concepts::notes::service::NotesService.set_note"
 calls = 1
 counts = {}
 

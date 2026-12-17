@@ -1,17 +1,16 @@
-//! Construct the collector for the selected project entry source.
-
-use super::interface::{ProjectEntryServicePort, ProjectEntrySource};
-use super::service::ProjectEntryService;
+//! Compose one language's project and worker construction policies.
+use super::interface::ProjectServicePort;
+use super::service::ProjectService;
 use instrumentation::Instruments;
 
-/// Use the linked project's recorder for the lifetime of its borrowed entry writer.
-pub(crate) fn new<'a, I, P>(
-    instruments: &'a I,
-    source: ProjectEntrySource<'a, P>,
-) -> impl ProjectEntryServicePort + 'a
+/// Bind independently selected project and worker inputs to the registration kit.
+pub(crate) fn new<I, P, W>(
+    instruments: I,
+    project: P,
+    worker: W,
+) -> impl ProjectServicePort<I, Project = P, Worker = W>
 where
     I: Instruments,
-    P: ?Sized,
 {
-    ProjectEntryService::new(instruments, source)
+    ProjectService::new(instruments, project, worker)
 }

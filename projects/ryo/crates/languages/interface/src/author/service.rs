@@ -1,20 +1,64 @@
-//! Freeze validated provider spellings into the shared registration dictionary.
-use super::concepts::symbol_table::types::SymbolText;
-use super::types::{
-    ByteSlice, Bytes, CheckedNames, EntryObservation, FixedWord, ManifestName, NameNote,
-    ObservedEntries, Why,
-};
+//! Freeze validated names into the worker's shared base dictionary.
+use super::interface::{AuthorServicePort, FrozenVocabulary};
+use super::types::{ByteSlice, Bytes, EntryObservation, ObservedEntries};
+use crate::author::schema::CheckedNames;
+use crate::author::types::{FixedWord, ManifestName, NameNote, Why};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
-use crate::walk::interface::AuthorServicePort;
+use std::sync::Arc;
+
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount};
-use ryo_table::table::types::{Count, NameText, Offset};
-use ryo_tree::tree_read::types::KindBits;
-use std::sync::Arc;
+/// Creates the immutable base shared by fact and named-relation dictionaries at link time.
+pub(super) struct AuthorService<I: Instruments, D> {
+    /// Opens the shared vocabulary layer.
+    dictionaries: D,
+    /// Instrument selection of the linking worker.
+    instruments: I,
+}
 
-/// Owned byte buffer backing `Bytes` mutations inside `ryo_language`.
-type ByteBuffer = Vec<u8>;
+impl<I: Instruments, D: Dictionaries<Instruments = I>> AuthorService<I, D> {
+    /// Borrows the instruments used by the linked language.
+    pub(super) fn new(dictionaries: D, instruments: I) -> Self {
+        Self {
+            dictionaries,
+            instruments,
+        }
+    }
+}
+impl<I, D> AuthorServicePort for AuthorService<I, D>
+where
+    I: Instruments,
+    D: Dictionaries<Instruments = I>,
+{
+    type Dictionaries = D;
+    type Instruments = I;
+    /// Assigns the empty spelling to slot zero, then interns the validated names in order.
+    fn freeze(&self, names: CheckedNames<'_>) -> FrozenVocabulary<D> {
+        let start = self
+            .instruments
+            .enter(PointName::from(LanguagePoint::VocabularyFreeze));
+        let mut words = self.dictionaries.layer(&FrozenDictionary::default());
+        let _empty = self
+            .dictionaries
+            .intern(&mut words, TextBytes::from(&[][..]));
+        for &name in names.as_ref() {
+            let text: &str = name.into();
+            let _id = self
+                .dictionaries
+                .intern(&mut words, TextBytes::from(text.as_bytes()));
+        }
+        let base = self.dictionaries.freeze(words);
+        self.instruments.leave(
+            start,
+            &[MeasurementCount {
+                name: CountName::from(LanguageCount::Entries),
+                value: CountAmount::from(u64::from(TextCount::from(&base))),
+            }],
+        );
+        (base, self.dictionaries.clone())
+    }
+}
 
 /// Four little-endian bytes encoding a 32-bit word (`NameNote`, `FixedWord`).
 type LeWordBytes = [u8; 4];
@@ -28,53 +72,6 @@ const EMPTY_STR: &str = match core::str::from_utf8(&[]) {
     Err(_) => panic!("empty slice is valid UTF-8"),
 };
 
-impl<'a> ByteSlice<'a> {
-    /// Borrow exactly the span `start..end`. Report unavailable bytes separately
-    /// from invalid UTF-8. A valid empty range is a present, empty spelling.
-    #[inline]
-    #[must_use = "returns the spelling or the reason it is unavailable"]
-    pub fn text_between(self, start: Offset, end: Offset) -> SymbolText<'a> {
-        let source = <&[u8]>::from(self);
-        let (Ok(from), Ok(to)) = (
-            usize::try_from(u32::from(start)),
-            usize::try_from(u32::from(end)),
-        ) else {
-            return SymbolText::NoBytes;
-        };
-        match source.get(from..to).map(std::str::from_utf8) {
-            Some(Ok(spelling)) => SymbolText::Text(NameText::from(spelling)),
-            Some(Err(_)) => SymbolText::NotUtf8,
-            None => SymbolText::NoBytes,
-        }
-    }
-
-    /// Spell a row that must keep its position even when its source has no text.
-    /// Use [`Self::text_between`] if an invalid span must differ from an empty name.
-    #[inline]
-    #[must_use = "returns the complete spelling or the empty row name"]
-    pub fn row_text(self, start: Offset, end: Offset) -> NameText<'a> {
-        match self.text_between(start, end) {
-            SymbolText::Text(spelling) => spelling,
-            SymbolText::NoBytes | SymbolText::NotUtf8 => NameText::default(),
-        }
-    }
-}
-
-impl Bytes {
-    /// Borrows this buffer as a `ByteSlice`.
-    #[inline]
-    #[must_use = "discarding the byte slice drops the borrowed view"]
-    pub fn as_slice(&self) -> ByteSlice<'_> {
-        ByteSlice::from(self.0.as_slice())
-    }
-
-    /// Borrows the underlying byte vector mutably inside `ryo_language`.
-    #[inline]
-    pub(crate) const fn as_mut_vec(&mut self) -> &mut ByteBuffer {
-        &mut self.0
-    }
-}
-
 impl NameNote {
     /// Constructs a `NameNote` from its four little-endian bytes.
     #[inline]
@@ -83,7 +80,6 @@ impl NameNote {
         Self(u32::from_le_bytes(bytes))
     }
 }
-
 impl ManifestName {
     /// Constructs a `ManifestName` from a static UTF-8 byte literal.
     ///
@@ -104,23 +100,6 @@ impl ManifestName {
         }
     }
 }
-
-impl ObservedEntries {
-    /// Sorts `entries` stably by path (retaining duplicate paths and their relative order).
-    #[must_use = "discarding the observed entries drops the sorted observation batch"]
-    pub fn new(mut entries: Vec<EntryObservation>) -> Self {
-        entries.sort_by(|left, right| left.path.cmp(&right.path));
-        Self(Arc::from(entries))
-    }
-
-    /// Borrows the stably sorted observation slice.
-    #[inline]
-    #[must_use = "discarding the observation slice drops the borrowed entries"]
-    pub fn as_slice(&self) -> &[EntryObservation] {
-        &self.0
-    }
-}
-
 impl Why {
     /// Constructs a `Why` from a static UTF-8 byte literal.
     ///
@@ -138,7 +117,6 @@ impl Why {
         }
     }
 }
-
 impl FixedWord {
     /// Constructs a `FixedWord` from its four little-endian bytes.
     #[inline]
@@ -148,120 +126,20 @@ impl FixedWord {
     }
 }
 
-impl<'n> CheckedNames<'n> {
-    /// Borrows the validated fixed-name slice inside the crate.
-    #[inline]
-    pub(crate) const fn as_slice(self) -> &'n [NameText<'n>] {
-        self.0
+impl<'a> From<&'a Bytes> for ByteSlice<'a> {
+    fn from(bytes: &'a Bytes) -> Self {
+        ByteSlice::from(bytes.0.as_slice())
     }
 }
-
-/// Two little-endian bytes encoding a `KindBits` value in `const` macro expansions.
-type KindRawBytes = [u8; 2];
-
-/// Enum variant count accepted by `count_to_u16` in `const` macro expansions.
-type KindVariantCount = usize;
-
-/// Narrowed 16-bit vocabulary offset produced by `count_to_u16`.
-type KindOffsetWord = u16;
-
-/// Decodes two little-endian bytes into a `KindBits` inside `const` `kinds!` expansions.
-#[doc(hidden)]
-#[inline]
-#[must_use = "discarding the decoded kind bits drops the grammar code"]
-pub const fn kind_bits_from_le_bytes(bytes: KindRawBytes) -> KindBits {
-    KindBits(u16::from_le_bytes(bytes))
-}
-
-/// Converts a vocabulary enum variant count into `u16` inside `const` `kinds!` expansions.
-///
-/// # Panics
-///
-/// Panics if `count` exceeds `u16::MAX` (65535).
-#[doc(hidden)]
-#[inline]
-#[must_use = "discarding the converted count drops the kind offset"]
-pub const fn count_to_u16(count: KindVariantCount) -> KindOffsetWord {
-    assert!(
-        count <= 65_535_usize,
-        "kind vocabulary variant count exceeds u16::MAX"
-    );
-    let [low, high, ..] = count.to_le_bytes();
-    u16::from_le_bytes([low, high])
-}
-
-/// Verifies at compile time that a `kinds!` vocabulary does not exceed `ryo_tree::tree_read::types::KindBits::KIND_LIMIT`.
-///
-/// # Panics
-///
-/// Panics if `total` exceeds `ryo_tree::tree_read::types::KindBits::KIND_LIMIT`.
-#[doc(hidden)]
-#[inline]
-pub const fn assert_within_kind_limit(total: KindOffsetWord) {
-    let mut small = 0_u16;
-    let mut wide = 0_usize;
-    let limit = loop {
-        let candidate = Count(wide);
-        if let KindBits::KIND_LIMIT = candidate {
-            break small;
-        }
-        match small.checked_add(1_u16) {
-            Some(next) => {
-                small = next;
-                wide += 1_usize;
-            }
-            None => break u16::MAX,
-        }
-    };
-    assert!(
-        total <= limit,
-        "kinds! total vocabulary size exceeds KIND_LIMIT",
-    );
-}
-
-/// Creates the immutable base shared by fact and named-relation dictionaries at link time.
-pub(super) struct AuthorService<'i, I: Instruments, D> {
-    /// Opens the shared vocabulary layer.
-    dictionaries: &'i D,
-    /// Instrument selection of the linking worker.
-    instruments: &'i I,
-}
-
-impl<'i, I: Instruments, D: Dictionaries<Instruments = I>> AuthorService<'i, I, D> {
-    /// Borrows the instruments used by the linked language.
-    pub(super) fn new(dictionaries: &'i D, instruments: &'i I) -> Self {
-        Self {
-            dictionaries,
-            instruments,
-        }
+impl AsRef<[u8]> for Bytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
     }
 }
-impl<I: Instruments, D: Dictionaries<Instruments = I>> AuthorServicePort
-    for AuthorService<'_, I, D>
-{
-    /// Assigns the empty spelling to slot zero, then interns the validated names in order.
-    fn freeze(&self, names: CheckedNames<'_>) -> FrozenDictionary {
-        let start = self
-            .instruments
-            .enter(PointName::from(LanguagePoint::VocabularyFreeze));
-        let mut words = self.dictionaries.layer(&FrozenDictionary::default());
-        let _empty = self
-            .dictionaries
-            .intern(&mut words, TextBytes::from(EMPTY_STR.as_bytes()));
-        for &name in names.as_slice() {
-            let text: &str = name.into();
-            let _id = self
-                .dictionaries
-                .intern(&mut words, TextBytes::from(text.as_bytes()));
-        }
-        let base = self.dictionaries.freeze(words);
-        self.instruments.leave(
-            start,
-            &[MeasurementCount {
-                name: CountName::from(LanguageCount::Entries),
-                value: CountAmount::from(u64::from(TextCount::from(&base))),
-            }],
-        );
-        base
+impl From<Vec<EntryObservation>> for ObservedEntries {
+    /// Sorts `entries` stably by path (retaining duplicate paths and their relative order).
+    fn from(mut entries: Vec<EntryObservation>) -> Self {
+        entries.sort_by(|left, right| left.path.cmp(&right.path));
+        Self(Arc::from(entries))
     }
 }

@@ -1,16 +1,33 @@
 //! Second local language double with distinct vocabulary and shared skip directory.
 use crate::recorder::PointLog;
-use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use crate::subject::{
-    AbsenceCause, Count, Coverage, Expansions, FLOAT_TEXT_BYTES, FieldNames, FileCompleteness,
-    FileRelation, FillCompleteness, Fillers, FixedNames, KindBits, NameText, Offset,
-    OptionalCapability, ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, ProjectUse,
-    ReasonName, Recognition, Relation, SkippedDirectory, SourcePath, SourceWords,
-    SyntaxCompleteness, TextCarriage, UnknownName, UnknownReason, WalkError, WalkKinds,
-    WalkRequest, WalkVocabulary,
+use crate::subject::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
+use crate::subject::author::types::{FixedNames, SourcePath, SyntaxCompleteness};
+use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::subject::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use crate::subject::connection::concepts::parsed_file_visit::types::ParsedFile;
+use crate::subject::connection::concepts::source_words::types::SourceWords;
+use crate::subject::connection::concepts::vocabulary::types::{
+    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
+use crate::subject::connection::errors::WalkError;
+use crate::subject::connection::types::{
+    Coverage, FileCompleteness, FileRelation, FillCompleteness, ProjectUse, Recognition,
+    WalkRequest,
+};
+use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use crate::subject::walk::concepts::walk_provider::interface::WalkServicePort;
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
-use ryo_language::{FieldCode, FileNotes, NamedFills, NoSyntaxRenderer, TableFill, TreeRead};
+use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::terms::types::{AbsenceCause, ReasonName, UnknownName, UnknownReason};
+use ryo_table::table::types::{Count, NameText, Offset};
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
+use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
+use ryo_tree::tree_read::types::FieldCode;
+use ryo_tree::tree_read::types::KindBits;
 use std::path::Path;
 use std::sync::OnceLock;
 
@@ -49,9 +66,9 @@ impl Fillers for SecondWalk {
     type File<'f> = ();
     type Renderer = NoSyntaxRenderer;
 
-    ryo_language::each_relation!(ryo_language::no_fillers);
+    ryo_relations::each_relation!(ryo_language::no_fillers);
 
-    fn completeness(&(): &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, &(): &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -60,16 +77,16 @@ impl Fillers for SecondWalk {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
-    fn fills_are_complete(&(): &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, &(): &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
     fn spells(&self, _: KindBits) -> TextCarriage {
@@ -100,7 +117,7 @@ impl WalkProviderServicePort for SecondWalk {
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
-    type Scratch = ();
+    type Scratch = EmptyScratchReader;
 
     const KIND_COUNT: Count = FLOAT_TEXT_BYTES;
 
@@ -140,11 +157,11 @@ impl WalkProviderServicePort for SecondWalk {
     }
 }
 
-impl<Tree: TreeRead, V: ParsedVisitServicePort<SecondWalk>> WalkUseCase
-    for WalkUseCaseImpl<(&SecondWalk, &mut Tree, &mut (), &mut V)>
+impl<Tree: TreeRead, V: ParsedVisitServicePort<SecondWalk>> WalkServicePort
+    for WalkUseCaseImpl<(&SecondWalk, &mut Tree, &mut EmptyScratchReader, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (_, tree, (), visit) = &mut self.0;
+        let (_, tree, _, visit) = &mut self.0;
         tree.enter_node(
             KindBits::from(1_u16),
             FieldCode::NO_FIELD,

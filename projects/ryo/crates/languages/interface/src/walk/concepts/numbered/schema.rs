@@ -1,90 +1,64 @@
-//! Admit one worker factory and its frozen vocabulary to registration.
-use crate::author::concepts::symbol_table::interface::SymbolTable;
+//! Register the worker whose grammar supplied these validated spellings.
 use crate::author::errors::FixedNamesError;
-use crate::author::types::CheckedNames;
+use crate::author::interface::AuthorServicePort;
+use crate::author::schema::CheckedNames;
+use crate::connection::concepts::fillers::interface::FillersServicePort as _;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
-use crate::connection::interface::Fillers as _;
-use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
+
+use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use instrumentation::{Instruments, PointName};
-use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_tree::trees::interface::TreesServicePort;
 
-/// Wraps a worker factory and its checked vocabulary as a walk engine.
-///
-/// Conversion keeps the registration worker and freezes its fixed names before
-/// calling the supplied function once to select the symbol table.
-///
-/// # Errors
-///
-/// [`NumberedWalk::try_from`] returns [`FixedNamesError::Empty`] with the position
-/// of an empty name or [`FixedNamesError::Twice`] with the first and repeated
-/// positions of a duplicate name.
-pub struct NumberedWalk<W, I, D, S, Trees>
-where
-    Trees: TreesServicePort,
-    W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    I: Instruments,
-{
-    /// Factory selected by the provider for every reader.
+/// Policies shared by the readers of one registered language.
+#[derive(Clone, Copy, Debug)]
+pub struct ReaderParts<S, T, E> {
+    /// Token spelling policy selected by the registrar.
+    pub tokens: S,
+    /// Syntax storage and lookup operations.
+    pub trees: T,
+    /// Typed receiver for the first parsed file.
+    pub visits: E,
+}
+
+/// Proof that the registration worker's vocabulary is valid and its names have been frozen.
+#[derive(Debug)]
+pub struct CheckedVocabulary<W, Worker, D> {
+    /// The only factory permitted to spawn workers for this grammar.
     pub(super) workers: W,
-    /// Tree factory selected at registration.
-    pub(super) trees: Trees,
-    /// Registration instance used exclusively for metadata.
-    pub(super) walk: W::Worker,
-    /// Shared spelling policy supplied at registration.
-    pub(super) table: S,
-    /// Factory for per-worker dictionaries.
+    /// Metadata source inspected during registration.
+    pub(super) walk: Worker,
+    /// Dictionary policy used to freeze and later extend the same vocabulary.
     pub(super) dictionaries: D,
-    /// Grammar and fixed names validated once before the language was published.
+    /// Validated grammar.
     pub(super) vocabulary: WalkVocabulary,
-    /// Frozen base dictionary containing `""` at slot 0 followed by checked fixed names.
-    pub(super) base: FrozenDictionary,
-    /// Measuring adapter injected at link time.
-    pub(super) instruments: I,
-}
-
-/// Validated spellings published with the empty slot reserved.
-pub(crate) struct FixedVocabulary(pub(crate) FrozenDictionary);
-
-/// Grammar and dictionary frozen together before binding the symbol policy.
-pub(super) struct CheckedVocabulary {
-    /// Grammar of the registration worker.
-    pub(super) vocabulary: WalkVocabulary,
-    /// Fixed names frozen in their declared order.
+    /// Frozen spelling base used by both per-file dictionaries.
     pub(super) base: FrozenDictionary,
 }
-
-impl<W, I, D, S, F, Trees> TryFrom<(W, D, F, I, Trees)> for NumberedWalk<W, I, D, S, Trees>
+impl<W, D, A, I> TryFrom<(W, A, &I)> for CheckedVocabulary<W, W::Worker, D>
 where
-    Trees: TreesServicePort,
-    F: FnOnce() -> S,
-    S: SymbolTable + Send + Sync + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
-    D: Dictionaries<Instruments = I>,
+    D: InternServicePort<Instruments = I>,
+    A: AuthorServicePort<Dictionaries = D, Instruments = I>,
     I: Instruments,
 {
     type Error = FixedNamesError;
-
-    fn try_from(
-        (workers, dictionaries, select_table, instruments, trees): (W, D, F, I, Trees),
-    ) -> Result<Self, Self::Error> {
-        let start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
+    fn try_from((workers, author, instruments): (W, A, &I)) -> Result<Self, Self::Error> {
         let walk = workers.worker();
+        let start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
+
         let vocabulary = walk.vocabulary();
         instruments.leave(start, &[]);
-
         let checked = CheckedNames::try_from(vocabulary.fixed.0.as_slice())?;
-        let FixedVocabulary(base) = FixedVocabulary::from((&dictionaries, &instruments, checked));
-        Ok(Self::new(
+        let (base, dictionaries) = author.freeze(checked);
+        Ok(Self {
             workers,
             walk,
             dictionaries,
-            select_table(),
-            instruments,
-            CheckedVocabulary { vocabulary, base },
-            trees,
-        ))
+            vocabulary,
+            base,
+        })
     }
 }

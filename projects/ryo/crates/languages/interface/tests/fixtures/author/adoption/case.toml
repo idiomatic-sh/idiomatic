@@ -9,7 +9,7 @@ producer = "Handwritten request and independent expected answers from the langua
 "language.expansion.adopt" = "src/author/concepts/expansion_marks/service.rs"
 
 [entry_clocks]
-"language.expansion.adopt" = "ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService.adopt"
+"language.expansion.adopt" = "ryo_language::author::concepts::expansion_marks::service::ExpansionMarksService.adopt"
 
 [operations]
 "language.expansion.adopt" = 1
@@ -19,7 +19,7 @@ producer = "Handwritten request and independent expected answers from the langua
 
 [[points]]
 operation = "language.expansion.adopt"
-point = "ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService.adopt"
+point = "ryo_language::author::concepts::expansion_marks::service::ExpansionMarksService.adopt"
 calls = 1
 counts = {}
 

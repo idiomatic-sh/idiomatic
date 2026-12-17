@@ -41,14 +41,6 @@ impl FloatBits {
     }
 }
 
-impl FloatBuffer {
-    /// Borrows the underlying stack byte slice mutably inside the concept.
-    #[inline]
-    pub(super) const fn as_mut_slice(&mut self) -> &mut FloatTextSlice {
-        &mut self.0
-    }
-}
-
 /// Shared property reader and binary64 decoder with the worker's recorder.
 #[derive(Clone, Debug)]
 pub(super) struct DecodedService<I: Instruments> {
@@ -58,7 +50,7 @@ pub(super) struct DecodedService<I: Instruments> {
 
 impl<I: Instruments> DecodedService<I> {
     /// Bind the recorder once before reading any file.
-    pub(super) const fn new(instruments: I) -> Self {
+    pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
@@ -93,9 +85,9 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
         at: Position,
         property: PropertyId,
     ) -> DecodedText<'e> {
-        let table = &elements.inner().engine;
+        let table = &elements.as_ref().engine;
         let properties = &table.decoded;
-        let text = <&[u8]>::from(table.decoded_text.as_slice());
+        let text = table.decoded_text.as_ref();
         let target = ElementPropertyKey {
             element: at,
             property,
@@ -124,7 +116,7 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
 /// Write the canonical decimal spelling directly into caller-owned storage.
 fn spell(bits: FloatBits, buffer: &mut FloatBuffer) -> NameText<'_> {
     let value = f64::from_bits(u64::from(bits));
-    let storage = buffer.as_mut_slice();
+    let storage: &mut FloatTextSlice = &mut buffer.0;
     let mut written = {
         let mut rest: &mut [u8] = storage;
         if write!(rest, "{value}").is_err() {
@@ -191,7 +183,7 @@ fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         return Flag::Lowered;
     }
     let mut buffer = FloatBuffer::default();
-    let storage = buffer.as_mut_slice();
+    let storage: &mut FloatTextSlice = &mut buffer.0;
     let printed_len = {
         let mut rest: &mut [u8] = storage;
         if write!(rest, "{value:.0$e}", significant - 1_usize).is_err() {
@@ -295,4 +287,11 @@ fn prefixed_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         }
     }
     Flag::Raised
+}
+
+impl Default for FloatBuffer {
+    #[inline]
+    fn default() -> Self {
+        Self([0_u8; FLOAT_TEXT_CAPACITY])
+    }
 }

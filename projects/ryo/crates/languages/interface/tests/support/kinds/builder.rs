@@ -1,11 +1,12 @@
 //! Requests for the shared language author operations.
 use crate::language_capture;
-use ryo_language::author::concepts::kind_index::service::KindIndexService;
-use ryo_language::{NameText, WalkKinds};
+use ryo_language::author::concepts::kind_index::interface::KindIndexServicePort as _;
+use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
+use ryo_table::table::types::NameText;
 
 /// A grammar can assign several codes the same spelling.
 pub(crate) struct KindReplay;
@@ -45,7 +46,8 @@ impl ReplayCase<RecordingKit> for KindReplay {
     }
 
     fn run((names, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        KindIndexService::new(kit).collect_names(names.iter().copied().map(NameText::from))
+        ryo_language::author::concepts::kind_index::factory::new(kit.clone())
+            .collect_names(names.iter().copied().map(NameText::from))
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)

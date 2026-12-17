@@ -9,7 +9,7 @@ producer = "Handwritten request and independent expected answers from the langua
 "language.flow.step_word" = "src/author/concepts/flow/service.rs"
 
 [entry_clocks]
-"language.flow.step_word" = "ryo_language::author::concepts::flow::service::FlowWordsService.flow_step_word"
+"language.flow.step_word" = "ryo_language::author::concepts::flow::service::FlowService.flow_step_word"
 
 [operations]
 "language.flow.step_word" = 1
@@ -19,7 +19,7 @@ producer = "Handwritten request and independent expected answers from the langua
 
 [[points]]
 operation = "language.flow.step_word"
-point = "ryo_language::author::concepts::flow::service::FlowWordsService.flow_step_word"
+point = "ryo_language::author::concepts::flow::service::FlowService.flow_step_word"
 calls = 1
 counts = {}
 

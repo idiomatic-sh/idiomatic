@@ -72,19 +72,6 @@ pub struct RetainedKeyIndex<Class, Word> {
     pub(crate) state: KeyState,
 }
 
-impl<Class, Word> Default for RetainedKeyIndex<Class, Word> {
-    fn default() -> Self {
-        Self {
-            classes: Vec::new(),
-            words: Vec::new(),
-            records: Vec::new(),
-            buckets: FxHashMap::default(),
-            scratch: Vec::new(),
-            state: KeyState::default(),
-        }
-    }
-}
-
 /// Index into `RetainedKeyIndex::records`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KeyRecordIndex(pub usize);
@@ -132,6 +119,8 @@ pub(crate) enum KeyState {
     /// Freshly cleared; keys have not been built for this file yet.
     #[default]
     Fresh,
+    /// A pass has started and has not yet committed every classification.
+    Building,
     /// Complete index covering every eligible occurrence.
     Complete,
     /// Syntax diagnostics prevented building shape classes.

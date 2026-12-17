@@ -1,11 +1,18 @@
 //! Decoder for captured language requests and their independent count receipts.
+use crate::author_fixture;
 use instrumentation::Off;
-use ryo_language::{
-    ElementReads as _, ElementReadsService, Elements, FieldCode, KeyStep, KeyWordPush, Keys,
-    Position, PreparedShapes, ProjectInputsServicePort as _, RetainedKeyIndex, ShapeClass,
-    ShapeIndex, ShapeWord, Shapes as _, StructuralKeySlot, Symbols,
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::keys::interface::KeysServicePort as Keys;
+use ryo_language::author::concepts::keys::types::{
+    KeyStep, KeyWordPush, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
 };
+use ryo_language::author::concepts::shapes::interface::ShapesServicePort as _;
+use ryo_language::author::concepts::shapes::types::{PreparedShapes, ShapeClass, ShapeIndex};
+use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_replay::{Capture, OperationId, ReplayError};
+use ryo_table::table::types::Position;
+use ryo_tree::tree_read::types::FieldCode;
 use ryo_tree::tree_read::types::Flags;
 use std::array::TryFromSliceError;
 
@@ -551,7 +558,7 @@ pub(crate) fn describe_key(
     index: &mut RetainedKeyIndex<Position, ShapeWord>,
     assigned: &[StructuralKeySlot],
 ) -> KeyStep {
-    let reads = ElementReadsService;
+    let reads = author_fixture::reads();
     if u16::from(reads.flags_at(elements, at)) & u16::from(Flags::TOKEN) != 0 {
         return KeyStep::Skipped;
     }
@@ -603,8 +610,8 @@ pub(crate) fn verify_shapes(
 ) -> Result<(), ReplayError> {
     match classes {
         PreparedShapes::Ready(classes) => {
-            let reads = ElementReadsService;
-            let shapes = ryo_language::factory::new(Off).shapes();
+            let reads = author_fixture::reads();
+            let shapes = crate::fixture_inputs::shapes(Off);
             let actual =
                 reads
                     .positions(elements)

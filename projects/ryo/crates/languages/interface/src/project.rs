@@ -1,8 +1,11 @@
-//! Repository-level project contract, `reads!` macro, and `LinkedProject`.
-
+//! Repository-level project providers and linked workers.
 pub mod concepts;
+
 pub(crate) mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
+pub mod types;
+#[cfg(test)]
+mod types_test;

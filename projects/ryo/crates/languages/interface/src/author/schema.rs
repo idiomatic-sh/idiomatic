@@ -32,3 +32,9 @@ impl<'n> TryFrom<&'n [NameText<'n>]> for CheckedNames<'n> {
         Ok(Self(names))
     }
 }
+
+impl<'n> AsRef<[NameText<'n>]> for CheckedNames<'n> {
+    fn as_ref(&self) -> &[NameText<'n>] {
+        self.0
+    }
+}

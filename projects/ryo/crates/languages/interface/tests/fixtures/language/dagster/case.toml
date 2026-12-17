@@ -64,31 +64,40 @@ roles = ["expected"]
 sha256 = "69eb21c78567fbd22a2e9700a7be473bb6a6f8de933f8e561aea839eaf590c20"
 
 [entry_clocks]
-"language.project_inputs.shapes" = "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
+"language.registrar.select" = "ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table"
+"language.shapes.clear" = "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
+"language.keys.clear" = "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
+"language.project_inputs.shapes" = "ryo_language::author::concepts::shapes::service::ShapesService.new"
 
 [components]
-"language.project_inputs.shapes" = "src/project/concepts/inputs/service.rs"
-"language.project.append" = "src/project/service.rs"
-"language.keys.classify" = "src/author/concepts/keys/service.rs"
-"language.shapes.index" = "src/author/concepts/shapes/service.rs"
+"language.registrar.select" = "src/walk/concepts/registrar/service.rs"
+"language.shapes.clear" = "src/author/concepts/shapes/service.rs"
+"language.keys.clear" = "src/author/concepts/keys/service.rs"
+"language.project_inputs.shapes" = "src/author/concepts/shapes/service.rs"
+"language.project.append" = "src/project/concepts/project_entry/service.rs"
+"language.keys.classify" = "src/author/concepts/key_classes/service.rs"
+"language.shapes.index" = "src/author/concepts/shape_classes/service.rs"
 "language.diagnostics.rows" = "src/author/concepts/diagnostics/service.rs"
 "language.project.manifest_demand" = "src/connection/concepts/manifest/service.rs"
 "language.project.candidates" = "src/connection/concepts/language_port/service.rs"
 "language.vocabulary.freeze" = "src/author/service.rs"
-"language.token_words" = "src/author/concepts/symbol_table/service.rs"
+"language.token_words" = "src/author/concepts/token_words/service.rs"
 "language.project.delivery" = "src/connection/concepts/project_rows/service.rs"
 "language.columns.submit" = "src/connection/concepts/filler_writer/service.rs"
 "language.project_entries" = "src/connection/concepts/language_port/service.rs"
-"language.fill.token_link" = "src/connection/service.rs"
+"language.fill.token_link" = "src/connection/concepts/facts/service.rs"
 "language.walk" = "src/walk/concepts/numbered/service.rs"
-"language.numbered_visit" = "src/connection/concepts/file_visit/service.rs"
+"language.numbered_visit" = "src/connection/concepts/parsed_file_visit/service.rs"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]
+"language.registrar.select" = 1
 "language.project_inputs.shapes" = 1
 "language.project.append" = 1
 "language.keys.classify" = 1
+"language.keys.clear" = 1
 "language.shapes.index" = 1
+"language.shapes.clear" = 1
 "language.diagnostics.rows" = 1
 "language.project.manifest_demand" = 1
 "language.project.candidates" = 1
@@ -160,6 +169,13 @@ point = "language.fill.token_link"
 calls = 20
 counts = { rows = 73 }
 outcomes = { written = 20 }
+
+# Each whole or keyed token-link row is encoded once before submission.
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "relations.cells.encode-row"
+calls = 73
+counts = {}
 
 [[points]]
 operation = "language.connection.fill_and_read"
@@ -269,6 +285,13 @@ counts = {}
 operation = "language.walk.visit_batch"
 point = "performance::numbered_fake::BatchTokenLinkFill.fill"
 calls = 10
+counts = {}
+
+# Every submitted walk token-link row requires one cell encoding.
+[[points]]
+operation = "language.walk.visit_batch"
+point = "relations.cells.encode-row"
+calls = 63
 counts = {}
 
 [[points]]
@@ -404,10 +427,22 @@ calls = 1
 counts = { rows = 1 }
 
 [[points]]
+operation = "language.keys.clear"
+point = "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
+calls = 1
+counts = {}
+
+[[points]]
 operation = "language.keys.classify"
 point = "language.keys.classify"
 calls = 1
 counts = { elements = 42 }
+
+[[points]]
+operation = "language.shapes.clear"
+point = "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
+calls = 1
+counts = {}
 
 [[points]]
 operation = "language.shapes.index"
@@ -435,15 +470,18 @@ counts = { entries = 4 }
 
 [[points]]
 operation = "language.project_inputs.shapes"
-point = "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
+point = "ryo_language::author::concepts::shapes::service::ShapesService.new"
 calls = 1
 counts = {}
 
 [expected_outputs]
+"language.registrar.select" = ["fact-slots", "named-slots", "private-file-spelling"]
 "language.project_inputs.shapes" = ["representatives"]
 "language.project.append" = ["ordered-provider-paths"]
 "language.keys.classify" = ["complete", "representatives"]
+"language.keys.clear" = ["complete","representatives"]
 "language.shapes.index" = ["representatives"]
+"language.shapes.clear" = ["representatives"]
 "language.diagnostics.rows" = ["diagnostic-rows", "complete-batch"]
 "language.project.manifest_demand" = ["distinct-sorted-paths"]
 "language.project.candidates" = ["distinct-sorted-paths"]
@@ -460,3 +498,9 @@ counts = {}
 "language.connection.fill_and_read" = ["filled-rows", "keyed-rows", "named-rows", "syntax-errors", "rendered", "project-rows", "linked-count", "linked-declarations", "fixed-words"]
 "language.walk.visit_batch" = ["files-walked", "elements", "token-words", "filled-rows", "projections"]
 "language.project.resolve_manifests" = ["entries", "workspace-rows", "dep-rows", "file-rows", "refused", "coverage"]
+
+[[points]]
+operation = "language.registrar.select"
+point = "ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table"
+calls = 1
+counts = {}

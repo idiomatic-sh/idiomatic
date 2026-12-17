@@ -1,15 +1,20 @@
-//! Bind the selected provider and its file for the lifetime of one visit.
-
-use super::interface::{FactSource, Fillers};
-use super::service::ProviderFactSource;
+//! Register a typed language pair.
+use super::interface::ConnectionServicePort;
+use super::service::ConnectionService;
+use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::Instruments;
 
-/// Lend one worker's catalog operations over its own parsed model.
-pub fn new<'a, 'f, W, I>(worker: &'a W, file: &'a mut W::File<'f>) -> impl FactSource + 'a
+/// Bind the selected engines before the language identity is registered.
+pub fn new<W, P, I>(
+    walk: W,
+    project: P,
+    instruments: I,
+) -> impl ConnectionServicePort<Walk = W, Project = P>
 where
-    W: Fillers<Instruments = I>,
+    W: WalkEngineServicePort,
+    P: LinkedServicePort,
     I: Instruments,
-    'f: 'a,
 {
-    ProviderFactSource::new(worker, file)
+    ConnectionService::new(walk, project, instruments)
 }

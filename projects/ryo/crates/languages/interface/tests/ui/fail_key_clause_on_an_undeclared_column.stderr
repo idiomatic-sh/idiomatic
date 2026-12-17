@@ -1,10 +1,10 @@
 error[E0080]: evaluation panicked: fills! key clause names a column not declared in RelationsItem::KEYS
-  --> tests/ui/fail_key_clause_on_an_undeclared_column.rs:56:1
+  --> tests/ui/fail_key_clause_on_an_undeclared_column.rs:68:1
    |
-56 | / ryo_language::fills! {
-57 | |     BadKeyItem<I> => TokenLink, file<'f>(<BadKeyWalk as ryo_language::Fillers>::File<'f>) |_file, _words, _rows| {}
-58 | |     key(Column::TokenLink(TokenLinkColumn::LinkKind)) |_file, _words, _key, _rows| {}
-59 | | }
-   | |_^ evaluation of `<BadKeyItem<I> as ryo_language::KeyedFillItem>::KEYS::_` failed here
+68 | / ryo_language::fills! {
+69 | |     BadKeyItem<I> => TokenLink, file<'f>(<BadKeyWalk as ryo_language::connection::concepts::fillers::interface::FillersServicePort...
+70 | |     key(Column::TokenLink(TokenLinkColumn::LinkKind)) |_file, _words, _key, _rows| {}
+71 | | }
+   | |_^ evaluation of `<_::BoundReader<'_, BadKeyItem<I>, Out, Selector> as ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort>::KEYS::_` failed here
    |
    = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `ryo_language::fills` (in Nightly builds, run with -Z macro-backtrace for more info)

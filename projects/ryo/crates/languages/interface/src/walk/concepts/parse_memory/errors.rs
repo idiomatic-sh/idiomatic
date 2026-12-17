@@ -1,7 +1,7 @@
 //! Failure diagnostics for the uniform parse-memory multiplier contract.
 
 use super::types::{HeapBytes, ParseMemoryMultiplier};
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author::types::SyntaxCompleteness;
 use crate::connection::concepts::manifest::types::PerFileSupport;
 use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{FillCompleteness, RenderSupport};

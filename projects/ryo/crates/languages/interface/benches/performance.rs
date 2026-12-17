@@ -1,4 +1,5 @@
 //! Register language interface replays across the four-corpus matrix and Divan growth workloads.
+
 use author_requests::{
     AdoptionReplay, Binary64Replay, CompleteNameReplay, FlowEdgeReplay, FlowStepReplay, NoteReplay,
     ReopenReplay, TargetReplay, TokenReplay,
@@ -7,28 +8,70 @@ use divan::{Bencher, Divan};
 use file_roles::{BindingReplay, FileRoleReplay};
 use instrumentation::{Instruments, Off};
 use kind_requests::KindReplay;
+use numbered_fake::BatchWalkFactory;
 use project_requests::{ReceiptReplay, StateReplay};
-use ryo_language::{
-    Builders as _, BuildersService, ByteSlice, Decoded as _, Dictionaries, Elements, FileTrees,
-    FloatBits, FloatBuffer, KindBits, NameText, Offset, OrdinaryRegistration, Position,
-    ProjectInputsServicePort as _, RetainedKeyIndex, ShapeIndex, SourcePath, SymbolTableService,
-    Symbols, Targets as _, TargetsService, WrittenTarget,
+use ryo_language::author::concepts::diagnostics;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::{LanguageConnection, RenderSupport};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::walk::concepts::parse_memory::errors::{
+    NamingContractError, ParseMemoryError, ScratchShrinkError,
 };
+use ryo_language::walk::concepts::parse_memory::factory as memory_factory;
+use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
+use ryo_language::walk::concepts::parse_memory::types::{
+    BrokenManifestProbe, ParseMemoryMultiplier, ParseMemoryReport, ScratchShrinkReport,
+};
+use ryo_language::walk::concepts::parse_memory::types::{
+    HeapBytes, ParseMemorySample, ScratchShrinkSample,
+};
+
+use ryo_language::author::types::{PrimaryFileRole, ProjectDependencies};
+use ryo_language::connection::concepts::fixed;
+use ryo_language::project::interface::ProjectServicePort;
+use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
+use ryo_language::walk::interface::WalkServicePort as _;
+use ryo_relations::catalog::types::Column;
+use ryo_replay::ComponentKit;
+use ryo_table::table::types::Count;
+
+use author_replay::{AuthorReplay, DiagnosticsReplay, KeyReplay};
+use connection_requests::{
+    ColumnReplay, FillReplay, FixedReplay, LinkedVocabularyReplay, RegistrationReplay,
+};
+use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
+use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
+use ryo_language::author::concepts::shapes::types::ShapeIndex;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::{ByteSlice, SourcePath};
+
 use ryo_replay::{ReplayError, Suite};
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_table::table::types::{NameText, Offset, Position};
+use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 use std::io::{BufRead, Error as IoError, ErrorKind, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{hint, io};
-use suites::author::{AuthorReplay, DiagnosticsReplay, KeyReplay, PrefixReplay, ShapeReplay};
-use suites::connection::{
-    ColumnReplay, ConnectionReplay, FillReplay, LinkedVocabularyReplay, RegistrationReplay,
-};
+use suites::author::{PrefixReplay, ShapeReplay};
+use suites::connection::ConnectionReplay;
 use suites::project::{
     AppendReplay, CandidateReplay, DeliveryReplay, EntriesReplay, FileRowsReplay, ProjectReplay,
 };
 use suites::walk::{NumberedReplay, VisitReplay, VocabularyReplay, WalkReplay};
 use suites::{author, connection, project, walk};
-use walk_requests::{KeyReplay as WalkRequestsKeyReplay, ParseMemoryReplay, ScratchReplay};
+use walk_requests::{
+    KeyReplay as WalkRequestsKeyReplay, ParseMemoryReplay, ScratchInput, ScratchReplay,
+};
 
 /// Independent author service requests.
 #[path = "../tests/support/author/builder.rs"]
@@ -36,6 +79,8 @@ mod author_requests;
 /// Adapter for captured connection and language-port requests.
 #[path = "../tests/support/connection/fake.rs"]
 mod connection_fake;
+#[path = "../tests/support/connection/recorder.rs"]
+mod connection_requests;
 /// Captured paths for project file classification.
 #[path = "../tests/support/linked/builder.rs"]
 mod file_roles;
@@ -106,7 +151,7 @@ fn symbols<I>(kit: I) -> (I, impl Dictionaries<Instruments = I>)
 where
     I: Instruments,
 {
-    let dictionaries = ryo_symbols::factory::new(kit.clone());
+    let dictionaries = fixture_symbols::new(kit.clone());
     (kit, dictionaries)
 }
 /// Replay all four language interface services across the standard four-corpus matrix.
@@ -121,6 +166,7 @@ fn replay() -> Result<(), ReplayError> {
     let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_inputs");
     suite.run::<FileRoleReplay<true, true>>(inputs.join("files/case.toml"))?;
     suite.run::<BindingReplay>(inputs.join("files/case.toml"))?;
+    suite.run::<BindingReplay<true>>(inputs.join("files/case.toml"))?;
     suite.run::<StateReplay<true>>(inputs.join("context/case.toml"))?;
     suite.run::<KindReplay>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/kind_names/case.toml"),
@@ -130,7 +176,9 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite.run_corpus_matrix::<ShapeReplay<true>>(&subject_dir)?;
     suite.run_corpus_matrix::<ShapeReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<ShapeReplay<false, true>>(&subject_dir)?;
     suite.run_corpus_matrix::<KeyReplay>(&subject_dir)?;
+    suite.run_corpus_matrix::<KeyReplay<true>>(&subject_dir)?;
     suite.run::<TargetReplay>(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/author/relative_target/case.toml"),
@@ -144,11 +192,14 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_with::<Binary64Replay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/negative_zero/case.toml"),
         |kit| {
-            ryo_language::factory::new(kit.at_point(
+            fixture_inputs::decoded(kit.at_point(
                 "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
             ))
-            .decoded()
         },
+    )?;
+    suite.run::<CompleteNameReplay<true>>(
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/author/duplicate_name/case.toml"),
     )?;
     suite.run::<CompleteNameReplay>(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -172,38 +223,93 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<PrefixReplay<2>>(sources.join("empty/case.toml"))?;
     suite.run_corpus_matrix::<AuthorReplay>(&subject_dir)?;
     replay_walks(&mut suite, &subject_dir)?;
-    suite.run_corpus_matrix::<ProjectReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<FileRowsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<DeliveryReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<AppendReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<CandidateReplay<true>>(&subject_dir)?;
-    suite.run_corpus_matrix::<CandidateReplay<false>>(&subject_dir)?;
-    suite.run_corpus_matrix::<EntriesReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<ProjectReplay, _>(
+        &subject_dir,
+        |kit| move |project| ryo_language::link!(@project project,kit),
+    )?;
+    suite.run_corpus_matrix_with::<FileRowsReplay,_>(&subject_dir,|kit|move |project|ryo_language::link!(@project project,kit.at_point("language.project.file_rows")))?;
+    suite.run_corpus_matrix_with::<DeliveryReplay, _>(&subject_dir, |kit| {
+        move |operation, project| linked_fake::binding(&kit, "delivery", operation, project)
+    })?;
+    suite.run_corpus_matrix_with::<AppendReplay,_>(&subject_dir,|kit|move |project|ryo_language::link!(@project project,kit.at_point("language.project.append")))?;
+    suite.run_corpus_matrix_with::<CandidateReplay<true>, _>(&subject_dir, |kit| {
+        move |operation, project| linked_fake::binding(&kit, "entries", operation, project)
+    })?;
+    suite.run_corpus_matrix_with::<CandidateReplay<false>, _>(&subject_dir, |kit| {
+        move |operation, project| linked_fake::binding(&kit, "entries", operation, project)
+    })?;
+    suite.run_corpus_matrix_with::<EntriesReplay, _>(&subject_dir, |kit| {
+        move |operation, project| linked_fake::binding(&kit, "entries", operation, project)
+    })?;
     suite.finish()
 }
 
 /// Exercise linked workers, demand dispatch and single-file visits with their own recording kits.
 fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError> {
+    let linked = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked");
+    suite.run_with::<FixedReplay, _>(linked.join("fixed/case.toml"), |kit| {
+        fixed::factory::new(
+            kit.at_point("ryo_language::connection::concepts::fixed::service::FixedService.fixed"),
+        )
+    })?;
+    let registration = |kit: ComponentKit| {
+        let (kit, dictionaries, trees) = bindings(kit);
+        let project_kit = kit.clone();
+        let tree_kit = kit.clone();
+        let tree_symbols = dictionaries.clone();
+        let tree_storage = trees.clone();
+        (
+            kit.clone(),
+            move || connection_fake::grammar_walk(tree_kit, tree_symbols, tree_storage),
+            move || connection_fake::fact_walk(kit, dictionaries, trees),
+            move || ryo_language::link!(@project connection_fake::ConnProject,project_kit.clone()),
+        )
+    };
     suite.run_with::<RegistrationReplay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/registration/case.toml"),
-        |kit| bindings(kit.at_point("language.connection.register")),
+        |kit| registration(kit.at_point("language.connection.register")),
     )?;
-    suite.run::<LinkedVocabularyReplay<true>>(
+    suite.run_with::<LinkedVocabularyReplay<true>, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/projection/case.toml"),
+        |kit| {
+            (registration(kit.at_point(
+                "ryo_language::connection::concepts::vocabulary::service::VocabularyExport.project",
+            )),connection_requests::linked_port)
+        },
     )?;
-    suite.run::<LinkedVocabularyReplay<false>>(
+    suite.run_with::<LinkedVocabularyReplay<false>, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/vocabularies/case.toml"),
+        |kit| {
+            (
+                registration(kit.at_point("language.linked_vocabularies")),
+                connection_requests::linked_port,
+            )
+        },
     )?;
-    suite.run_corpus_matrix_with::<ConnectionReplay, _>(subject_dir, bindings)?;
+    suite.run_corpus_matrix_with::<ConnectionReplay, _>(subject_dir, |kit| {
+        let (kit, dictionaries, trees) = bindings(kit);
+        let diagnostics = diagnostics::factory::new(
+            kit.clone(),
+            dictionaries.clone(),
+            connection_builder::cells(),
+        );
+        (kit, dictionaries, trees, diagnostics)
+    })?;
     suite.run_corpus_matrix_with::<FillReplay, _>(subject_dir, |kit| {
-        symbols(kit.at_point("language.fill.token_link"))
+        let (kit, dictionaries) = symbols(kit.at_point("language.fill.token_link"));
+        (kit, dictionaries, store_table::open_worker(Off))
     })?;
     suite.run_corpus_matrix_with::<ColumnReplay, _>(subject_dir, |kit| {
-        symbols(kit.at_point("language.columns.submit"))
+        let (kit, dictionaries) = symbols(kit.at_point("language.columns.submit"));
+        (kit, dictionaries, store_table::open_worker(Off))
     })?;
     suite.run_corpus_matrix_with::<WalkReplay, _>(subject_dir, |kit| {
-        let (kit, words, trees) = bindings(kit);
-        (kit, words, OrdinaryRegistration(SymbolTableService, trees))
+        (kit.clone(), move |workers| walk::bind(kit, workers))
+    })?;
+    suite.run_corpus_matrix_with::<VocabularyReplay<true>, _>(subject_dir, |kit| {
+        bindings(kit.at_point(
+            "ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table",
+        ))
     })?;
     suite.run_corpus_matrix_with::<VocabularyReplay, _>(subject_dir, |kit| {
         bindings(kit.at_point("language.vocabulary.freeze"))
@@ -211,20 +317,25 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
     suite.run::<WalkRequestsKeyReplay>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/walk/keyed_fill/case.toml"),
     )?;
-    suite.run::<ParseMemoryReplay>(
+    suite.run_with::<ParseMemoryReplay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/walk/parse_memory/case.toml"),
+        |kit| (kit, memory_language),
     )?;
-    suite.run::<ScratchReplay>(
+    suite.run_with::<ScratchReplay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/walk/scratch_shrink/case.toml"),
+        |kit| (kit, memory_language),
     )?;
     suite.run_corpus_matrix_with::<VisitReplay<false>, _>(subject_dir, |kit| {
-        bindings(kit.at_point("language.token_words"))
+        let kit = kit.at_point("language.token_words");
+        (kit.clone(), move |workers| walk::bind(kit, workers))
     })?;
     suite.run_corpus_matrix_with::<NumberedReplay, _>(subject_dir, |kit| {
-        bindings(kit.at_point("language.walk"))
+        let kit = kit.at_point("language.walk");
+        (kit.clone(), move |workers| walk::bind(kit, workers))
     })?;
     suite.run_corpus_matrix_with::<VisitReplay<true>, _>(subject_dir, |kit| {
-        bindings(kit.at_point("language.numbered_visit"))
+        let kit = kit.at_point("language.numbered_visit");
+        (kit.clone(), move |workers| walk::bind(kit, workers))
     })?;
     Ok(())
 }
@@ -240,7 +351,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
     let mut keys: RetainedKeyIndex<Position, u32> = RetainedKeyIndex::default();
 
     bencher.bench_local(|| {
-        let builders = BuildersService;
+        let builders = author_fixture::writer(Off);
         let source = ByteSlice::from(source_buf.as_slice());
         {
             let mut table = builders.table_builder(&mut elements, &mut symbols, source);
@@ -258,8 +369,8 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
             builders.leave_node(&mut table, total_end);
         }
         let (classed, distinct) = author::index_shapes_and_keys(&elements, &mut shapes, &mut keys);
-        let target_svc = TargetsService;
-        let decoded_svc = ryo_language::factory::new(Off).decoded();
+        let target_svc = ryo_language::author::concepts::targets::factory::new(Off);
+        let decoded_svc = fixture_inputs::decoded(Off);
         let mut float_buf = FloatBuffer::default();
         let mut resolved_len = 0_usize;
         for idx in 0_usize..spans.len() {
@@ -522,4 +633,168 @@ where
     let trees = fixture_trees::new(kit.clone());
     let (kit, words) = symbols(kit);
     (kit, words, trees)
+}
+
+#[path = "../tests/support/terms/builder.rs"]
+mod fixture_terms;
+
+#[path = "../tests/support/author/fake.rs"]
+mod author_fixture;
+
+#[path = "../tests/support/connection/builder.rs"]
+mod connection_builder;
+
+#[path = "../tests/support/author/recorder.rs"]
+mod author_replay;
+
+#[path = "../tests/support/symbols/builder.rs"]
+mod fixture_symbols;
+
+#[path = "../tests/support/inputs/builder.rs"]
+pub(crate) mod fixture_inputs;
+
+/// Apply the selected policy over the captured name, using the provider's declared manifests.
+fn classify<F>(classifier: &F, path: &str) -> PrimaryFileRole
+where
+    F: FilesServicePort,
+{
+    classifier.primary_role_from_manifests(
+        SourcePath::from(path),
+        linked_fake::MANIFEST_NAMES.iter().copied(),
+    )
+}
+
+impl<const PROJECT: bool> BindingReplay<PROJECT> {
+    /// Bind the manifest reader as a private constructor before requesting a worker.
+    pub(crate) fn bound_roles<D, F, C, W>(service: D, path: &str) -> [PrimaryFileRole; 2]
+    where
+        D: ProjectServicePort<ComponentKit>,
+        D::Project: Fn() -> ProjectDependencies<F, C>,
+        D::Worker: Fn(ComponentKit) -> W + Send + Sync + 'static,
+        F: FilesServicePort,
+        W: FilesServicePort + 'static,
+    {
+        let project = service.project();
+        let selection = service.into_worker();
+        let bound = ryo_language::walk::concepts::bound_walk::factory::new(
+            selection.instruments,
+            selection.worker,
+            classify::<W>,
+        );
+        let worker = bound.parts();
+        [
+            classify(&project.files, path),
+            (worker.constructors)(&worker.roles, path),
+        ]
+    }
+}
+impl WalkRequestsKeyReplay {
+    /// Select a typed key ordinal for the captured provider declaration.
+    pub(crate) fn measure_key(kit: &ComponentKit, declared: &[Column], requested: Column) -> Count {
+        ryo_language::walk::factory::new(kit).key_ordinal(declared, requested)
+    }
+}
+
+#[path = "../tests/support/numbering/builder.rs"]
+mod numbering;
+
+#[path = "../tests/support/visit/builder.rs"]
+mod visit_fixture;
+
+impl ParseMemoryReplay {
+    /// This replay provider accepts every path, has no per-file project, and does not render.
+    pub(crate) fn check_contracts<W, P>(
+        linked: &LanguageConnection<W, P>,
+        bytes: &[u8],
+    ) -> Result<(), ReplayError>
+    where
+        W: WalkEngineServicePort,
+        P: LinkedServicePort,
+    {
+        let mut service = memory_factory::new(Off, linked, |_| HeapBytes::default());
+        let path = SourcePath::from("contract.fixture");
+        let source = ByteSlice::from(bytes);
+        let naming = service.check_naming_routing(path, SourcePath::from("foreign.data"), source);
+        if naming != Err(NamingContractError::UnrecognizedPathAccepted) {
+            return Err(ReplayError::new(format!("unexpected routing {naming:?}")));
+        }
+        service
+            .check_project_wanted_gate(BrokenManifestProbe::None, PerFileSupport::Unsupported)
+            .map_err(|error| ReplayError::new(error.to_string()))?;
+        service
+            .check_render_capability(path, source, RenderSupport::Unsupported)
+            .map_err(|error| ReplayError::new(error.to_string()))
+    }
+
+    /// Measure one prepared sample through the production walk service.
+    pub(crate) fn measure<W, P>(
+        (linked, source, ceiling, peaks, kit): &mut (
+            LanguageConnection<W, P>,
+            Vec<u8>,
+            ParseMemoryMultiplier,
+            [usize; 2],
+            ComponentKit,
+        ),
+    ) -> (Result<ParseMemoryReport, ParseMemoryError>, usize)
+    where
+        W: WalkEngineServicePort,
+        P: LinkedServicePort,
+    {
+        let mut calls = 0_usize;
+        let result = memory_factory::new(kit.clone(), linked, |_| {
+            let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
+            calls += 1;
+            HeapBytes::from(bytes)
+        })
+        .check_multiplier(ParseMemorySample {
+            path: SourcePath::from("contract.fixture"),
+            source: ByteSlice::from(source.as_slice()),
+            max_multiplier: *ceiling,
+        });
+        (result, calls)
+    }
+}
+
+impl ScratchReplay {
+    /// Measure one prepared sample through the production walk service.
+    pub(crate) fn measure<W, P>(
+        (linked, large, tiny, limit, live, kit): &mut ScratchInput<W, P>,
+    ) -> (Result<ScratchShrinkReport, ScratchShrinkError>, usize)
+    where
+        W: WalkEngineServicePort,
+        P: LinkedServicePort,
+    {
+        let mut calls = 0_usize;
+        let result = memory_factory::new(kit.clone(), linked, |_| {
+            let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
+            calls += 1;
+            HeapBytes::from(bytes)
+        })
+        .check_scratch_high_water_shrink(ScratchShrinkSample {
+            path: SourcePath::from("contract.fixture"),
+            large_source: ByteSlice::from(large.as_slice()),
+            tiny_source: ByteSlice::from(tiny.as_slice()),
+            max_retained_bytes: *limit,
+        });
+        (result, calls)
+    }
+}
+
+/// Compose a measured registration for each heap trace.
+fn memory_language(
+    kit: ComponentKit,
+    walk: BatchWalkFactory<ComponentKit>,
+) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, FixedNamesError>
+{
+    let recorder = kit.clone();
+    let description = numbering::description(kit);
+    let cells = ryo_relations::cells::factory::new(recorder.clone());
+    ryo_language::link!(
+        "bench-lang",
+        walk: walk.with_cells(cells.clone()),
+        project: connection_fake::ConnProject,
+        dictionaries: fixture_symbols::new(recorder.clone()),
+        cells:cells.clone(),catalog:fixture_terms::catalog(recorder.clone()),description:description,instruments: recorder.clone(),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),recorder.clone()),fixture_trees::new(recorder.clone()),recorder.clone()),
+    )
 }

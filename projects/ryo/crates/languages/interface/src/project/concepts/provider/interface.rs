@@ -1,0 +1,109 @@
+//! Repository-level `ProviderServicePort` contract implemented by language crates.
+
+use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::{
+    Bytes, EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, ProjectEntries,
+    SourcePath,
+};
+use crate::connection::concepts::manifest::types::{
+    ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
+};
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::connection::errors::ProjectError;
+use crate::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
+
+/// Generates one required manifest relation method per manifest catalog relation.
+macro_rules! manifest_methods {
+    (
+        syntax { $( $syntax:tt )* }
+        manifest { $( $variant:ident $module:ident $row:ident $column:ident ; )* }
+        engine { $( $engine:tt )* }
+    ) => {
+        $(
+            #[doc = stringify!($module)]
+            fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments;
+        )*
+    };
+}
+
+/// Optional per-file project reader implemented only by languages that can resolve
+/// project relations for one file alone during a file visit.
+pub trait PerFileServicePort: Send + Sync {
+    /// Static per-file resolution support declared by this reader.
+    const SUPPORT: PerFileSupport;
+
+    /// Static project relations resolved per-file by this reader (`&[]` when unsupported).
+    const RELATIONS: &'static [Relation];
+
+    /// Appends candidate entry paths needed for one file's project relations.
+    fn file_entries(
+        &self,
+        request: &ProjectRequest<'_>,
+        file: FileId,
+        bytes: &Bytes,
+        out: &mut ProjectEntries,
+    );
+
+    /// Writes one project file's rows into `rows`.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ProjectError::{Context, Manifest}` on failure.
+    fn file_rows(
+        &self,
+        request: &ProjectRequest<'_>,
+        file: FileId,
+        bytes: &Bytes,
+        observed: &ObservedEntries,
+        symbols: &mut Symbols,
+        rows: &mut ProjectFileRows,
+    ) -> Result<Resolved, ProjectError>;
+}
+
+/// Static per-file project resolution capability returned by [`ProviderServicePort::per_file`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerFileHandle<'a, P: ?Sized> {
+    /// Language resolves single-file project rows through the borrowed `PerFileServicePort` handler.
+    Supported(&'a P),
+    /// Language does not resolve single-file project rows.
+    Unsupported,
+}
+
+/// Repository manifest and cross-file project contract implemented by a language crate.
+pub trait ProviderServicePort: Send + Sync {
+    /// Derived manifest state produced by `resolve` and passed to manifest readers for this run.
+    type Derived: Send + Sync + 'static;
+
+    /// Per-file project reader, or [`super::types::NoPerFileReader`] when this language only resolves
+    /// project relations across all files together.
+    type PerFile: PerFileServicePort;
+
+    /// Returns this language's per-file project reader when supported, or
+    /// [`PerFileHandle::Unsupported`] otherwise.
+    fn per_file(&self) -> PerFileHandle<'_, Self::PerFile>;
+
+    /// Borrow the selected observation receipt, including when no requested relation needs resolution.
+    fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation];
+
+    /// Manifest basenames recognized by this language.
+    fn manifests(&self) -> &'static [ManifestName];
+
+    /// Classifies an explicitly requested primary file without performing IO.
+    fn primary_role(&self, path: SourcePath<'_>) -> PrimaryFileRole;
+
+    /// Declares how to obtain extra paths needed for repository-wide resolution.
+    fn entry_source(&self) -> ProjectEntrySource<'_, Self>;
+
+    /// Resolves repository manifests once per project request.
+    ///
+    /// # Errors
+    ///
+    /// Returns `ProjectError::Manifest` or `ProjectError::Context` if tools cannot run.
+    fn resolve(
+        &self,
+        request: &ProjectRequest<'_>,
+    ) -> Result<Resolved<Self::Derived>, ProjectError>;
+
+    ryo_relations::each_relation!(manifest_methods);
+}

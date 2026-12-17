@@ -1,30 +1,33 @@
 //! Unit tests for `LinkedProject` and `ProjectEngine`.
-use super::types::LinkedProject;
 use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::types::EntryObservation;
 use crate::author::types::{
     Bytes, FilePath, GivenProjectInventory, ManifestName, ObservedEntries, PrimaryFileRole,
     ProjectEntries, ProjectSearchScope, Repository, RootPath, SourcePath, ToolMessage,
 };
-use crate::connection::concepts::manifest::interface::ProjectEngine;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Refused, Resolved, Support,
 };
+use crate::connection::concepts::project_rows::types::Delivery;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use crate::connection::types::Coverage;
-use crate::project::interface::{PerFileProject, ProjectUseCase};
-use crate::project::service as project;
-use crate::project::service::absent;
-use crate::{
-    EntryObservation, ManifestPlan, NoPerFileProject, PerFileHandle, ProjectEntrySource,
-    RegisteredManifest,
-};
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use crate::project::concepts::linked::interface::ManifestPlan;
+use crate::project::concepts::linked::types::RegisteredManifest;
+use crate::project::concepts::project_entry::interface::ProjectEntrySource;
+use crate::project::concepts::provider::interface::PerFileHandle;
+use crate::project::concepts::provider::interface::PerFileServicePort as PerFileProject;
+use crate::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use crate::project::concepts::provider::types::NoPerFileReader;
+use core::marker::PhantomData;
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_relations::catalog::types::{Relation, WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::{RowWriter, Rows};
 use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -85,7 +88,7 @@ impl PerFileProject for PerFileMockProjectUseCase {
         _bytes: &Bytes,
         _observed: &ObservedEntries,
         _symbols: &mut Symbols,
-        rows: &mut impl RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Rows::<WorkspaceMemberRow>::write(
             rows,
@@ -107,17 +110,17 @@ impl PerFileProject for PerFileMockProjectUseCase {
 macro_rules! absent_readers {
     ($($method:ident => $relation:path),* $(,)?) => {
         $(fn $method<Worker>(&self) -> Support<ManifestReader<$relation, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
-            absent(AbsenceCause::NoManifests)
+            Support::from(AbsenceCause::NoManifests)
         })*
     };
 }
 
 impl ProjectUseCase for MockProjectUseCase {
     type Derived = Vec<MemberPair>;
-    type PerFile = NoPerFileProject;
+    type PerFile = NoPerFileReader;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
@@ -150,7 +153,7 @@ impl ProjectUseCase for MockProjectUseCase {
                 refused: refused.clone(),
                 unlisted: Vec::new(),
                 consulted: Vec::new(),
-                observed_entries: request.observed_entries.as_slice().to_vec(),
+                observed_entries: request.observed_entries.as_ref().to_vec(),
                 derived: pairs.clone(),
             }),
             ProjectMode::FailContext => Err(ProjectError::Context {
@@ -168,16 +171,16 @@ impl ProjectUseCase for MockProjectUseCase {
     where
         Worker: Instruments,
     {
-        project::reads_manifests::<MembersReader, _>()
+        Support::from(PhantomData::<(MembersReader, _)>)
     }
     absent_readers! {
-        package_dependency => ryo_relations::catalog::types::PackageDependency,
-        source_dependency => ryo_relations::catalog::types::SourceDependency,
-        analyzed_source => ryo_relations::catalog::types::AnalyzedSource,
-        file_package => ryo_relations::catalog::types::FilePackage,
-        module_identity => ryo_relations::catalog::types::ModuleIdentity,
-        project_namespace_membership => ryo_relations::catalog::types::ProjectNamespaceMembership,
-        manifest_diagnostic => ryo_relations::catalog::types::ManifestDiagnostic,
+        package_dependency => ryo_relations::catalog::schema::PackageDependency,
+        source_dependency => ryo_relations::catalog::schema::SourceDependency,
+        analyzed_source => ryo_relations::catalog::schema::AnalyzedSource,
+        file_package => ryo_relations::catalog::schema::FilePackage,
+        module_identity => ryo_relations::catalog::schema::ModuleIdentity,
+        project_namespace_membership => ryo_relations::catalog::schema::ProjectNamespaceMembership,
+        manifest_diagnostic => ryo_relations::catalog::schema::ManifestDiagnostic,
     }
 }
 
@@ -186,7 +189,7 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
     type PerFile = Self;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {
@@ -210,7 +213,7 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
         request: &ProjectRequest<'_>,
     ) -> Result<Resolved<Self::Derived>, ProjectError> {
         Ok(Resolved {
-            observed_entries: request.observed_entries.as_slice().to_vec(),
+            observed_entries: request.observed_entries.as_ref().to_vec(),
             ..Resolved::default()
         })
     }
@@ -221,16 +224,16 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
     where
         Worker: Instruments,
     {
-        project::reads_manifests::<MembersReader, _>()
+        Support::from(PhantomData::<(MembersReader, _)>)
     }
     absent_readers! {
-        package_dependency => ryo_relations::catalog::types::PackageDependency,
-        source_dependency => ryo_relations::catalog::types::SourceDependency,
-        analyzed_source => ryo_relations::catalog::types::AnalyzedSource,
-        file_package => ryo_relations::catalog::types::FilePackage,
-        module_identity => ryo_relations::catalog::types::ModuleIdentity,
-        project_namespace_membership => ryo_relations::catalog::types::ProjectNamespaceMembership,
-        manifest_diagnostic => ryo_relations::catalog::types::ManifestDiagnostic,
+        package_dependency => ryo_relations::catalog::schema::PackageDependency,
+        source_dependency => ryo_relations::catalog::schema::SourceDependency,
+        analyzed_source => ryo_relations::catalog::schema::AnalyzedSource,
+        file_package => ryo_relations::catalog::schema::FilePackage,
+        module_identity => ryo_relations::catalog::schema::ModuleIdentity,
+        project_namespace_membership => ryo_relations::catalog::schema::ProjectNamespaceMembership,
+        manifest_diagnostic => ryo_relations::catalog::schema::ManifestDiagnostic,
     }
 }
 
@@ -243,8 +246,8 @@ struct Sink {
 macro_rules! sink_row_arm {
     (workspace_member $($rest:tt)*) => {};
     ($module:ident item $item:ident, row { $( #[$doc:meta] )* $row:ident }, $($rest:tt)*) => {
-        impl Rows<::ryo_relations::catalog::types::$row> for Sink {
-            fn write(&mut self, _: ::ryo_relations::catalog::types::$row) {}
+        impl Rows<::ryo_relations::catalog::schema::$row> for Sink {
+            fn write(&mut self, _: ::ryo_relations::catalog::schema::$row) {}
             fn partial(&mut self, _: ReportText<'_>, _: Missing) {}
             fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
         }
@@ -316,8 +319,7 @@ fn sample_request() -> SampleRequestStorage {
 
 #[test]
 fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
-    let engine = LinkedProject::new(
-        MockProjectUseCase {
+    let engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::Resolve(
                 vec![MemberPair {
                     workspace: FileId::from(0_u32),
@@ -328,9 +330,8 @@ fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
                     reason: ToolMessage::from("bad syntax".to_owned()),
                 }],
             ),
-        },
-        Off,
-    );
+        },Off,RegisteredManifest);
+    check(&engine);
     assert_eq!(
         engine.coverage(Relation::WorkspaceMember),
         Coverage::Answers,
@@ -350,12 +351,12 @@ fn resolves_empty_files_and_mixed_refusal_with_readable_rows() {
     let storage = sample_request();
     let request = storage.as_request();
     let mut symbols = Symbols::default();
-    let mut rows = ProjectFileRows::new();
+    let mut rows = ProjectFileRows::default();
     let mut sink = Sink::default();
     let resolved = engine
         .project(&request, &mut symbols, &mut rows)
         .expect("resolve succeeds even with empty file list and refused manifest");
-    rows.drain_into(&mut sink);
+    let _delivered = Delivery::from((&mut rows, &mut sink));
     assert_eq!(resolved.refused.len(), 1_usize, "retains refused manifest");
     assert_eq!(
         sink.members.len(),
@@ -369,16 +370,13 @@ fn propagates_project_errors() {
     let storage = sample_request();
     let request = storage.as_request();
     let mut symbols = Symbols::default();
-    let mut sink = ProjectFileRows::new();
+    let mut sink = ProjectFileRows::default();
     Rows::<WorkspaceMemberRow>::partial(&mut sink, ReportText::from("prior"), Missing::Any);
     let prior = sink.clone();
 
-    let ctx_engine = LinkedProject::new(
-        MockProjectUseCase {
+    let ctx_engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::FailContext,
-        },
-        Off,
-    );
+        },Off,RegisteredManifest);
     let ctx_err = ctx_engine.project(&request, &mut symbols, &mut sink);
     assert_eq!(sink, prior);
     assert!(
@@ -394,12 +392,9 @@ fn propagates_project_errors() {
         "Context error formats with build 139 text"
     );
 
-    let man_engine = LinkedProject::new(
-        MockProjectUseCase {
+    let man_engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::FailManifest,
-        },
-        Off,
-    );
+        },Off,RegisteredManifest);
     let man_err = man_engine.project(&request, &mut symbols, &mut sink);
     assert_eq!(sink, prior);
     assert!(
@@ -415,7 +410,7 @@ fn propagates_project_errors() {
         "Manifest error formats with build 139 text"
     );
 
-    let mut rows = ProjectFileRows::new();
+    let mut rows = ProjectFileRows::default();
     let unsupported = ctx_engine.file_rows(
         &request,
         FileId::from(0_u32),
@@ -438,7 +433,7 @@ fn propagates_project_errors() {
 #[test]
 fn file_rows_drains_into_row_writer_preserving_partials() {
     let kit = Recorder::default();
-    let engine = LinkedProject::new(PerFileMockProjectUseCase, kit.clone());
+    let engine = crate::link!(@compose PerFileMockProjectUseCase,kit.clone(),RegisteredManifest);
     assert_eq!(engine.per_file_support(), PerFileSupport::Supported);
     assert_eq!(engine.per_file_relations(), &[Relation::WorkspaceMember]);
     let storage = sample_request();
@@ -457,7 +452,7 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
     );
 
     let mut symbols = Symbols::default();
-    let mut buffer = ProjectFileRows::new();
+    let mut buffer = ProjectFileRows::default();
     let result = engine.file_rows(
         &request,
         FileId::from(3_u32),
@@ -470,7 +465,7 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
     assert!(resolved.refused.is_empty(), "no manifests refused");
 
     let mut sink = Sink::default();
-    buffer.drain_into(&mut sink);
+    let _delivered = Delivery::from((&mut buffer, &mut sink));
     assert_eq!(
         sink.members,
         vec![WorkspaceMemberRow {
@@ -501,7 +496,7 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
             0_usize,
             "unrelated wanted must not collect per-file entries"
         );
-        let mut skipped_rows = ProjectFileRows::new();
+        let mut skipped_rows = ProjectFileRows::default();
         let skipped = engine
             .file_rows(
                 &req,
@@ -514,7 +509,7 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
             .expect("unrelated wanted short-circuits cleanly");
         assert_eq!(skipped.refused.len(), 0_usize);
         let mut skipped_sink = Sink::default();
-        skipped_rows.drain_into(&mut skipped_sink);
+        let _next_delivery = Delivery::from((&mut skipped_rows, &mut skipped_sink));
         assert_eq!(
             skipped_sink.members.len(),
             0_usize,
@@ -535,33 +530,31 @@ fn file_rows_drains_into_row_writer_preserving_partials() {
 
 #[test]
 fn unrelated_wanted_relations_short_circuit_before_resolve() {
-    let engine = LinkedProject::new(
-        MockProjectUseCase {
+    let engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::FailManifest,
-        },
-        Off,
-    );
+        },Off,RegisteredManifest);
     assert_eq!(engine.per_file_support(), PerFileSupport::Unsupported);
     assert_eq!(engine.per_file_relations(), &[]);
     for unrelated in [vec![Relation::PackageDependency], Vec::new()] {
         let storage = SampleRequestStorage::new(unrelated);
         let request = storage.as_request();
         let mut symbols = Symbols::default();
-        let mut rows = ProjectFileRows::new();
+        let mut rows = ProjectFileRows::default();
         let mut sink = Sink::default();
         let resolved = engine
             .project(&request, &mut symbols, &mut rows)
             .expect("unrelated or empty wanted short-circuits without calling resolve");
-        rows.drain_into(&mut sink);
+        let _delivered = Delivery::from((&mut rows, &mut sink));
         assert_eq!(resolved.refused.len(), 0_usize);
         assert_eq!(sink.members.len(), 0_usize);
         assert_eq!(sink.partials.len(), 0_usize);
     }
 }
 
+#[derive(Debug)]
 struct MemberPlan;
 
-impl ManifestPlan<MockProjectUseCase> for MemberPlan {
+impl<I: Instruments> ManifestPlan<MockProjectUseCase, I> for MemberPlan {
     type WorkspaceMember = MembersReader;
     type FilePackage = RegisteredManifest;
     type AnalyzedSource = RegisteredManifest;
@@ -598,22 +591,20 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
         workspace: FileId::from(0_u32),
         package: FileId::from(1_u32),
     };
-    let engine = LinkedProject::<_, _, MemberPlan>::with_manifests(
-        MockProjectUseCase {
+    let probe = MemberProbe::default();
+    let engine = crate::link!(@compose MockProjectUseCase {
             mode: ProjectMode::Resolve(vec![pair, pair], Vec::new()),
-        },
-        MemberProbe::default(),
-    );
+        },probe.clone(),MemberPlan);
     let mut symbols = Symbols::default();
-    let mut rows = ProjectFileRows::new();
+    let mut rows = ProjectFileRows::default();
     let mut sink = Sink::default();
     let skipped = SampleRequestStorage::new(vec![Relation::PackageDependency]);
     let _skipped_result = engine
         .project(&skipped.as_request(), &mut symbols, &mut rows)
         .expect("unsupported request");
-    rows.drain_into(&mut sink);
+    let _delivered = Delivery::from((&mut rows, &mut sink));
     assert_eq!(sink.members.len(), 0);
-    assert_eq!(engine.dispatcher.instruments.0.load(Ordering::Relaxed), 0);
+    assert_eq!(probe.0.load(Ordering::Relaxed), 0);
     let prior = WorkspaceMemberRow {
         workspace: FileId::from(8_u32),
         package: FileId::from(9_u32),
@@ -622,10 +613,10 @@ fn typed_plan_opens_one_scope_per_requested_reader_regardless_of_rows() {
     let _resolved = engine
         .project(&sample_request().as_request(), &mut symbols, &mut rows)
         .expect("read members");
-    rows.drain_into(&mut sink);
+    let _next_delivery = Delivery::from((&mut rows, &mut sink));
     assert_eq!(sink.members.len(), 3);
     assert_eq!(sink.members.first(), Some(&prior));
-    assert_eq!(engine.dispatcher.instruments.0.load(Ordering::Relaxed), 1);
+    assert_eq!(probe.0.load(Ordering::Relaxed), 1);
 }
 
 #[test]
@@ -635,7 +626,7 @@ fn registered_and_typed_manifest_bodies_borrow_their_own_linked_worker() {
             .project(
                 &sample_request().as_request(),
                 &mut Symbols::default(),
-                &mut ProjectFileRows::new(),
+                &mut ProjectFileRows::default(),
             )
             .expect("empty manifest");
     }
@@ -644,8 +635,8 @@ fn registered_and_typed_manifest_bodies_borrow_their_own_linked_worker() {
     let project = || MockProjectUseCase {
         mode: ProjectMode::Resolve(Vec::new(), Vec::new()),
     };
-    let first = LinkedProject::<_, _, MemberPlan>::with_manifests(project(), typed.clone());
-    let second = LinkedProject::new(project(), registered.clone());
+    let first = crate::link!(@compose project(),typed.clone(),MemberPlan);
+    let second = crate::link!(@compose project(),registered.clone(),RegisteredManifest);
     let calls = |probe: &MemberProbe| probe.1.load(Ordering::Relaxed);
     run(&first);
     assert_eq!([calls(&typed), calls(&registered)], [1, 0]);
@@ -655,24 +646,35 @@ fn registered_and_typed_manifest_bodies_borrow_their_own_linked_worker() {
 
 #[test]
 fn static_manifest_plan_adds_no_storage_to_the_project_or_reader() {
+    let project = || MockProjectUseCase {
+        mode: ProjectMode::Resolve(Vec::new(), Vec::new()),
+    };
+    let typed = crate::link!(@compose project(),MemberProbe::default(),MemberPlan);
+    let registered = crate::link!(@compose project(),MemberProbe::default(),RegisteredManifest);
+    assert_eq!(size_of_val(&typed), size_of_val(&registered));
     assert_eq!(
-        size_of::<LinkedProject<MockProjectUseCase, MemberProbe, MemberPlan>>(),
-        size_of::<LinkedProject<MockProjectUseCase, MemberProbe>>(),
-    );
-    assert_eq!(
-        size_of::<crate::ManifestDispatcher<MemberProbe>>(),
+        size_of_val(&crate::project::concepts::project_entry::factory::new(
+            MemberProbe::default()
+        )),
         size_of::<MemberProbe>()
     );
     assert_eq!(
-        size_of::<LinkedProject<MockProjectUseCase, Off, MemberPlan>>(),
+        size_of_val(&crate::link!(@compose project(),Off,MemberPlan)),
         size_of::<MockProjectUseCase>()
     );
     assert_eq!(
-        size_of::<LinkedProject<MockProjectUseCase, Off>>(),
+        size_of_val(&crate::link!(@compose project(),Off,RegisteredManifest)),
         size_of::<MockProjectUseCase>()
     );
     assert_eq!(
         size_of::<ManifestReader<WorkspaceMember, Vec<MemberPair>, Off>>(),
         size_of::<usize>()
+    );
+}
+
+fn check(engine: &impl ProjectEngine) {
+    assert_eq!(
+        engine.coverage(Relation::WorkspaceMember),
+        Coverage::Answers
     );
 }
