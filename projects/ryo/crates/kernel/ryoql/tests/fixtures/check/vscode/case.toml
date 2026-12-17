@@ -26,7 +26,7 @@ findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a
 "ryoql.identities" = "src/program/service.rs"
 "ryoql.root-program" = "src/program_text/service.rs"
 "ryoql.select-remap" = "src/remapping/service.rs"
-"ryoql.arguments" = "src/binding/service.rs"
+"ryoql.arguments" = "src/fragment_binding/service.rs"
 "ryoql.call-link" = "src/linking/service.rs"
 "ryoql.first-use" = "src/operation_shapes/service.rs"
 "ryoql.missing-emit" = "src/validation/service.rs"
@@ -38,8 +38,8 @@ findings_sha256 = "d4a779cacbdc77d59faf1f4379eedda89c1dff48e9bd3bdd2c2d098242b1a
 "ryoql.parse.rules" = "src/parse/service.rs"
 "ryoql.syntax.read" = "src/ryo_ql_syntax/service.rs"
 "ryoql.summary" = "src/check/service.rs"
-"ryoql.locate" = "src/conditions/service.rs"
-"ryoql.condition-site" = "src/conditions/service.rs"
+"ryoql.locate" = "src/kind_conditions/service.rs"
+"ryoql.condition-site" = "src/kind_conditions/service.rs"
 
 [operations]
 "ryoql.module-program" = 1
@@ -1566,97 +1566,97 @@ counts = {}
 
 [[points]]
 operation = "ryoql.arguments"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "ryoql.check"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.binding"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 13
 counts = {}
 
 [[points]]
 operation = "ryoql.checking"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.conditions"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.expanding"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.linking"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.observation_inputs"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "ryoql.operation_shapes"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.program_line"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.remapping"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.rooting"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.validation"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "ryoql.program"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.query_syntax"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 
 [[points]]
 operation = "ryoql.query_tokens"
-point = "ryo_ryoql::binding::service::bind_arguments"
+point = "ryo_ryoql::fragment_binding::service::bind_arguments"
 calls = 7
 counts = {}
 

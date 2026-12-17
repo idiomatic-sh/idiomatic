@@ -3,9 +3,9 @@ use crate::support::syntax::builder;
 use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
-use ryo_ryoql::binding::interface::BindingServicePort as _;
-use ryo_ryoql::binding::types::BoundArguments;
-use ryo_ryoql::binding::types::CallSite;
+use ryo_ryoql::fragment_binding::interface::FragmentBindingServicePort as _;
+use ryo_ryoql::fragment_binding::types::BoundArguments;
+use ryo_ryoql::fragment_binding::types::CallSite;
 use ryo_ryoql::query_syntax::types::Expression;
 use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_ryoql::query_tokens::types::QueryView;
@@ -15,7 +15,7 @@ fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
         return;
     }
-    let service = ryo_ryoql::binding::factory::new(Off);
+    let service = ryo_ryoql::fragment_binding::factory::new(Off);
     let id = QuerySourceId::from(QueryView::from("sample"));
     let parser = builder::reader(Off);
     let root = parser

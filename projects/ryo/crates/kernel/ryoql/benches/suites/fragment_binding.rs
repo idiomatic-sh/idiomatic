@@ -3,13 +3,13 @@ use super::check;
 use super::check::Input;
 use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
-use ryo_ryoql::binding::types::CallSite;
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
 use ryo_ryoql::check::types::{CallBinding, ModuleChecks, QueryRequest};
 use ryo_ryoql::checking::types::ImportGraph;
 use ryo_ryoql::expanding::types::PreparedRootLink;
+use ryo_ryoql::fragment_binding::types::CallSite;
 use ryo_ryoql::linking::types::LinkedCall;
 use ryo_ryoql::program::types::{FragmentProgram, ParsedQueryBundle};
 use ryo_ryoql::query_syntax::types::{
@@ -19,9 +19,9 @@ use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
 use ryo_ryoql::query_tokens::types::{StepIdentity, StepName};
 use ryo_ryoql::ryo_ql_syntax::schema::{QueryBundle, QueryModuleCatalog, RyoQlQuery};
 use ryo_ryoql::{
-    binding::{interface::BindingServicePort, types::BoundArguments},
     checking::interface::CheckingServicePort,
     expanding::interface::ExpandingServicePort,
+    fragment_binding::{interface::FragmentBindingServicePort, types::BoundArguments},
     linking::interface::LinkingServicePort,
     program::interface::ProgramServicePort,
     query_tokens::types::QueryTrace,
@@ -189,7 +189,7 @@ pub(crate) fn verify_invocation(
         impl LinkingServicePort,
         impl RootingServicePort,
     >,
-    calls: &CallBinding<impl BindingServicePort, impl RemappingServicePort>,
+    calls: &CallBinding<impl FragmentBindingServicePort, impl RemappingServicePort>,
 ) -> Result<(), ReplayError> {
     let request = crate::fixtures::invocation(capture)?;
     let mut bundle = syntax

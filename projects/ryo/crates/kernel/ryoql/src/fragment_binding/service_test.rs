@@ -1,11 +1,11 @@
 //! A call's arguments are read as the types their parameters declare, and bound parameters are substituted.
-use super::interface::BindingServicePort as _;
-use crate::binding::types::BoundArguments;
-use crate::binding::types::CallSite;
-use crate::binding::types::FragmentBindingKey;
+use super::interface::FragmentBindingServicePort as _;
 use crate::cases_test as cases;
 use crate::check::errors::CheckError;
 use crate::check::interface::CheckServicePort as _;
+use crate::fragment_binding::types::BoundArguments;
+use crate::fragment_binding::types::CallSite;
+use crate::fragment_binding::types::FragmentBindingKey;
 use crate::query_syntax::types::ArgumentValue;
 use crate::query_syntax::types::Condition;
 use crate::query_syntax::types::Expression;
@@ -177,6 +177,6 @@ fn binding_keeps_the_scalar_type_and_refuses_a_missing_actual() {
     }
     let snapshot = kit.snapshot().expect("balanced argument checks");
     let thread = &snapshot.threads[&std::thread::current().id()];
-    let point = &thread.points["ryo_ryoql::binding::service::bind_arguments"];
+    let point = &thread.points["ryo_ryoql::fragment_binding::service::bind_arguments"];
     assert_eq!(point.calls, 3);
 }

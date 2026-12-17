@@ -8,7 +8,7 @@ use crate::checking::types::{ImportGraph, ImportIndexes};
 use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
 use crate::linking::types::ImportTarget;
-use crate::linking::types::Refusal;
+use crate::linking::types::LinkRefusal;
 use crate::operation_shapes::constants as operation_shapes_constants;
 use crate::program::types::FragmentProgram;
 use crate::program::types::ImportDeclaration;
@@ -73,7 +73,7 @@ impl<I: Instruments> CheckingService<I> {
             }
             if !resolved.is_empty() {
                 // A graph entry without a declaring fragment has no trustworthy source or span.
-                checks.refused = Some(LinkingError::from(Refusal {
+                checks.refused = Some(LinkingError::from(LinkRefusal {
                     source_id: &bundle.root.id,
                     span: QuerySpan {
                         start: 0_usize.into(),
@@ -162,7 +162,7 @@ fn imports_for(
     let mut targets = targets.into_iter();
     for import in imports {
         let Some(target) = targets.next().filter(|target| target.span == import.span) else {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: import.span,
                 trace: &[],
@@ -174,7 +174,7 @@ fn imports_for(
             .insert(ImportAlias(import.alias.as_ref().into()), target)
             .is_some()
         {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: import.span,
                 trace: &[],
@@ -183,7 +183,7 @@ fn imports_for(
         }
     }
     if let Some(extra) = targets.next() {
-        return Err(LinkingError::from(Refusal {
+        return Err(LinkingError::from(LinkRefusal {
             source_id: source,
             span: extra.span,
             trace: &[],
@@ -198,7 +198,7 @@ fn validate_step_names(source: &QuerySourceId, steps: &[LetStep]) -> Result<(), 
     let mut names = BTreeSet::new();
     for step in steps {
         if !names.insert(step.name.0.as_ref()) {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: step.span,
                 trace: &[],
@@ -220,7 +220,7 @@ fn validate_fragment_signature(
     let mut names = BTreeSet::new();
     for input in &fragment.inputs {
         if !names.insert(input.name.as_ref()) {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: input.span,
                 trace: &[],
@@ -234,7 +234,7 @@ fn validate_fragment_signature(
     }
     for parameter in &fragment.parameters {
         if !names.insert(parameter.parameter.as_ref()) {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: parameter.span,
                 trace: &[],
@@ -246,7 +246,7 @@ fn validate_fragment_signature(
         }
         if operation_shapes_constants::fragment_scalar_kind_named(parameter.kind.as_ref()).is_none()
         {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: parameter.span,
                 trace: &[],
@@ -268,7 +268,7 @@ fn validate_relation_signature(
     let mut names = BTreeSet::new();
     for column in &signature.columns {
         if operation_shapes_constants::relation_cell_kind_named(column.kind.as_ref()).is_none() {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: column.span,
                 trace: &[],
@@ -276,7 +276,7 @@ fn validate_relation_signature(
             }));
         }
         if !names.insert(column.name.as_ref()) {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: column.span,
                 trace: &[],
@@ -299,7 +299,7 @@ fn validate_import_targets(
         for import in aliases.0.values() {
             let target = import.target.clone()?;
             if !bundle.modules.index.modules.contains_key(&target) {
-                return Err(LinkingError::from(Refusal {
+                return Err(LinkingError::from(LinkRefusal {
                     source_id: source,
                     span: import.span,
                     trace: &[QueryTraceSite {
@@ -340,7 +340,7 @@ fn visit(
         if colors.contains(&target) {
             let mut trace = path.clone();
             trace.push(edge);
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: import.span,
                 trace: &trace,
@@ -372,7 +372,7 @@ fn reject_root_cycles(
             span: import.span,
         };
         if colors.contains(&target) {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: root,
                 span: import.span,
                 trace: &[edge],

@@ -20,8 +20,8 @@ mod ryo_ql_syntax;
 #[path = "check/contracts_suite.rs"]
 mod check;
 
-#[path = "conditions/contracts_suite.rs"]
-mod conditions;
+#[path = "kind_conditions/contracts_suite.rs"]
+mod kind_conditions;
 
 #[path = "validation/contracts_suite.rs"]
 mod validation;
@@ -44,8 +44,8 @@ mod checking;
 #[path = "linking/contracts_suite.rs"]
 mod linking;
 
-#[path = "binding/contracts_suite.rs"]
-mod binding;
+#[path = "fragment_binding/contracts_suite.rs"]
+mod fragment_binding;
 
 #[path = "remapping/contracts_suite.rs"]
 mod remapping;

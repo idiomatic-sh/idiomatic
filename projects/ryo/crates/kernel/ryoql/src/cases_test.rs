@@ -8,7 +8,7 @@ use crate::program_text::interface::ProgramTextServicePort;
 use crate::query_tokens::types::QueryView;
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 use crate::ryo_ql_syntax::schema::{QueryModuleCatalog, QueryModuleSource};
-use crate::ryo_ql_syntax::types::ModuleText;
+use crate::ryo_ql_syntax::types::QueryModuleText;
 use instrumentation::{Instruments, Off};
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_relations::catalog::interface::CatalogServicePort;
@@ -80,7 +80,7 @@ where
             ),
         },
         InputChecks {
-            conditions: crate::conditions::factory::new(kit.clone()),
+            conditions: crate::kind_conditions::factory::new(kit.clone()),
             inputs: crate::observation_inputs::factory::new(kit.clone()),
             validation: crate::validation::factory::new(
                 relations(kit.clone()),
@@ -95,7 +95,7 @@ where
             rooting: crate::rooting::factory::new(operators(kit.clone()), kit.clone()),
         },
         CallBinding {
-            binding: crate::binding::factory::new(kit.clone()),
+            binding: crate::fragment_binding::factory::new(kit.clone()),
             remapping: crate::remapping::factory::new(kit.clone()),
         },
         kit,
@@ -124,7 +124,7 @@ pub(crate) fn catalog(modules: &[(&str, &str)]) -> QueryModuleCatalog {
         modules
             .iter()
             .map(|&(id, text)| {
-                QueryModuleSource::try_from(ModuleText {
+                QueryModuleSource::try_from(QueryModuleText {
                     id: id.into(),
                     text: text.into(),
                 })
