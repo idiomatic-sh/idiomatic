@@ -502,15 +502,18 @@ pub(crate) fn run_configured(
         writers.clone(),
     );
     let kernels = crate::kernels::factory::new(
-        &builder::operator_catalog(Off),
-        crate::compare::factory::new(builder::native_evaluation(&Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::selection_access::factory::new(Off),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &builder::operator_catalog(Off),
+            crate::compare::factory::new(builder::native_evaluation(&Off), Off),
+            crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+            Off,
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: crate::kernels::concepts::selection_access::factory::new(Off),
+            },
+            crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        ),
         policies,
     );
     let functions = kernels.selected_functions().clone();
@@ -815,9 +818,9 @@ fn counted_outputs_preserve_the_writer_contract_and_count_every_loan() {
         calls: Arc::new(AtomicUsize::new(0)),
     };
     crate::run::concepts::writers::service_test::check(&writers);
-    // Empty, row, gather, append, projection, partial failure, unopened failure.
-    assert_eq!(writers.calls.load(Ordering::Relaxed), 7);
-    assert_eq!(writers.sessions.load(Ordering::Relaxed), 0);
+    // Seven lazy allocation probes, an empty control, four writes, four refusals and a retry.
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 17);
+    assert_eq!(writers.sessions.load(Ordering::Relaxed), 2);
     let mut frame = FileBuffers::from(Store::<false>::default());
     let shape = crate::test_dispatch::numeric_shape(1);
     let node = PlanNodeId::from(2);
@@ -826,8 +829,8 @@ fn counted_outputs_preserve_the_writer_contract_and_count_every_loan() {
     let slot = session.ensure_output_slot(WriterSlot::Output(node), &shape);
     assert_eq!(slot, PreparedShapeId(0));
     assert_eq!(session.prepared_shape(node), Ok(PreparedShapeId(0)));
-    assert_eq!(writers.sessions.load(Ordering::Relaxed), 1);
-    assert_eq!(writers.calls.load(Ordering::Relaxed), 7);
+    assert_eq!(writers.sessions.load(Ordering::Relaxed), 3);
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 17);
 }
 
 /// Prefer probing the left input when the caller gives no preference.

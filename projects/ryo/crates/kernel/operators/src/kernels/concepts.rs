@@ -62,7 +62,7 @@ pub mod project_kernel;
 pub mod projection_writer;
 pub(crate) mod rank_kernel;
 pub(crate) mod recipe;
-pub(crate) mod recipe_binding;
+pub mod recipe_binding;
 pub(crate) mod render_syntax_kernel;
 pub(crate) mod replace_kernel;
 pub(crate) mod restricted;

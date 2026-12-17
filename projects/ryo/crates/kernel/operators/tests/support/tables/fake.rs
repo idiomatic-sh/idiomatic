@@ -80,6 +80,31 @@ impl PartialEq for Contents {
         self.shape == other.shape && self.rows == other.rows && self.columns == other.columns
     }
 }
+// Row-major literals describe numeric columns named by their zero-based position.
+impl<const HEIGHT: usize, const WIDTH: usize> PartialEq<[[u64; WIDTH]; HEIGHT]> for TestTable {
+    fn eq(&self, expected: &[[u64; WIDTH]; HEIGHT]) -> bool {
+        self.0.rows == HEIGHT
+            && self.0.shape.as_ref().len() == WIDTH
+            && self
+                .0
+                .shape
+                .as_ref()
+                .iter()
+                .enumerate()
+                .all(|(index, field)| {
+                    let name = index.to_string();
+                    field.kind == CellKind::Number && field.name.as_ref() == name.as_str()
+                })
+            && self.0.columns.len() == WIDTH
+            && self.0.columns.iter().enumerate().all(|(index, column)| {
+                column.len() == HEIGHT
+                    && column
+                        .iter()
+                        .zip(expected)
+                        .all(|(&cell, row)| row.get(index).copied() == Some(u64::from(cell)))
+            })
+    }
+}
 impl AsRef<Arc<Contents>> for TestTable {
     fn as_ref(&self) -> &Arc<Contents> {
         &self.0

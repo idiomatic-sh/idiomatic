@@ -72,16 +72,22 @@ pub(crate) fn kernels_new(bencher: Bencher<'_, '_>, size: u32) {
     let uniqueness = ops::kernels::concepts::select_uniqueness::factory::new(Off);
     bencher.bench_local(|| {
         crate::fixtures::repeat(size, || {
-            ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-                &ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
-                hint::black_box(compare.clone()),
-                ryo_operators::compare::concepts::binding::factory::new(Off, dictionaries.clone()),
+            ryo_operators::kernels::factory::new::<Store, _, _, _>(
                 Off,
-                SelectionPolicies {
-                    planner: planner.clone(),
-                    access: select.clone(),
-                },
-                uniqueness.clone(),
+                ryo_operators::kernels::concepts::recipe_binding::factory::new(
+                    &ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
+                    hint::black_box(compare.clone()),
+                    ryo_operators::compare::concepts::binding::factory::new(
+                        Off,
+                        dictionaries.clone(),
+                    ),
+                    Off,
+                    SelectionPolicies {
+                        planner: planner.clone(),
+                        access: select.clone(),
+                    },
+                    uniqueness.clone(),
+                ),
                 crate::builder::execution(Off, dictionaries.clone()),
             )
         });

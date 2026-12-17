@@ -1,15 +1,56 @@
 //! Verify recipe binding, recovery from invalid shapes and worker instrumentation.
 use super::interface::RecipeBindingServicePort;
+use super::service::RecipeBindingService;
+use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
-use crate::kernels::concepts::recipe::interface::RecipeServicePort as _;
+use crate::kernels::concepts::recipe::interface::RecipeServicePort;
+use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
+use crate::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
+use crate::kernels::concepts::selection_compiler::interface::SelectionCompilerServicePort;
+use crate::kernels::types::SelectionPolicies;
+use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, OperatorName, RowsArguments};
+use instrumentation::Instruments;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use std::ops::Index;
+
+/// Exercise private recipe decisions with the same collaborators used by the worker.
+pub(crate) fn worker(
+    words: impl InternServicePort,
+    kit: impl Instruments,
+) -> impl RecipeServicePort<OperatorCall> + SelectionCompilerServicePort + BindingWordsServicePort {
+    selected(
+        words,
+        kit.clone(),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
+            access: crate::kernels::concepts::selection_access::factory::new(kit.clone()),
+        },
+        crate::kernels::concepts::select_uniqueness::factory::new(kit),
+    )
+}
+
+/// Allow unit checks to select a different planner, access path or uniqueness policy.
+pub(crate) fn selected(
+    words: impl InternServicePort,
+    kit: impl Instruments,
+    policies: SelectionPolicies<impl SelectExecutionServicePort, impl SelectionAccessServicePort>,
+    uniqueness: impl SelectUniquenessServicePort,
+) -> impl RecipeServicePort<OperatorCall> + SelectionCompilerServicePort + BindingWordsServicePort {
+    RecipeBindingService::new(
+        &crate::builder::operator_catalog(kit.clone()),
+        crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone()),
+        crate::compare::concepts::binding::factory::new(kit.clone(), words),
+        kit,
+        policies,
+        uniqueness,
+    )
+}
 
 #[test]
 fn maps_identity_and_binds_items() {
@@ -22,7 +63,7 @@ fn maps_identity_and_binds_items() {
     );
     assert_eq!(OperatorName::from(&call), OperatorName::Rows);
     let mut symbols = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
+    let kernels = worker(ryo_symbols::factory::new(Off), Off);
     let bound = kernels
         .bind_item(&call, &[], &mut symbols)
         .expect("empty rows bind");
@@ -35,8 +76,20 @@ fn maps_identity_and_binds_items() {
 #[test]
 fn prepare_reports_missing_input_and_unknown_column_before_recovering() {
     let kit = Recorder::default();
-    let kernels = crate::test_kernels::worker(ryo_symbols::factory::new(Off), kit.clone());
-    check(&super::factory::new(&kernels));
+    check(&super::factory::new(
+        &crate::builder::operator_catalog(kit.clone()),
+        crate::compare::factory::new(crate::builder::native_evaluation(&kit), kit.clone()),
+        crate::compare::concepts::binding::factory::new(
+            kit.clone(),
+            ryo_symbols::factory::new(Off),
+        ),
+        kit.clone(),
+        SelectionPolicies {
+            planner: crate::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
+            access: crate::kernels::concepts::selection_access::factory::new(kit.clone()),
+        },
+        crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+    ));
     let snapshot = kit.snapshot().expect("all binding calls closed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points.len(), 1);

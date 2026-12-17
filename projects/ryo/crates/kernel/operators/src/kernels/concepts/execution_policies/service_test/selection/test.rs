@@ -255,15 +255,18 @@ fn scan_rows(
         groups,
     );
     let worker = KernelsService::new(
-        &builder::operator_catalog(Off),
-        crate::compare::factory::new(builder::native_evaluation(&Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: selection_access::factory::new(Off),
-        },
-        select_uniqueness::factory::new(Off),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &builder::operator_catalog(Off),
+            crate::compare::factory::new(builder::native_evaluation(&Off), Off),
+            crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+            Off,
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: selection_access::factory::new(Off),
+            },
+            select_uniqueness::factory::new(Off),
+        ),
         policies,
     );
     let mut work = test_operations::workload(OperatorName::Select, 2, Off)?;

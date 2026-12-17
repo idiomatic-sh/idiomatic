@@ -1,13 +1,11 @@
 //! Run the real dispatch boundary with one swapped operation.
 use super::concepts::paired_binding::interface::PairedBindingServicePort;
-use super::concepts::selection_compiler::interface::SelectionCompilerServicePort;
 use super::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use super::service::KernelsService;
 use crate::active_kernel::interface::ActiveKernelServicePort;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
-use crate::compare::concepts::kernel_binding::interface::KernelBindingServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::file_run::{factory as file_run, interface::FileRunServicePort as _};
 use crate::frame_owner::types::FrameLoan;
@@ -82,7 +80,10 @@ pub(crate) fn recipe_worker(
 ) -> (impl RecipeServicePort<OperatorCall>, Dictionary) {
     let dictionaries = ryo_symbols::factory::new(kit.clone());
     let symbols = dictionaries.layer(&FrozenDictionary::default());
-    (worker(dictionaries, kit), symbols)
+    (
+        crate::kernels::concepts::recipe_binding::service_test::worker(dictionaries, kit),
+        symbols,
+    )
 }
 
 /// Assemble a worker for unit checks of its private execution and binding operations.
@@ -91,34 +92,38 @@ pub(crate) fn worker<I, Words>(
     kit: I,
 ) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync>
 + KernelsServicePort<Store<true>>
-+ RecipeServicePort<OperatorCall>
-+ SelectionCompilerServicePort
 + PairedBindingServicePort
 + OrderedSetsBindingServicePort
 + ExecutionBindingServicePort
-+ KernelBindingServicePort
-+ BindingWordsServicePort<Words = Words>
 + SelectionWorkerServicePort<Kit = I>
 where
     I: Instruments,
     Words: InternServicePort,
 {
     KernelsService::new(
-        &crate::operator_catalog::factory::new(
-            operator_bindings::factory::new(kit.clone()),
-            kit.clone(),
-        ),
-        crate::compare::factory::new(
-            crate::builder::evaluation(crate::scalar_selection::factory::new(kit.clone()), &kit),
-            kit.clone(),
-        ),
-        crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
-            access: crate::kernels::concepts::selection_access::factory::new(kit.clone()),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &crate::operator_catalog::factory::new(
+                operator_bindings::factory::new(kit.clone()),
+                kit.clone(),
+            ),
+            crate::compare::factory::new(
+                crate::builder::evaluation(
+                    crate::scalar_selection::factory::new(kit.clone()),
+                    &kit,
+                ),
+                kit.clone(),
+            ),
+            crate::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
+            kit.clone(),
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(
+                    kit.clone(),
+                ),
+                access: crate::kernels::concepts::selection_access::factory::new(kit.clone()),
+            },
+            crate::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        ),
         crate::builder::execution(kit, dictionaries),
     )
 }
@@ -668,18 +673,21 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
     let words = ryo_symbols::factory::new(Off);
     let policies = crate::builder::execution(Off, words.clone());
     let owner = KernelsService::new(
-        &crate::builder::operator_catalog(Off),
-        crate::compare::factory::new(
-            crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
-            Off,
-        ),
-        RejectSelect(words),
         Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::selection_access::factory::new(Off),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &crate::builder::operator_catalog(Off),
+            crate::compare::factory::new(
+                crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
+                Off,
+            ),
+            RejectSelect(words),
+            Off,
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: crate::kernels::concepts::selection_access::factory::new(Off),
+            },
+            crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        ),
         policies,
     );
     let mut traced = crate::test_dispatch::traced(&work.worker, Off);
@@ -800,19 +808,22 @@ fn bind(
     symbols: &mut Dictionary,
 ) -> Result<PreparedProgram, OperatorFault> {
     let words = binder.literals().clone();
-    let kernels = super::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-        &crate::builder::operator_catalog(Off),
-        crate::compare::factory::new(
-            crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
-            Off,
-        ),
-        binder,
+    let kernels = super::factory::new::<Store, _, _, _>(
         Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::selection_access::factory::new(Off),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &crate::builder::operator_catalog(Off),
+            crate::compare::factory::new(
+                crate::builder::evaluation(crate::scalar_selection::factory::new(Off), &Off),
+                Off,
+            ),
+            binder,
+            Off,
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: crate::kernels::concepts::selection_access::factory::new(Off),
+            },
+            crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        ),
         crate::builder::execution(Off, words.clone()),
     );
     crate::builder::planner(

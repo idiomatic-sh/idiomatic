@@ -320,15 +320,18 @@ where
     Ops: OperatorBindingsServicePort + Clone + Send + Sync,
 {
     ryo_operators::kernels::factory::new(
-        &ops::operator_catalog::factory::new(items, kit.clone()),
-        ryo_operators::compare::factory::new(native_evaluation(&kit), kit.clone()),
-        binder,
         kit.clone(),
-        SelectionPolicies {
-            planner: ops::operator_catalog::concepts::select_execution::factory::new(kit),
-            access: select,
-        },
-        uniqueness,
+        ryo_operators::kernels::concepts::recipe_binding::factory::new(
+            &ops::operator_catalog::factory::new(items, kit.clone()),
+            ryo_operators::compare::factory::new(native_evaluation(&kit), kit.clone()),
+            binder,
+            kit.clone(),
+            SelectionPolicies {
+                planner: ops::operator_catalog::concepts::select_execution::factory::new(kit),
+                access: select,
+            },
+            uniqueness,
+        ),
         policies,
     )
 }
@@ -669,15 +672,23 @@ where
 {
     let compare = ops::compare::factory::new(evaluation.clone(), kit.clone());
     let kernels = ryo_operators::kernels::factory::new(
-        &operator_catalog(kit.clone()),
-        compare,
-        ryo_operators::compare::concepts::binding::factory::new(kit.clone(), dictionaries.clone()),
         kit.clone(),
-        SelectionPolicies {
-            planner: ops::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
-            access: ops::kernels::concepts::selection_access::factory::new(kit.clone()),
-        },
-        ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        ryo_operators::kernels::concepts::recipe_binding::factory::new(
+            &operator_catalog(kit.clone()),
+            compare,
+            ryo_operators::compare::concepts::binding::factory::new(
+                kit.clone(),
+                dictionaries.clone(),
+            ),
+            kit.clone(),
+            SelectionPolicies {
+                planner: ops::operator_catalog::concepts::select_execution::factory::new(
+                    kit.clone(),
+                ),
+                access: ops::kernels::concepts::selection_access::factory::new(kit.clone()),
+            },
+            ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
+        ),
         execution(kit.clone(), dictionaries.clone()),
     );
     let driver = ops::run::factory::new(

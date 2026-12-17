@@ -465,16 +465,19 @@ fn kernel_rejects_a_selected_recipe_for_another_operator() {
             Off,
         );
         let kernel_words = ryo_symbols::factory::new(Off);
-        ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-            &catalog,
-            compare,
-            ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
+        ryo_operators::kernels::factory::new::<Store, _, _, _>(
             Off,
-            SelectionPolicies {
-                planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
-                access: ops::kernels::concepts::selection_access::factory::new(Off),
-            },
-            ops::kernels::concepts::select_uniqueness::factory::new(Off),
+            ryo_operators::kernels::concepts::recipe_binding::factory::new(
+                &catalog,
+                compare,
+                ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
+                Off,
+                SelectionPolicies {
+                    planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
+                    access: ops::kernels::concepts::selection_access::factory::new(Off),
+                },
+                ops::kernels::concepts::select_uniqueness::factory::new(Off),
+            ),
             builder::execution(Off, kernel_words),
         )
     };
@@ -532,15 +535,18 @@ fn selected_collection_drives_catalog_graph_and_kernel_binding() {
     let compare = ryo_operators::compare::factory::new(builder::evaluation(functions, &Off), Off);
     let kernel_words = ryo_symbols::factory::new(Off);
     let kernels = ryo_operators::kernels::factory::new(
-        &catalog,
-        compare,
-        ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
         Off,
-        SelectionPolicies {
-            planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: ops::kernels::concepts::selection_access::factory::new(Off),
-        },
-        ops::kernels::concepts::select_uniqueness::factory::new(Off),
+        ryo_operators::kernels::concepts::recipe_binding::factory::new(
+            &catalog,
+            compare,
+            ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
+            Off,
+            SelectionPolicies {
+                planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: ops::kernels::concepts::selection_access::factory::new(Off),
+            },
+            ops::kernels::concepts::select_uniqueness::factory::new(Off),
+        ),
         builder::execution(Off, kernel_words),
     );
     let swapped = ryo_operators::kernel_prepare::factory::new::<Store, _, _>(
@@ -860,16 +866,19 @@ fn incompatible_selection_fails_kernel_preparation_and_row_evaluation() {
     let compare =
         ryo_operators::compare::factory::new(builder::evaluation(items.clone(), &Off), Off);
     let kernel_words = ryo_symbols::factory::new(Off);
-    let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-        &ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
-        compare,
-        ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
+    let kernels = ryo_operators::kernels::factory::new::<Store, _, _, _>(
         Off,
-        SelectionPolicies {
-            planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: ops::kernels::concepts::selection_access::factory::new(Off),
-        },
-        ops::kernels::concepts::select_uniqueness::factory::new(Off),
+        ryo_operators::kernels::concepts::recipe_binding::factory::new(
+            &ops::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
+            compare,
+            ryo_operators::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
+            Off,
+            SelectionPolicies {
+                planner: ops::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: ops::kernels::concepts::selection_access::factory::new(Off),
+            },
+            ops::kernels::concepts::select_uniqueness::factory::new(Off),
+        ),
         builder::execution(Off, kernel_words),
     );
     let shape = vec![ShapeColumn {

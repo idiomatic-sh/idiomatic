@@ -1,59 +1,23 @@
-//! Assemble a worker from independently chosen kernel policies.
+//! Connect the recipe binder and execution policies chosen by the caller.
 use super::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
+use super::concepts::recipe_binding::interface::RecipeBindingServicePort;
 use super::interface::KernelsServicePort;
 use super::service::KernelsService;
-use super::types::SelectionPolicies;
-use crate::compare::concepts::binding::interface::BindingServicePort;
-use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use crate::compare::interface::CompareServicePort;
-use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::scalar_selection::interface::ScalarSelectionServicePort;
-
-use crate::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
-use crate::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
-use crate::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
-use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
-use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use instrumentation::Instruments;
-
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 
-/// Select the worker's catalog, scalar implementation, dictionary and projection policies.
-pub fn new<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies, Planner>(
-    catalog: &Catalog,
-    compare: C,
-    binder: Binder,
+/// Use the installed binder for preparation and each subsequent execution.
+pub fn new<S, I, Recipes, Policies>(
     instruments: I,
-    select: SelectionPolicies<Planner, Select>,
-    uniqueness: Uniqueness,
+    recipes: Recipes,
     policies: Policies,
-) -> impl KernelsServicePort<S, Selection = Fns>
-+ use<S, C, I, Binder, Select, Uniqueness, Ops, Fns, Catalog, Policies, Planner>
+) -> impl KernelsServicePort<S, Selection = Recipes::Selection>
 where
     S: WorkerTablesServicePort,
-    Policies: ExecutionPoliciesServicePort,
-    Catalog: OperatorSelectionServicePort<Items = Ops>,
-    Planner: SelectExecutionServicePort,
-    Select: SelectionAccessServicePort,
-    Uniqueness: SelectUniquenessServicePort,
-    C: CompareServicePort
-        + EvaluationBindingServicePort
-        + Clone
-        + Send
-        + Sync
-        + ScalarBindingsServicePort<Selection = Fns>,
     I: Instruments,
-    Binder: BindingServicePort,
-    Ops: OperatorBindingsServicePort + Clone + Send + Sync,
-    Fns: ScalarSelectionServicePort + Clone + Send + Sync,
+    Recipes: RecipeBindingServicePort<Selection: ScalarSelectionServicePort + Clone + Send + Sync>,
+    Policies: ExecutionPoliciesServicePort,
 {
-    KernelsService::new(
-        catalog,
-        compare,
-        binder,
-        instruments,
-        select,
-        uniqueness,
-        policies,
-    )
+    KernelsService::new(instruments, recipes, policies)
 }

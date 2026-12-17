@@ -1,5 +1,5 @@
 //! Verify temporary table writers and empty source allocation.
-use super::interface::{WriterSessionServicePort as _, WritersServicePort};
+use super::interface::{WriterSessionServicePort, WritersServicePort};
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::operands::types::NullKeyPolicy;
@@ -156,10 +156,13 @@ fn check_publication(
     } else {
         assert_eq!(trace, Vec::<PortCall>::new());
     }
-    assert_eq!(
-        result.map(|table| Option::<TestTable>::from(table).map(|rows| rows.rows_as_words())),
-        outcome.map(|()| written.then(|| vec![vec![42]]))
-    );
+    let shape = test_dispatch::numeric_shape(1);
+    let expected = match (written, outcome) {
+        (false, Ok(())) => Ok(None),
+        (true, Ok(())) => Ok(Some(TestTable::from_rows(&shape, &[&[42]]))),
+        (_, Err(fault)) => Err(fault),
+    };
+    assert_eq!(result.map(Option::<TestTable>::from), expected);
 }
 
 #[test]
@@ -186,11 +189,11 @@ fn materialized_outputs_open_empty_tables_only_on_success() {
                 assert_eq!(trace, Vec::<PortCall>::new());
             }
             assert_eq!(
-                result.map(|table| table.rows_as_words()),
+                result,
                 outcome.map(|()| if written {
-                    vec![vec![9], vec![1], vec![3], vec![1]]
+                    TestTable::from_rows(&shape, &[&[9], &[1], &[3], &[1]])
                 } else {
-                    Vec::new()
+                    TestTable::from_rows(&shape, &[])
                 })
             );
         }
@@ -278,25 +281,22 @@ fn check_gathered_rows<W: WritersServicePort, S>(
         let filtered = buffers.store.each_key(&probe, column);
         let mut session = W::Session::from((writers, FrameLoan(&mut *buffers)));
         assert_eq!(
-            session
-                .gather_keys(shape, &reader, column, grouped)
-                .unwrap()
-                .rows_as_words(),
-            [[12, 4], [11, 8], [14, 8], [15, u64::MAX]]
+            session.gather_keys(shape, &reader, column, grouped),
+            Ok(TestTable::from_rows(
+                shape,
+                &[&[12, 4], &[11, 8], &[14, 8], &[15, u64::MAX]]
+            ))
         );
         assert_eq!(
-            session
-                .gather_keys_ordered(shape, &reader, column, kept, NullKeyPolicy::KeepNull)
-                .unwrap()
-                .rows_as_words(),
-            [[11, 8], [12, 4], [14, 8], [15, u64::MAX]]
+            session.gather_keys_ordered(shape, &reader, column, kept, NullKeyPolicy::KeepNull),
+            Ok(TestTable::from_rows(
+                shape,
+                &[&[11, 8], &[12, 4], &[14, 8], &[15, u64::MAX]]
+            ))
         );
         assert_eq!(
-            session
-                .gather_keys_ordered(shape, &reader, column, filtered, NullKeyPolicy::SkipNull)
-                .unwrap()
-                .rows_as_words(),
-            [[11, 8], [12, 4], [14, 8]]
+            session.gather_keys_ordered(shape, &reader, column, filtered, NullKeyPolicy::SkipNull),
+            Ok(TestTable::from_rows(shape, &[&[11, 8], &[12, 4], &[14, 8]]))
         );
     }
 
@@ -308,14 +308,14 @@ fn check_gathered_rows<W: WritersServicePort, S>(
     let retained = buffers.scratch.temporaries.len();
     let prior = PORTS.replace(Some(Vec::new()));
     let stale = buffers.store.each_key(&probe, column);
-    assert!(matches!(
+    assert_eq!(
         W::Session::from((writers, FrameLoan(&mut *buffers)))
             .gather_keys(shape, &reader, column, stale),
         Err(OperatorFault::NotRun)
-    ));
+    );
     assert_eq!(buffers.scratch.temporaries.len(), retained);
     let ordered = buffers.store.each_key(&probe, column);
-    assert!(matches!(
+    assert_eq!(
         W::Session::from((writers, FrameLoan(&mut *buffers))).gather_keys_ordered(
             shape,
             &reader,
@@ -324,10 +324,18 @@ fn check_gathered_rows<W: WritersServicePort, S>(
             NullKeyPolicy::KeepNull
         ),
         Err(OperatorFault::NotRun)
-    ));
+    );
     assert_eq!(buffers.scratch.temporaries.len(), retained);
     assert_eq!(PORTS.replace(prior).unwrap(), Vec::<PortCall>::new());
     *buffers.scratch.shape_index.get_mut(shape.as_ref()).unwrap() = valid;
+    // The failed gathers must leave no stale row positions in the next probe.
+    let retry = TestTable::from_rows(shape, &[&[0, 6]]);
+    let keys = buffers.store.each_key(&retry, column);
+    assert_eq!(
+        W::Session::from((writers, FrameLoan(&mut *buffers)))
+            .gather_keys(shape, &reader, column, keys),
+        Ok(TestTable::from_rows(shape, &[&[13, 6]]))
+    );
 }
 
 fn check_store_publication<W: WritersServicePort, S>(
@@ -427,11 +435,178 @@ fn check_store_publication<W: WritersServicePort, S>(
 }
 
 #[test]
+fn row_literals_distinguish_shape_order_and_every_cell() {
+    let shape = test_dispatch::numeric_shape(2);
+    let table = TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]]);
+    assert_eq!(table, [[3, 5], [7, 11]]);
+    assert_ne!(table, [[3, 5]]);
+    assert_ne!(table, [[3], [7]]);
+    assert_ne!(table, [[3, 7], [5, 11]]);
+    assert_ne!(table, [[3, 5], [7, 13]]);
+    let empty = TestTable::from_rows(&shape, &[]);
+    assert_eq!(empty, [[0; 2]; 0]);
+    assert_ne!(empty, [[0; 1]; 0]);
+    let mut fields = shape.as_ref().to_vec();
+    fields.last_mut().unwrap().kind = CellKind::Node;
+    let other_kind = TestTable::from_rows(&Shape::from(fields.clone()), &[&[3, 5], &[7, 11]]);
+    assert_ne!(other_kind, [[3, 5], [7, 11]]);
+    fields.last_mut().unwrap().kind = CellKind::Number;
+    fields.swap(0, 1);
+    let other_names = TestTable::from_rows(&Shape::from(fields), &[&[3, 5], &[7, 11]]);
+    assert_ne!(other_names, [[3, 5], [7, 11]]);
+}
+
+#[test]
 fn selected_writer_preserves_independent_publications_and_faults() {
     check(&super::factory::new(Off));
 }
 
 pub(crate) fn check<W>(service: &W)
+where
+    W: WritersServicePort,
+{
+    let mut buffers = FileBuffers::from(Store::<true>::default());
+    let field = |name: &str, kind| {
+        Shape::from(vec![ShapeColumn {
+            name: String::from(name).into(),
+            kind,
+        }])
+    };
+    let id = field("id", CellKind::Node);
+    let parent = field("parent", CellKind::Node);
+    let symbol = field("id", CellKind::Symbol);
+    let first = WriterSlot::Output(7.into());
+    let second = WriterSlot::Output(4.into());
+    let third = WriterSlot::Output(9.into());
+    let prior = PORTS.replace(Some(Vec::new()));
+    let mut session = W::Session::from((service, FrameLoan(&mut buffers)));
+    assert_eq!(session.ensure_output_slot(first, &id), PreparedShapeId(0));
+    assert_eq!(
+        session.ensure_output_slot(second, &parent),
+        PreparedShapeId(1)
+    );
+    assert_eq!(session.ensure_output_slot(first, &id), PreparedShapeId(0));
+    assert_eq!(
+        session.ensure_output_slot(WriterSlot::Source, &symbol),
+        PreparedShapeId(2)
+    );
+    // A source shape must not bind a node until its own output is prepared.
+    assert_eq!(session.prepared_shape(4.into()), Ok(PreparedShapeId(1)));
+    assert_eq!(session.prepared_shape(9.into()), Err(OperatorFault::NotRun));
+    assert_eq!(session.prepared_shape(4.into()), Ok(PreparedShapeId(1)));
+    let writer = session.writer(7.into(), 0.into()).expect("prepared id");
+    assert_eq!(writer.finish(), TestTable::from_rows(&id, &[]));
+    let same_symbol = field("id", CellKind::Symbol);
+    let mut next = W::Session::from((service, FrameLoan(&mut buffers)));
+    assert_eq!(
+        next.ensure_output_slot(third, &same_symbol),
+        PreparedShapeId(2)
+    );
+    assert_eq!(next.prepared_shape(7.into()), Ok(PreparedShapeId(0)));
+    assert_eq!(next.prepared_shape(9.into()), Ok(PreparedShapeId(2)));
+    assert_eq!(next.prepared_shape(7.into()), Ok(PreparedShapeId(0)));
+    assert_eq!(
+        next.empty_source(9.into(), &symbol),
+        Ok(TestTable::from_rows(&symbol, &[]))
+    );
+    let mut writer = next.writer(4.into(), 1.into()).expect("prepared parent");
+    TableWriteServicePort::row(&mut writer, &[31.into()]);
+    assert_eq!(writer.finish(), TestTable::from_rows(&parent, &[&[31]]));
+    assert_eq!(PORTS.replace(prior).unwrap(), [PortCall::Prepare; 3]);
+    assert_eq!(buffers.scratch.prepared_shapes, [id, parent, symbol]);
+    check_lazy(service);
+
+    // A fresh output with the same inputs separates each command from previous writes.
+    let shape = test_dispatch::numeric_shape(2);
+    let room = RowCount::from(2);
+    let source = TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]]);
+    let reader = source.reader();
+
+    let mut blank_store = Store::<true>::default();
+    let blank = W::Writer::from((service, &mut blank_store, &shape, room));
+    assert_eq!(blank.finish_lazy_table(Ok(())).unwrap(), [[0; 2]; 0]);
+
+    let mut row_store = Store::<true>::default();
+    let mut row = W::Writer::from((service, &mut row_store, &shape, room));
+    row.row(&[13.into(), 17.into()]);
+    assert_eq!(row.finish_lazy_table(Ok(())).unwrap(), [[13, 17]]);
+
+    let mut projected_store = Store::<true>::default();
+    let mut projected = W::Writer::from((service, &mut projected_store, &shape, room));
+    projected.project_row(ProjectedRow {
+        kinds: [CellKind::Number, CellKind::Number].into_iter(),
+        values: [37.into(), 41.into()].into_iter(),
+    });
+    assert_eq!(projected.finish_lazy_table(Ok(())).unwrap(), [[37, 41]]);
+
+    let mut gathered_store = Store::<true>::default();
+    let mut gathered = W::Writer::from((service, &mut gathered_store, &shape, room));
+    gathered.gather(
+        reader.gathered(&[1.into(), 0.into()], &[1.into(), 0.into()]),
+        2_usize.into(),
+    );
+    assert_eq!(
+        gathered.finish_lazy_table(Ok(())).unwrap(),
+        [[11, 7], [5, 3]]
+    );
+
+    let mut appended_store = Store::<true>::default();
+    let mut appended = W::Writer::from((service, &mut appended_store, &shape, room));
+    appended.append(reader.batches(), reader.rows());
+    assert_eq!(
+        appended.finish_lazy_table(Ok(())).unwrap(),
+        [[3, 5], [7, 11]]
+    );
+
+    let mut rejected_store = Store::<true>::default();
+    let mut rejected = W::Writer::from((service, &mut rejected_store, &shape, room));
+    rejected.row(&[47.into(), 53.into()]);
+    assert_eq!(
+        rejected.finish_lazy_table(Err(OperatorFault::DuplicateOrder)),
+        Err(OperatorFault::DuplicateOrder)
+    );
+    assert_eq!(rejected_store.pooled_tables(), 1);
+
+    let mut failed_projection = Store::<true>::default();
+    let mut projection = W::Writer::from((service, &mut failed_projection, &shape, room));
+    projection.project_row(ProjectedRow {
+        kinds: [CellKind::Number, CellKind::Number].into_iter(),
+        values: [67.into(), 71.into()].into_iter(),
+    });
+    assert_eq!(
+        projection.finish_lazy_table(Err(OperatorFault::WrongBinding)),
+        Err(OperatorFault::WrongBinding)
+    );
+    assert_eq!(failed_projection.pooled_tables(), 1);
+
+    let mut failed_gather = Store::<true>::default();
+    let mut selection = W::Writer::from((service, &mut failed_gather, &shape, room));
+    selection.gather(
+        reader.gathered(&[0.into(), 1.into()], &[1.into(), 0.into()]),
+        2_usize.into(),
+    );
+    assert_eq!(
+        selection.finish_lazy_table(Err(OperatorFault::NotRun)),
+        Err(OperatorFault::NotRun)
+    );
+    assert_eq!(failed_gather.pooled_tables(), 1);
+
+    let mut failed_append = Store::<true>::default();
+    let mut copy = W::Writer::from((service, &mut failed_append, &shape, room));
+    copy.append(reader.batches(), reader.rows());
+    assert_eq!(
+        copy.finish_lazy_table(Err(OperatorFault::DuplicateOrder)),
+        Err(OperatorFault::DuplicateOrder)
+    );
+    assert_eq!(failed_append.pooled_tables(), 1);
+
+    let mut retry = W::Writer::from((service, &mut rejected_store, &shape, room));
+    retry.row(&[59.into(), 61.into()]);
+    assert_eq!(retry.finish_lazy_table(Ok(())).unwrap(), [[59, 61]]);
+    assert_eq!(rejected_store.pooled_tables(), 0);
+}
+
+fn check_lazy<W>(service: &W)
 where
     W: WritersServicePort,
 {
@@ -483,12 +658,12 @@ where
     assert_eq!(published, expected);
     let mut gathered = W::Writer::from((service, &mut store, &shape, room));
     gathered.gather(
-        reader.gathered(&[1.into(), 0.into()], &[1.into(), 0.into()]),
+        reader.gathered(&[0.into(), 0.into()], &[1.into(), 0.into()]),
         2_usize.into(),
     );
     assert_eq!(
         gathered.finish_lazy_table(Ok(())),
-        Ok(TestTable::from_rows(&shape, &[&[11, 7], &[5, 3]]))
+        Ok(TestTable::from_rows(&shape, &[&[5, 3], &[5, 3]]))
     );
     let mut appended = W::Writer::from((service, &mut store, &shape, room));
     appended.append(reader.batches(), reader.rows());
@@ -523,4 +698,82 @@ fn empty_append_retains_the_schema_for_physical_publication() {
         physical.names().collect::<Vec<_>>(),
         empty.names().collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn every_lazy_write_path_recycles_the_failed_output_before_retry() {
+    check_recycling(&super::factory::new(Off));
+}
+
+fn check_recycling<W>(worker: &W)
+where
+    W: WritersServicePort,
+{
+    let mut store = Store::<true>::default();
+    let shape = test_dispatch::numeric_shape(1);
+    let seed = TestTable::from_rows(&shape, &[]);
+    let address = Arc::as_ptr(seed.as_ref()).addr();
+    store.release(seed);
+    let source = TestTable::from_rows(&shape, &[&[23], &[47]]);
+    let room = RowCount::from(2);
+    let prior = PORTS.replace(Some(Vec::new()));
+
+    let mut row = W::Writer::from((worker, &mut store, &shape, room));
+    row.row(&[13.into()]);
+    assert_eq!(
+        row.finish_lazy_table(Err(OperatorFault::NotRun)),
+        Err(OperatorFault::NotRun)
+    );
+
+    let mut projected = W::Writer::from((worker, &mut store, &shape, room));
+    projected.project_row(ProjectedRow {
+        kinds: [CellKind::Number].into_iter(),
+        values: [19.into()].into_iter(),
+    });
+    assert_eq!(
+        projected
+            .finish_lazy(Err(OperatorFault::WrongBinding))
+            .map(Option::<TestTable>::from),
+        Err(OperatorFault::WrongBinding)
+    );
+
+    let mut appended = W::Writer::from((worker, &mut store, &shape, room));
+    appended.append(source.reader().batches(), source.rows());
+    assert_eq!(
+        appended.finish_lazy_table(Err(OperatorFault::DuplicateOrder)),
+        Err(OperatorFault::DuplicateOrder)
+    );
+
+    let mut gathered = W::Writer::from((worker, &mut store, &shape, room));
+    gathered.gather(
+        source.reader().gathered(&[1.into()], &[0.into()]),
+        1_usize.into(),
+    );
+    assert_eq!(
+        gathered
+            .finish_lazy(Err(OperatorFault::NotRun))
+            .map(Option::<TestTable>::from),
+        Err(OperatorFault::NotRun)
+    );
+
+    let mut columns = W::Writer::from((worker, &mut store, &shape, room));
+    columns.projection().column(vec![31.into()]);
+    assert_eq!(
+        columns.finish_lazy_table(Err(OperatorFault::WrongBinding)),
+        Err(OperatorFault::WrongBinding)
+    );
+
+    // Each command must actually open the one reserved table and surrender it on failure.
+    assert_eq!(
+        PORTS.replace(prior).unwrap(),
+        [PortCall::Release(address); 5]
+    );
+    assert_eq!(store.pooled_tables(), 1);
+    let mut retry = W::Writer::from((worker, &mut store, &shape, room));
+    retry.row(&[53.into()]);
+    assert_eq!(
+        retry.finish_lazy_table(Ok(())),
+        Ok(TestTable::from_rows(&shape, &[&[53]]))
+    );
+    assert_eq!(store.pooled_tables(), 0);
 }
