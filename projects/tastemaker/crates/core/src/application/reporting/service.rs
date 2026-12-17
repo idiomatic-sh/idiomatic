@@ -12,7 +12,9 @@ use crate::domain::reporting::types::{
     Candidate, Fingerprinted, Reported, Settled, Sinks, Standing,
 };
 use rayon::prelude::*;
-use tastemaker_values::domain::applications::service::{located, reusable_paths, source_paths};
+use tastemaker_values::domain::applications::service::{
+    located, reusable_paths, source_paths, track_contracts,
+};
 use tastemaker_values::domain::applications::types::{Compared, Plan, SpannedFinding};
 use tastemaker_values::domain::comments::service::ignoring;
 use tastemaker_values::domain::comments::types::Comment;
@@ -144,14 +146,32 @@ fn settled<E>(
     // What each file has before its ignores are applied: a file that has what it had when it was last settled, and is as it was, is
     // not read again, and has the findings it had.
     let ignoring_paths: Vec<&RepoPath> = ignoring(&judged.comments).collect();
-    let incoming = incoming_of(&findings, &judged.spans, &ignoring_paths, chaining);
-    let reusable = reusable_paths(plan, &judged, &incoming, &reuse.incoming, within);
+    let mut incoming = incoming_of(&findings, &judged.spans, &ignoring_paths, chaining);
+    let mut reusable = reusable_paths(plan, &judged, &incoming, &reuse.incoming, within);
+    if within.is_empty() {
+        track_contracts(plan, &judged, &mut incoming);
+        reusable.extend(plan.contracts.iter().filter_map(|contract| {
+            let path = &contract.target;
+            incoming
+                .get(path)
+                .filter(|now| reuse.incoming.get(path) == Some(*now))
+                .map(|_| path.clone())
+        }));
+    }
     let loading = tracing::info_span!("source_inventory").entered();
-    let inventory = read(&source_paths(plan, &judged, &findings, &reusable))?;
+    let wanted = source_paths(plan, &judged, &findings, &reusable);
+    let inventory = read(&wanted)?;
+    // Missing source text is not proof that a future read will also fail.
+    for path in &wanted {
+        if !inventory.0.contains_key(path) {
+            let _ = incoming.remove(path);
+        }
+    }
     drop(loading);
     let source_of = |path: &RepoPath| view(&inventory, path);
-    findings.extend(mismatches(
+    findings.extend(outstanding(
         plan,
+        &reusable,
         Compared {
             data: &judged.data,
             unread: &judged.unread,
@@ -281,8 +301,18 @@ pub fn mismatches<'a>(
     compared: Compared<'_>,
     read: &(dyn Fn(&RepoPath) -> Option<SourceView<'a>> + Sync),
 ) -> Vec<Finding> {
+    outstanding(plan, &BTreeSet::new(), compared, read)
+}
+
+fn outstanding<'a>(
+    plan: &Plan,
+    skip: &BTreeSet<RepoPath>,
+    compared: Compared<'_>,
+    read: &(dyn Fn(&RepoPath) -> Option<SourceView<'a>> + Sync),
+) -> Vec<Finding> {
     plan.contracts
         .par_iter()
+        .filter(|contract| !skip.contains(&contract.target))
         .flat_map_iter(|contract| {
             let text = read(&contract.target).map(|source| source.text);
             crate::domain::reporting::service::mismatch(contract, &compared, text)

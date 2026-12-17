@@ -14,7 +14,8 @@ use tastemaker_values::domain::applications::types::{
 use tastemaker_values::domain::findings::types::{Fingerprint, Report};
 use tastemaker_values::domain::governance::types::Answers;
 use tastemaker_values::domain::linting::service::repository_path;
-use tastemaker_values::domain::paths::types::RepoPath;
+use tastemaker_values::domain::paths::service::containment;
+use tastemaker_values::domain::paths::types::{Containment, RepoPath};
 
 /// The manifest failure of `file`, as the use case's error.
 pub(super) fn manifest_error(
@@ -106,6 +107,24 @@ pub(super) fn listing(
     })
 }
 
+/// Restrict only the caller's report. Identities include the file path, so omitting
+/// other files cannot change the ordinal of any remaining finding.
+pub(super) fn scoped(mut report: Report, within: &[RepoPath]) -> Report {
+    if !within.is_empty() {
+        let selected = |path: &RepoPath| {
+            within
+                .iter()
+                .any(|scope| containment(path, scope) == Containment::Inside)
+        };
+        report.findings.retain(|finding| selected(&finding.path));
+        report
+            .suppressed
+            .retain(|accepted| selected(&accepted.finding.path));
+        report.sourced.clear();
+    }
+    report
+}
+
 /// What a whole check keeps for the next: the files as read, and what was settled of them.
 pub(super) fn checked_of(
     judged: &Report,
@@ -142,13 +161,18 @@ pub(super) fn reusable(
         .sourced
         .iter()
         .filter(|was| {
+            // Both inventories are stored in path order. Looking up each target by a
+            // linear scan makes reuse quadratic once every template has a fingerprint.
             let digested = |files: &[CheckedFile]| {
                 files
-                    .iter()
-                    .find(|file| file.path == was.path)
-                    .map(|file| file.digest.clone())
+                    .binary_search_by(|file| file.path.cmp(&was.path))
+                    .map_or(None, |index| {
+                        files.get(index).map(|file| file.digest.clone())
+                    })
             };
-            digested(current).is_some() && digested(current) == digested(&kept.files)
+            digested(current).is_some_and(|digest| {
+                !digest.0.is_empty() && digested(&kept.files).as_ref() == Some(&digest)
+            })
         })
         .map(|was| (RepoPath(was.path.0.clone()), was.incoming))
         .collect();
