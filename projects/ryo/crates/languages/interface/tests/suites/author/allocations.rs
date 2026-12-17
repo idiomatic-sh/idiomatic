@@ -1,7 +1,7 @@
 //! Formatting uses the worker's caller-owned buffer, including the longest fractions.
 use crate::subject::author::concepts::decoded::interface::DecodedServicePort as _;
 use crate::subject::author::concepts::decoded::types::{FloatBits, FloatBuffer};
-use crate::subject::project::concepts::inputs::interface::ProjectInputsServicePort as _;
+use crate::subject::project::concepts::inputs::interface::InputsServicePort as _;
 use dhat::Profiler;
 use instrumentation::Off;
 use std::hint;
@@ -18,7 +18,7 @@ fn measure_spelling() {
     let mut buffer = FloatBuffer::default();
     let before = crate::blocks();
     let retained = crate::live_bytes();
-    let decoder = crate::subject::factory::new(Off).decoded();
+    let decoder = crate::fixture_inputs::new(Off).decoded();
     for (bits, length) in [
         ((-0.0_f64).to_bits(), 4),
         (1_u64, 326),

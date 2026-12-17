@@ -10,7 +10,7 @@ use ryo_language::author::concepts::keys::types::{
 use ryo_language::author::concepts::shapes::interface::ShapesServicePort as _;
 use ryo_language::author::concepts::shapes::types::{PreparedShapes, ShapeClass, ShapeIndex};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::project::concepts::inputs::interface::ProjectInputsServicePort as _;
+use ryo_language::project::concepts::inputs::interface::InputsServicePort as _;
 use ryo_replay::{Capture, OperationId, ReplayError};
 use ryo_table::table::types::Position;
 use ryo_tree::tree_read::types::FieldCode;
@@ -612,7 +612,7 @@ pub(crate) fn verify_shapes(
     match classes {
         PreparedShapes::Ready(classes) => {
             let reads = author_fixture::reads();
-            let shapes = ryo_language::factory::new(Off).shapes();
+            let shapes = crate::fixture_inputs::new(Off).shapes();
             let actual =
                 reads
                     .positions(elements)

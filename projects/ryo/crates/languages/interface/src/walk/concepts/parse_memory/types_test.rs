@@ -22,8 +22,8 @@ fn report_computes_budget_and_multiplier_hundredths() {
         element_count: Count::from(12_345_usize),
         max_multiplier: ParseMemoryMultiplier::from(25_u32),
     };
-    assert_eq!(report.budget_bytes(), HeapBytes::from(5_000_000_usize));
-    assert_eq!(report.multiplier_hundredths(), Count::from(1425_usize));
+    assert_eq!(HeapBytes::from(&report), HeapBytes::from(5_000_000_usize));
+    assert_eq!(Count::from(&report), Count::from(1425_usize));
 
     let zero_source = ParseMemoryReport {
         source_bytes: Count::from(0_usize),
@@ -31,5 +31,5 @@ fn report_computes_budget_and_multiplier_hundredths() {
         element_count: Count::from(0_usize),
         max_multiplier: ParseMemoryMultiplier::from(10_u32),
     };
-    assert_eq!(zero_source.multiplier_hundredths(), Count::from(0_usize));
+    assert_eq!(Count::from(&zero_source), Count::from(0_usize));
 }

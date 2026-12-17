@@ -7,7 +7,7 @@ use crate::author::concepts::targets::types::WrittenTarget;
 use crate::author::concepts::trees::interface::TreesServicePort as _;
 use crate::author::types::{ByteSlice, SourcePath};
 use crate::author::types_test::author_fixture;
-use crate::project::concepts::inputs::interface::ProjectInputsServicePort as _;
+use crate::project::concepts::inputs::interface::InputsServicePort as _;
 use crate::{CellsService, TermsService};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -88,7 +88,7 @@ fn flow_reparse_uses_the_valid_utf8_prefix() {
             author_fixture::writer(Off),
             |_, _, _| {},
         ),
-        decoded: crate::factory::new(Off).decoded(),
+        decoded: crate::author::types_test::fixture_inputs::new(Off).decoded(),
     };
     let input = ByteSlice::from(b"word\xff".as_slice());
     assert_eq!(
@@ -101,13 +101,13 @@ fn flow_reparse_uses_the_valid_utf8_prefix() {
 fn expansion_names_start_with_an_empty_symbol_table() {
     let roles = ExpansionRoles {
         elements: author_fixture::reads(),
-        decoded: crate::factory::new(Off).decoded(),
+        decoded: crate::author::types_test::fixture_inputs::new(Off).decoded(),
         symbols: author_fixture::table(),
         names: author_fixture::names(),
         builders: author_fixture::writer(Off),
         expansion_marks: author_fixture::marks(Off),
-        shapes: crate::factory::new(Off).shapes(),
-        index: crate::factory::new(Off).shapes(),
+        shapes: crate::author::types_test::fixture_inputs::new(Off).shapes(),
+        index: crate::author::types_test::fixture_inputs::new(Off).shapes(),
     };
     assert_eq!(
         roles

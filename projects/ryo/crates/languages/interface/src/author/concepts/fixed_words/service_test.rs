@@ -1,37 +1,37 @@
 //! Unit tests for language author entry helpers and `kinds!` const conversions.
 
-use super::concepts::builders::interface::BuildersServicePort as _;
-use super::concepts::decoded::interface::DecodedServicePort as _;
-use super::concepts::decoded::types::{FloatBits, FloatBuffer};
-use super::concepts::element_reads::interface::ElementReadsServicePort as _;
-use super::concepts::element_reads::types::{Elements, TableBuilder};
-use super::concepts::files::interface::FilesServicePort as _;
-use super::concepts::flow::interface::FlowServicePort as _;
-use super::concepts::flow::types::FlowEdgeKind;
-use super::concepts::keys::interface::KeysServicePort as _;
-use super::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
-use super::concepts::names::interface::NamesServicePort as _;
-use super::concepts::notes::interface::NotesServicePort as _;
-use super::concepts::notes::types::Noted;
-use super::concepts::project_context::interface::ProjectContextServicePort as _;
-use super::concepts::shapes::types::{PreparedShapes, ShapeExtent, ShapeIndex, ShapeStep};
-use super::concepts::symbol_table::interface::SymbolTableServicePort as _;
-use super::concepts::symbol_table::types::{SymbolText, Symbols};
-use super::concepts::targets::interface::TargetsServicePort as _;
-use super::concepts::targets::types::{TargetReach, WrittenTarget};
-use super::concepts::trees::interface::TreesServicePort as _;
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author::concepts::decoded::interface::DecodedServicePort as _;
+use crate::author::concepts::decoded::types::{FloatBits, FloatBuffer};
+use crate::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
+use crate::author::concepts::files::interface::FilesServicePort as _;
+use crate::author::concepts::flow::interface::FlowServicePort as _;
+use crate::author::concepts::flow::types::FlowEdgeKind;
+use crate::author::concepts::keys::interface::KeysServicePort as _;
+use crate::author::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
+use crate::author::concepts::names::interface::NamesServicePort as _;
+use crate::author::concepts::notes::interface::NotesServicePort as _;
+use crate::author::concepts::notes::types::Noted;
+use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
+use crate::author::concepts::shapes::types::{PreparedShapes, ShapeExtent, ShapeIndex, ShapeStep};
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
+use crate::author::concepts::targets::interface::TargetsServicePort as _;
+use crate::author::concepts::targets::types::{TargetReach, WrittenTarget};
+use crate::author::concepts::trees::interface::TreesServicePort as _;
 use crate::author::schema::CheckedNames;
 
-use super::types::{
+use crate::author::types::{
     ByteSlice, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     SourcePath,
 };
 use crate::author::types_test::author_fixture;
 
+use super::interface::FixedWordsServicePort;
 use crate::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
 use crate::author::concepts::shapes::interface::ShapesServicePort as _;
-use crate::project::concepts::inputs::interface::ProjectInputsServicePort as _;
-use crate::walk::interface::AuthorServicePort;
+use crate::project::concepts::inputs::interface::InputsServicePort as _;
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -51,7 +51,7 @@ fn author_components_share_tree_symbols_and_names() {
 
         let gap = |_builder: &mut TableBuilder<'_>, _start: Offset, _end: Offset| {};
         let mut worker =
-            super::concepts::trees::factory::new(Off, author_fixture::writer(Off), gap);
+            crate::author::concepts::trees::factory::new(Off, author_fixture::writer(Off), gap);
         let mut tree = worker.lossless(&mut builder, Offset::from(0_u32));
         worker.lossless_enter(&mut tree, KindBits::from(1_u16), Offset::from(0_u32));
         worker.lossless_token(
@@ -89,7 +89,7 @@ fn author_components_share_tree_symbols_and_names() {
     let mut float_buf = FloatBuffer::default();
     assert_eq!(
         <&str>::from(
-            crate::factory::new(Off)
+            crate::author::types_test::fixture_inputs::new(Off)
                 .decoded()
                 .binary64_text(FloatBits::from(2.0_f64.to_bits()), &mut float_buf)
         ),
@@ -97,7 +97,7 @@ fn author_components_share_tree_symbols_and_names() {
         "decoded formats binary64"
     );
     assert_eq!(
-        super::concepts::files::factory::new(Off).primary_role_from_manifests(
+        crate::author::concepts::files::factory::new(Off).primary_role_from_manifests(
             SourcePath::from("pkg/manifest.cfg"),
             [ManifestName::from("manifest.cfg")].into_iter(),
         ),
@@ -123,9 +123,9 @@ fn author_components_share_tree_symbols_and_names() {
         .intern_key(&mut keys, Position::from(0_u32));
 
     let mut shapes = ShapeIndex::default();
-    let prepared = super::concepts::shape_classes::factory::new(
+    let prepared = crate::author::concepts::shape_classes::factory::new(
         Off,
-        super::concepts::keys::factory::new(Off),
+        crate::author::concepts::keys::factory::new(Off),
         author_fixture::reads(),
         |_, _| ShapeStep::Built,
     )
@@ -135,12 +135,14 @@ fn author_components_share_tree_symbols_and_names() {
         "shapes prepares complete tree"
     );
     drop(prepared);
-    crate::factory::new(Off).shapes().clear_shapes(&mut shapes);
+    crate::author::types_test::fixture_inputs::new(Off)
+        .shapes()
+        .clear_shapes(&mut shapes);
     assert_eq!(shapes, ShapeIndex::default());
 
     let batch = ObservedEntries::from(Vec::new());
     assert_eq!(
-        super::concepts::project_context::factory::new(Off)
+        crate::author::concepts::project_context::factory::new(Off)
             .state(&batch, &FilePath::from("a".to_owned())),
         ObservedEntryState::Unknown,
         "empty batch reports Unknown"
@@ -174,7 +176,7 @@ impl<const N: usize> PartialEq<ExpectedWords<N>> for FrozenDictionary {
     }
 }
 
-fn check(service: &impl AuthorServicePort) {
+fn check(service: &impl FixedWordsServicePort) {
     let empty = ExpectedWords([""]);
     assert_eq!(service.freeze(CheckedNames::default()), empty);
     let names = [NameText::from("zeta"), NameText::from("alpha")];
@@ -195,7 +197,7 @@ fn check(service: &impl AuthorServicePort) {
 }
 
 #[cfg(test)]
-pub(super) mod completion;
+pub(crate) mod completion;
 #[cfg(test)]
 mod flow_table;
 

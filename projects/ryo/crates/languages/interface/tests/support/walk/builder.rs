@@ -194,7 +194,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             walk: walk,
             project: ConnProject,
             dictionaries: crate::fixture_symbols::new(kit.clone()),
-            instruments: kit.clone(),
+            cells:ryo_relations::cells::factory::new(instrumentation::Off),instruments: kit.clone(),
             register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;
@@ -290,7 +290,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
             walk: walk,
             project: ConnProject,
             dictionaries: crate::fixture_symbols::new(kit.clone()),
-            instruments: kit.clone(),
+            cells:ryo_relations::cells::factory::new(instrumentation::Off),instruments: kit.clone(),
             register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|err| ReplayError::new(err.to_string()))?;

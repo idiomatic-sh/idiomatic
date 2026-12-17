@@ -18,7 +18,7 @@ use crate::connection::concepts::language_connection::interface::{
 };
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
-use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,

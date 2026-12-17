@@ -6,7 +6,7 @@ use crate::author::concepts::shapes::interface::ShapesServicePort;
 
 /// Bind one dependency to the caller's recorder for a project or a file walk.
 /// Each selection consumes its own binding and constructs just the requested service.
-pub trait ProjectInputsServicePort {
+pub trait InputsServicePort {
     /// Binding for the edge-selected worker constructors.
     type Registration;
     /// Select provider registration instead of a single project policy.

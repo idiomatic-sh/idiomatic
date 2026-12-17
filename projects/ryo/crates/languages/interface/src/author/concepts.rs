@@ -19,3 +19,5 @@ pub mod symbol_table;
 pub mod targets;
 pub mod token_words;
 pub mod trees;
+
+pub mod fixed_words;

@@ -1,5 +1,5 @@
 //! Registration metadata, reusable provider state and the request-only walk contract.
-use crate::author::schema::CheckedNames;
+
 use crate::author::types::{ByteSlice, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
@@ -13,7 +13,7 @@ use instrumentation::Instruments;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::{FileId, NodeId};
 use ryo_relations::terms::types::UnknownName;
-use ryo_symbols::lookup::types::FrozenDictionary;
+
 use ryo_table::table::types::{Count, NameText, Position};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::FileColumns;
@@ -142,8 +142,3 @@ pub trait WalkUseCase {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError>;
 }
 
-/// Freeze the validated fixed spellings once for every reader of this registration.
-pub trait AuthorServicePort {
-    /// Reserve slot zero for empty text, then assign the names in declaration order.
-    fn freeze(&self, names: CheckedNames<'_>) -> FrozenDictionary;
-}

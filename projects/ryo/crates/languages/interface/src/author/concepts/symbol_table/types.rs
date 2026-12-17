@@ -1,6 +1,6 @@
 //! Data types for per-file symbol storage, place lookups, and decoded symbol text.
 
-use crate::author::types::{Bytes, NameNote};
+use crate::author::types::{ByteSlice,Bytes, NameNote};
 use hashbrown::HashTable;
 use ryo_relations::{
     cells::types::{NamePlace, TextHash},
@@ -119,4 +119,29 @@ pub(crate) struct SymbolsEngine {
     pub vocabulary: Vec<Symbol>,
     /// Places of names exported from the file.
     pub places: Vec<NamePlace>,
+}
+
+impl<'a> From<(ByteSlice<'a>, Offset, Offset)> for SymbolText<'a> {
+    fn from((source, start, end): (ByteSlice<'a>, Offset, Offset)) -> Self {
+        let source = <&[u8]>::from(source);
+        let (Ok(from), Ok(to)) = (
+            usize::try_from(u32::from(start)),
+            usize::try_from(u32::from(end)),
+        ) else {
+            return SymbolText::NoBytes;
+        };
+        match source.get(from..to).map(std::str::from_utf8) {
+            Some(Ok(spelling)) => SymbolText::Text(NameText::from(spelling)),
+            Some(Err(_)) => SymbolText::NotUtf8,
+            None => SymbolText::NoBytes,
+        }
+    }
+}
+impl<'a> From<SymbolText<'a>> for NameText<'a> {
+    fn from(source: SymbolText<'a>) -> Self {
+        match source {
+            SymbolText::Text(spelling) => spelling,
+            SymbolText::NoBytes | SymbolText::NotUtf8 => NameText::default(),
+        }
+    }
 }

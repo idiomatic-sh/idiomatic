@@ -1,20 +1,25 @@
 //! Replay and synthetic growth workloads for `author`.
 
 use crate::author_fixture;
+use crate::connection_fake::DiagnosticBatch;
 use crate::language_capture;
 use crate::language_capture::{AuthorObserved, AuthorPrepared, FixtureEvent, FixtureFile};
 use instrumentation::{Instruments, Off};
 use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
 use ryo_language::author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
 use ryo_language::author::concepts::element_reads::types::{Elements, TableBuilder};
 use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as _;
 use ryo_language::author::concepts::files::interface::FilesServicePort as _;
 use ryo_language::author::concepts::flow::interface::FlowServicePort as _;
 use ryo_language::author::concepts::flow::types::{FlowEdgeKind, FlowStepKind};
+use ryo_language::author::concepts::key_classes::interface::KeyClassesServicePort as _;
 use ryo_language::author::concepts::keys::interface::KeysServicePort as _;
-use ryo_language::author::concepts::keys::types::{InternedKey, RetainedKeyIndex, ShapeWord};
+use ryo_language::author::concepts::keys::types::{
+    InternedKey, KeyBatch, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
+};
 use ryo_language::author::concepts::names::interface::NamesServicePort as _;
 use ryo_language::author::concepts::notes::interface::NotesServicePort as _;
 use ryo_language::author::concepts::notes::types::Noted;
@@ -37,18 +42,23 @@ use ryo_language::author::types::{
     ByteSlice, FilePath, ManifestName, NameNote, ObservedEntries, ObservedEntryState,
     PrimaryFileRole, SourcePath,
 };
-use ryo_language::project::concepts::inputs::interface::ProjectInputsServicePort as _;
+use ryo_language::project::concepts::inputs::interface::InputsServicePort as _;
+use ryo_relations::cells::types::FileId;
 use ryo_relations::cells::types::Flag;
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
 use ryo_relations::row_writer::types::ReportText;
+use ryo_relations::rows::interface::RowsServicePort;
 use ryo_relations::terms::types::Symbol;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
     ReplayCase, ReplayError,
 };
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::{CellWord, Count, NameText, Offset, Position};
+use ryo_tree::tree_read::types::DiagnosticRows as FileDiagnostics;
 use ryo_tree::tree_read::types::{ExpansionId, FieldCode, KindBits, PropertyId};
+use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 
 /// Runs `BuildersService` events for one file into `elements` and `symbols`.
 pub(crate) fn populate_file(elements: &mut Elements, symbols: &mut Symbols, file: &FixtureFile) {
@@ -116,7 +126,7 @@ pub(crate) fn index_shapes_and_keys(
     keys: &mut RetainedKeyIndex<Position, u32>,
 ) -> (u64, u64) {
     let reads = author_fixture::reads();
-    let shape_svc = ryo_language::factory::new(Off).shapes();
+    let shape_svc = crate::fixture_inputs::new(Off).shapes();
     let key_svc = ryo_language::author::concepts::keys::factory::new(Off);
 
     shape_svc.clear_shapes(shapes);
@@ -178,7 +188,7 @@ fn verify_file_elements(elements: &Elements, symbols: &mut Symbols, source: Byte
     let sym_svc = author_fixture::table();
     let name_svc = author_fixture::names();
     let note_svc = ryo_language::author::concepts::notes::factory::new(Off);
-    let decoded_svc = ryo_language::factory::new(Off).decoded();
+    let decoded_svc = crate::fixture_inputs::new(Off).decoded();
 
     let reports = reads.diagnostics(elements).count();
     let expected = usize::from(reads.diagnostic_count(elements));
@@ -268,7 +278,7 @@ fn exercise_file_services(
     let sym_svc = author_fixture::table();
     let note_svc = ryo_language::author::concepts::notes::factory::new(Off);
     let target_svc = ryo_language::author::concepts::targets::factory::new(Off);
-    let decoded_svc = ryo_language::factory::new(Off).decoded();
+    let decoded_svc = crate::fixture_inputs::new(Off).decoded();
     let flow_svc = ryo_language::author::concepts::flow::factory::new(Off);
     let source = ByteSlice::from(file.source.as_slice());
 
@@ -399,11 +409,11 @@ fn build_lossless_scratch(
 /// `SymbolTable::{clear_symbols,place_of}`, and `Trees`) on scratch buffers without altering
 /// oracle counts.
 fn exercise_author_contract_coverage(file: &FixtureFile) {
-    let decoded_svc = ryo_language::factory::new(Off).decoded();
+    let decoded_svc = crate::fixture_inputs::new(Off).decoded();
     let reads = author_fixture::reads();
-    let files_svc = ryo_language::factory::new(Off).files();
+    let files_svc = crate::fixture_inputs::new(Off).files();
     let name_svc = author_fixture::names();
-    let project_ctx = ryo_language::factory::new(Off).context();
+    let project_ctx = crate::fixture_inputs::new(Off).context();
     let sym_svc = author_fixture::table();
     let mut trees_svc = ryo_language::author::concepts::trees::factory::new(
         Off,
@@ -628,7 +638,7 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
         let point = if CLEAR {
             "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
         } else if SELECT {
-            "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
+            "ryo_language::project::concepts::inputs::service::InputsService.shapes"
         } else {
             "language.shapes.index"
         };
@@ -649,7 +659,7 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
     }
     fn run((elements, index, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let reads = author_fixture::reads();
-        let shapes = ryo_language::factory::new(kit.clone()).shapes();
+        let shapes = crate::fixture_inputs::new(kit.clone()).shapes();
         if CLEAR {
             shapes.clear_shapes(index);
         }
@@ -741,5 +751,45 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
 impl Counterexample<AuthorReplay> for AuthorObserved {
     fn change(&mut self) -> Result<(), ReplayError> {
         Counterexample::<AuthorReplay>::change(&mut self.elements)
+    }
+}
+
+impl<const CLEAR: bool> KeyReplay<CLEAR> {
+    pub(crate) fn measure(
+        (elements, index, classes, count, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
+    ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
+        let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
+        let state = ryo_language::author::concepts::key_classes::factory::new(
+            kit.clone(),
+            keys.clone(),
+            index,
+            classes,
+            |at, index, assigned| {
+                language_capture::describe_key(&keys, elements, at, index, assigned)
+            },
+        )
+        .classify(*count);
+        (state, classes)
+    }
+}
+
+impl DiagnosticsReplay {
+    pub(crate) fn measure<'a, D: Dictionaries, T: FileTrees>(
+        tree: &mut T::File,
+        file: &mut FileId,
+        words: &'a mut Dictionary,
+        rows: &'a mut DiagnosticBatch,
+        kit: &mut ComponentKit,
+        dictionaries: &mut D,
+    ) -> (&'a DiagnosticBatch, &'a Dictionary) {
+        let service = ryo_language::author::concepts::diagnostics::factory::new(
+            kit.clone(),
+            dictionaries.clone(),
+            ryo_relations::cells::factory::new(Off),
+        );
+        for row in service.write_diagnostics(FileDiagnostics::from(tree.as_ref()), *file, words) {
+            RowsServicePort::write(rows, row);
+        }
+        (rows, words)
     }
 }

@@ -4,7 +4,7 @@ use instrumentation::Off;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
 use ryo_language::author::types::{ManifestName, PrimaryFileRole, ProjectDependencies, SourcePath};
-use ryo_language::project::concepts::inputs::interface::ProjectInputsServicePort as _;
+use ryo_language::project::concepts::inputs::interface::InputsServicePort as _;
 
 struct SourceOnly;
 
@@ -28,11 +28,11 @@ fn require_ports(
 
 fn main() {
     require_ports(ProjectDependencies {
-        files: ryo_language::factory::new(Off).files(),
-        context: ryo_language::factory::new(Off).context(),
+        files: ryo_language::author::concepts::files::factory::new(Off),
+        context: ryo_language::author::concepts::project_context::factory::new(Off),
     });
     require_ports(ProjectDependencies {
         files: SourceOnly,
-        context: ryo_language::factory::new(Off).context(),
+        context: ryo_language::author::concepts::project_context::factory::new(Off),
     });
 }

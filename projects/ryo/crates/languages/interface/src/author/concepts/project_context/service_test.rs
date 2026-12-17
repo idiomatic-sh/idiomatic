@@ -3,7 +3,7 @@ use super::interface::ProjectContextServicePort;
 use crate::author::concepts::files::interface::FilesServicePort as _;
 use crate::author::types::{EntryObservation, FilePath, ObservedEntries, ObservedEntryState};
 use crate::author::types::{PrimaryFileRole, ProjectDependencies, SourcePath};
-use crate::project::concepts::inputs::interface::ProjectInputsServicePort as _;
+use crate::project::concepts::inputs::interface::InputsServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
@@ -79,8 +79,8 @@ fn check(context: &impl ProjectContextServicePort) {
 fn both_project_inputs_use_the_recorder_selected_at_registration() {
     let kit = Recorder::default();
     let inputs = ProjectDependencies {
-        files: crate::factory::new(kit.clone()).files(),
-        context: crate::factory::new(kit.clone()).context(),
+        files: crate::author::types_test::fixture_inputs::new(kit.clone()).files(),
+        context: crate::author::types_test::fixture_inputs::new(kit.clone()).context(),
     };
     let batch = ObservedEntries::from(vec![entry("a", ObservedEntryState::Directory)]);
     assert_eq!(

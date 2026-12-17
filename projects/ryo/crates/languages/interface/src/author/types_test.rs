@@ -129,10 +129,13 @@ fn row_text_requires_a_complete_in_bounds_utf8_span() {
 
 #[path = "../../tests/support/author/fake.rs"]
 pub(crate) mod author_fixture;
-#[path = "../../tests/support/trees/builder.rs"]
-pub(crate) mod fixture_trees;
 #[path = "../../tests/support/terms/builder.rs"]
 pub(crate) mod fixture_terms;
+#[path = "../../tests/support/trees/builder.rs"]
+pub(crate) mod fixture_trees;
 
-#[path="../../tests/support/symbols/builder.rs"]
+#[path = "../../tests/support/symbols/builder.rs"]
 pub(crate) mod fixture_symbols;
+
+#[path = "../../tests/support/inputs/builder.rs"]
+pub(crate) mod fixture_inputs;

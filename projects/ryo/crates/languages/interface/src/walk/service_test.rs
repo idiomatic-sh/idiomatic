@@ -27,7 +27,7 @@ use crate::connection::concepts::language_connection::interface::WalkEngineServi
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
-use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
@@ -41,9 +41,9 @@ use crate::connection::types::{
     WordRequest,
 };
 use crate::connection::types_test::test_tables;
-use crate::project::concepts::linked::types::LinkedProject;
-use crate::project::interface::{NoPerFileProject, ProjectUseCase};
-use crate::project::service::absent;
+use crate::project::concepts::linked::types::RegisteredManifest;
+use crate::project::concepts::provider::interface::{NoPerFileProject, ProviderServicePort as ProjectUseCase};
+
 use crate::walk::concepts::numbered::interface::RegistrationServicePort;
 use crate::walk::concepts::numbered::types::OrdinaryRegistration;
 use crate::walk::interface::WalkFactoryServicePort;
@@ -298,7 +298,7 @@ struct StubProjectUseCase;
 macro_rules! absent_unit_readers {
     ($($method:ident => $relation:path),* $(,)?) => {
         $(fn $method<Worker>(&self) -> Support<ManifestReader<$relation, (), Worker>> where Worker: instrumentation::Instruments {
-            absent(AbsenceCause::NoManifests)
+            Support::from(AbsenceCause::NoManifests)
         })*
     };
 }
@@ -311,10 +311,10 @@ impl ProjectUseCase for StubProjectUseCase {
     }
 
     compact_methods! {
-        fn per_file(&self) -> crate::project::interface::PerFileHandle<'_, Self::PerFile> { crate::project::interface::PerFileHandle::Unsupported }
+        fn per_file(&self) -> crate::project::concepts::provider::interface::PerFileHandle<'_, Self::PerFile> { crate::project::concepts::provider::interface::PerFileHandle::Unsupported }
         fn manifests(&self) -> &'static [ManifestName] { &[] }
         fn primary_role(&self, _: SourcePath<'_>) -> PrimaryFileRole { PrimaryFileRole::Source }
-        fn entry_source(&self) -> crate::project::interface::ProjectEntrySource<'_, Self> { crate::project::interface::ProjectEntrySource::Absent }
+        fn entry_source(&self) -> crate::project::concepts::project_entry::interface::ProjectEntrySource<'_, Self> { crate::project::concepts::project_entry::interface::ProjectEntrySource::Absent }
         fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> { Ok(Resolved::default()) }
     }
     absent_unit_readers! {
@@ -706,7 +706,7 @@ fn link_resolves_input_functions_in_the_callers_scope() {
         walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::author::types_test::fixture_symbols::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
         project: StubProjectUseCase,
         dictionaries: crate::author::types_test::fixture_symbols::new(Off),
-        instruments: Off,
+        cells:ryo_relations::cells::factory::new(instrumentation::Off),instruments: Off,
         register: &mut registrar,
     )
     .expect("link using the caller's name");
@@ -726,7 +726,7 @@ fn link_rejects_invalid_vocabulary_before_selecting_a_table_or_registering() {
         walk: || EmptyFixedWalk,
         project: StubProjectUseCase,
         dictionaries: crate::author::types_test::fixture_symbols::new(Off),
-        instruments: Off,
+        cells:ryo_relations::cells::factory::new(instrumentation::Off),instruments: Off,
         register: &mut registrar,
     );
     assert_eq!(
@@ -741,7 +741,7 @@ fn link_rejects_invalid_vocabulary_before_selecting_a_table_or_registering() {
         walk: || DuplicateFixedWalk,
         project: StubProjectUseCase,
         dictionaries: crate::author::types_test::fixture_symbols::new(Off),
-        instruments: Off,
+        cells:ryo_relations::cells::factory::new(instrumentation::Off),instruments: Off,
         register: &mut registrar,
     );
     assert_eq!(
@@ -767,7 +767,7 @@ fn link_macro_and_unavailable_capability_constant() {
         walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::author::types_test::fixture_symbols::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
         project: StubProjectUseCase,
         dictionaries: crate::author::types_test::fixture_symbols::new(Off),
-        instruments: Off,
+        cells:ryo_relations::cells::factory::new(instrumentation::Off),instruments: Off,
         register: &mut registrar,
     )
     .expect("link! registers through custom LanguageRegistration");
@@ -784,7 +784,7 @@ fn link_macro_and_unavailable_capability_constant() {
         walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::author::types_test::fixture_symbols::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
         project: StubProjectUseCase,
         dictionaries: crate::author::types_test::fixture_symbols::new(Off),
-        instruments: Off,
+        cells:ryo_relations::cells::factory::new(instrumentation::Off),instruments: Off,
         register: &mut OrdinaryRegistration(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::author::types_test::fixture_trees::new(Off)),
     )
     .expect("link! builds ordinary LanguageConnection");
@@ -1052,7 +1052,7 @@ fn preparing_a_custom_registration_defers_the_selected_policy() {
         LanguageName::from(String::from("custom")),
         LanguageBuild::from(String::from("caller")),
         walk,
-        LinkedProject::new(StubProjectUseCase, Off),
+        crate::project::concepts::linked::factory::new(StubProjectUseCase,RegisteredManifest, Off),
     ));
     assert_eq!(registrar.registrations.load(Ordering::SeqCst), 0);
     let (name, build) = RegistrationServicePort::register(pending);
@@ -1092,7 +1092,7 @@ fn binding_a_language_does_not_publish_it_before_registration() {
             LanguageName::from(String::from("registered")),
             LanguageBuild::from(String::from("build")),
             walk,
-            LinkedProject::new(StubProjectUseCase, kit.clone()),
+            crate::project::concepts::linked::factory::new(StubProjectUseCase,RegisteredManifest, kit.clone()),
         ));
     assert_eq!(kit.0.load(Ordering::SeqCst), 0);
     let linked = RegistrationServicePort::register(pending);

@@ -1,5 +1,5 @@
 //! Behavioral checks for independently constructed inputs.
-use super::interface::ProjectInputsServicePort;
+use super::interface::InputsServicePort;
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
 use crate::author::concepts::decoded::interface::DecodedServicePort as _;
 use crate::author::concepts::decoded::types::{FloatBits, FloatBuffer};
@@ -117,11 +117,11 @@ fn selected_services_classify_manifests_resolve_observations_and_index_syntax() 
 
 /// Each selection consumes its own binding and yields a usable project input.
 fn check(
-    registration: impl ProjectInputsServicePort<Registration = &'static str>,
-    classifier: impl ProjectInputsServicePort,
-    observations: impl ProjectInputsServicePort,
-    syntax: impl ProjectInputsServicePort,
-    decoder: impl ProjectInputsServicePort,
+    registration: impl InputsServicePort<Registration = &'static str>,
+    classifier: impl InputsServicePort,
+    observations: impl InputsServicePort,
+    syntax: impl InputsServicePort,
+    decoder: impl InputsServicePort,
 ) {
     let mut buffer = FloatBuffer::default();
     let bits = FloatBits::from((-0.0_f64).to_bits());

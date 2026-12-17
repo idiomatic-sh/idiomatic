@@ -26,7 +26,7 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
 use ryo_language::author::concepts::targets::types::WrittenTarget;
 use ryo_language::author::types::{ByteSlice, SourcePath};
-use ryo_language::project::concepts::inputs::interface::ProjectInputsServicePort as _;
+use ryo_language::project::concepts::inputs::interface::InputsServicePort as _;
 use ryo_language::walk::concepts::numbered::types::OrdinaryRegistration;
 use ryo_replay::{ReplayError, Suite};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
@@ -164,7 +164,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_with::<Binary64Replay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/negative_zero/case.toml"),
         |kit| {
-            ryo_language::factory::new(kit.at_point(
+            crate::fixture_inputs::new(kit.at_point(
                 "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
             ))
             .decoded()
@@ -323,7 +323,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
         }
         let (classed, distinct) = author::index_shapes_and_keys(&elements, &mut shapes, &mut keys);
         let target_svc = ryo_language::author::concepts::targets::factory::new(Off);
-        let decoded_svc = ryo_language::factory::new(Off).decoded();
+        let decoded_svc = crate::fixture_inputs::new(Off).decoded();
         let mut float_buf = FloatBuffer::default();
         let mut resolved_len = 0_usize;
         for idx in 0_usize..spans.len() {
@@ -602,3 +602,6 @@ mod author_replay;
 
 #[path="../tests/support/symbols/builder.rs"]
 mod fixture_symbols;
+
+#[path="../tests/support/inputs/builder.rs"]
+pub(crate) mod fixture_inputs;

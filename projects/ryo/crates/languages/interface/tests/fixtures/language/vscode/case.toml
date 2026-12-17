@@ -66,19 +66,19 @@ sha256 = "8d916bbd32f80a23d884410219476ee03e3b2833bd218f030e3215ae037c4234"
 [entry_clocks]
 "language.shapes.clear" = "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
 "language.keys.clear" = "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
-"language.project_inputs.shapes" = "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
+"language.project_inputs.shapes" = "ryo_language::project::concepts::inputs::service::InputsService.shapes"
 
 [components]
 "language.shapes.clear" = "src/author/concepts/shapes/service.rs"
 "language.keys.clear" = "src/author/concepts/keys/service.rs"
 "language.project_inputs.shapes" = "src/project/concepts/inputs/service.rs"
-"language.project.append" = "src/project/service.rs"
+"language.project.append" = "src/project/concepts/project_entry/service.rs"
 "language.keys.classify" = "src/author/concepts/key_classes/service.rs"
 "language.shapes.index" = "src/author/concepts/shape_classes/service.rs"
 "language.diagnostics.rows" = "src/author/concepts/diagnostics/service.rs"
 "language.project.manifest_demand" = "src/connection/concepts/manifest/service.rs"
 "language.project.candidates" = "src/connection/concepts/language_port/service.rs"
-"language.vocabulary.freeze" = "src/author/service.rs"
+"language.vocabulary.freeze" = "src/author/concepts/fixed_words/service.rs"
 "language.token_words" = "src/author/concepts/token_words/service.rs"
 "language.project.delivery" = "src/connection/concepts/project_rows/service.rs"
 "language.columns.submit" = "src/connection/concepts/filler_writer/service.rs"
@@ -453,7 +453,7 @@ counts = { entries = 5 }
 
 [[points]]
 operation = "language.project_inputs.shapes"
-point = "ryo_language::project::concepts::inputs::service::ProjectInputsService.shapes"
+point = "ryo_language::project::concepts::inputs::service::InputsService.shapes"
 calls = 1
 counts = {}
 

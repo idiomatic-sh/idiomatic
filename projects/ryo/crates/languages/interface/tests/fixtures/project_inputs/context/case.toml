@@ -9,7 +9,7 @@ producer = "The handwritten batch has one directory observation for web. Only it
 "language.project_inputs.context" = "src/project/concepts/inputs/service.rs"
 
 [entry_clocks]
-"language.project_inputs.context" = "ryo_language::project::concepts::inputs::service::ProjectInputsService.context"
+"language.project_inputs.context" = "ryo_language::project::concepts::inputs::service::InputsService.context"
 
 [operations]
 "language.project_inputs.context" = 1
@@ -19,7 +19,7 @@ producer = "The handwritten batch has one directory observation for web. Only it
 
 [[points]]
 operation = "language.project_inputs.context"
-point = "ryo_language::project::concepts::inputs::service::ProjectInputsService.context"
+point = "ryo_language::project::concepts::inputs::service::InputsService.context"
 calls = 1
 counts = {}
 

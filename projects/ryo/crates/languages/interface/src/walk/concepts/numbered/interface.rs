@@ -1,7 +1,7 @@
 //! Registration contract invoked by `link!` before walk erasure.
 use super::schema::NumberedWalk;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
-use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use instrumentation::Instruments;

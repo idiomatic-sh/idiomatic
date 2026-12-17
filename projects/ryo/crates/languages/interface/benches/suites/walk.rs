@@ -23,8 +23,8 @@ use ryo_language::connection::types::{
 };
 use ryo_language::walk::concepts::numbered::interface::LanguageRegistration;
 use ryo_language::walk::concepts::numbered::schema::NumberedWalk;
-use ryo_language::walk::concepts::parse_memory::interface::ParseMemory as _;
-use ryo_language::walk::concepts::parse_memory::service::ParseMemoryService;
+use ryo_language::walk::concepts::parse_memory::factory as memory_factory;
+use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort;
 use ryo_language::walk::concepts::parse_memory::types::{
     HeapBytes, ParseMemorySample, ScratchShrinkSample,
 };
@@ -790,19 +790,16 @@ impl ParseMemoryReplay {
         (linked, source, ceiling, peaks, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
     ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
         let mut calls = 0_usize;
-        let result = ParseMemoryService::new(kit).check_multiplier(
-            linked,
-            ParseMemorySample {
-                path: SourcePath::from("contract.fixture"),
-                source: ByteSlice::from(source.as_slice()),
-                max_multiplier: *ceiling,
-            },
-            || {
-                let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
-                calls += 1;
-                HeapBytes::from(bytes)
-            },
-        );
+        let result = memory_factory::new(kit.clone(), linked, || {
+            let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
+            calls += 1;
+            HeapBytes::from(bytes)
+        })
+        .check_multiplier(ParseMemorySample {
+            path: SourcePath::from("contract.fixture"),
+            source: ByteSlice::from(source.as_slice()),
+            max_multiplier: *ceiling,
+        });
         (result, calls)
     }
 }
@@ -813,20 +810,17 @@ impl ScratchReplay {
         (linked, large, tiny, limit, live, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
     ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
         let mut calls = 0_usize;
-        let result = ParseMemoryService::new(kit).check_scratch_high_water_shrink(
-            linked,
-            ScratchShrinkSample {
-                path: SourcePath::from("contract.fixture"),
-                large_source: ByteSlice::from(large.as_slice()),
-                tiny_source: ByteSlice::from(tiny.as_slice()),
-                max_retained_bytes: *limit,
-            },
-            || {
-                let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
-                calls += 1;
-                HeapBytes::from(bytes)
-            },
-        );
+        let result = memory_factory::new(kit.clone(), linked, || {
+            let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
+            calls += 1;
+            HeapBytes::from(bytes)
+        })
+        .check_scratch_high_water_shrink(ScratchShrinkSample {
+            path: SourcePath::from("contract.fixture"),
+            large_source: ByteSlice::from(large.as_slice()),
+            tiny_source: ByteSlice::from(tiny.as_slice()),
+            max_retained_bytes: *limit,
+        });
         (result, calls)
     }
 }

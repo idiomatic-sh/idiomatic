@@ -1,20 +1,18 @@
-
 //! Reverse structural key classification.
 
 use crate::author_fixture;
 use crate::connection_fake::DiagnosticBatch;
 use crate::language_capture;
-use instrumentation::Off;
-use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
+
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
 use ryo_language::author::concepts::element_reads::types::Elements;
-use ryo_language::author::concepts::key_classes::interface::KeyClassesServicePort as _;
+
 use ryo_language::author::concepts::keys::types::{
     KeyBatch, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
 };
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::rows::interface::RowsServicePort;
+
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
@@ -23,7 +21,7 @@ use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::{Count, Position};
-use ryo_tree::tree_read::types::DiagnosticRows as FileDiagnostics;
+
 use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 /// Reverse structural keys of one captured file, checked against the pinned class vector.
 pub(crate) struct KeyReplay<const CLEAR: bool = false>;
@@ -66,19 +64,8 @@ impl<const CLEAR: bool> ReplayCase<RecordingKit> for KeyReplay<CLEAR> {
             expected,
         })
     }
-    fn run((elements, index, classes, count, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
-        let state = ryo_language::author::concepts::key_classes::factory::new(
-            kit.clone(),
-            keys.clone(),
-            index,
-            classes,
-            |at, index, assigned| {
-                language_capture::describe_key(&keys, elements, at, index, assigned)
-            },
-        )
-        .classify(*count);
-        (state, classes)
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        Self::measure(state)
     }
     fn verify<'a>(
         expected: &Self::Expected,
@@ -140,15 +127,7 @@ impl<D: Dictionaries, T: FileTrees> ReplayCase<RecordingKit, (ComponentKit, D, T
         })
     }
     fn run((tree, file, words, rows, kit, dictionaries): &mut Self::Prepared) -> Self::Output<'_> {
-        let service = ryo_language::author::concepts::diagnostics::factory::new(
-            kit.clone(),
-            dictionaries.clone(),
-            ryo_relations::cells::factory::new(Off),
-        );
-        for row in service.write_diagnostics(FileDiagnostics::from(tree.as_ref()), *file, words) {
-            RowsServicePort::write(rows, row);
-        }
-        (rows, words)
+        Self::measure::<D, T>(tree, file, words, rows, kit, dictionaries)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
