@@ -22,7 +22,7 @@ fn check(service: &impl ShapesServicePort) {
     assert_eq!(key.index.scratch.len(), 1);
     assert_eq!(service.child_class(&key, at), ShapeClass::Class(at));
     service.clear_shapes(&mut index);
-    assert!(index.0.get_mut().scratch.is_empty());
+    assert_eq!(index.0.get_mut().scratch.len(), 0);
     assert_eq!(
         service.shape_class_at(&ShapeClasses(index.0.borrow()), at),
         ShapeClass::Unclassed

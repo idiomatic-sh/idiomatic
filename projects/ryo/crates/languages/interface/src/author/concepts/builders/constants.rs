@@ -1,2 +1,3 @@
 //! Fallback for a token that does not decode.
-pub(super) const EMPTY_TOKEN:&str="";
+/// Text retained when decoding yields no value.
+pub(super) const EMPTY_TOKEN: &str = "";

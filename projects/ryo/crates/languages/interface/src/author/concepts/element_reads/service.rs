@@ -47,7 +47,7 @@ impl<'a> ElementCompletion<'a> {
     }
 }
 
-/// Worker-bound element_reads operations.
+/// Read positions and properties from a worker’s elements.
 pub(super) struct ElementReadsService<I> {
     /// Caller-selected worker instruments.
     instruments: I,
@@ -56,6 +56,7 @@ impl<I> ElementReadsService<I>
 where
     I: Instruments,
 {
+    /// Observe element reads with the supplied worker instruments.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }

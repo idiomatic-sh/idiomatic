@@ -39,6 +39,7 @@ pub(super) struct TargetsService<I: Instruments> {
     instruments: I,
 }
 impl<I: Instruments> TargetsService<I> {
+    /// Bind the recorder for reach classification and path normalization.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }

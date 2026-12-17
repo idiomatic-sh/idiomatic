@@ -33,6 +33,7 @@ where
     R: ElementReadsServicePort,
     B: FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
 {
+    /// Bind the traversal, key storage and shape construction policies.
     pub(super) const fn new(instruments: I, keys: K, reads: R, build: B) -> Self {
         Self {
             instruments,
@@ -54,7 +55,7 @@ where
         if self
             .reads
             .diagnostics(elements)
-            .any(|d| d.metadata.impact != TreeImpact::Preserved)
+            .any(|diagnostic| diagnostic.metadata.impact != TreeImpact::Preserved)
         {
             index.0.borrow_mut().state = KeyState::IncompleteSyntax;
             return None;
@@ -77,7 +78,7 @@ where
     }
 
     /// Borrow the completed index or propagate its retained refusal.
-    fn prepared<'a>(&self, index: &'a ShapeIndex) -> PreparedShapes<'a> {
+    fn prepared(index: &ShapeIndex) -> PreparedShapes<'_> {
         let held = index.0.borrow();
         match held.state {
             KeyState::Complete => PreparedShapes::Ready(ShapeClasses(held)),
@@ -141,7 +142,7 @@ where
                             }
                             (ShapeStep::SameAs(inner), KeyGrowth::Whole | KeyGrowth::Refused) => {
                                 usize::try_from(u32::from(inner))
-                                    .map_or(None, |at| held.classes.get(at).copied().flatten())
+                                    .map_or(None, |slot| held.classes.get(slot).copied().flatten())
                             }
                             (ShapeStep::Built, KeyGrowth::Whole) => {
                                 match self.keys.intern_key(held, at) {
@@ -170,6 +171,6 @@ where
                 }],
             );
         }
-        self.prepared(index)
+        Self::prepared(index)
     }
 }

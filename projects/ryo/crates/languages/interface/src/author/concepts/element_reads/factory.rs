@@ -1,4 +1,4 @@
-//! Construct the element_reads service with worker dependencies.
+//! Construct the element reads service with worker dependencies.
 use super::interface::ElementReadsServicePort;
 use super::service::ElementReadsService;
 use instrumentation::Instruments;

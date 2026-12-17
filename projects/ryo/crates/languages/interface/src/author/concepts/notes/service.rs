@@ -14,6 +14,7 @@ pub(super) struct NotesService<I: Instruments> {
     instruments: I,
 }
 impl<I: Instruments> NotesService<I> {
+    /// Bind the recorder for symbol notes.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }

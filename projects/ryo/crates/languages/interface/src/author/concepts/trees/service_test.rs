@@ -230,7 +230,7 @@ impl Instruments for SourceProbe {
 fn source_reader_counts_empty_and_invalid_buffers_and_borrows_the_valid_prefix() {
     let probe = SourceProbe::default();
     let reader = super::factory::new(probe.clone(), author_fixture::writer(Off), gap);
-    for _ in 0..2 {
+    for _ in 0_u8..2 {
         for (bytes, expected) in [
             (&b""[..], ""),
             ("aπ".as_bytes(), "aπ"),

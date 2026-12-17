@@ -1,4 +1,4 @@
-//! Construct the expansion_marks service with worker dependencies.
+//! Construct the expansion marks service with worker dependencies.
 use super::interface::ExpansionMarksServicePort;
 use super::service::ExpansionMarksService;
 use crate::author::concepts::element_reads::interface::ElementReadsServicePort;
