@@ -4,14 +4,14 @@ content = '''
 {% for name in captures.route | default([]) %}
 pub(crate) mod {{ name }};
 {% else %}
-{% if initial_route is defined %}
+{% if initial_route %}
 pub(crate) mod {{ initial_route }};
 {% endif %}
 {% endfor %}
 '''
 
 [params]
-initial-route = { type = "identifier", description = "Name a first route when rendering the registry alone." }
+initial-route = { type = "string", description = "Name a first route when rendering the registry alone." }
 
 [given]
 params = { initial-route = "files" }

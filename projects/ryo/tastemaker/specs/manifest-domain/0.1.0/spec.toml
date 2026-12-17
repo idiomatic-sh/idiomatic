@@ -9,7 +9,7 @@ templates = [
   { alias = "service", template = "idiomatic.arch/service@0.1.4", file = "service.rs", description = "The private `<Concept>Service` implements the imported service port. A contract-only concept has no implementation." },
   { alias = "unit-test", template = "idiomatic.arch/service-test@0.1.4", file = "service_test.rs", params = { kind = "concept" }, description = "The proof of the concept's service, on values alone." },
   { template = "manifest-registry", file = "collections.rs", description = "Declare the manifest relation list." },
-  { template = "route-registry", file = "collections/manifests.rs", description = "Register the dispatch markers." },
+  { template = "route-registry", params = { initial-route = "" }, file = "collections/manifests.rs", description = "Register the dispatch markers." },
   { template = "route-module", file = "collections/manifests/{route:dir}.rs", description = "Keep the proof private and expose only the marker." },
   { template = "marker", file = "collections/manifests/{route}/item.rs", description = "Declare one unit marker beside its measured SDK read." },
   { template = "idiomatic.arch/constants@0.1.0", file = "collections/manifests/{route}/constants.rs", count = { min = 0 }, description = "Route-specific constants contain no reader behavior." },
