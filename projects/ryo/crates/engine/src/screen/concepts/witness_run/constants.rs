@@ -50,3 +50,6 @@ pub(crate) const SOFT_CAP_VERDICT_MAPS: usize = 64_usize;
 
 /// Safe upper bound for dense `TextId` deduplication bitsets in `LazyFactWordCache` (128 KiB cap).
 pub(crate) const MAX_FACT_WORD_BITSET_ID: u32 = 1_048_576_u32;
+
+/// Inline literal union capacity.
+pub(super) const INLINE_LITERAL_IDS: usize = 16_usize;

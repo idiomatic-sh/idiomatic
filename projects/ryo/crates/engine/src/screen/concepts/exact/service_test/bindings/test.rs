@@ -3,7 +3,8 @@ use crate::screen::concepts::clauses::types::ClauseBinding;
 use crate::screen::concepts::exact::interface::BindingRequirementsServicePort;
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use instrumentation::Off;
-use ryo_operators::RuleOrdinal;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_programs::bind::types::BoundBindingsView;
 use ryo_relations::CatalogService;
 use ryo_table::table::types::Count;
 
@@ -18,7 +19,8 @@ fn derive_caches_one_requirement_per_admitted_rule() {
 fn check(service: &impl BindingRequirementsServicePort) {
     let (programs, bound, _, _) = crate::screen::service_test::parity_programs();
     let rule = RuleOrdinal::from(0_u32);
-    let binding = *ryo_programs::bindings(&bound, rule)
+    let binding = *BoundBindingsView::from((&bound, rule))
+        .0
         .first()
         .expect("bound first rule");
     let admitted = [ClauseBinding { rule, binding }];

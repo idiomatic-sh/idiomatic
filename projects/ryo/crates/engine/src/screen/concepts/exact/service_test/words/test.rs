@@ -2,7 +2,8 @@
 use crate::screen::concepts::clauses::types::{ClauseSpelling, RawClause};
 use crate::screen::concepts::rule_clauses::interface::WordClausesServicePort;
 use instrumentation::Off;
-use ryo_language::{SegmentSeparator, Spelling};
+use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
+use ryo_language::connection::concepts::vocabulary::types::Spelling;
 use ryo_relations::CatalogService;
 use ryo_symbols::{
     intern::interface::InternServicePort as _,
@@ -28,15 +29,15 @@ fn check(service: &impl WordClausesServicePort) {
         "item".into(),
     )]))));
     assert_eq!(
-        service.plain_spelled_clause(&symbols, &[word], Spelling::LastSegment(sep)),
+        Option::from(service.plain_spelled_clause(&symbols, &[word], Spelling::LastSegment(sep))),
         value
     );
     assert_eq!(
-        service.ends_with_last_segment_clause(&symbols, &[word], sep),
+        Option::from(service.ends_with_last_segment_clause(&symbols, &[word], sep)),
         value
     );
     assert_eq!(
-        service.ends_with_last_segment_clause(&symbols, &[ambiguous], sep),
+        Option::from(service.ends_with_last_segment_clause(&symbols, &[ambiguous], sep)),
         None
     );
 }

@@ -20,87 +20,86 @@ struct ScoredNeed {
 }
 
 /// Classifies the witness family of a single node domain instruction.
-#[must_use = "Use the family classification to price a domain instruction."]
-pub(super) fn domain_family(domain: &ScreenDomain, facts: &[WitnessFact]) -> WitnessFamily {
-    match *domain {
-        ScreenDomain::Any
-        | ScreenDomain::Empty
-        | ScreenDomain::Both { .. }
-        | ScreenDomain::Either { .. } => WitnessFamily::Logic,
-        ScreenDomain::Kind(_) | ScreenDomain::Field(_) | ScreenDomain::HasParent => {
-            WitnessFamily::Shape
+impl From<(&ScreenDomain, &[WitnessFact])> for WitnessFamily {
+    fn from((domain, facts): (&ScreenDomain, &[WitnessFact])) -> Self {
+        match *domain {
+            ScreenDomain::Any
+            | ScreenDomain::Empty
+            | ScreenDomain::Both { .. }
+            | ScreenDomain::Either { .. } => WitnessFamily::Logic,
+            ScreenDomain::Kind(_) | ScreenDomain::Field(_) | ScreenDomain::HasParent => {
+                WitnessFamily::Shape
+            }
+            ScreenDomain::Text(_) | ScreenDomain::TextMatching { .. } => WitnessFamily::Text,
+            ScreenDomain::Parents(_) => WitnessFamily::Parent,
+            ScreenDomain::Children(_) => WitnessFamily::Child,
+            ScreenDomain::Fact { slot, .. }
+            | ScreenDomain::FactMatching { slot, .. }
+            | ScreenDomain::FactScalar { slot, .. } => facts
+                .get(slot.0)
+                .map_or(WitnessFamily::Fact, |fact| fact.family),
         }
-        ScreenDomain::Text(_) | ScreenDomain::TextMatching { .. } => WitnessFamily::Text,
-        ScreenDomain::Parents(_) => WitnessFamily::Parent,
-        ScreenDomain::Children(_) => WitnessFamily::Child,
-        ScreenDomain::Fact { slot, .. }
-        | ScreenDomain::FactMatching { slot, .. }
-        | ScreenDomain::FactScalar { slot, .. } => facts
-            .get(slot.0)
-            .map_or(WitnessFamily::Fact, |fact| fact.family),
     }
 }
 
 /// Classifies the witness family of a single file need instruction.
-#[must_use = "Use the family classification to price a file need instruction."]
-pub(super) fn need_family(
-    need: &ScreenNeed,
-    domains: &[ScreenDomain],
-    facts: &[WitnessFact],
-) -> WitnessFamily {
-    match *need {
-        ScreenNeed::PathMatches { .. } => WitnessFamily::Filename,
-        ScreenNeed::SyntaxMatches { .. } => WitnessFamily::Text,
-        ScreenNeed::RowExists(slot)
-        | ScreenNeed::FactColumnMatches { slot, .. }
-        | ScreenNeed::FactColumnScalar { slot, .. } => facts
-            .get(slot.0)
-            .map_or(WitnessFamily::Fact, |fact| fact.family),
-        ScreenNeed::Some(domain) => domains
-            .get(domain.0)
-            .map_or(WitnessFamily::Logic, |item| domain_family(item, facts)),
-        ScreenNeed::Any
-        | ScreenNeed::Empty
-        | ScreenNeed::Both { .. }
-        | ScreenNeed::Either { .. }
-        | ScreenNeed::Terms { .. }
-        | ScreenNeed::InvalidPattern(_) => WitnessFamily::Logic,
+impl From<(&ScreenNeed, &[ScreenDomain], &[WitnessFact])> for WitnessFamily {
+    fn from((need, domains, facts): (&ScreenNeed, &[ScreenDomain], &[WitnessFact])) -> Self {
+        match *need {
+            ScreenNeed::PathMatches { .. } => WitnessFamily::Filename,
+            ScreenNeed::SyntaxMatches { .. } => WitnessFamily::Text,
+            ScreenNeed::RowExists(slot)
+            | ScreenNeed::FactColumnMatches { slot, .. }
+            | ScreenNeed::FactColumnScalar { slot, .. } => facts
+                .get(slot.0)
+                .map_or(WitnessFamily::Fact, |fact| fact.family),
+            ScreenNeed::Some(domain) => {
+                domains.get(domain.0).map_or(WitnessFamily::Logic, |item| {
+                    WitnessFamily::from((item, facts))
+                })
+            }
+            ScreenNeed::Any
+            | ScreenNeed::Empty
+            | ScreenNeed::Both { .. }
+            | ScreenNeed::Either { .. }
+            | ScreenNeed::Terms { .. }
+            | ScreenNeed::InvalidPattern(_) => WitnessFamily::Logic,
+        }
     }
 }
 
 /// Recursive cost-ordering pass swapping expensive operands behind cheaper ones.
-struct CostScheduler<'a, F> {
+struct CostScheduler<'a> {
     /// Program state being ordered in place.
     state: &'a mut WitnessProgram,
-    /// Pricing callback bound at construction.
-    price: F,
     /// Memoized prices per domain index.
     domain_prices: Vec<Option<TestPrice>>,
     /// Memoized prices per need index.
     need_prices: Vec<Option<TestPrice>>,
 }
 
-impl<F> CostScheduler<'_, F>
-where
-    F: Fn(WitnessFamily) -> Count,
-{
+impl<C, P: Fn(WitnessFamily) -> Count, I> CostService<C, P, I> {
     /// Orders and prices a file need instruction recursively.
-    fn schedule_need(&mut self, id: NeedId) -> TestPrice {
-        if let Some(Some(cached)) = self.need_prices.get(id.0) {
+    fn schedule_need(&self, schedule: &mut CostScheduler<'_>, id: NeedId) -> TestPrice {
+        if let Some(Some(cached)) = schedule.need_prices.get(id.0) {
             return *cached;
         }
-        let Some(need) = self.state.needs.get(id.0).cloned() else {
+        let Some(need) = schedule.state.needs.get(id.0).cloned() else {
             return TestPrice::default();
         };
-        let family = need_family(&need, &self.state.domains, &self.state.facts);
+        let family = WitnessFamily::from((
+            &need,
+            schedule.state.domains.as_slice(),
+            schedule.state.facts.as_slice(),
+        ));
         let mut total = TestPrice {
             mask: FamilyMask::from(family),
-            cost: (self.price)(family),
+            cost: (self.inputs.price)(family),
         };
         match need {
             ScreenNeed::Both { left, right } | ScreenNeed::Either { left, right } => {
-                let left_p = self.schedule_need(left);
-                let right_p = self.schedule_need(right);
+                let left_p = self.schedule_need(schedule, left);
+                let right_p = self.schedule_need(schedule, right);
                 total = total | left_p | right_p;
                 if usize::from(left_p.cost) > usize::from(right_p.cost)
                     && let Some(
@@ -112,7 +111,7 @@ where
                             left: lhs,
                             right: rhs,
                         },
-                    ) = self.state.needs.get_mut(id.0)
+                    ) = schedule.state.needs.get_mut(id.0)
                 {
                     core::mem::swap(lhs, rhs);
                 }
@@ -120,7 +119,7 @@ where
             ScreenNeed::Terms { terms, .. } => {
                 let mut scored = Vec::with_capacity(terms.len());
                 for item in terms {
-                    let item_p = self.schedule_need(item);
+                    let item_p = self.schedule_need(schedule, item);
                     total = total | item_p;
                     scored.push(ScoredNeed {
                         cost: item_p.cost,
@@ -129,12 +128,12 @@ where
                 }
                 scored.sort_unstable_by_key(|entry| (usize::from(entry.cost), entry.id.0));
                 if let Some(ScreenNeed::Terms { terms: target, .. }) =
-                    self.state.needs.get_mut(id.0)
+                    schedule.state.needs.get_mut(id.0)
                 {
                     *target = scored.into_iter().map(|entry| entry.id).collect();
                 }
             }
-            ScreenNeed::Some(domain) => total = total | self.schedule_domain(domain),
+            ScreenNeed::Some(domain) => total = total | self.schedule_domain(schedule, domain),
             ScreenNeed::Any
             | ScreenNeed::Empty
             | ScreenNeed::PathMatches { .. }
@@ -144,29 +143,29 @@ where
             | ScreenNeed::FactColumnScalar { .. }
             | ScreenNeed::InvalidPattern(_) => {}
         }
-        if let Some(slot) = self.need_prices.get_mut(id.0) {
+        if let Some(slot) = schedule.need_prices.get_mut(id.0) {
             *slot = Some(total);
         }
         total
     }
 
     /// Orders and prices a node domain instruction recursively.
-    fn schedule_domain(&mut self, id: DomainId) -> TestPrice {
-        if let Some(Some(cached)) = self.domain_prices.get(id.0) {
+    fn schedule_domain(&self, schedule: &mut CostScheduler<'_>, id: DomainId) -> TestPrice {
+        if let Some(Some(cached)) = schedule.domain_prices.get(id.0) {
             return *cached;
         }
-        let Some(domain) = self.state.domains.get(id.0).cloned() else {
+        let Some(domain) = schedule.state.domains.get(id.0).cloned() else {
             return TestPrice::default();
         };
-        let family = domain_family(&domain, &self.state.facts);
+        let family = WitnessFamily::from((&domain, schedule.state.facts.as_slice()));
         let mut total = TestPrice {
             mask: FamilyMask::from(family),
-            cost: (self.price)(family),
+            cost: (self.inputs.price)(family),
         };
         match domain {
             ScreenDomain::Both { left, right } | ScreenDomain::Either { left, right } => {
-                let left_p = self.schedule_domain(left);
-                let right_p = self.schedule_domain(right);
+                let left_p = self.schedule_domain(schedule, left);
+                let right_p = self.schedule_domain(schedule, right);
                 total = total | left_p | right_p;
                 if usize::from(left_p.cost) > usize::from(right_p.cost)
                     && let Some(
@@ -178,13 +177,13 @@ where
                             left: lhs,
                             right: rhs,
                         },
-                    ) = self.state.domains.get_mut(id.0)
+                    ) = schedule.state.domains.get_mut(id.0)
                 {
                     core::mem::swap(lhs, rhs);
                 }
             }
             ScreenDomain::Parents(inner) | ScreenDomain::Children(inner) => {
-                total = total | self.schedule_domain(inner);
+                total = total | self.schedule_domain(schedule, inner);
             }
             ScreenDomain::Any
             | ScreenDomain::Empty
@@ -197,47 +196,41 @@ where
             | ScreenDomain::FactMatching { .. }
             | ScreenDomain::FactScalar { .. } => {}
         }
-        if let Some(slot) = self.domain_prices.get_mut(id.0) {
+        if let Some(slot) = schedule.domain_prices.get_mut(id.0) {
             *slot = Some(total);
         }
         total
     }
+    /// Visits exact outputs first, then positive roots, ordering tests and returning per-need costs.
+    #[must_use = "Pass the returned per-need cost table into compaction and associative grouping."]
+    fn schedule_program(&self, state: &mut WitnessProgram) -> Vec<Count> {
+        let domain_len = state.domains.len();
+        let need_len = state.needs.len();
+        let exact_nodes: Vec<DomainId> = state.exact.iter().map(|cert| cert.nodes).collect();
+        let exact_guards: Vec<NeedId> = state.exact.iter().map(|cert| cert.guard).collect();
+        let roots_snapshot = state.roots.clone();
+
+        let mut scheduler = CostScheduler {
+            state,
+            domain_prices: vec![None; domain_len],
+            need_prices: vec![None; need_len],
+        };
+        for node in exact_nodes {
+            let _price = self.schedule_domain(&mut scheduler, node);
+        }
+        for guard in exact_guards {
+            let _price = self.schedule_need(&mut scheduler, guard);
+        }
+        for root in roots_snapshot {
+            let _price = self.schedule_need(&mut scheduler, root);
+        }
+        scheduler
+            .need_prices
+            .into_iter()
+            .map(|entry| entry.map_or(Count::from(0_usize), |val| val.cost))
+            .collect()
+    }
 }
-
-/// Visits exact outputs first, then positive roots, ordering tests and returning per-need costs.
-#[must_use = "Pass the returned per-need cost table into compaction and associative grouping."]
-fn schedule_program(
-    state: &mut WitnessProgram,
-    price: impl Fn(WitnessFamily) -> Count,
-) -> Vec<Count> {
-    let domain_len = state.domains.len();
-    let need_len = state.needs.len();
-    let exact_nodes: Vec<DomainId> = state.exact.iter().map(|cert| cert.nodes).collect();
-    let exact_guards: Vec<NeedId> = state.exact.iter().map(|cert| cert.guard).collect();
-    let roots_snapshot = state.roots.clone();
-
-    let mut scheduler = CostScheduler {
-        state,
-        price,
-        domain_prices: vec![None; domain_len],
-        need_prices: vec![None; need_len],
-    };
-    for node in exact_nodes {
-        let _price = scheduler.schedule_domain(node);
-    }
-    for guard in exact_guards {
-        let _price = scheduler.schedule_need(guard);
-    }
-    for root in roots_snapshot {
-        let _price = scheduler.schedule_need(root);
-    }
-    scheduler
-        .need_prices
-        .into_iter()
-        .map(|entry| entry.map_or(Count::from(0_usize), |val| val.cost))
-        .collect()
-}
-
 /// Order witness branches and then compact the reachable instructions.
 #[derive(Debug)]
 pub(super) struct CostService<C, P, I> {
@@ -271,7 +264,7 @@ where
         self.inputs
             .instruments
             .measure(ScreenPoint::PrepareArrange.into(), || {
-                let costs = schedule_program(program, &self.inputs.price);
+                let costs = self.schedule_program(program);
                 self.inputs.compactor.compact(program, &costs);
             });
     }
@@ -286,5 +279,46 @@ impl BitOr for TestPrice {
             mask: FamilyMask(self.mask.0 | rhs.mask.0),
             cost: Count::from(left_cost.max(right_cost)),
         }
+    }
+}
+
+impl From<WitnessFamily> for FamilyMask {
+    fn from(family: WitnessFamily) -> Self {
+        let shift: u8 = match family {
+            WitnessFamily::Logic => 0_u8,
+            WitnessFamily::Shape => 1_u8,
+            WitnessFamily::Text => 2_u8,
+            WitnessFamily::Fact => 3_u8,
+            WitnessFamily::Parent => 4_u8,
+            WitnessFamily::Child => 5_u8,
+            WitnessFamily::Exclusion => 6_u8,
+            WitnessFamily::Row => 7_u8,
+            WitnessFamily::Schedule => 8_u8,
+            WitnessFamily::Count => 9_u8,
+            WitnessFamily::Sets => 10_u8,
+            WitnessFamily::Filename => 11_u8,
+            WitnessFamily::Project => 12_u8,
+        };
+        FamilyMask(1_u16 << shift)
+    }
+}
+
+impl From<WitnessFamily> for Count {
+    fn from(family: WitnessFamily) -> Self {
+        let rank: usize = match family {
+            WitnessFamily::Logic => 0_usize,
+            WitnessFamily::Shape => 1_usize,
+            WitnessFamily::Filename => 2_usize,
+            WitnessFamily::Project => 3_usize,
+            WitnessFamily::Text => 4_usize,
+            WitnessFamily::Parent | WitnessFamily::Child => 5_usize,
+            WitnessFamily::Row => 6_usize,
+            WitnessFamily::Exclusion => 7_usize,
+            WitnessFamily::Sets => 8_usize,
+            WitnessFamily::Count => 9_usize,
+            WitnessFamily::Fact => 10_usize,
+            WitnessFamily::Schedule => 11_usize,
+        };
+        Count::from(rank)
     }
 }

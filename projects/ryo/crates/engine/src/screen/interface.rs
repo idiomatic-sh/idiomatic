@@ -1,12 +1,17 @@
 //! Screen contract and per-file lending handle trait.
+use super::concepts::screen_cleanup::interface::ScreenCleanupServicePort;
 use super::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, RowsKnown, ScreenRequirements,
-    ScreenScratch, ScreenTarget, ScreenWord, Screens, Verdict, WordMatch, WordScan,
+    ScreenScratch, ScreenTarget, ScreenWord, Screens, Verdict,
 };
-use ryo_language::{ByteSlice, SourcePath};
-use ryo_operators::{FrontierPlace, RuleOrdinal};
+use crate::screen::types::ScreenText;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_programs::{BoundPrograms, Programs};
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
@@ -29,31 +34,28 @@ pub trait ScreenServicePort: Send + Sync {
         words: &mut Dictionary,
     ) -> Screens;
 
+    /// File-end maintenance bound to the same worker buffers.
+    type Cleanup<'a>: From<(&'a Self, &'a mut ScreenScratch)> + ScreenCleanupServicePort
+    where
+        Self: 'a;
+    /// A single borrowed file and its exclusive worker buffers.
+    type Session<'a, F>: From<(&'a Self, &'a F, &'a mut ScreenScratch)> + ScreenSessionServicePort
+    where
+        Self: 'a,
+        F: ScreenFileServicePort + 'a;
+}
+
+/// Runs the selected pass on a bound file.
+pub trait ScreenSessionServicePort {
     /// First per-file pass before fact filling: reads only tree kinds, fields, and words.
-    fn contents<F>(
-        &self,
-        screens: &Screens,
-        bindings: &[BindingNumber],
-        file: &F,
-        scratch: &mut ScreenScratch,
-        verdicts: &mut [Verdict],
-    ) where
-        F: ScreenFile;
+    fn contents(&mut self, screens: &Screens, bindings: &[BindingNumber], verdicts: &mut [Verdict]);
 
     /// Second per-file pass after fact filling: preserves early skips and evaluates witnesses.
-    fn checks<F>(
-        &self,
-        screens: &Screens,
-        bindings: &[BindingNumber],
-        file: &F,
-        scratch: &mut ScreenScratch,
-        verdicts: &mut [Verdict],
-    ) where
-        F: ScreenFile;
+    fn checks(&mut self, screens: &Screens, bindings: &[BindingNumber], verdicts: &mut [Verdict]);
 }
 
 /// The file being screened, so the screen reads one file in place without knowing how it was filled.
-pub trait ScreenFile {
+pub trait ScreenFileServicePort {
     /// The reader of a filled relation, lent in place, so no column is copied.
     type Reader<'r>: TableColumns + Copy
     where
@@ -89,20 +91,15 @@ pub trait ScreenFile {
     /// The filled relation: fills it on the first ask, then lends it in place.
     fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>>;
 
-    /// Scans one word column in place until `test` matches, without filling.
-    fn any_word(
+    /// Lends an already filled word column in order, returning Unknown if unavailable.
+    fn word_column(
         &self,
         relation: Relation,
         column: ColumnNumber,
-        test: impl FnMut(ScreenWord<'_>) -> WordMatch,
-    ) -> WordScan;
+    ) -> Facts<impl Iterator<Item = ScreenWord<'_>>>;
 
-    /// The text of a word in the worker's dictionary, scoped to the closure.
-    fn test_text(
-        &self,
-        word: TextId,
-        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
-    ) -> WordMatch;
+    /// Lends a word's bytes, retaining a dictionary borrow until the view drops.
+    fn word_text(&self, word: TextId) -> ScreenText<'_>;
 
     /// The current file's field-code vocabulary resolving field presence for this tree.
     fn field_words(&self) -> &[CellWord];

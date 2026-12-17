@@ -1,0 +1,1 @@
+//! Clause binding tests.

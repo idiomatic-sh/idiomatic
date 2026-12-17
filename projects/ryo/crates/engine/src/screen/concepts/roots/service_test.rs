@@ -1,9 +1,10 @@
 //! Tests for crossing domain-step extraction.
 use super::interface::RootsServicePort;
 use super::service::single_domain_step;
-use crate::screen::concepts::compile::types::{DOMAIN_ANY, NEED_EMPTY, RootCertificate, RootIndex};
+use crate::screen::concepts::compile::constants::{DOMAIN_ANY, NEED_EMPTY};
+use crate::screen::concepts::compile::types::{RootCertificate, RootIndex};
 use instrumentation::Off;
-use ryo_operators::StepNumber;
+use ryo_operators::steps::types::StepNumber;
 use ryo_plan::partition::types::{CrossingBound, NodeDemand};
 use ryo_relations::catalog::types::NodeExtent;
 use ryo_table::table::schema::ColumnNumber;

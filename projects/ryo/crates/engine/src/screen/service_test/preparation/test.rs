@@ -6,19 +6,22 @@ use crate::screen::concepts::compile::types::{
     WitnessProgram,
 };
 use crate::screen::concepts::exact::interface::ExactServicePort;
-use crate::screen::concepts::patterns::interface::PatternsServicePort;
-use crate::screen::concepts::patterns::types::{
+use crate::screen::concepts::roots::interface::RootsServicePort;
+use crate::screen::concepts::roots::types::AdmittedBinding;
+use crate::screen::concepts::word_patterns::interface::WordPatternsServicePort;
+use crate::screen::concepts::word_patterns::types::{
     CompiledOutcome, CompiledPattern, PatternKey, PatternText,
 };
-use crate::screen::concepts::roots::interface::RootsServicePort;
-use crate::screen::concepts::roots::service::AdmittedBinding;
 use crate::screen::concepts::{compact, compile, cost, roots};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use crate::selection::interface::SelectionServicePort as _;
 use crate::selection::types::WitnessRunInputs;
 use instrumentation::Off;
-use ryo_operators::{Function, PlanNodeId, RuleOrdinal};
-use ryo_programs::{BoundPrograms, Programs};
+use ryo_operators::compare::types::Function;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::load::types::Programs;
 use ryo_relations::DescriptionService;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::types::Count;
@@ -33,7 +36,7 @@ enum Event {
 }
 
 struct Refusal<'a>(&'a Mutex<Vec<Event>>);
-impl PatternsServicePort for Refusal<'_> {
+impl WordPatternsServicePort for Refusal<'_> {
     fn compile(&self, key: &PatternKey) -> CompiledPattern {
         self.0
             .lock()

@@ -1,8 +1,8 @@
 //! File screening: owner-side screen preparation and per-file contents and witness checks.
 
 pub mod concepts;
-pub mod constants;
-pub(crate) mod factory;
+pub(crate) mod constants;
+pub mod factory;
 pub mod interface;
 mod service;
 #[cfg(test)]

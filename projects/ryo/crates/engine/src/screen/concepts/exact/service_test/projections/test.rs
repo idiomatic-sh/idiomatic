@@ -6,7 +6,7 @@ use crate::screen::concepts::{
     exact::types::{ExactField, LocationColumn, Proof},
 };
 use instrumentation::Off;
-use ryo_operators::InputNumber;
+use ryo_operators::prepare::types::InputNumber;
 use ryo_relations::CatalogService;
 use ryo_tree::tree_read::types::Presence;
 #[test]

@@ -2,7 +2,8 @@
 use crate::screen::concepts::exact::interface::SourceMetadataServicePort;
 use crate::screen::concepts::exact::types::FactKeyColumn;
 use instrumentation::Off;
-use ryo_operators::OperatorName;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::prepare::types::PreparedNode;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::{
     Expansions, FactForm, NodeExtent, Relation, TreeCoverage, TreeReading,
@@ -26,7 +27,7 @@ fn check(service: &impl SourceMetadataServicePort) {
     );
     let (plan, projection, _, _, _) = super::super::build_b4_propagation_plan();
     assert_eq!(
-        service.operator_name(ryo_operators::prepare::service::call(&plan, projection)),
+        service.operator_name(PreparedNode::from((&plan, projection)).call),
         OperatorName::Project
     );
     assert_eq!(

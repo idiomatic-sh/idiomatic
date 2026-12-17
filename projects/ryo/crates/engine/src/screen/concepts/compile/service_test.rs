@@ -2,30 +2,62 @@
 use super::interface::CompileServicePort;
 use super::service;
 use super::types::{
-    CompileInput, CompileState, CompileTarget, ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId,
-    ExactEligibility, FactAvailability, FactScalarTest, FactSlot, FlagTarget, NEED_ANY, NEED_EMPTY,
-    NeedId, ReachMode, ScopeTag, ScreenDomain, ScreenNeed, StepDirection, TargetOffer, WitnessFact,
-    WitnessProgram,
+    CompileInput, CompileState, CompileTarget, ConjunctionKind, DomainId, ExactEligibility,
+    FactAvailability, FactScalarTest, FactSlot, FlagTarget, NeedId, ReachMode, ScopeTag,
+    ScreenDomain, ScreenNeed, StepDirection, TargetOffer, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::clauses::types::ClauseBinding;
+use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
 use crate::screen::concepts::cost::interface::CostServicePort as _;
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
-use crate::screen::concepts::patterns::types::PatternText;
-use crate::screen::concepts::roots::service::AdmittedBinding;
+use crate::screen::concepts::roots::types::AdmittedBinding;
+use crate::screen::concepts::word_patterns::types::PatternText;
 use crate::screen::concepts::{compact, cost};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_operators::{
-    AliasName, Comparator, CompareService, CountMark, ExpressionColumn, Function, FunctionCall,
-    FunctionItems, LiteralText, LogicalNode, LogicalProgram, OperatorCall, OperatorCatalogService,
-    OperatorItems, PlanConstant, PlanExpression, PlanInput, PlanInputList, PlanNodeId, PlanNumber,
-    Prepare as _, PreparedProgram, ProbeMark, RelationInput, RowComparison, RowCondition,
-    RuleOrdinal, SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedItems,
-    SourceAlias, StepNumber, StepScope, TreeForm, TreeInput, WholeNumber,
-};
-use ryo_programs::{LoadEntry, Programs};
+use ryo_operators::CompareService;
+use ryo_operators::FunctionItems;
+use ryo_operators::OperatorCatalogService;
+use ryo_operators::OperatorItems;
+use ryo_operators::Prepare as _;
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::FunctionCall;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::SharedItems;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::prepare::types::TreeInput;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_programs::bind::types::BoundBindingsView;
+use ryo_programs::load::types::LoadEntry;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::interface::Catalog as _;
 use ryo_relations::catalog::types::{Expansions, FactForm, Relation, RowScope};
 use ryo_relations::{CatalogService, DescriptionService};
@@ -38,50 +70,49 @@ use ryo_tree::tree_read::types::{FieldCode, KindBits, Presence};
 #[test]
 fn witness_builder_simplifies_identity_and_empty_combinators() {
     let mut program = WitnessProgram::empty();
-    let kind_dom =
-        service::add_domain_inst(&mut program, ScreenDomain::Kind(KindBits::from(2_u16)));
+    let kind_dom = DomainId::from((&mut program, ScreenDomain::Kind(KindBits::from(2_u16))));
     assert_eq!(
-        service::add_domain_inst(
+        DomainId::from((
             &mut program,
             ScreenDomain::Both {
                 left: DOMAIN_ANY,
                 right: kind_dom,
-            },
-        ),
+            }
+        )),
         kind_dom,
         "Both(ANY, d) must simplify to d"
     );
     assert_eq!(
-        service::add_domain_inst(
+        DomainId::from((
             &mut program,
             ScreenDomain::Both {
                 left: DOMAIN_EMPTY,
                 right: kind_dom,
-            },
-        ),
+            }
+        )),
         DOMAIN_EMPTY,
         "Both(EMPTY, d) must simplify to EMPTY"
     );
-    let some_kind = service::add_need_inst(&mut program, ScreenNeed::Some(kind_dom));
+    let some_kind = NeedId::from((&mut program, ScreenNeed::Some(kind_dom)));
     assert_eq!(
-        service::add_need_inst(
+        NeedId::from((
             &mut program,
             ScreenNeed::Either {
                 left: NEED_ANY,
                 right: some_kind,
-            },
-        ),
+            }
+        )),
         NEED_ANY,
         "Either(ANY, n) must simplify to ANY"
     );
     assert_eq!(
-        service::add_need_inst(
+        NeedId::from((
             &mut program,
             ScreenNeed::Both {
                 left: NEED_EMPTY,
                 right: some_kind,
-            },
-        ),
+            }
+        )),
         NEED_EMPTY,
         "Both(EMPTY, n) must simplify to EMPTY"
     );
@@ -389,7 +420,7 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
         fields: FxHashMap::default(),
     };
     let compiler = super::factory::new(
-        crate::screen::concepts::patterns::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(
             CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
@@ -524,7 +555,7 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
         fields: FxHashMap::default(),
     };
     let compiler = super::factory::new(
-        crate::screen::concepts::patterns::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(
             CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
@@ -724,7 +755,7 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
         fields,
     };
     let compiler = super::factory::new(
-        crate::screen::concepts::patterns::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(
             CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
@@ -783,7 +814,7 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
                 .program
                 .domains
                 .contains(&ScreenDomain::Text(PatternText(Box::from("beta")))),
-        "multi-literal text predicate must emit ScreenDomain::Text disjunction for LiteralPositions"
+        "multi-literal text predicate must emit ScreenDomain::Text disjunction for LiteralPositionsServicePort"
     );
 }
 
@@ -973,7 +1004,7 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
         fields: FxHashMap::default(),
     };
     let compiler = super::factory::new(
-        crate::screen::concepts::patterns::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(
             CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
@@ -1066,7 +1097,7 @@ fn compiler_uses_injected_scope_for_provider_fills() {
         Off,
     );
     let compare = || {
-        crate::screen::concepts::patterns::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(
             CompareService::new(FunctionItems::all(), Off),
             Off,
         )
@@ -1086,7 +1117,7 @@ fn compiler_uses_injected_scope_for_provider_fills() {
 #[test]
 fn compiler_contract() {
     check(&super::factory::new(
-        crate::screen::concepts::patterns::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(
             CompareService::new(FunctionItems::all(), Off),
             Off,
         ),
@@ -1102,7 +1133,8 @@ fn compiler_contract() {
 fn check(service: &impl CompileServicePort<Analysis: ExactServicePort>) {
     let (programs, bound, _, _) = crate::screen::service_test::parity_programs();
     let rule = RuleOrdinal::from(0_u32);
-    let binding = *ryo_programs::bindings(&bound, rule)
+    let binding = *BoundBindingsView::from((&bound, rule))
+        .0
         .first()
         .expect("first rule is bound");
     let admitted = [AdmittedBinding { rule, binding }];

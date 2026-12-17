@@ -9,23 +9,49 @@ use super::types::{
 use crate::screen::concepts::column_mapping::interface::{
     ClassifyFieldServicePort as _, ColumnMappingServicePort,
 };
+use crate::screen::concepts::compile::constants::{DOMAIN_ANY, NEED_EMPTY};
 use crate::screen::concepts::compile::types::{
-    ClauseCollectionInput, DOMAIN_ANY, DomainId, ExactRowState, NEED_EMPTY, RootCertificate,
-    RootIndex, ScreenDomain, WitnessProgram,
+    ClauseCollectionInput, DomainId, ExactRowState, RootCertificate, RootIndex, ScreenDomain,
+    WitnessProgram,
 };
 use crate::screen::concepts::rule_clauses::interface::{
     RuleClausesServicePort, WordClausesServicePort as _,
 };
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{SegmentSeparator, SourceWords, Spelling};
-use ryo_operators::{
-    AntijoinArguments, CountMark, ExpressionColumn, ExpressionPair, Function, FunctionCall,
-    LiteralText, LogicalNode, OperatorCall, PlanConstant, PlanExpression, PlanInput, PlanInputList,
-    PlanNodeId, Prepare as _, PreparedProgram, ProbeMark, ProjectArguments, RelationInput,
-    RowCondition, SelectArguments, SelectSource, SelectedColumns, SetArguments, SourceAlias,
-    StepInputs, StepNumber, StepScope, TreeForm, TreeInput,
-};
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
+use ryo_language::connection::concepts::vocabulary::types::Spelling;
+use ryo_operators::Prepare as _;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::FunctionCall;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::AntijoinArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::SetArguments;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::prepare::types::TreeInput;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -554,56 +580,67 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
     let colon = SegmentSeparator::COLON;
 
     assert_eq!(
-        analyzer
-            .plain_spelled_clause(&frozen, &[pat_star_dot], Spelling::LastSegment(dot))
-            .map(|clause| {
-                clause
-                    .0
-                    .iter()
-                    .map(|word| word.0.to_string())
-                    .collect::<Vec<_>>()
-            }),
+        Option::from(analyzer.plain_spelled_clause(
+            &frozen,
+            &[pat_star_dot],
+            Spelling::LastSegment(dot)
+        ))
+        .map(|clause| {
+            clause
+                .0
+                .iter()
+                .map(|word| word.0.to_string())
+                .collect::<Vec<_>>()
+        }),
         Some(vec!["system".to_owned()])
     );
     assert_eq!(
-        analyzer
-            .plain_spelled_clause(&frozen, &[pat_star_colon], Spelling::LastSegment(colon))
-            .map(|clause| {
-                clause
-                    .0
-                    .iter()
-                    .map(|word| word.0.to_string())
-                    .collect::<Vec<_>>()
-            }),
+        Option::from(analyzer.plain_spelled_clause(
+            &frozen,
+            &[pat_star_colon],
+            Spelling::LastSegment(colon)
+        ))
+        .map(|clause| {
+            clause
+                .0
+                .iter()
+                .map(|word| word.0.to_string())
+                .collect::<Vec<_>>()
+        }),
         Some(vec!["unwrap".to_owned()])
     );
     assert!(
-        analyzer
-            .plain_spelled_clause(&frozen, &[pat_wildcard_last], Spelling::LastSegment(dot))
-            .is_none(),
+        Option::from(analyzer.plain_spelled_clause(
+            &frozen,
+            &[pat_wildcard_last],
+            Spelling::LastSegment(dot)
+        ))
+        .is_none(),
         "wildcard in final segment must not produce a word clause"
     );
     assert!(
-        analyzer
-            .plain_spelled_clause(&frozen, &[pat_braces], Spelling::LastSegment(dot))
-            .is_none(),
+        Option::from(analyzer.plain_spelled_clause(
+            &frozen,
+            &[pat_braces],
+            Spelling::LastSegment(dot)
+        ))
+        .is_none(),
         "brace alternation in prefix must not produce a word clause"
     );
     assert_eq!(
-        analyzer
-            .ends_with_last_segment_clause(&frozen, &[pat_ends_dot], dot)
-            .map(|clause| {
+        Option::from(analyzer.ends_with_last_segment_clause(&frozen, &[pat_ends_dot], dot)).map(
+            |clause| {
                 clause
                     .0
                     .iter()
                     .map(|word| word.0.to_string())
                     .collect::<Vec<_>>()
-            }),
+            }
+        ),
         Some(vec!["popen".to_owned()])
     );
     assert_eq!(
-        analyzer
-            .ends_with_last_segment_clause(&frozen, &[pat_ends_colon], colon)
+        Option::from(analyzer.ends_with_last_segment_clause(&frozen, &[pat_ends_colon], colon))
             .map(|clause| {
                 clause
                     .0

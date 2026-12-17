@@ -5,7 +5,9 @@ use crate::screen::concepts::exact::types::{
 };
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_operators::{BoundSource, InputNumber, TreeForm};
+use ryo_operators::prepare::types::BoundSource;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::TreeForm;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::ColumnNumber;

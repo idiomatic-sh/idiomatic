@@ -5,22 +5,17 @@ use super::types::{
     BitHit, DistinctWordScan, LiteralPosIndex, SlotVerdict, TagSlotTable, WitnessBitMask,
 };
 use crate::screen::concepts::compile::types::ScopeTag;
-use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
-use crate::screen::concepts::file_cache::interface::FileCache as _;
-use crate::screen::concepts::literal_positions::interface::LiteralPositions as _;
-use crate::screen::concepts::position_set::interface::PositionSet as _;
-use crate::screen::concepts::tag_probe::interface::TagProbe as _;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::{Count, Position};
 
 #[test]
 fn witness_bit_mask_supports_insert_intersect_unite_and_subtract() {
     let mut left = WitnessBitMask::default();
-    left.insert_position(Position::from(1_u32));
-    left.insert_position(Position::from(65_u32));
+    left.extend([Position::from(1_u32)]);
+    left.extend([Position::from(65_u32)]);
     let mut right = WitnessBitMask::default();
-    right.insert_position(Position::from(65_u32));
-    right.insert_position(Position::from(130_u32));
+    right.extend([Position::from(65_u32)]);
+    right.extend([Position::from(130_u32)]);
 
     let both = left.intersect(&right);
     assert_eq!(

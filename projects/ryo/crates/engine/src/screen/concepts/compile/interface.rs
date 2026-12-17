@@ -4,14 +4,15 @@ use super::types::{
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
-use crate::screen::concepts::roots::service::AdmittedBinding;
+use crate::screen::concepts::roots::types::AdmittedBinding;
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
-use ryo_operators::PlanNodeId;
-use ryo_programs::{BoundPrograms, Programs};
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_tree::tree_read::types::Presence;
 /// Caller-selected compilation policy for one screening scope.
-pub(crate) trait CompileServicePort: Send + Sync {
+pub trait CompileServicePort: Send + Sync {
     /// Metadata suffices to decide provider eligibility. Full compilation also needs provenance.
     type Analysis: RelationFactsServicePort;
     /// Reports whether `relation` is a file-scoped provider-filled relation to ask before checks.

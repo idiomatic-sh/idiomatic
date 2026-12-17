@@ -11,22 +11,24 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::fact_words;
 use crate::screen::concepts::fact_words::interface::FactWordsServicePort as _;
-use crate::screen::concepts::patterns::service::match_bytes_direct;
-use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern, PatternMatch};
-use crate::screen::concepts::position_set::interface::PositionSet as _;
 use crate::screen::concepts::witness_run::types::{
     BitHit, DomainMemoAnswer, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
 };
-use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
-use crate::screen::interface::ScreenFile;
+use crate::screen::concepts::word_patterns::service::match_bytes_direct;
+use crate::screen::concepts::word_patterns::types::{
+    CompiledOutcome, CompiledPattern, PatternMatch,
+};
+use crate::screen::interface::ScreenFileServicePort;
+use crate::screen::types::ScreenText;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
     ScreenScratch, ScreenWord, Screens, Verdict, WordMatch, WordScan,
 };
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{ByteSlice, SourcePath};
-use ryo_operators::FrontierPlace;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_operators::prepare::types::FrontierPlace;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::interface::Catalog as _;
@@ -49,8 +51,8 @@ use std::borrow::Cow;
 #[test]
 fn for_each_position_visits_all_set_bits_in_order_and_refused_pattern_passes() {
     let mut mask = WitnessBitMask::default();
-    mask.insert_position(Position::from(70_u32));
-    mask.insert_position(Position::from(3_u32));
+    mask.extend([Position::from(70_u32)]);
+    mask.extend([Position::from(3_u32)]);
     let mut visited = Vec::new();
     service::for_each_position(&mask, |pos| visited.push(pos));
     assert_eq!(
@@ -128,7 +130,7 @@ struct HugeKeyFile<T> {
     keys: Vec<u64>,
     vals: Vec<u64>,
 }
-impl<T: TreeReadServicePort> ScreenFile for HugeKeyFile<T> {
+impl<T: TreeReadServicePort> ScreenFileServicePort for HugeKeyFile<T> {
     type Reader<'r> = HugeKeyReader<'r>;
     fn tree(&self) -> &FileColumns {
         self.tree.as_ref()
@@ -171,20 +173,15 @@ impl<T: TreeReadServicePort> ScreenFile for HugeKeyFile<T> {
             vals: &self.vals,
         })
     }
-    fn any_word(
+    fn word_column(
         &self,
         _relation: Relation,
         _column: ColumnNumber,
-        _test: impl FnMut(ScreenWord<'_>) -> WordMatch,
-    ) -> WordScan {
-        WordScan::Unknown
+    ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
+        Facts::<core::iter::Empty<ScreenWord<'_>>>::Unknown
     }
-    fn test_text(
-        &self,
-        _word: TextId,
-        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
-    ) -> WordMatch {
-        test(TextBytes::from(b"demo".as_slice()))
+    fn word_text(&self, _word: TextId) -> ScreenText<'_> {
+        ScreenText::Direct(b"demo".as_slice())
     }
     fn field_words(&self) -> &[CellWord] {
         &[]

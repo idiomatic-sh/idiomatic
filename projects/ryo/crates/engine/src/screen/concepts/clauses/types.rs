@@ -1,9 +1,8 @@
 //! Content-screen clause types, bitmaps, deduplicated tables, and per-file state.
-
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::RuleOrdinal;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_programs::TreeNeed;
+use ryo_programs::bind::types::TreeNeed;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::Count;
@@ -13,7 +12,7 @@ use std::sync::Arc;
 
 /// Index of a deduplicated shape or word clause in a [`ClauseTable`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct ClauseId(pub usize);
+pub struct ClauseId(pub usize);
 
 /// Owned textual term inside an unbound prerequisite clause.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -43,7 +42,7 @@ pub enum WordClauseOrigin {
 
 /// Deduplication key pairing an unbound word clause with its provenance.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct WordClauseKey {
+pub struct WordClauseKey {
     /// Unbound disjunctive clause spellings.
     pub raw: RawClause,
     /// Provenance of the clause (`SourceText` vs `FactColumn`).
@@ -75,7 +74,7 @@ pub enum UnsatisfiableFlag {
 
 /// Result of retrieving or computing cached requirements for one `(rule, target)`.
 #[derive(Clone, Debug)]
-pub(crate) struct CachedRequirementLookup {
+pub struct CachedRequirementLookup {
     /// Cached unbound prerequisites.
     pub requirements: Arc<RuleRequirements>,
     /// Whether this call inserted a newly computed entry (counted in `requirement_programs`).
@@ -84,7 +83,7 @@ pub(crate) struct CachedRequirementLookup {
 
 /// Whether a cache lookup performed a fresh insertion.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InsertionState {
+pub enum InsertionState {
     /// Newly computed and inserted.
     Inserted,
     /// Reused an already cached entry.
@@ -111,7 +110,7 @@ pub struct DerivedRequirements {
 
 /// Output of binding all admitted rules' prerequisite clauses for one target.
 #[derive(Debug)]
-pub(crate) struct PreparedClauses {
+pub struct PreparedClauses {
     /// Shared immutable clause table.
     pub table: ClauseTable,
     /// Additional `TreeNeed`s contributed by bound clauses per binding.
@@ -122,7 +121,7 @@ pub(crate) struct PreparedClauses {
 
 /// Whether a binding can retire directly as `Skip` during the contents pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum EarlyRetireEligibility {
+pub enum EarlyRetireEligibility {
     /// Uncut binding with no filled, declared, or hosted reads.
     Eligible,
     /// Must defer exclusion until the checks pass after fill.
@@ -131,7 +130,7 @@ pub(crate) enum EarlyRetireEligibility {
 
 /// Whether a binding is split across files by a cut.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum CutStatus {
+pub enum CutStatus {
     /// Runs solely within one file.
     FileLocal,
     /// Split across files or project-only; contents pass never skips it.
@@ -140,7 +139,7 @@ pub(crate) enum CutStatus {
 
 /// Bound disjunctive shape clause combining kind bitmap and field-code alternatives.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BoundShapeClause {
+pub struct BoundShapeClause {
     /// Deduplicated clause identity.
     pub id: ClauseId,
     /// Pre-packed bitmap of kind codes intersected via `ryo_tree::tree_read::service::intersects`.
@@ -155,7 +154,7 @@ pub(crate) struct BoundShapeClause {
 
 /// Bound disjunctive word clause holding owner-interned `TextId`s.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct BoundWordClause {
+pub struct BoundWordClause {
     /// Deduplicated clause identity.
     pub id: ClauseId,
     /// Owner-interned word identifiers.
@@ -177,7 +176,7 @@ pub struct ClauseBinding {
 
 /// Prepared content-screen metadata for one binding.
 #[derive(Clone, Debug)]
-pub(crate) struct BindingClausePlan {
+pub struct BindingClausePlan {
     /// Unconditional negative flag.
     pub unsatisfiable: UnsatisfiableFlag,
     /// Shape clauses that must all hold before testing words.
@@ -196,7 +195,7 @@ pub(crate) struct BindingClausePlan {
 
 /// Shared immutable table of deduplicated clauses and per-binding clause plans.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ClauseTable {
+pub struct ClauseTable {
     /// Deduplicated shape clauses indexed by `ClauseId`.
     pub shape_clauses: Vec<BoundShapeClause>,
     /// Deduplicated word clauses indexed by `ClauseId`.

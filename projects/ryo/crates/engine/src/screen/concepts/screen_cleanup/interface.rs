@@ -3,7 +3,7 @@
 use ryo_symbols::lookup::types::TextCount;
 
 /// Release file-local screen resources before reusing a worker.
-pub(crate) trait ScreenCleanup {
+pub trait ScreenCleanupServicePort {
     /// Clears cached pattern verdicts whose subject `TextId` lies at or above `base_count`,
     /// keeping allocated capacity and base-dictionary hits intact.
     fn clear_ephemeral_words(&mut self, base_count: TextCount);

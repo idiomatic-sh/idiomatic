@@ -1,27 +1,24 @@
 //! Public data types, immutable shared `Screens`, `ScreenRequirements`, and worker `ScreenScratch`.
-use super::constants::{
-    COUNT_ROWS_IN, COUNT_ROWS_OUT, OUTCOME_ABSENT, OUTCOME_DEFERRED_EMPTY, OUTCOME_EXACT_CANDIDATE,
-    OUTCOME_RUN, OUTCOME_SKIP, POINT_CHECKS_EXACT, POINT_CHECKS_FACT_WORDS,
-    POINT_CHECKS_ROW_GUARDS, POINT_CHECKS_WITNESS, POINT_CONTENTS_POPULATE, POINT_PREPARE_ARRANGE,
-    POINT_PREPARE_BIND_ATOMS, POINT_PREPARE_BIND_CLAUSES, POINT_PREPARE_COMPACT,
-    POINT_PREPARE_LIVE, POINT_PREPARE_PATTERN, POINT_PREPARE_PROOF, POINT_PREPARE_ROOTS,
-    POINT_PREPARE_ROWS_AND_SKIPS, POINT_PREPARE_SCREENS, POINT_SCREEN_CHECKS,
-    POINT_SCREEN_CONTENTS,
-};
+
 use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, RuleRequirements};
-use crate::screen::concepts::compile::types::WitnessProgram;
+use crate::screen::concepts::compile::types::{RootIndex, WitnessProgram};
 use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask, WitnessEvalState};
-use instrumentation::{CountName, OutcomeName, PointName};
+use std::iter::Enumerate;
+use std::iter::Zip;
+use std::slice::Iter;
+
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{LanguageNumber, SourceWords};
-use ryo_operators::RuleOrdinal;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_programs::TreeNeed;
+use ryo_programs::bind::types::TreeNeed;
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::table::types::{Count, NameText};
 use ryo_tree::tree_read::types::Presence;
+use std::cell::Ref;
 use std::sync::{Arc, Mutex};
 
 /// Closed vocabulary of screen measuring points mapped to `instrumentation::PointName`.
@@ -63,64 +60,6 @@ pub(crate) enum ScreenPoint {
     ChecksExact,
 }
 
-impl From<ScreenPoint> for PointName {
-    fn from(value: ScreenPoint) -> Self {
-        match value {
-            ScreenPoint::PrepareScreens => {
-                const { instrumentation::point_literal(POINT_PREPARE_SCREENS) }
-            }
-            ScreenPoint::PrepareLive => {
-                const { instrumentation::point_literal(POINT_PREPARE_LIVE) }
-            }
-            ScreenPoint::PrepareProof => {
-                const { instrumentation::point_literal(POINT_PREPARE_PROOF) }
-            }
-            ScreenPoint::PrepareRowsAndSkips => {
-                const { instrumentation::point_literal(POINT_PREPARE_ROWS_AND_SKIPS) }
-            }
-            ScreenPoint::PrepareRoots => {
-                const { instrumentation::point_literal(POINT_PREPARE_ROOTS) }
-            }
-            ScreenPoint::PrepareCompact => {
-                const { instrumentation::point_literal(POINT_PREPARE_COMPACT) }
-            }
-            ScreenPoint::PreparePattern => {
-                const { instrumentation::point_literal(POINT_PREPARE_PATTERN) }
-            }
-            ScreenPoint::PrepareArrange => {
-                const { instrumentation::point_literal(POINT_PREPARE_ARRANGE) }
-            }
-            ScreenPoint::PrepareBindClauses => {
-                const { instrumentation::point_literal(POINT_PREPARE_BIND_CLAUSES) }
-            }
-            ScreenPoint::PrepareBindAtoms => {
-                const { instrumentation::point_literal(POINT_PREPARE_BIND_ATOMS) }
-            }
-            ScreenPoint::ScreenContents => {
-                const { instrumentation::point_literal(POINT_SCREEN_CONTENTS) }
-            }
-            ScreenPoint::ContentsPopulate => {
-                const { instrumentation::point_literal(POINT_CONTENTS_POPULATE) }
-            }
-            ScreenPoint::ScreenChecks => {
-                const { instrumentation::point_literal(POINT_SCREEN_CHECKS) }
-            }
-            ScreenPoint::ChecksFactWords => {
-                const { instrumentation::point_literal(POINT_CHECKS_FACT_WORDS) }
-            }
-            ScreenPoint::ChecksRowGuards => {
-                const { instrumentation::point_literal(POINT_CHECKS_ROW_GUARDS) }
-            }
-            ScreenPoint::ChecksWitness => {
-                const { instrumentation::point_literal(POINT_CHECKS_WITNESS) }
-            }
-            ScreenPoint::ChecksExact => {
-                const { instrumentation::point_literal(POINT_CHECKS_EXACT) }
-            }
-        }
-    }
-}
-
 /// Closed vocabulary of screen measurement count names mapped to `instrumentation::CountName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ScreenCount {
@@ -128,15 +67,6 @@ pub(crate) enum ScreenCount {
     RowsIn,
     /// Surviving rules, bindings, roots, or certificates count.
     RowsOut,
-}
-
-impl From<ScreenCount> for CountName {
-    fn from(value: ScreenCount) -> Self {
-        match value {
-            ScreenCount::RowsIn => const { instrumentation::count_literal(COUNT_ROWS_IN) },
-            ScreenCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
-        }
-    }
 }
 
 /// Closed vocabulary of per-binding screen outcomes mapped to `instrumentation::OutcomeName`.
@@ -152,22 +82,6 @@ pub(crate) enum ScreenOutcome {
     ExactCandidate,
     /// Binding proposed empty pending late coverage.
     DeferredEmpty,
-}
-
-impl From<ScreenOutcome> for OutcomeName {
-    fn from(value: ScreenOutcome) -> Self {
-        match value {
-            ScreenOutcome::Run => const { instrumentation::outcome_literal(OUTCOME_RUN) },
-            ScreenOutcome::Absent => const { instrumentation::outcome_literal(OUTCOME_ABSENT) },
-            ScreenOutcome::Skip => const { instrumentation::outcome_literal(OUTCOME_SKIP) },
-            ScreenOutcome::ExactCandidate => {
-                const { instrumentation::outcome_literal(OUTCOME_EXACT_CANDIDATE) }
-            }
-            ScreenOutcome::DeferredEmpty => {
-                const { instrumentation::outcome_literal(OUTCOME_DEFERRED_EMPTY) }
-            }
-        }
-    }
 }
 
 /// The screen's answer for one rule binding on one file.
@@ -201,7 +115,7 @@ pub struct ScreenLanguage<'a> {
     pub language: LanguageNumber,
     /// The language's node kind names.
     pub kinds: &'a [NameText<'static>],
-    /// Preparation vocabulary; file projection uses `ScreenFile::field_words` indexed by tree code.
+    /// Preparation vocabulary; file projection uses `ScreenFileServicePort::field_words` indexed by tree code.
     pub fields: &'a [NameText<'static>],
     /// The language's source words.
     pub words: SourceWords,
@@ -321,7 +235,7 @@ pub enum Facts<R> {
     Unknown,
 }
 
-/// The answer of `ScreenFile::words`.
+/// The answer of `ScreenFileServicePort::words`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PositionWords<'a> {
     /// No rule asked for words.
@@ -330,7 +244,7 @@ pub enum PositionWords<'a> {
     Projected(&'a [TextId]),
 }
 
-/// The answer of `ScreenFile::rows_known`.
+/// The answer of `ScreenFileServicePort::rows_known`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum RowsKnown {
     /// The relation has none.
@@ -341,7 +255,7 @@ pub enum RowsKnown {
     Unknown,
 }
 
-/// The answer of `ScreenFile::any_word`.
+/// The answer of `ScreenFileServicePort::any_word`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum WordScan {
     /// A word matched.
@@ -439,30 +353,9 @@ pub struct ScreenScratch {
     pub(crate) non_ascii_bare_word: NonAsciiBareWord,
 }
 
-/// Dependencies selected by the screen owner before preparing any files.
+/// Compactor, cost policy and its recorder.
 #[derive(Debug)]
-pub struct ScreenParts<P, D, C, W, M, A, R, I> {
-    /// Cost-ordering strategy for witness programs.
-    pub price: P,
-    /// Bind literal and witness vocabulary.
-    pub dictionaries: D,
-    /// Contents-pass strategy.
-    pub clauses: C,
-    /// Checks-pass strategy.
-    pub witness_run: W,
-    /// Comparison binder for regex and grouped glob patterns.
-    pub compare: M,
-    /// Exact analysis bound to the selected catalogs and measuring kit.
-    pub exact: A,
-    /// Static relation description lookup.
-    pub description: R,
-    /// Measuring adapter.
-    pub instruments: I,
-}
-
-/// Preparation inputs supplied at the engine boundary.
-#[derive(Debug)]
-pub struct CostInputs<C, P, I> {
+pub(crate) struct CostInputs<C, P, I> {
     /// Compaction policy applied to the ordered instructions.
     pub compactor: C,
     /// Price assigned to each witness family.
@@ -473,7 +366,7 @@ pub struct CostInputs<C, P, I> {
 
 /// Sources of relation metadata and operator semantics for screen certification.
 #[derive(Debug)]
-pub struct ExactInputs<C, O, I> {
+pub(crate) struct ExactInputs<C, O, I> {
     /// Relation shapes and scopes.
     pub catalog: C,
     /// Resolves calls to operator identities.
@@ -481,3 +374,66 @@ pub struct ExactInputs<C, O, I> {
     /// Recorder used during clause derivation.
     pub instruments: I,
 }
+
+/// The read-only plan summary used by the scheduler.
+#[derive(Debug)]
+pub struct ScreenPlan<'a> {
+    /// Relations to ask before checks.
+    pub asked_first: &'a [Relation],
+    /// Number of first-time requirement cache insertions.
+    pub requirement_programs: Count,
+    /// Number of exact proofs retained.
+    pub certified_roots: Count,
+}
+
+/// Binding-specific projections of a shared plan.
+#[derive(Debug)]
+pub struct ScreenDemand<'a> {
+    /// Extra tree projections for this binding.
+    pub tree_needs: &'a [TreeNeed],
+    /// Whether contents checks require position words.
+    pub has_word_clauses: Presence,
+    /// Whether to intern unseen words.
+    pub needs_word_interning: Presence,
+}
+
+/// Counters from the current file.
+#[derive(Debug, Clone, Copy)]
+pub struct ScreenResults {
+    /// New literal positions indexed.
+    pub literal_positions: Count,
+    /// Bindings that reached witness evaluation.
+    pub distinct_pairs: Count,
+}
+
+/// Certified emits, preserving gaps between roots and matching masks.
+#[derive(Debug)]
+pub struct LocatedNodesIter<'a> {
+    /// Plan owning the root certificates.
+    pub(super) program: &'a WitnessProgram,
+    /// Root ids and masks in original emit order.
+    pub(super) roots: Zip<Iter<'a, RootIndex>, Iter<'a, WitnessBitMask>>,
+}
+
+/// Ascending positions of the remaining set bits.
+#[derive(Debug)]
+pub struct NodeSetIter<'a> {
+    /// Next word and its offset.
+    pub(super) rest: Enumerate<Iter<'a, BitWord>>,
+    /// First position of the current word.
+    pub(super) base: Count,
+    /// Unread bits in the current word.
+    pub(super) bits: BitWord,
+}
+
+/// Text borrowed from a stable vocabulary or a lazily filled dictionary.
+#[derive(Debug)]
+pub enum ScreenText<'a> {
+    /// Stable bytes.
+    Direct(&'a [ScreenByte]),
+    /// Bytes held by a live cell borrow.
+    Lent(Ref<'a, [ScreenByte]>),
+}
+
+/// One byte in a screened symbol spelling.
+pub type ScreenByte = u8;

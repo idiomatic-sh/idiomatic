@@ -2,9 +2,10 @@
 use super::interface::CostServicePort;
 use crate::screen::concepts::compact;
 use crate::screen::concepts::compact::interface::CompactServicePort;
+use crate::screen::concepts::compile::constants::NEED_ANY;
 use crate::screen::concepts::compile::types::{
-    DomainId, ExactEligibility, FactAvailability, FactSlot, NEED_ANY, NeedId, ScreenDomain,
-    ScreenNeed, WitnessFact, WitnessProgram,
+    DomainId, ExactEligibility, FactAvailability, FactSlot, NeedId, ScreenDomain, ScreenNeed,
+    WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
 use instrumentation::Off;

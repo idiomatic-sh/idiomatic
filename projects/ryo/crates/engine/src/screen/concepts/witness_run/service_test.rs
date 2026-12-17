@@ -12,32 +12,31 @@ use super::types::{
 use crate::ProbeServicePort;
 use crate::screen::concepts::clauses::types::ClauseTable;
 use crate::screen::concepts::compact::interface::CompactServicePort as _;
+use crate::screen::concepts::compile::constants::NEED_EMPTY;
 use crate::screen::concepts::compile::types::{
     BindingWitnessPlan, CrossingDomainRoot, DomainId, ExactEligibility, FactAvailability,
-    FactColumnFilter, FactSlot, NEED_EMPTY, NeedId, RootCertificate, RootIndex, ScreenDomain,
-    ScreenNeed, WitnessFact, WitnessProgram,
+    FactColumnFilter, FactSlot, NeedId, RootCertificate, RootIndex, ScreenDomain, ScreenNeed,
+    WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::distinct_words::interface::DistinctWords as _;
-use crate::screen::concepts::evaluate_need::interface::EvaluateNeed as _;
 use crate::screen::concepts::exact::types::LocationColumn;
-use crate::screen::concepts::literal_positions::interface::LiteralPositions as _;
-use crate::screen::concepts::patterns::types::PatternText;
-use crate::screen::concepts::position_set::interface::PositionSet as _;
-use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
-use crate::screen::concepts::screen_results::interface::ScreenResults as _;
-use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
+use crate::screen::concepts::word_patterns::types::PatternText;
 use crate::screen::concepts::{fact_words, probe};
-use crate::screen::interface::ScreenFile;
+use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::service_test::RecordingKit;
+use crate::screen::types::ScreenResults;
+use crate::screen::types::ScreenText;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, Occupancy, ParseRecovery, PositionWords, ProjectionCoverage,
     RowsKnown, ScreenScratch, ScreenWord, Screens, Verdict, WordMatch, WordScan,
 };
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{ByteSlice, SourcePath};
-use ryo_operators::{FrontierPlace, InputNumber, RuleOrdinal};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::interface::Catalog as _;
@@ -101,7 +100,7 @@ struct MockWitnessFile<T> {
     domain_demand: DomainDemand,
 }
 
-impl<T: TreeReadServicePort> ScreenFile for MockWitnessFile<T> {
+impl<T: TreeReadServicePort> ScreenFileServicePort for MockWitnessFile<T> {
     type Reader<'r> = EmptyReader;
 
     fn tree(&self) -> &FileColumns {
@@ -149,20 +148,15 @@ impl<T: TreeReadServicePort> ScreenFile for MockWitnessFile<T> {
             Facts::Rows(EmptyReader)
         }
     }
-    fn any_word(
+    fn word_column(
         &self,
         _relation: Relation,
         _column: ColumnNumber,
-        _test: impl FnMut(ScreenWord<'_>) -> WordMatch,
-    ) -> WordScan {
-        WordScan::Unknown
+    ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
+        Facts::<core::iter::Empty<ScreenWord<'_>>>::Unknown
     }
-    fn test_text(
-        &self,
-        _word: TextId,
-        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
-    ) -> WordMatch {
-        test(TextBytes::from(b"".as_slice()))
+    fn word_text(&self, _word: TextId) -> ScreenText<'_> {
+        ScreenText::Direct(b"".as_slice())
     }
     fn field_words(&self) -> &[CellWord] {
         &[]
@@ -238,7 +232,7 @@ struct FactFile<T> {
     unknown_facts: bool,
 }
 
-impl<T: TreeReadServicePort> ScreenFile for FactFile<T> {
+impl<T: TreeReadServicePort> ScreenFileServicePort for FactFile<T> {
     type Reader<'r> = PairReader<'r>;
 
     fn tree(&self) -> &FileColumns {
@@ -287,20 +281,15 @@ impl<T: TreeReadServicePort> ScreenFile for FactFile<T> {
             vals: &self.vals,
         })
     }
-    fn any_word(
+    fn word_column(
         &self,
         _relation: Relation,
         _column: ColumnNumber,
-        _test: impl FnMut(ScreenWord<'_>) -> WordMatch,
-    ) -> WordScan {
-        WordScan::Unknown
+    ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
+        Facts::<core::iter::Empty<ScreenWord<'_>>>::Unknown
     }
-    fn test_text(
-        &self,
-        _word: TextId,
-        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
-    ) -> WordMatch {
-        test(TextBytes::from(b"".as_slice()))
+    fn word_text(&self, _word: TextId) -> ScreenText<'_> {
+        ScreenText::Direct(b"".as_slice())
     }
     fn field_words(&self) -> &[CellWord] {
         &[]
@@ -446,14 +435,14 @@ fn check(service: &impl WitnessRunServicePort) {
         .located(&screens, BindingNumber(Count::from(2_usize)))
         .collect();
     assert_eq!(
-        located.first().map(|item| item.nodes.occupancy()),
+        located.first().map(|item| item.Occupancy::from(&nodes)),
         Some(Occupancy::Occupied),
         "proved NodeSet must be Occupied"
     );
     assert_eq!(
         located
             .first()
-            .map(|item| item.nodes.iter().collect::<Vec<_>>()),
+            .map(|item| item.nodes.into_iter().collect::<Vec<_>>()),
         Some(vec![Position::from(0_u32)]),
         "NodeSet must yield node position 0"
     );
@@ -491,7 +480,7 @@ fn recovered_parse_suppresses_witnesses_and_charges_zero_distinct_pairs() {
         "recovered parse must suppress witness checks and keep existing Skip"
     );
     assert_eq!(
-        scratch.distinct_pairs(),
+        ScreenResults::from(&scratch).distinct_pairs,
         Count::from(0_usize),
         "recovered parse must charge zero distinct_pairs"
     );
@@ -602,7 +591,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
         "demanded dead origin with one surviving crossing must yield Absent"
     );
     assert_eq!(
-        scratch.absent(binding),
+        &scratch[binding],
         &[Presence::Absent, Presence::Present],
         "absent mask must mark only the demanded dead crossing input"
     );
@@ -913,7 +902,7 @@ fn end_file_and_shrink_releases_oversized_witness_buffers() {
     eval.active_bindings
         .resize(SOFT_CAP_ACTIVE_BINDINGS * 4_usize, Count::from(0_usize));
     let mut big_mask = WitnessBitMask::default();
-    big_mask.insert_position(Position::from(100_000_u32));
+    big_mask.extend([Position::from(100_000_u32)]);
     eval.domain_answers.push(DomainMemoAnswer::exact(big_mask));
 
     eval.end_file_and_shrink();
@@ -978,7 +967,7 @@ impl<G: ProbeServicePort> ProbeServicePort for ExcludingGuard<G> {
         verdicts: &mut [Verdict],
     ) -> Count
     where
-        F: ScreenFile,
+        F: ScreenFileServicePort,
     {
         for (binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
             if *binding == self.excluded {

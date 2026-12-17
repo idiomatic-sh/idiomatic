@@ -1,29 +1,20 @@
 //! Internal sub-concepts of file screening.
 
-pub(crate) mod clause_algebra;
-pub(crate) mod clause_scratch;
 pub mod clauses;
-pub(crate) mod column_mapping;
-pub(crate) mod combine_precision;
+pub mod column_mapping;
 pub mod compact;
 pub mod compile;
 pub mod cost;
-pub(crate) mod distinct_words;
-pub(crate) mod evaluate_need;
 pub mod exact;
-pub(crate) mod fact_words;
-pub(crate) mod file_cache;
-pub(crate) mod literal_positions;
-pub(crate) mod patterns;
-pub(crate) mod position_set;
+pub mod fact_words;
 pub mod probe;
-pub mod proved_nodes;
-pub(crate) mod roots;
-pub(crate) mod rule_clauses;
-pub(crate) mod screen_cleanup;
-pub mod screen_plan;
-pub mod screen_results;
-pub(crate) mod tag_probe;
+pub mod roots;
+pub mod rule_clauses;
+pub mod screen_cleanup;
 pub mod witness_run;
-pub(crate) mod witness_scratch;
-pub(crate) mod word_demand;
+pub mod word_patterns;
+
+pub mod clause_binding;
+mod clause_evaluation;
+mod witness_evaluation;
+mod witness_policies;

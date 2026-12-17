@@ -1,20 +1,17 @@
 //! Tests for `NodeSet`, `ScreenScratch`, `Screens`, and auto-trait guarantees.
-use super::concepts::compile::types::{
-    BindingWitnessPlan, DOMAIN_EMPTY, NEED_EMPTY, RootCertificate, RootIndex,
-};
+use super::concepts::compile::types::{BindingWitnessPlan, RootCertificate, RootIndex};
 use super::concepts::exact::types::LocationColumn;
-use super::concepts::screen_cleanup::interface::ScreenCleanup as _;
+use super::concepts::screen_cleanup::interface::ScreenCleanupServicePort as _;
 use super::concepts::witness_run::types::TaggedSlot;
-use super::concepts::witness_scratch::interface::WitnessScratch as _;
 use super::types::{
     Availability, NodeSet, Numbering, Occupancy, ScreenRequirements, ScreenScratch, Screens,
     Verdict,
 };
-use crate::screen::concepts::position_set::interface::PositionSet as _;
-use crate::screen::concepts::proved_nodes::interface::ProvedNodes as _;
-use crate::screen::concepts::screen_results::interface::ScreenResults as _;
+use crate::screen::concepts::compile::constants::{DOMAIN_EMPTY, NEED_EMPTY};
 use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask};
-use ryo_operators::RuleOrdinal;
+use crate::screen::types::LocatedNodesIter;
+use crate::screen::types::ScreenResults;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_symbols::lookup::types::{TextCount, TextId};
 use ryo_table::table::types::{Count, Position};
@@ -59,27 +56,27 @@ fn node_set_iterates_each_position_once_and_reports_occupancy() {
     let empty_words: [BitWord; 0] = [];
     let empty = NodeSet::from_words(&empty_words);
     assert_eq!(
-        empty.occupancy(),
+        Occupancy::from(&empty),
         Occupancy::Empty,
         "empty NodeSet must report Occupancy::Empty"
     );
     assert_eq!(
-        empty.iter().count(),
+        empty.into_iter().count(),
         0_usize,
         "empty NodeSet must yield zero positions"
     );
 
     let mut mask = WitnessBitMask::default();
-    mask.insert_position(Position::from(67_u32));
-    mask.insert_position(Position::from(2_u32));
-    mask.insert_position(Position::from(67_u32));
+    mask.extend([Position::from(67_u32)]);
+    mask.extend([Position::from(2_u32)]);
+    mask.extend([Position::from(67_u32)]);
     let set = NodeSet::from_words(&mask.words);
     assert_eq!(
-        set.occupancy(),
+        Occupancy::from(&set),
         Occupancy::Occupied,
         "non-empty NodeSet must report Occupancy::Occupied"
     );
-    let positions: Vec<Position> = set.iter().collect();
+    let positions: Vec<Position> = set.into_iter().collect();
     assert_eq!(
         positions,
         vec![Position::from(2_u32), Position::from(67_u32)],
@@ -91,18 +88,16 @@ fn node_set_iterates_each_position_once_and_reports_occupancy() {
 fn screen_scratch_default_reports_empty_absent_and_zero_deltas() {
     let scratch = ScreenScratch::default();
     assert!(
-        scratch
-            .absent(BindingNumber(Count::from(0_usize)))
-            .is_empty(),
+        &scratch[BindingNumber(Count::from(0_usize))].is_empty(),
         "default scratch must have no absent inputs"
     );
     assert_eq!(
-        scratch.literal_positions(),
+        ScreenResults::from(&scratch).literal_positions,
         Count::from(0_usize),
         "default scratch must have zero literal positions"
     );
     assert_eq!(
-        scratch.distinct_pairs(),
+        ScreenResults::from(&scratch).distinct_pairs,
         Count::from(0_usize),
         "default scratch must have zero distinct pairs"
     );
@@ -123,7 +118,7 @@ fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
             ..TaggedSlot::default()
         },
     ];
-    assert_eq!(scratch.absent(binding), &[Presence::Present]);
+    assert_eq!(&scratch[binding], &[Presence::Present]);
     let capacity = scratch.eval.tag_cache.slots.capacity();
     let _old_masks = scratch
         .exact
@@ -132,15 +127,21 @@ fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
     scratch.eval.distinct_pairs = Count::from(4_usize);
     scratch.end_file_and_shrink();
     assert!(!scratch.exact.contains_key(&binding));
-    assert_eq!(scratch.literal_positions(), Count::from(0_usize));
+    assert_eq!(
+        ScreenResults::from(&scratch).literal_positions,
+        Count::from(0_usize)
+    );
     // Pair counts are reset at the start of the next evaluation.
     scratch.eval.reset_file(
         Count::from(0_usize),
         Count::from(0_usize),
         Count::from(0_usize),
     );
-    assert_eq!(scratch.distinct_pairs(), Count::from(0_usize));
-    assert_eq!(scratch.absent(binding), &[]);
+    assert_eq!(
+        ScreenResults::from(&scratch).distinct_pairs,
+        Count::from(0_usize)
+    );
+    assert_eq!(&scratch[binding], &[]);
     scratch.clear_ephemeral_words(TextCount::from(2_u64));
     assert_eq!(scratch.eval.tag_cache.slots.capacity(), capacity);
     let subjects: Vec<_> = scratch
@@ -182,15 +183,15 @@ fn uncertified_root_keeps_the_next_certificates_mask_aligned() {
     let mut scratch = ScreenScratch::default();
     let masks = [3_u32, 67].map(|position| {
         let mut mask = WitnessBitMask::default();
-        mask.insert_position(Position::from(position));
+        mask.extend([Position::from(position)]);
         mask
     });
     let _prior_masks = scratch.exact.insert(binding, Vec::from(masks));
-    let mut results = scratch.located(&screens, binding);
+    let mut results = LocatedNodesIter::from((&scratch, &screens, binding));
     let certified = results.next().expect("second root has a certificate");
     assert_eq!(certified.columns, &[LocationColumn::Node]);
     assert_eq!(
-        certified.nodes.iter().collect::<Vec<_>>(),
+        certified.nodes.into_iter().collect::<Vec<_>>(),
         [Position::from(67_u32)]
     );
     assert!(results.next().is_none());

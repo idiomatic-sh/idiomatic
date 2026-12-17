@@ -1,21 +1,22 @@
 //! Per-worker witness evaluation state, bitsets, 4096-slot tagged cache, and lazy indexes.
-
-use super::constants::UNSUPPORTED_SCOPE;
+use super::constants::INLINE_LITERAL_IDS;
 use crate::screen::concepts::compile::types::{FactSlot, ScopeTag};
+use crate::screen::types::Verdict;
 use rustc_hash::FxHashMap;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::{
     schema::ColumnNumber,
     types::{Count, Position},
 };
+use ryo_tree::tree_read::types::Presence;
 
 /// One 64-bit word inside a node-position bitset.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct BitWord(pub u64);
+pub struct BitWord(pub u64);
 
 /// Compact bitset of tree node [`Position`] values.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct WitnessBitMask {
+pub struct WitnessBitMask {
     /// Bitset words where bit `pos % 64` of word `pos / 64` represents `Position(pos)`.
     pub words: Vec<BitWord>,
 }
@@ -31,11 +32,11 @@ pub(crate) enum BitHit {
 
 /// Predicate identifier tagging a worker cache slot for one compiled pattern.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PredicateTag(pub u32);
+pub struct PredicateTag(pub u32);
 
 /// Cached match outcome inside the 4096-slot worker table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SlotVerdict {
+pub enum SlotVerdict {
     /// Subject word matched the predicate.
     Matches,
     /// Subject word missed the predicate.
@@ -44,7 +45,7 @@ pub(crate) enum SlotVerdict {
 
 /// One entry in the worker's 4096-slot tagged pattern answer table.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TaggedSlot {
+pub struct TaggedSlot {
     /// Owning program scope tag, or `UNSUPPORTED_SCOPE` when vacant.
     pub scope: ScopeTag,
     /// Pattern slot tag.
@@ -55,38 +56,27 @@ pub(crate) struct TaggedSlot {
     pub outcome: SlotVerdict,
 }
 
-impl Default for TaggedSlot {
-    fn default() -> Self {
-        Self {
-            scope: ScopeTag(UNSUPPORTED_SCOPE),
-            predicate: PredicateTag(0_u32),
-            subject: TextId::from(0_u32),
-            outcome: SlotVerdict::Misses,
-        }
-    }
-}
-
 /// Precomputed `(scope, predicate, base_hash)` state hoisted outside tight word-matching loops.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct PreparedTagProbe {
+pub struct PreparedTagProbe {
     /// Owning program scope tag.
     pub scope: ScopeTag,
     /// Validated 32-bit predicate tag, or `None` when out of range / unsupported scope.
-    pub predicate: Option<PredicateTag>,
+    pub(crate) predicate: Option<PredicateTag>,
     /// Pre-mixed `predicate * PREDICATE_HASH_MUL ^ scope_mix * SCOPE_HASH_MUL`.
     pub base_hash: Count,
 }
 
 /// Per-worker 4096-slot tagged pattern answer cache preserved across files.
 #[derive(Debug, Default)]
-pub(crate) struct TagSlotTable {
+pub struct TagSlotTable {
     /// Lazily allocated 4096-entry direct-mapped cache.
     pub slots: Vec<TaggedSlot>,
 }
 
 /// Key indexing a lazily built value-to-node-position map for one file's filled relation column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct FactColumnKey {
+pub struct FactColumnKey {
     /// Fact slot inside the active `WitnessProgram`.
     pub slot: FactSlot,
     /// Column ordinal indexed within that relation.
@@ -95,11 +85,11 @@ pub(crate) struct FactColumnKey {
 
 /// Raw 64-bit cell payload used as a hash key without copying `CellWord` into collections.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct IndexedWord(pub u64);
+pub struct IndexedWord(pub u64);
 
 /// Flat intrusive value-to-position index for one fact column, eliminating per-key `Vec` allocations.
 #[derive(Debug, Default)]
-pub(crate) struct FactColumnIndex {
+pub struct FactColumnIndex {
     /// Head row index into `positions`/`previous` per distinct column value.
     pub heads: FxHashMap<IndexedWord, PosLink>,
     /// Previous row link per indexed row, or `LITERAL_LIST_END`.
@@ -110,14 +100,14 @@ pub(crate) struct FactColumnIndex {
 
 /// Lazy per-file map from column value to matching node positions.
 #[derive(Debug, Default)]
-pub(crate) struct LazyFactIndex {
+pub struct LazyFactIndex {
     /// Built column indexes for the current file, cleared on every file boundary.
     pub columns: FxHashMap<FactColumnKey, FactColumnIndex>,
 }
 
 /// Cached distinct symbol words observed in one filled fact column for the current file.
 #[derive(Debug)]
-pub(crate) enum FactColumnWords {
+pub enum FactColumnWords {
     /// First probe matched early; a second probe collects the complete distinct word list once.
     SeenOnce,
     /// Complete deduplicated set of `TextId`s present in this column for the current file.
@@ -130,7 +120,7 @@ pub(crate) enum FactColumnWords {
 
 /// Lazy per-file cache of distinct symbol words per filled fact column.
 #[derive(Debug, Default)]
-pub(crate) struct LazyFactWordCache {
+pub struct LazyFactWordCache {
     /// Cached distinct-word summaries keyed by `(FactSlot, ColumnNumber)`.
     pub columns: FxHashMap<FactColumnKey, FactColumnWords>,
     /// Reusable bitset for O(1) `TextId` deduplication during column scans.
@@ -141,11 +131,11 @@ pub(crate) struct LazyFactWordCache {
 
 /// Linked-list node pointer inside [`LiteralPosIndex`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PosLink(pub u32);
+pub struct PosLink(pub u32);
 
 /// Lazy file-local inverted index from projected `TextId` to tree [`Position`] values.
 #[derive(Debug, Default)]
-pub(crate) struct LiteralPosIndex {
+pub struct LiteralPosIndex {
     /// Head position of the linked list for each indexed `TextId`.
     pub heads: FxHashMap<TextId, PosLink>,
     /// Previous position link per scanned tree position.
@@ -156,7 +146,7 @@ pub(crate) struct LiteralPosIndex {
 
 /// Lazy per-file distinct-word scanner over `PositionWords::Projected`.
 #[derive(Debug, Default)]
-pub(crate) struct DistinctWordScan {
+pub struct DistinctWordScan {
     /// Bitset of `TextId` values already discovered in the current file.
     pub seen: Vec<BitWord>,
     /// Distinct `TextId` values discovered so far, in scan order.
@@ -167,7 +157,7 @@ pub(crate) struct DistinctWordScan {
 
 /// Memoized evaluation status of one `ScreenNeed` for the current file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum NeedMemoAnswer {
+pub enum NeedMemoAnswer {
     /// Not yet evaluated.
     #[default]
     Pending,
@@ -179,7 +169,7 @@ pub(crate) enum NeedMemoAnswer {
 
 /// Precision of a materialized witness node set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum DomainPrecision {
+pub enum DomainPrecision {
     /// Exact node set eligible to back an `ExactCandidate` certificate.
     Exact,
     /// Conservative superset (e.g. intersected with an `Unconstrained` / `Unknown` domain).
@@ -188,7 +178,7 @@ pub(crate) enum DomainPrecision {
 
 /// Memoized evaluation status of one `ScreenDomain` for the current file.
 #[derive(Clone, Debug, Default)]
-pub(crate) enum DomainMemoAnswer {
+pub enum DomainMemoAnswer {
     /// Not yet evaluated.
     #[default]
     Pending,
@@ -205,7 +195,7 @@ pub(crate) enum DomainMemoAnswer {
 
 /// Per-file cached fact probe outcome preventing duplicate `facts` requests.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum FactSlotStatus {
+pub enum FactSlotStatus {
     /// Not yet probed for this file.
     #[default]
     Unread,
@@ -219,7 +209,7 @@ pub(crate) enum FactSlotStatus {
 
 /// Per-worker mutable witness evaluation state held inside `ScreenScratch`.
 #[derive(Debug, Default)]
-pub(crate) struct WitnessEvalState {
+pub struct WitnessEvalState {
     /// 4096-slot tagged pattern cache preserved across files.
     pub tag_cache: TagSlotTable,
     /// Lazy value-to-position indexes cleared on every file boundary.
@@ -240,4 +230,38 @@ pub(crate) struct WitnessEvalState {
     pub active_bindings: Vec<Count>,
     /// Number of eligible Whole bindings counted in the last file's checks pass.
     pub distinct_pairs: Count,
+}
+
+/// Stack-first set of `TextId`s avoiding heap allocation for common literal text disjunctions.
+pub(super) struct LiteralIdSet {
+    /// Stack storage for up to `INLINE_LITERAL_IDS` unique ids.
+    pub(super) inline: [TextId; INLINE_LITERAL_IDS],
+    /// Number of valid entries in `inline`.
+    pub(super) len: Count,
+    /// Overflow storage when a disjunction exceeds `INLINE_LITERAL_IDS` unique ids.
+    pub(super) overflow: Vec<TextId>,
+}
+
+/// Remaining unseen words in a position projection.
+pub(crate) struct RemainingWords<'a> {
+    /// Per-file membership cache.
+    pub scan: &'a mut DistinctWordScan,
+    /// Current projection.
+    pub column: &'a [TextId],
+}
+
+/// Outcome of evaluating a cut binding's crossing roots and origin domains.
+pub(crate) struct CutBindingOutcome {
+    /// Resulting checks verdict for the cut binding.
+    pub(super) verdict: Verdict,
+    /// Number of non-empty crossing roots.
+    pub(super) alive_roots: Count,
+}
+
+/// Summary of evaluating all witness roots for one uncut binding.
+pub(crate) struct UncutRootOutcome {
+    /// `Presence::Present` when every root evaluated empty.
+    pub(super) all_empty: Presence,
+    /// Number of non-empty roots.
+    pub(super) alive_roots: Count,
 }

@@ -1,16 +1,22 @@
 // ignore: idiomatic.arch/file-length - Cohesive exact-certificate derivation, column provenance tracing, and rule clause extraction service.
 //! Exact-certificate derivation and catalog-backed column provenance analysis.
+use super::constants::INLINE_EXACT_COLUMNS;
 use super::interface::{
     BindingRequirementsServicePort, ColumnAnalysisServicePort, ExactRowsServicePort,
     ExactServicePort, ProjectExactServicePort, RelationFactsServicePort, SourceMetadataServicePort,
 };
+use super::types::ExactColumnsBuf;
 use super::types::{
     CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField,
     FactKeyColumn, LocationColumn, Proof, RowDerivation, SourceColumnInfo, TreeDepth,
 };
-use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra as _;
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
-use crate::screen::concepts::clauses::service as clauses;
+use crate::screen::concepts::compile::constants::{DOMAIN_ANY, NEED_EMPTY};
+use crate::screen::concepts::compile::types::CertificateFacts;
+use crate::screen::concepts::compile::types::FactAvailability;
+use crate::screen::types::Availability;
+use crate::screen::types::ScreenLanguage;
+
 use crate::screen::concepts::clauses::types::{
     CachedRequirementLookup, ClauseBinding, ClauseList, ClauseSpelling, DerivedBindingRequirements,
     DerivedRequirements, InsertionState, RawClause, RuleRequirements, UnsatisfiableFlag,
@@ -20,9 +26,8 @@ use crate::screen::concepts::column_mapping::interface::{
     ClassifyFieldServicePort, ColumnMappingServicePort,
 };
 use crate::screen::concepts::compile::types::{
-    ClauseCollectionInput, DOMAIN_ANY, DomainId, ExactEligibility, ExactProjectionSpec,
-    ExactRowState, FactSlot, NEED_EMPTY, NeedId, RootCertificate, RootIndex, TargetOffer,
-    WitnessProgram,
+    ClauseCollectionInput, DomainId, ExactEligibility, ExactProjectionSpec, ExactRowState,
+    FactSlot, NeedId, RootCertificate, RootIndex, TargetOffer, WitnessProgram,
 };
 use crate::screen::concepts::rule_clauses::interface::{
     RuleClausesServicePort, WordClausesServicePort,
@@ -33,13 +38,32 @@ use crate::screen::types::{
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{SegmentSeparator, SourceWords, Spelling, WordForm};
-use ryo_operators::{
-    BoundSource, ColumnOrigin, Function, Gate, InputNumber, OperatorCall, OperatorCatalog,
-    OperatorName, PlanNodeId, PreparedProgram, RowFailure, RuleOrdinal, StepTest, TreeForm,
-};
-use ryo_programs::{BoundPrograms, Programs};
-use ryo_relations::catalog::interface::Catalog;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
+use ryo_language::connection::concepts::vocabulary::types::Spelling;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_operators::compare::types::Function;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::prepare::types::BoundSource;
+use ryo_operators::prepare::types::ColumnOrigin;
+use ryo_operators::prepare::types::Gate;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RowFailure;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepTest;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::BoundReadsView;
+use ryo_programs::load::types::ProgramEmitView;
+use ryo_programs::load::types::ProgramPlanView;
+use ryo_programs::load::types::ProgramSymbolsView;
+use ryo_programs::load::types::Programs;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::types::{
     Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
 };
@@ -125,19 +149,6 @@ fn col_num_from_index(idx: Count) -> Option<ColumnNumber> {
     }
 }
 
-/// Stack capacity for [`ExactColumnsBuf`] before spilling to a heap `Vec`.
-const INLINE_EXACT_COLUMNS: usize = 16_usize;
-
-/// Stack-first accumulator producing `Arc<[ExactColumn]>` in one allocation for schemas up to 16 columns.
-struct ExactColumnsBuf {
-    /// Inline stack storage covering ordinary catalog and syntax schemas without a temporary `Vec`.
-    inline: [ExactColumn; INLINE_EXACT_COLUMNS],
-    /// Number of columns written into `inline`.
-    inline_len: Count,
-    /// Fallback heap vector used only when a schema exceeds 16 columns.
-    overflow: Vec<ExactColumn>,
-}
-
 impl Default for ExactColumnsBuf {
     fn default() -> Self {
         Self {
@@ -220,7 +231,7 @@ where
     }
 
     /// Constructs an exact analyzer owning its `Catalog` and `OperatorCatalog` collaborators.
-    #[must_use = "Pass the selected analyzer to the screen through ScreenParts."]
+    #[must_use = "Pass the selected analyzer to the screen at construction."]
     pub(super) const fn new(catalog: Cat, operators: Op, instruments: I) -> Self {
         Self {
             inputs: ExactInputs {
@@ -245,7 +256,7 @@ where
         let mut path = Vec::new();
         while visited.insert((node, input, column)) {
             path.push(BranchHop { node, input });
-            let sources = ryo_operators::prepare::service::sources(plan, node);
+            let sources = PreparedNode::from((plan, node)).sources;
             match sources.get(usize::from(input)) {
                 Some(BoundSource::Tree {
                     relation,
@@ -261,7 +272,8 @@ where
                     if !own_tree {
                         return None;
                     }
-                    let physical = self.physical_column(columns, column)?;
+                    let physical =
+                        Option::<ColumnNumber>::from(self.physical_column(columns, column))?;
                     return Some(TreeColumnOrigin {
                         path,
                         form: *form,
@@ -269,7 +281,7 @@ where
                     });
                 }
                 Some(BoundSource::Node(upstream)) => {
-                    let up_summary = ryo_operators::prepare::service::summary(plan, *upstream);
+                    let up_summary = PreparedNode::from((plan, *upstream)).summary;
                     let Ok(col_idx) = usize::try_from(u32::from(column)) else {
                         return None;
                     };
@@ -334,11 +346,15 @@ where
         let ScreenTarget::Claimed(language) = target else {
             return RuleRequirements::default();
         };
-        let plan = ryo_programs::program_plan(programs, rule);
-        let symbols = ryo_programs::symbols(programs);
-        let emit = ryo_programs::program_emit(programs, rule);
+        let Ok(plan) = ProgramPlanView::from((programs, rule)).0 else {
+            return RuleRequirements::default();
+        };
+        let symbols = ProgramSymbolsView::from(programs).0;
+        let Ok(emit) = ProgramEmitView::from((programs, rule)).0 else {
+            return RuleRequirements::default();
+        };
         let root_node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(0_u32));
-        let offers = clauses::language_offers(language);
+        let offers = language_offers(language);
         let collected = self.collect_rule_clauses(
             ClauseCollectionInput {
                 plan,
@@ -376,7 +392,7 @@ where
                 .collect();
             for clause in collected.words.items {
                 if clause.0.iter().all(|word| allowed.contains(word)) {
-                    kept_words.push_clause(clause);
+                    kept_words &= clause;
                 }
             }
         }
@@ -411,10 +427,13 @@ where
                 if let ColumnProvenance::FactColumn { relation, column } = provenance
                     && let Some(Spelling::LastSegment(sep)) =
                         self.declared_word_spelling(relation, column, ctx.source_words)
-                    && let Some(clause) =
-                        self.ends_with_last_segment_clause(ctx.symbols, &test.literals, sep)
+                    && let Some(clause) = Option::from(self.ends_with_last_segment_clause(
+                        ctx.symbols,
+                        &test.literals,
+                        sep,
+                    ))
                 {
-                    out.words.include(&ClauseList::singleton(clause));
+                    out.words &= &ClauseList::singleton(clause);
                     out.word_origin = WordClauseOrigin::FactColumn;
                 }
                 continue;
@@ -429,30 +448,35 @@ where
                     if let Some(clause) =
                         plain_prefixed_clause(&test.literals, ctx.symbols, ShapePrefix::Kind)
                     {
-                        out.shape.include(&ClauseList::singleton(clause));
+                        out.shape &= &ClauseList::singleton(clause);
                     }
                 }
                 ColumnProvenance::ChildField => {
                     if let Some(clause) =
                         plain_prefixed_clause(&test.literals, ctx.symbols, ShapePrefix::Field)
                     {
-                        out.shape.include(&ClauseList::singleton(clause));
+                        out.shape &= &ClauseList::singleton(clause);
                     }
                 }
                 ColumnProvenance::SourceText => {
-                    if let Some(clause) =
-                        self.plain_spelled_clause(ctx.symbols, &test.literals, Spelling::Whole)
-                    {
-                        out.words.include(&ClauseList::singleton(clause));
+                    if let Some(clause) = Option::from(self.plain_spelled_clause(
+                        ctx.symbols,
+                        &test.literals,
+                        Spelling::Whole,
+                    )) {
+                        out.words &= &ClauseList::singleton(clause);
                     }
                 }
                 ColumnProvenance::FactColumn { relation, column } => {
                     if let Some(spelling) =
                         self.declared_word_spelling(relation, column, ctx.source_words)
-                        && let Some(clause) =
-                            self.plain_spelled_clause(ctx.symbols, &test.literals, spelling)
+                        && let Some(clause) = Option::from(self.plain_spelled_clause(
+                            ctx.symbols,
+                            &test.literals,
+                            spelling,
+                        ))
                     {
-                        out.words.include(&ClauseList::singleton(clause));
+                        out.words &= &ClauseList::singleton(clause);
                         out.word_origin = WordClauseOrigin::FactColumn;
                     }
                 }
@@ -467,7 +491,7 @@ where
         plan: &PreparedProgram,
         node: PlanNodeId,
     ) -> IdentityPreservation {
-        let call = ryo_operators::prepare::service::call(plan, node);
+        let call = PreparedNode::from((plan, node)).call;
         match self.inputs.operators.name(call) {
             OperatorName::Project | OperatorName::Order | OperatorName::Extend => {
                 IdentityPreservation::Preserving
@@ -525,7 +549,7 @@ fn plain_prefixed_clause(
         let Ok(spelling) = core::str::from_utf8(bytes) else {
             return None;
         };
-        if spelling.is_empty() || clauses::is_wildcard_free(text) != Presence::Present {
+        if spelling.is_empty() || is_wildcard_free(text) != Presence::Present {
             return None;
         }
         let mut tagged = String::with_capacity(prefix.len().saturating_add(spelling.len()));
@@ -613,7 +637,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         let expected = name.as_ref();
         let resolved = match source {
             BoundSource::Node(upstream) => {
-                let cols = Shape::as_ref(ryo_operators::prepare::service::shape(plan, *upstream));
+                let cols = Shape::as_ref(PreparedNode::from((plan, *upstream)).shape);
                 cols.iter().enumerate().find_map(|(idx, col)| {
                     if col.name.as_ref() == expected {
                         col_num_from_index(Count::from(idx)).map(|column| SourceColumnInfo {
@@ -689,7 +713,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
         };
         let resolved = match source {
             BoundSource::Node(upstream) => {
-                let cols = Shape::as_ref(ryo_operators::prepare::service::shape(plan, *upstream));
+                let cols = Shape::as_ref(PreparedNode::from((plan, *upstream)).shape);
                 cols.get(idx).map(|col| col.kind)
             }
             BoundSource::Catalog { relation, .. } => {
@@ -698,7 +722,9 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
             BoundSource::Tree {
                 relation, columns, ..
             } => {
-                let Some(phys) = self.physical_column(columns, column) else {
+                let Some(phys) =
+                    Option::<ColumnNumber>::from(self.physical_column(columns, column))
+                else {
                     return Proof::Unproven;
                 };
                 let Ok(phys_idx) = usize::try_from(u32::from(phys)) else {
@@ -725,7 +751,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
     ) -> ColumnProvenance {
         let mut visited = FxHashSet::default();
         while visited.insert((node, input, column)) {
-            let sources = ryo_operators::prepare::service::sources(plan, node);
+            let sources = PreparedNode::from((plan, node)).sources;
             match sources.get(usize::from(input)) {
                 Some(BoundSource::Tree {
                     relation,
@@ -739,7 +765,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
                     let own_tree = self.inputs.catalog.covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
                     if own_tree {
-                        match self.physical_column(columns, column) {
+                        match Option::<ColumnNumber>::from(self.physical_column(columns, column)) {
                             Some(phys) if phys == ColumnNumber::from(TREE_KIND_COLUMN) => {
                                 return ColumnProvenance::SyntaxKind;
                             }
@@ -763,7 +789,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
                     let own_tree = self.inputs.catalog.covers_own_tree_for(*relation, expands)
                         == TreeCoverage::OwnTree;
                     if own_tree
-                        && self.physical_column(columns, column)
+                        && Option::<ColumnNumber>::from(self.physical_column(columns, column))
                             == Some(ColumnNumber::from(EDGE_FIELD_COLUMN))
                     {
                         return ColumnProvenance::ChildField;
@@ -777,7 +803,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ColumnAnalysisServicePor
                     };
                 }
                 Some(BoundSource::Node(upstream)) => {
-                    let up_summary = ryo_operators::prepare::service::summary(plan, *upstream);
+                    let up_summary = PreparedNode::from((plan, *upstream)).summary;
                     let Ok(col_idx) = usize::try_from(u32::from(column)) else {
                         return ColumnProvenance::Other;
                     };
@@ -905,8 +931,8 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClausesServicePort
         if !active.insert(node) {
             return CollectedClauses::default();
         }
-        let sources = ryo_operators::prepare::service::sources(ctx.plan, node);
-        let summary = ryo_operators::prepare::service::summary(ctx.plan, node);
+        let sources = PreparedNode::from((ctx.plan, node)).sources;
+        let summary = PreparedNode::from((ctx.plan, node)).summary;
         let mut out = match &summary.gate {
             Gate::Always => CollectedClauses::default(),
             Gate::AllOf(required) => {
@@ -914,8 +940,8 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClausesServicePort
                 for &input_num in &required.0 {
                     if let Some(BoundSource::Node(upstream)) = sources.get(usize::from(input_num)) {
                         let sub = self.collect_rule_clauses(ctx, *upstream, memo, active);
-                        acc.shape.include(&sub.shape);
-                        acc.words.include(&sub.words);
+                        acc.shape &= &sub.shape;
+                        acc.words &= &sub.words;
                         if !sub.words.items.is_empty() {
                             acc.word_origin = combine_word_origin(acc.word_origin, sub.word_origin);
                         }
@@ -951,8 +977,8 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> RuleClausesServicePort
                         )
                         | None => CollectedClauses::default(),
                     };
-                    acc.shape = acc.shape.either(&sub.shape);
-                    acc.words = acc.words.either(&sub.words);
+                    acc.shape = &acc.shape | &sub.shape;
+                    acc.words = &acc.words | &sub.words;
                     acc.word_origin = if acc.words.items.is_empty() {
                         WordClauseOrigin::SourceText
                     } else {
@@ -988,7 +1014,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> BindingRequirementsServi
         let mut entries = Vec::with_capacity(admitted.len());
         let mut insertions = 0_usize;
         for entry in admitted {
-            if ryo_programs::reads(bound, entry.binding).is_err() {
+            if BoundReadsView::from((bound, entry.binding)).0.is_err() {
                 continue;
             }
             let lookup = self.cached_rule_requirements(requirements, programs, entry.rule, target);
@@ -1041,8 +1067,10 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRowsServicePort
                 let mut cols = ExactColumnsBuf::default();
                 let mut derivation = RowDerivation::Pure;
                 for logical_idx in 0_usize..col_count {
-                    let Some(phys) = col_num_from_index(Count::from(logical_idx))
-                        .and_then(|logical| self.physical_column(columns, logical))
+                    let Some(phys) =
+                        col_num_from_index(Count::from(logical_idx)).and_then(|logical| {
+                            Option::<ColumnNumber>::from(self.physical_column(columns, logical))
+                        })
                     else {
                         return Proof::Unproven;
                     };
@@ -1135,11 +1163,11 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRowsServicePort
     ) -> Proof<ExactRowState> {
         if self.identity_preservation(plan, node) != IdentityPreservation::Preserving
             || input_rows.len() != 1_usize
-            || ryo_operators::prepare::service::sources(plan, node).len() != 1_usize
+            || PreparedNode::from((plan, node)).sources.len() != 1_usize
         {
             return Proof::Unproven;
         }
-        let summary = ryo_operators::prepare::service::summary(plan, node);
+        let summary = PreparedNode::from((plan, node)).summary;
         if !matches!(summary.fails, RowFailure::Never) || !summary.tests.is_empty() {
             return Proof::Unproven;
         }
@@ -1152,7 +1180,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactRowsServicePort
         let Some(&parent_row) = input_rows.get(usize::from(single_input)) else {
             return Proof::Unproven;
         };
-        let shape_cols = Shape::as_ref(ryo_operators::prepare::service::shape(plan, node));
+        let shape_cols = Shape::as_ref(PreparedNode::from((plan, node)).shape);
         let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         for col_idx in 0_usize..shape_cols.len() {
@@ -1207,8 +1235,8 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<Cat, Op, I> {
             extra_facts,
             require_node_id,
         } = spec;
-        let summary = ryo_operators::prepare::service::summary(plan, node);
-        let shape_cols = Shape::as_ref(ryo_operators::prepare::service::shape(plan, node));
+        let summary = PreparedNode::from((plan, node)).summary;
+        let shape_cols = Shape::as_ref(PreparedNode::from((plan, node)).shape);
         let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
@@ -1275,8 +1303,8 @@ impl<Cat, Op, I> ProjectExactServicePort for ExactService<Cat, Op, I> {
         guard: NeedId,
         extra_facts: Box<[FactSlot]>,
     ) -> Proof<ExactRowState> {
-        let summary = ryo_operators::prepare::service::summary(plan, node);
-        let shape_cols = Shape::as_ref(ryo_operators::prepare::service::shape(plan, node));
+        let summary = PreparedNode::from((plan, node)).summary;
+        let shape_cols = Shape::as_ref(PreparedNode::from((plan, node)).shape);
         let mut cols = ExactColumnsBuf::default();
         let mut derivation = RowDerivation::Pure;
         let mut has_depth0_node = false;
@@ -1333,51 +1361,50 @@ impl<Cat, Op, I> WordClausesServicePort for ExactService<Cat, Op, I> {
         symbols: &FrozenDictionary,
         literals: &[TextId],
         spelling: Spelling,
-    ) -> Option<RawClause> {
+    ) -> Proof<RawClause> {
         let mut alts = BTreeSet::new();
         for &word_id in literals {
             let text = TextBytes::from(&symbols[word_id]);
             let bytes: &[u8] = text.into();
             let Ok(raw) = core::str::from_utf8(bytes) else {
-                return None;
+                return Proof::Unproven;
             };
             if raw.is_empty() {
-                return None;
+                return Proof::Unproven;
             }
             let word = match spelling {
                 Spelling::Whole => {
-                    if clauses::is_wildcard_free(text) != Presence::Present {
-                        return None;
+                    if is_wildcard_free(text) != Presence::Present {
+                        return Proof::Unproven;
                     }
                     raw
                 }
                 Spelling::LastSegment(sep) => {
                     let sep_char = char::from(sep);
-                    if clauses::is_wildcard_free(text) == Presence::Present {
+                    if is_wildcard_free(text) == Presence::Present {
                         raw.rsplit(sep_char).next().unwrap_or(raw)
                     } else if let Some((prefix, last)) = raw.rsplit_once(sep_char)
                         && !last.is_empty()
-                        && clauses::is_wildcard_free(TextBytes::from(last.as_bytes()))
-                            == Presence::Present
+                        && is_wildcard_free(TextBytes::from(last.as_bytes())) == Presence::Present
                         && !prefix
                             .bytes()
                             .any(|byte| matches!(byte, b'{' | b'}' | b'[' | b']' | b'\\'))
                     {
                         last
                     } else {
-                        return None;
+                        return Proof::Unproven;
                     }
                 }
             };
             if word.is_empty() {
-                return None;
+                return Proof::Unproven;
             }
             let _inserted = alts.insert(ClauseSpelling(Box::from(word)));
         }
         if alts.is_empty() {
-            None
+            Proof::Unproven
         } else {
-            Some(RawClause(Arc::new(alts)))
+            Proof::Proven(RawClause(Arc::new(alts)))
         }
     }
     /// Builds one word clause from `EndsWith` `literals` for a `Spelling::LastSegment(sep)` column
@@ -1387,25 +1414,27 @@ impl<Cat, Op, I> WordClausesServicePort for ExactService<Cat, Op, I> {
         symbols: &FrozenDictionary,
         literals: &[TextId],
         sep: SegmentSeparator,
-    ) -> Option<RawClause> {
+    ) -> Proof<RawClause> {
         let sep_char = char::from(sep);
         let mut alts = BTreeSet::new();
         for &word_id in literals {
             let text = TextBytes::from(&symbols[word_id]);
             let bytes: &[u8] = text.into();
             let Ok(raw) = core::str::from_utf8(bytes) else {
-                return None;
+                return Proof::Unproven;
             };
-            let (_, last) = raw.rsplit_once(sep_char)?;
+            let Some((_, last)) = raw.rsplit_once(sep_char) else {
+                return Proof::Unproven;
+            };
             if last.is_empty() {
-                return None;
+                return Proof::Unproven;
             }
             let _inserted = alts.insert(ClauseSpelling(Box::from(last)));
         }
         if alts.is_empty() {
-            None
+            Proof::Unproven
         } else {
-            Some(RawClause(Arc::new(alts)))
+            Proof::Proven(RawClause(Arc::new(alts)))
         }
     }
 }
@@ -1416,14 +1445,17 @@ impl<Cat, Op, I> ColumnMappingServicePort for ExactService<Cat, Op, I> {
         &self,
         columns: &[ColumnNumber],
         column: ColumnNumber,
-    ) -> Option<ColumnNumber> {
+    ) -> Proof<ColumnNumber> {
         if columns.is_empty() {
-            return Some(column);
+            return Proof::Proven(column);
         }
         let Ok(idx) = usize::try_from(u32::from(column)) else {
-            return None;
+            return Proof::Unproven;
         };
-        columns.get(idx).copied()
+        columns
+            .get(idx)
+            .copied()
+            .map_or(Proof::Unproven, Proof::Proven)
     }
 }
 
@@ -1476,9 +1508,7 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactServicePort
         if !has_file || !has_span {
             return Proof::Unproven;
         }
-        let mut facts: Vec<FactSlot> = Vec::new();
-        program.collect_fact_slots(row.nodes, &mut facts);
-        program.collect_need_fact_slots(row.guard, &mut facts);
+        let mut facts = CertificateFacts::from((program, row.nodes, row.guard)).0;
         facts.extend_from_slice(&row.extra_facts);
         facts.sort_unstable();
         facts.dedup();
@@ -1489,5 +1519,49 @@ impl<Cat: Catalog, Op: OperatorCatalog, I: Instruments> ExactServicePort
             facts: facts.into_boxed_slice(),
             columns: columns.into_boxed_slice(),
         })
+    }
+}
+
+impl<T> From<Proof<T>> for Option<T> {
+    fn from(proof: Proof<T>) -> Self {
+        match proof {
+            Proof::Proven(value) => Some(value),
+            Proof::Unproven => None,
+        }
+    }
+}
+
+/// Builds an offer map from `language.relations` for provenance checks.
+fn language_offers(language: &ScreenLanguage<'_>) -> FxHashMap<Relation, TargetOffer> {
+    language
+        .relations
+        .iter()
+        .map(|entry| {
+            let available = match entry.offered.available {
+                Availability::Available => FactAvailability::Available,
+                Availability::Unavailable => FactAvailability::Unavailable,
+            };
+            (
+                entry.relation,
+                TargetOffer {
+                    available,
+                    expands: entry.offered.expands,
+                    absent: entry.offered.absent,
+                },
+            )
+        })
+        .collect()
+}
+
+/// Reports `Presence::Present` when `text` contains no glob metacharacters.
+fn is_wildcard_free(text: TextBytes<'_>) -> Presence {
+    let bytes: &[u8] = text.into();
+    if bytes
+        .iter()
+        .any(|&byte| matches!(byte, b'*' | b'?' | b'[' | b']' | b'{' | b'}' | b'\\'))
+    {
+        Presence::Absent
+    } else {
+        Presence::Present
     }
 }

@@ -6,7 +6,8 @@ use crate::screen::concepts::{
     exact::types::{ExactField, LocationColumn, Proof},
 };
 use instrumentation::Off;
-use ryo_operators::{BoundSource, TreeForm};
+use ryo_operators::prepare::types::BoundSource;
+use ryo_operators::prepare::types::TreeForm;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::{schema::ColumnNumber, types::Count};

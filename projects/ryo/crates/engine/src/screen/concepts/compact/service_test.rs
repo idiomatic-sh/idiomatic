@@ -1,10 +1,12 @@
 //! Tests for witness compaction, invalid-pattern elimination, lazy edges, and syntax classification.
 use super::interface::CompactServicePort;
+use super::types::LazyEdges;
+use crate::screen::concepts::compile::constants::NEED_ANY;
 use crate::screen::concepts::compile::types::{
-    DomainId, FactSlot, NEED_ANY, NeedId, PatternSlot, ReachMode, ScreenDomain, ScreenNeed,
-    StepDirection, SyntaxOnlyFlag, WitnessProgram,
+    DomainId, FactSlot, NeedId, PatternSlot, ReachMode, ScreenDomain, ScreenNeed, StepDirection,
+    SyntaxOnlyFlag, WitnessProgram,
 };
-use crate::screen::concepts::patterns::types::{CompiledOutcome, CompiledPattern};
+use crate::screen::concepts::word_patterns::types::{CompiledOutcome, CompiledPattern};
 use instrumentation::Off;
 use ryo_tree::tree_read::types::KindBits;
 
@@ -52,7 +54,7 @@ fn compile_lazy_edges_recognizes_parent_and_child_intersections() {
             right: crate::screen::concepts::compile::types::DOMAIN_ANY,
         },
     ];
-    let edges = super::service::compile_lazy_edges(&domains);
+    let edges = LazyEdges::from(domains.as_slice()).0;
     let to_child = edges.get(4_usize).and_then(|item| *item);
     assert!(
         to_child.is_some_and(

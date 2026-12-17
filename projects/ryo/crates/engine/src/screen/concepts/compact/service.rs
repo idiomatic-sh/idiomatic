@@ -1,10 +1,14 @@
 //! Reachability compaction, associative need grouping, and lazy neighbor edge extraction.
 use super::interface::CompactServicePort;
+use super::types::CompactArena;
+use super::types::LazyEdges;
+use super::types::ReachableCompactor;
+use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
 use crate::screen::concepts::compile::types::{
-    ConjunctionKind, DOMAIN_ANY, DOMAIN_EMPTY, DomainId, NEED_ANY, NEED_EMPTY, NeedId, ReachMode,
-    ScreenDomain, ScreenNeed, StepDirection, SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
+    ConjunctionKind, DomainId, NeedId, ReachMode, ScreenDomain, ScreenNeed, StepDirection,
+    SyntaxOnlyFlag, WitnessEdge, WitnessProgram,
 };
-use crate::screen::concepts::patterns::types::{CompiledPattern, PatternValidity};
+use crate::screen::concepts::word_patterns::types::PatternValidity;
 use crate::screen::types::ScreenPoint;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
@@ -12,16 +16,6 @@ use ryo_table::table::types::Count;
 
 /// Sentinel count marking an instruction not yet copied during compaction.
 const UNSEEN_INDEX: usize = usize::MAX;
-
-/// Compaction map remapping old instruction indices to compact surviving indices.
-struct CompactArena<T> {
-    /// Original instruction vector consumed in place.
-    old: Vec<T>,
-    /// Remapped destination index per old index, or `Count::from(UNSEEN_INDEX)`.
-    remap: Vec<Count>,
-    /// Surviving compacted instructions.
-    kept: Vec<T>,
-}
 
 impl<T> From<Vec<T>> for CompactArena<T> {
     /// Initializes a compaction arena over `old`.
@@ -45,24 +39,6 @@ impl<T> CompactArena<T> {
         self.kept.push(value);
         next_idx
     }
-}
-
-/// Reachability compactor preserving canonical `ANY`/`EMPTY` slots and algebraic identities.
-struct ReachableCompactor<'a> {
-    /// Compiled patterns checked when resolving `InvalidPattern`.
-    patterns: &'a [CompiledPattern],
-    /// Node domain compaction arena.
-    domains: CompactArena<ScreenDomain>,
-    /// File need compaction arena.
-    needs: CompactArena<ScreenNeed>,
-    /// Deduplication map from compacted `DomainId` to compacted `NeedId` for `Need::Some`.
-    some_by_domain: Vec<Count>,
-    /// Structural deduplication map for compacted domains (hash-consing shared syntax/fact witnesses).
-    domain_dedup: FxHashMap<ScreenDomain, DomainId>,
-    /// Structural deduplication map for compacted needs (hash-consing shared predicates).
-    need_dedup: FxHashMap<ScreenNeed, NeedId>,
-    /// Original `NeedId` index for each kept compacted need.
-    need_origins: Vec<Count>,
 }
 
 impl ReachableCompactor<'_> {
@@ -339,7 +315,7 @@ fn group_associative_needs(state: &mut WitnessProgram, costs: &[Count]) {
 
 /// Compiles lazy neighbor edge descriptors for `Both(candidates, Parents/Children)`.
 #[must_use = "Store the compiled edge descriptors on WitnessProgram."]
-pub(super) fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
+fn compile_lazy_edges(domains: &[ScreenDomain]) -> Vec<Option<WitnessEdge>> {
     let mut edges = vec![None; domains.len()];
     for (idx, domain) in domains.iter().enumerate() {
         let ScreenDomain::Both { left, right } = *domain else {
@@ -471,7 +447,7 @@ fn compact_and_optimize(state: &mut WitnessProgram, need_costs: &[Count]) {
     state.domains = compactor.domains.kept;
     state.needs = compactor.needs.kept;
     group_associative_needs(state, &compact_costs);
-    state.edges = compile_lazy_edges(&state.domains);
+    state.edges = LazyEdges::from(state.domains.as_slice()).0;
     state.syntax_only = compute_syntax_only(&state.domains);
 }
 
@@ -501,5 +477,11 @@ where
             .measure(ScreenPoint::PrepareCompact.into(), || {
                 compact_and_optimize(program, costs);
             });
+    }
+}
+
+impl From<&[ScreenDomain]> for LazyEdges {
+    fn from(domains: &[ScreenDomain]) -> Self {
+        Self(compile_lazy_edges(domains))
     }
 }

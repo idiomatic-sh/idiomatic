@@ -1,42 +1,82 @@
 // ignore: idiomatic.arch/file-length - Cohesive witness compiler combining WitnessProgram operations, algebra simplification, node compilation, and root preparation under one CompileService impl.
 //! Step-level witness compiler, inherent `WitnessProgram` operations, and root compilation.
 use super::interface::CompileServicePort;
+use super::types::CertificateFacts;
+use super::types::ClauseCollectionInput;
 use super::types::{
-    BindingWitnessPlan, CompileInput, CompileState, CompileTarget, CrossingDomainRoot, DOMAIN_ANY,
-    DOMAIN_EMPTY, DomainId, EdgeColumns, ExactEligibility, ExactProjectionSpec, ExactRowState,
-    FactAvailability, FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, GateWitness,
-    GuardWitness, NEED_ANY, NEED_EMPTY, NeedId, NodeWitness, PatternSlot, Polarity, RootIndex,
-    ScopeTag, ScreenDomain, ScreenNeed, SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
+    BindingWitnessPlan, CompileInput, CompileState, CompileTarget, CrossingDomainRoot, DomainId,
+    EdgeColumns, ExactEligibility, ExactProjectionSpec, ExactRowState, FactAvailability,
+    FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, GateWitness, GuardWitness, NeedId,
+    NodeWitness, PatternSlot, Polarity, RootIndex, ScopeTag, ScreenDomain, ScreenNeed,
+    SyntaxOnlyFlag, TargetOffer, WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
+use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
 use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, LocationColumn, Proof,
     RowDerivation, TreeDepth,
 };
-use crate::screen::concepts::patterns::interface::PatternsServicePort;
-use crate::screen::concepts::patterns::types::{PatternKey, PatternText, PatternValidity};
-use crate::screen::concepts::roots::service as roots;
-use crate::screen::concepts::roots::service::AdmittedBinding;
+use core::fmt::Debug;
+use core::fmt::Error as FmtError;
+use core::fmt::Formatter;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::partition::types::NodeDemand;
+
+use crate::screen::concepts::roots::types::AdmittedBinding;
+use crate::screen::concepts::word_patterns::interface::WordPatternsServicePort;
+use crate::screen::concepts::word_patterns::types::{PatternKey, PatternText, PatternValidity};
 use crate::screen::constants::{FLAG_FALSE_BYTES, FLAG_TRUE_BYTES};
 use crate::screen::types::{ScreenPoint, ScreenRequirements, ScreenTarget};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::prepare::service as prepare;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::SelectArguments;
+
+use ryo_operators::prepare::types::BoundSource;
+use ryo_operators::prepare::types::ColumnOrigin;
+use ryo_operators::prepare::types::Gate;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RowFailure;
 use ryo_operators::prepare::types::SelectCall;
-use ryo_operators::{
-    BoundSource, ColumnOrigin, Comparator, ExpressionColumn, ExpressionPair, Function, Gate,
-    InputNumber, LiteralText, OperatorName, PlanConstant, PlanExpression, PlanNodeId, PlanNumber,
-    PreparedProgram, ProbeMark, RowComparison, RowCondition, RowFailure, SelectArguments,
-    SelectedColumns, SourceAlias, StepScope, StepSummary, StepTest, TreeForm, WholeNumber,
-};
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::StepSummary;
+use ryo_operators::prepare::types::StepTest;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::partition::types::{CrossingBound, Cut, RuleCut};
-use ryo_programs::{BoundKey, BoundPrograms, Programs};
+use ryo_programs::bind::types::BoundCrossingsView;
+use ryo_programs::bind::types::BoundCutView;
+use ryo_programs::bind::types::BoundEmitView;
+use ryo_programs::bind::types::BoundGateReadsView;
+use ryo_programs::bind::types::BoundKey;
+use ryo_programs::bind::types::BoundNodeView;
+use ryo_programs::bind::types::BoundPlanView;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::BoundReadsView;
+use ryo_programs::load::types::ProgramSymbolsView;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::{
     Class, Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
 };
-use ryo_relations::description::interface::Description;
+use ryo_relations::description::interface::DescriptionServicePort as Description;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, Count};
@@ -68,7 +108,7 @@ impl WitnessProgram {
     }
 
     /// Collects every `FactSlot` referenced by `domain` into `slots` (sorted and deduplicated).
-    pub(crate) fn collect_fact_slots(&self, domain: DomainId, slots: &mut Vec<FactSlot>) {
+    fn collect_fact_slots(&self, domain: DomainId, slots: &mut Vec<FactSlot>) {
         match self.domains.get(domain.0) {
             Some(
                 ScreenDomain::Fact { slot, .. }
@@ -130,7 +170,7 @@ impl WitnessProgram {
     }
 
     /// Collects every `FactSlot` referenced by `need` (including nested domains) into `slots`.
-    pub(crate) fn collect_need_fact_slots(&self, need: NeedId, slots: &mut Vec<FactSlot>) {
+    fn collect_need_fact_slots(&self, need: NeedId, slots: &mut Vec<FactSlot>) {
         match self.needs.get(need.0) {
             Some(ScreenNeed::Some(domain)) => {
                 self.collect_fact_slots(*domain, slots);
@@ -205,74 +245,78 @@ impl CompileState {
 }
 
 /// Simplifies and interns one node domain instruction inside `program`.
-pub(crate) fn add_domain_inst(program: &mut WitnessProgram, domain: ScreenDomain) -> DomainId {
-    match domain {
-        ScreenDomain::Any => return DOMAIN_ANY,
-        ScreenDomain::Empty => return DOMAIN_EMPTY,
-        ScreenDomain::Both { left, right } if left == DOMAIN_EMPTY || right == DOMAIN_EMPTY => {
-            return DOMAIN_EMPTY;
+impl From<(&mut WitnessProgram, ScreenDomain)> for DomainId {
+    fn from((program, domain): (&mut WitnessProgram, ScreenDomain)) -> Self {
+        match domain {
+            ScreenDomain::Any => return DOMAIN_ANY,
+            ScreenDomain::Empty => return DOMAIN_EMPTY,
+            ScreenDomain::Both { left, right } if left == DOMAIN_EMPTY || right == DOMAIN_EMPTY => {
+                return DOMAIN_EMPTY;
+            }
+            ScreenDomain::Both { left, right } if left == DOMAIN_ANY || left == right => {
+                return right;
+            }
+            ScreenDomain::Both { left, right } if right == DOMAIN_ANY => return left,
+            ScreenDomain::Either { left, right } if left == DOMAIN_EMPTY || left == right => {
+                return right;
+            }
+            ScreenDomain::Either { left, right } if right == DOMAIN_EMPTY => return left,
+            ScreenDomain::HasParent
+            | ScreenDomain::Kind(_)
+            | ScreenDomain::Field(_)
+            | ScreenDomain::Text(_)
+            | ScreenDomain::TextMatching { .. }
+            | ScreenDomain::Fact { .. }
+            | ScreenDomain::FactMatching { .. }
+            | ScreenDomain::FactScalar { .. }
+            | ScreenDomain::Both { .. }
+            | ScreenDomain::Either { .. }
+            | ScreenDomain::Parents(_)
+            | ScreenDomain::Children(_) => {}
         }
-        ScreenDomain::Both { left, right } if left == DOMAIN_ANY || left == right => {
-            return right;
-        }
-        ScreenDomain::Both { left, right } if right == DOMAIN_ANY => return left,
-        ScreenDomain::Either { left, right } if left == DOMAIN_EMPTY || left == right => {
-            return right;
-        }
-        ScreenDomain::Either { left, right } if right == DOMAIN_EMPTY => return left,
-        ScreenDomain::HasParent
-        | ScreenDomain::Kind(_)
-        | ScreenDomain::Field(_)
-        | ScreenDomain::Text(_)
-        | ScreenDomain::TextMatching { .. }
-        | ScreenDomain::Fact { .. }
-        | ScreenDomain::FactMatching { .. }
-        | ScreenDomain::FactScalar { .. }
-        | ScreenDomain::Both { .. }
-        | ScreenDomain::Either { .. }
-        | ScreenDomain::Parents(_)
-        | ScreenDomain::Children(_) => {}
+        let state = program;
+        let id = DomainId(state.domains.len());
+        state.domains.push(domain);
+        id
     }
-    let state = program;
-    let id = DomainId(state.domains.len());
-    state.domains.push(domain);
-    id
 }
 
 /// Simplifies and interns one file need instruction inside `program`.
-pub(crate) fn add_need_inst(program: &mut WitnessProgram, need: ScreenNeed) -> NeedId {
-    match need {
-        ScreenNeed::Any => return NEED_ANY,
-        ScreenNeed::Empty => return NEED_EMPTY,
-        ScreenNeed::Some(domain) if domain == DOMAIN_ANY => return NEED_ANY,
-        ScreenNeed::Some(domain) if domain == DOMAIN_EMPTY => return NEED_EMPTY,
-        ScreenNeed::Both { left, right } if left == NEED_EMPTY || right == NEED_EMPTY => {
-            return NEED_EMPTY;
+impl From<(&mut WitnessProgram, ScreenNeed)> for NeedId {
+    fn from((program, need): (&mut WitnessProgram, ScreenNeed)) -> Self {
+        match need {
+            ScreenNeed::Any => return NEED_ANY,
+            ScreenNeed::Empty => return NEED_EMPTY,
+            ScreenNeed::Some(domain) if domain == DOMAIN_ANY => return NEED_ANY,
+            ScreenNeed::Some(domain) if domain == DOMAIN_EMPTY => return NEED_EMPTY,
+            ScreenNeed::Both { left, right } if left == NEED_EMPTY || right == NEED_EMPTY => {
+                return NEED_EMPTY;
+            }
+            ScreenNeed::Both { left, right } if left == NEED_ANY || left == right => return right,
+            ScreenNeed::Both { left, right } if right == NEED_ANY => return left,
+            ScreenNeed::Either { left, right } if left == NEED_ANY || right == NEED_ANY => {
+                return NEED_ANY;
+            }
+            ScreenNeed::Either { left, right } if left == NEED_EMPTY || left == right => {
+                return right;
+            }
+            ScreenNeed::Either { left, right } if right == NEED_EMPTY => return left,
+            ScreenNeed::Some(_)
+            | ScreenNeed::Both { .. }
+            | ScreenNeed::Either { .. }
+            | ScreenNeed::Terms { .. }
+            | ScreenNeed::PathMatches { .. }
+            | ScreenNeed::SyntaxMatches { .. }
+            | ScreenNeed::RowExists(_)
+            | ScreenNeed::FactColumnMatches { .. }
+            | ScreenNeed::FactColumnScalar { .. }
+            | ScreenNeed::InvalidPattern(_) => {}
         }
-        ScreenNeed::Both { left, right } if left == NEED_ANY || left == right => return right,
-        ScreenNeed::Both { left, right } if right == NEED_ANY => return left,
-        ScreenNeed::Either { left, right } if left == NEED_ANY || right == NEED_ANY => {
-            return NEED_ANY;
-        }
-        ScreenNeed::Either { left, right } if left == NEED_EMPTY || left == right => {
-            return right;
-        }
-        ScreenNeed::Either { left, right } if right == NEED_EMPTY => return left,
-        ScreenNeed::Some(_)
-        | ScreenNeed::Both { .. }
-        | ScreenNeed::Either { .. }
-        | ScreenNeed::Terms { .. }
-        | ScreenNeed::PathMatches { .. }
-        | ScreenNeed::SyntaxMatches { .. }
-        | ScreenNeed::RowExists(_)
-        | ScreenNeed::FactColumnMatches { .. }
-        | ScreenNeed::FactColumnScalar { .. }
-        | ScreenNeed::InvalidPattern(_) => {}
+        let state = program;
+        let id = NeedId(state.needs.len());
+        state.needs.push(need);
+        id
     }
-    let state = program;
-    let id = NeedId(state.needs.len());
-    state.needs.push(need);
-    id
 }
 
 /// Combines upstream `(domain, need)` pairs according to `Gate`.
@@ -292,13 +336,13 @@ fn combine_gate_witnesses(
             let mut first = true;
             for &input_num in &required.0 {
                 if let Some(item) = inputs.get(usize::from(input_num)) {
-                    acc_need = add_need_inst(
-                        program,
+                    acc_need = NeedId::from((
+                        &mut *program,
                         ScreenNeed::Both {
                             left: acc_need,
                             right: item.need,
                         },
-                    );
+                    ));
                     if first {
                         acc_dom = item.domain;
                         first = false;
@@ -319,20 +363,20 @@ fn combine_gate_witnesses(
             let mut acc_dom = DOMAIN_EMPTY;
             for &input_num in &branches.0 {
                 if let Some(item) = inputs.get(usize::from(input_num)) {
-                    acc_need = add_need_inst(
-                        program,
+                    acc_need = NeedId::from((
+                        &mut *program,
                         ScreenNeed::Either {
                             left: acc_need,
                             right: item.need,
                         },
-                    );
-                    acc_dom = add_domain_inst(
-                        program,
+                    ));
+                    acc_dom = DomainId::from((
+                        &mut *program,
                         ScreenDomain::Either {
                             left: acc_dom,
                             right: item.domain,
                         },
-                    );
+                    ));
                 }
             }
             GateWitness {
@@ -651,7 +695,7 @@ struct SplitBindingInput<'a> {
     has_late_reads: Presence,
 }
 
-/// Constructed preparation sub-service owning `PatternsServicePort`, exact analysis, and `Description`.
+/// Constructed preparation sub-service owning `WordPatternsServicePort`, exact analysis, and `Description`.
 #[derive(Debug)]
 pub(super) struct CompileService<C, A, Desc, I> {
     /// Owned pattern compiler and shared pattern memo.
@@ -666,7 +710,7 @@ pub(super) struct CompileService<C, A, Desc, I> {
 
 impl<C, A, Desc, I: Instruments> CompileService<C, A, Desc, I>
 where
-    C: PatternsServicePort,
+    C: WordPatternsServicePort,
     A: RelationFactsServicePort,
     Desc: Description + Send + Sync,
 {
@@ -683,7 +727,7 @@ where
 }
 impl<C, A, Desc, I: Instruments> CompileService<C, A, Desc, I>
 where
-    C: PatternsServicePort,
+    C: WordPatternsServicePort,
     A: ExactServicePort + Send + Sync,
     Desc: Description + Send + Sync,
 {
@@ -785,11 +829,11 @@ where
         let (domain, domain_column, edge_columns) =
             match (self.exact.tree_reading(tree.relation), tree.form) {
                 (TreeReading::Edges, _) | (_, TreeForm::Edges) => {
-                    let has_parent = add_domain_inst(&mut state.program, ScreenDomain::HasParent);
+                    let has_parent = DomainId::from((&mut state.program, ScreenDomain::HasParent));
                     let parents =
-                        add_domain_inst(&mut state.program, ScreenDomain::Parents(has_parent));
+                        DomainId::from((&mut state.program, ScreenDomain::Parents(has_parent)));
                     let _children =
-                        add_domain_inst(&mut state.program, ScreenDomain::Children(parents));
+                        DomainId::from((&mut state.program, ScreenDomain::Children(parents)));
                     let parent_col = logical_tree_column(tree.columns, ColumnNumber::from(0_u32));
                     let child_col = logical_tree_column(tree.columns, ColumnNumber::from(1_u32));
                     let edges = if own_tree {
@@ -815,16 +859,16 @@ where
                         .get(slot.0)
                         .and_then(|fact| fact.key_column);
                     (
-                        add_domain_inst(
+                        DomainId::from((
                             &mut state.program,
                             ScreenDomain::Fact { slot, filter: None },
-                        ),
+                        )),
                         key_col,
                         None,
                     )
                 }
             };
-        let need = add_need_inst(&mut state.program, ScreenNeed::Some(domain));
+        let need = NeedId::from((&mut state.program, ScreenNeed::Some(domain)));
         let exact = if own_tree {
             self.exact
                 .source_exact_row(tree.source, domain, &state.program)
@@ -886,14 +930,14 @@ where
                 }
                 let key_column = fact.and_then(|item| item.key_column);
                 let domain = if key_column.is_some() {
-                    add_domain_inst(
+                    DomainId::from((
                         &mut state.program,
                         ScreenDomain::Fact { slot, filter: None },
-                    )
+                    ))
                 } else {
                     DOMAIN_ANY
                 };
-                let need = add_need_inst(&mut state.program, ScreenNeed::RowExists(slot));
+                let need = NeedId::from((&mut state.program, ScreenNeed::RowExists(slot)));
                 let exact = self
                     .exact
                     .source_exact_row(source, domain, &state.program)
@@ -962,7 +1006,7 @@ where
             alignment,
             fact_slot: input_witness.fact_slot,
         };
-        let symbols = ryo_programs::symbols(input.loaded);
+        let symbols = ProgramSymbolsView::from(input.loaded).0;
         if let Some(validity) =
             apply_exact_literal_test(&mut state.program, input.target, test, symbols, meta, gate)
         {
@@ -991,31 +1035,31 @@ where
             .map_or(PatternValidity::Refused, PatternValidity::from)
             == PatternValidity::Refused
         {
-            let invalid = add_need_inst(&mut state.program, ScreenNeed::InvalidPattern(pat_slot));
-            gate.need = add_need_inst(
+            let invalid = NeedId::from((&mut state.program, ScreenNeed::InvalidPattern(pat_slot)));
+            gate.need = NeedId::from((
                 &mut state.program,
                 ScreenNeed::Both {
                     left: gate.need,
                     right: invalid,
                 },
-            );
+            ));
             return PatternValidity::Refused;
         }
         if col_kind == Some(CellKind::File) {
-            let path_need = add_need_inst(
+            let path_need = NeedId::from((
                 &mut state.program,
                 ScreenNeed::PathMatches {
                     pattern: pat_slot,
                     polarity: Polarity::Positive,
                 },
-            );
-            gate.need = add_need_inst(
+            ));
+            gate.need = NeedId::from((
                 &mut state.program,
                 ScreenNeed::Both {
                     left: gate.need,
                     right: path_need,
                 },
-            );
+            ));
             PatternValidity::Refused
         } else {
             let mut exact_valid = PatternValidity::Valid;
@@ -1084,17 +1128,17 @@ where
         let Some(&slot) = state.fact_by_relation.get(&relation) else {
             return Presence::Absent;
         };
-        let scalar_need = add_need_inst(
+        let scalar_need = NeedId::from((
             &mut state.program,
             ScreenNeed::FactColumnScalar { slot, column, test },
-        );
-        *join_state.need = add_need_inst(
+        ));
+        *join_state.need = NeedId::from((
             &mut state.program,
             ScreenNeed::Both {
                 left: *join_state.need,
                 right: scalar_need,
             },
-        );
+        ));
         let has_key = state
             .program
             .facts
@@ -1108,17 +1152,17 @@ where
                 .is_some_and(|w| w.fact_slot == Some(slot))
             && let Some(dom_slot) = join_state.input_domains.get_mut(inp_idx)
         {
-            let scalar_dom = add_domain_inst(
+            let scalar_dom = DomainId::from((
                 &mut state.program,
                 ScreenDomain::FactScalar { slot, column, test },
-            );
-            *dom_slot = add_domain_inst(
+            ));
+            *dom_slot = DomainId::from((
                 &mut state.program,
                 ScreenDomain::Both {
                     left: *dom_slot,
                     right: scalar_dom,
                 },
-            );
+            ));
             return Presence::Present;
         }
         Presence::Absent
@@ -1229,7 +1273,7 @@ where
         };
         let mut any_need = NEED_EMPTY;
         for value in numbers {
-            let term = add_need_inst(
+            let term = NeedId::from((
                 &mut state.program,
                 ScreenNeed::FactColumnScalar {
                     slot,
@@ -1239,22 +1283,22 @@ where
                         value,
                     },
                 },
-            );
-            any_need = add_need_inst(
+            ));
+            any_need = NeedId::from((
                 &mut state.program,
                 ScreenNeed::Either {
                     left: any_need,
                     right: term,
                 },
-            );
+            ));
         }
-        *join_state.need = add_need_inst(
+        *join_state.need = NeedId::from((
             &mut state.program,
             ScreenNeed::Both {
                 left: *join_state.need,
                 right: any_need,
             },
-        );
+        ));
     }
 
     /// Reports whether `expr` is exhaustively covered by an unconsumed `StepTest` in `cx.step_tests`
@@ -1270,7 +1314,7 @@ where
         {
             return Presence::Absent;
         }
-        let symbols = ryo_programs::symbols(input.loaded);
+        let symbols = ProgramSymbolsView::from(input.loaded).0;
         if let Some(matched) = extract_plain_literal_column(conjunct.expr)
             && let Some(resolved) =
                 self.resolve_select_col(input.plan, cx.select, cx.sources, matched.column)
@@ -1526,9 +1570,9 @@ where
         input_domains: &mut [DomainId],
         gate_need: &mut NeedId,
     ) -> PatternValidity {
-        let sources = ryo_operators::prepare::service::sources(input.plan, node);
-        let summary = ryo_operators::prepare::service::summary(input.plan, node);
-        let symbols = ryo_programs::symbols(input.loaded);
+        let sources = PreparedNode::from((input.plan, node)).sources;
+        let summary = PreparedNode::from((input.plan, node)).summary;
+        let symbols = ProgramSymbolsView::from(input.loaded).0;
         let mut exact_valid = PatternValidity::Valid;
         for pass in [Presence::Present, Presence::Absent] {
             for test in &summary.tests {
@@ -1567,14 +1611,14 @@ where
                     *gate_need = local_gate.need;
                     if local_gate.domain != DOMAIN_ANY {
                         let some_dom =
-                            add_need_inst(&mut state.program, ScreenNeed::Some(local_gate.domain));
-                        *gate_need = add_need_inst(
+                            NeedId::from((&mut state.program, ScreenNeed::Some(local_gate.domain)));
+                        *gate_need = NeedId::from((
                             &mut state.program,
                             ScreenNeed::Both {
                                 left: *gate_need,
                                 right: some_dom,
                             },
-                        );
+                        ));
                     }
                 } else {
                     exact_valid = PatternValidity::Refused;
@@ -1595,13 +1639,13 @@ where
     ) -> Option<ExactRowState> {
         let e0 = cx.compiled_inputs.first()?.exact.as_ref()?;
         let e1 = cx.compiled_inputs.get(1_usize)?.exact.as_ref()?;
-        let combined_guard = add_need_inst(
+        let combined_guard = NeedId::from((
             &mut state.program,
             ScreenNeed::Either {
                 left: e0.guard,
                 right: e1.guard,
             },
-        );
+        ));
         let extra_facts = merge_fact_slots(&e0.extra_facts, &e1.extra_facts);
         let try_side = |kept_input: InputNumber, facts: Box<[FactSlot]>| -> Option<ExactRowState> {
             let idx = usize::from(kept_input);
@@ -1678,7 +1722,7 @@ where
         dom_state: NodeDomainState,
         capture: SelectConditionResult,
     ) -> Option<ExactRowState> {
-        let summary = ryo_operators::prepare::service::summary(input.plan, cx.node);
+        let summary = PreparedNode::from((input.plan, cx.node)).summary;
         if cx.exact_valid != PatternValidity::Valid
             || !matches!(summary.fails, RowFailure::Never)
             || capture.all_conjuncts_captured != Presence::Present
@@ -1755,14 +1799,14 @@ where
             if !visited.insert(cur) {
                 continue;
             }
-            let summary = ryo_operators::prepare::service::summary(plan, cur);
+            let summary = PreparedNode::from((plan, cur)).summary;
             if !matches!(summary.fails, RowFailure::Never) {
                 return SubgraphSafety::HasRowFailure;
             }
-            if ryo_operators::prepare::service::scope(plan, cur) != StepScope::PerFile {
+            if PreparedNode::from((plan, cur)).scope != StepScope::PerFile {
                 has_unsafe_other = true;
             }
-            for src in ryo_operators::prepare::service::sources(plan, cur) {
+            for src in PreparedNode::from((plan, cur)).sources {
                 match src {
                     BoundSource::Node(up) => stack.push(*up),
                     BoundSource::Tree { .. } => {}
@@ -1813,7 +1857,7 @@ where
                 }) {
                     NEED_EMPTY
                 } else {
-                    add_need_inst(&mut state.program, ScreenNeed::RowExists(slot))
+                    NeedId::from((&mut state.program, ScreenNeed::RowExists(slot)))
                 };
                 (need != NEED_ANY).then_some(GuardWitness {
                     need,
@@ -1899,7 +1943,7 @@ where
         let default_first = 1_usize - default_partner;
         let seeded_closure_blocks = default_first == 1_usize
             && matches!(sources.get(1_usize), Some(BoundSource::Node(up))
-                if self.exact.operator_name(ryo_operators::prepare::service::call(input.plan, *up))
+                if self.exact.operator_name(PreparedNode::from((input.plan, *up)).call)
                     == OperatorName::Closure);
         let allow_short_circuit = if seeded_closure_blocks {
             Presence::Absent
@@ -1959,13 +2003,13 @@ where
             if branch.need == NEED_ANY {
                 return None;
             }
-            acc_need = add_need_inst(
+            acc_need = NeedId::from((
                 &mut state.program,
                 ScreenNeed::Either {
                     left: acc_need,
                     right: branch.need,
                 },
-            );
+            ));
             acc_facts.extend_from_slice(&branch.extra_facts);
         }
         if acc_need == NEED_ANY {
@@ -1989,7 +2033,7 @@ where
         live_left: Option<PlanNodeId>,
         hit_live_left: &mut Presence,
     ) -> Option<GuardWitness> {
-        let summary = ryo_operators::prepare::service::summary(input.plan, node);
+        let summary = PreparedNode::from((input.plan, node)).summary;
         if !matches!(summary.fails, RowFailure::Never) {
             let up =
                 self.compile_rhs_guard_source(state, input, only_src, live_left, hit_live_left)?;
@@ -2092,18 +2136,19 @@ where
         live_left: Option<PlanNodeId>,
         hit_live_left: &mut Presence,
     ) -> Option<GuardWitness> {
-        if ryo_operators::prepare::service::scope(input.plan, node) != StepScope::PerFile {
+        if PreparedNode::from((input.plan, node)).scope != StepScope::PerFile {
             return None;
         }
-        let sources = ryo_operators::prepare::service::sources(input.plan, node);
+        let sources = PreparedNode::from((input.plan, node)).sources;
         if sources.iter().any(|src| matches!(src, BoundSource::Other)) {
             return None;
         }
-        let summary = ryo_operators::prepare::service::summary(input.plan, node);
-        let call = ryo_operators::prepare::service::call(input.plan, node);
+        let summary = PreparedNode::from((input.plan, node)).summary;
+        let call = PreparedNode::from((input.plan, node)).call;
         let op_name = self.exact.operator_name(call);
 
-        if let SelectCall::Select(select) = prepare::select_arguments(input.plan, node)
+        if let SelectCall::Select(select) =
+            SelectCall::from(PreparedNode::from((input.plan, node)).call)
             && sources.len() == 2_usize
         {
             return matches!(summary.fails, RowFailure::Never)
@@ -2219,12 +2264,12 @@ where
             ),
         };
         if dom_state.domain != DOMAIN_ANY {
-            let some_dom = add_need_inst(&mut state.program, ScreenNeed::Some(dom_state.domain));
+            let some_dom = NeedId::from((&mut state.program, ScreenNeed::Some(dom_state.domain)));
             let both = ScreenNeed::Both {
                 left: need,
                 right: some_dom,
             };
-            need = add_need_inst(&mut state.program, both);
+            need = NeedId::from((&mut state.program, both));
         }
         let live_left = match left_src {
             BoundSource::Node(left_id) => Some(*left_id),
@@ -2242,13 +2287,13 @@ where
             && rhs_guard.need != need
             && guard_uses_only_provider_facts(&state.program, &rhs_guard) == Presence::Present
         {
-            let combined_guard = add_need_inst(
+            let combined_guard = NeedId::from((
                 &mut state.program,
                 ScreenNeed::Either {
                     left: left_exact.guard,
                     right: rhs_guard.need,
                 },
-            );
+            ));
             let extra_facts = merge_fact_slots(&left_exact.extra_facts, &rhs_guard.extra_facts);
             self.exact
                 .project_exact_from_input(
@@ -2291,8 +2336,8 @@ where
         if exact_valid != PatternValidity::Valid {
             return None;
         }
-        let sources = ryo_operators::prepare::service::sources(input.plan, node);
-        let summary = ryo_operators::prepare::service::summary(input.plan, node);
+        let sources = PreparedNode::from((input.plan, node)).sources;
+        let summary = PreparedNode::from((input.plan, node)).summary;
         if sources.len() == 1_usize
             && summary.tests.is_empty()
             && sources
@@ -2351,8 +2396,8 @@ where
         fact_slot: FactSlot,
         keys: &[BoundKey],
     ) -> Option<NeedId> {
-        let cross_summary = ryo_operators::prepare::service::summary(input.plan, cross_node);
-        let cross_shape = ryo_operators::prepare::service::shape(input.plan, cross_node);
+        let cross_summary = PreparedNode::from((input.plan, cross_node)).summary;
+        let cross_shape = PreparedNode::from((input.plan, cross_node)).shape;
         let cross_cols = Shape::as_ref(cross_shape);
         let mut resolved_filters = Vec::with_capacity(keys.len());
         for key in keys {
@@ -2393,21 +2438,21 @@ where
         }
         let mut keys_need = NEED_EMPTY;
         for filter in resolved_filters {
-            let f_dom = add_domain_inst(
+            let f_dom = DomainId::from((
                 &mut state.program,
                 ScreenDomain::Fact {
                     slot: fact_slot,
                     filter: Some(filter),
                 },
-            );
-            let f_need = add_need_inst(&mut state.program, ScreenNeed::Some(f_dom));
-            keys_need = add_need_inst(
+            ));
+            let f_need = NeedId::from((&mut state.program, ScreenNeed::Some(f_dom)));
+            keys_need = NeedId::from((
                 &mut state.program,
                 ScreenNeed::Either {
                     left: keys_need,
                     right: f_need,
                 },
-            );
+            ));
         }
         Some(keys_need)
     }
@@ -2426,11 +2471,16 @@ where
             filled_reads,
             has_late_reads,
         } = split_in;
-        let bound_crossings = ryo_programs::crossings(bound, entry.binding);
+        let Ok(bound_crossings) = BoundCrossingsView::from((bound, entry.binding)).0 else {
+            return;
+        };
         let mut roots = Vec::with_capacity(split.crossing.len());
         let mut domain_roots = Vec::new();
         for (cross_idx, crossing) in split.crossing.iter().enumerate() {
-            let cross_node = ryo_programs::node(bound, entry.binding, crossing.step);
+            let Ok(cross_node) = BoundNodeView::from((bound, entry.binding, crossing.step)).0
+            else {
+                return;
+            };
             let mut witness = self.compile_node(state, input, cross_node);
             if let Some(bound_cross) = bound_crossings.get(cross_idx)
                 && !bound_cross.keys.is_empty()
@@ -2438,25 +2488,28 @@ where
                 && let Some(keys_need) =
                     self.crossing_keys_need(state, input, cross_node, fact_slot, &bound_cross.keys)
             {
-                witness.need = add_need_inst(
+                witness.need = NeedId::from((
                     &mut state.program,
                     ScreenNeed::Both {
                         left: witness.need,
                         right: keys_need,
                     },
-                );
+                ));
             }
             let root_idx = RootIndex(state.program.roots.len());
             state.program.roots.push(witness.need);
             roots.push(root_idx);
-            let domain_step = roots::single_domain_step(&crossing.bound).or(match crossing.bound {
+            let domain_step = single_domain_step(&crossing.bound).or(match crossing.bound {
                 CrossingBound::BelowAncestorDomain(step) => Some(step),
                 CrossingBound::All
                 | CrossingBound::KeyedBy { .. }
                 | CrossingBound::Reachable(_) => None,
             });
             if let Some(domain_step) = domain_step {
-                let dom_node = ryo_programs::node(bound, entry.binding, domain_step);
+                let Ok(dom_node) = BoundNodeView::from((bound, entry.binding, domain_step)).0
+                else {
+                    return;
+                };
                 let dom_witness = self.compile_node(state, input, dom_node);
                 let dom_root = RootIndex(state.program.roots.len());
                 state.program.roots.push(dom_witness.need);
@@ -2487,7 +2540,7 @@ where
         bound: &BoundPrograms,
         entry: AdmittedBinding,
     ) {
-        let Ok(reads) = ryo_programs::reads(bound, entry.binding) else {
+        let Ok(reads) = BoundReadsView::from((bound, entry.binding)).0 else {
             return;
         };
         let filled_reads: Box<[Relation]> = reads.filled.iter().map(|item| item.relation).collect();
@@ -2496,9 +2549,14 @@ where
         } else {
             Presence::Absent
         };
-        match ryo_programs::bound_cut(bound, entry.binding) {
+        let Ok(cut) = BoundCutView::from((bound, entry.binding)).0 else {
+            return;
+        };
+        match cut {
             RuleCut::FileLocal => {
-                let emit = ryo_programs::bound_emit(bound, entry.binding);
+                let Ok(emit) = BoundEmitView::from((bound, entry.binding)).0 else {
+                    return;
+                };
                 let witness = self.compile_node(state, input, emit.node);
                 let root_idx = RootIndex(state.program.roots.len());
                 state.program.roots.push(witness.need);
@@ -2850,27 +2908,27 @@ fn propagate_parent_edge_join(
     let children_of_node = if join.node_dom == DOMAIN_ANY {
         DOMAIN_ANY
     } else {
-        add_domain_inst(program, ScreenDomain::Children(join.node_dom))
+        DomainId::from((&mut *program, ScreenDomain::Children(join.node_dom)))
     };
-    let child_dom = add_domain_inst(
-        program,
+    let child_dom = DomainId::from((
+        &mut *program,
         ScreenDomain::Both {
             left: join.edge_dom,
             right: children_of_node,
         },
-    );
+    ));
     let parents_of_edge = if join.edge_dom == DOMAIN_ANY {
         DOMAIN_ANY
     } else {
-        add_domain_inst(program, ScreenDomain::Parents(join.edge_dom))
+        DomainId::from((&mut *program, ScreenDomain::Parents(join.edge_dom)))
     };
-    let parent_dom = add_domain_inst(
-        program,
+    let parent_dom = DomainId::from((
+        &mut *program,
         ScreenDomain::Both {
             left: join.node_dom,
             right: parents_of_edge,
         },
-    );
+    ));
     if let Some(slot) = acc.input_domains.get_mut(usize::from(join.edge_in)) {
         *slot = child_dom;
     }
@@ -2885,25 +2943,25 @@ fn propagate_parent_edge_join(
         domain: parent_dom,
     });
     if child_dom != DOMAIN_ANY {
-        let some = add_need_inst(program, ScreenNeed::Some(child_dom));
-        *acc.need = add_need_inst(
-            program,
+        let some = NeedId::from((&mut *program, ScreenNeed::Some(child_dom)));
+        *acc.need = NeedId::from((
+            &mut *program,
             ScreenNeed::Both {
                 left: *acc.need,
                 right: some,
             },
-        );
+        ));
         acc.join_narrowed = Presence::Present;
     }
     if parent_dom != DOMAIN_ANY {
-        let some = add_need_inst(program, ScreenNeed::Some(parent_dom));
-        *acc.need = add_need_inst(
-            program,
+        let some = NeedId::from((&mut *program, ScreenNeed::Some(parent_dom)));
+        *acc.need = NeedId::from((
+            &mut *program,
             ScreenNeed::Both {
                 left: *acc.need,
                 right: some,
             },
-        );
+        ));
         acc.join_narrowed = Presence::Present;
     }
 }
@@ -2933,7 +2991,7 @@ fn record_same_node_edge_parent(
         None
     };
     if let Some((edge_in, edges, other)) = edge_match {
-        let parent_dom = add_domain_inst(program, ScreenDomain::Parents(joined));
+        let parent_dom = DomainId::from((&mut *program, ScreenDomain::Parents(joined)));
         acc.edge_parent_dom = Some(EdgeParentDomain {
             input: edge_in,
             column: edges.parent,
@@ -2971,13 +3029,13 @@ fn propagate_join_equality(
     };
     // Case 1: Both sides equate their primary node-domain column (`l.id = r.id`).
     if w_l.domain_column == Some(lhs.column) && w_r.domain_column == Some(rhs.column) {
-        let joined = add_domain_inst(
-            program,
+        let joined = DomainId::from((
+            &mut *program,
             ScreenDomain::Both {
                 left: dom_l,
                 right: dom_r,
             },
-        );
+        ));
         if let Some(slot) = acc.input_domains.get_mut(lhs_idx) {
             *slot = joined;
         }
@@ -2985,14 +3043,14 @@ fn propagate_join_equality(
             *slot = joined;
         }
         if joined != DOMAIN_ANY {
-            let some = add_need_inst(program, ScreenNeed::Some(joined));
-            *acc.need = add_need_inst(
-                program,
+            let some = NeedId::from((&mut *program, ScreenNeed::Some(joined)));
+            *acc.need = NeedId::from((
+                &mut *program,
                 ScreenNeed::Both {
                     left: *acc.need,
                     right: some,
                 },
-            );
+            ));
             acc.join_narrowed = Presence::Present;
         }
         record_same_node_edge_parent(program, w_l, w_r, lhs, rhs, joined, acc);
@@ -3110,47 +3168,47 @@ fn attach_aligned_tree_domain(
 ) -> PatternValidity {
     match alignment {
         DomainColumnAlignment::SameNode => {
-            gate.domain = add_domain_inst(
-                program,
+            gate.domain = DomainId::from((
+                &mut *program,
                 ScreenDomain::Both {
                     left: gate.domain,
                     right: test_dom,
                 },
-            );
+            ));
             PatternValidity::Valid
         }
         DomainColumnAlignment::EdgeParent if allow_edge_parent == Presence::Present => {
-            let some_dom = add_need_inst(program, ScreenNeed::Some(test_dom));
-            gate.need = add_need_inst(
-                program,
+            let some_dom = NeedId::from((&mut *program, ScreenNeed::Some(test_dom)));
+            gate.need = NeedId::from((
+                &mut *program,
                 ScreenNeed::Both {
                     left: gate.need,
                     right: some_dom,
                 },
-            );
+            ));
             let parent_dom = if test_dom == DOMAIN_EMPTY {
                 DOMAIN_EMPTY
             } else {
-                add_domain_inst(program, ScreenDomain::Parents(test_dom))
+                DomainId::from((&mut *program, ScreenDomain::Parents(test_dom)))
             };
-            gate.domain = add_domain_inst(
-                program,
+            gate.domain = DomainId::from((
+                &mut *program,
                 ScreenDomain::Both {
                     left: gate.domain,
                     right: parent_dom,
                 },
-            );
+            ));
             PatternValidity::Refused
         }
         DomainColumnAlignment::EdgeParent | DomainColumnAlignment::Different => {
-            let some_dom = add_need_inst(program, ScreenNeed::Some(test_dom));
-            gate.need = add_need_inst(
-                program,
+            let some_dom = NeedId::from((&mut *program, ScreenNeed::Some(test_dom)));
+            gate.need = NeedId::from((
+                &mut *program,
                 ScreenNeed::Both {
                     left: gate.need,
                     right: some_dom,
                 },
-            );
+            ));
             PatternValidity::Refused
         }
     }
@@ -3178,14 +3236,14 @@ fn apply_exact_literal_test(
             let mut kind_dom = DOMAIN_EMPTY;
             for literal in literals {
                 if let Some(&kind_bits) = target.kinds.get(&literal) {
-                    let one = add_domain_inst(program, ScreenDomain::Kind(kind_bits));
-                    kind_dom = add_domain_inst(
-                        program,
+                    let one = DomainId::from((&mut *program, ScreenDomain::Kind(kind_bits)));
+                    kind_dom = DomainId::from((
+                        &mut *program,
                         ScreenDomain::Either {
                             left: kind_dom,
                             right: one,
                         },
-                    );
+                    ));
                 }
             }
             Some(attach_aligned_tree_domain(
@@ -3211,14 +3269,14 @@ fn apply_exact_literal_test(
                 if let Some(&field_code) = target.fields.get(&literal)
                     && field_code != FieldCode::from(0_u16)
                 {
-                    let one = add_domain_inst(program, ScreenDomain::Field(field_code));
-                    field_dom = add_domain_inst(
-                        program,
+                    let one = DomainId::from((&mut *program, ScreenDomain::Field(field_code)));
+                    field_dom = DomainId::from((
+                        &mut *program,
                         ScreenDomain::Either {
                             left: field_dom,
                             right: one,
                         },
-                    );
+                    ));
                 }
             }
             Some(attach_aligned_tree_domain(
@@ -3233,14 +3291,14 @@ fn apply_exact_literal_test(
             let literals = exact_literal_globs(test, symbols)?;
             let mut text_dom = DOMAIN_EMPTY;
             for literal in literals {
-                let one = add_domain_inst(program, ScreenDomain::Text(literal));
-                text_dom = add_domain_inst(
-                    program,
+                let one = DomainId::from((&mut *program, ScreenDomain::Text(literal)));
+                text_dom = DomainId::from((
+                    &mut *program,
                     ScreenDomain::Either {
                         left: text_dom,
                         right: one,
                     },
-                );
+                ));
             }
             Some(attach_aligned_tree_domain(
                 program,
@@ -3299,73 +3357,73 @@ fn attach_pattern(
     if let ColumnProvenance::FactColumn { column, .. } = meta.provenance
         && let Some(slot) = meta.fact_slot
     {
-        let m_need = add_need_inst(
-            program,
+        let m_need = NeedId::from((
+            &mut *program,
             ScreenNeed::FactColumnMatches {
                 slot,
                 column,
                 pattern: pat_slot,
                 polarity: Polarity::Positive,
             },
-        );
-        gate.need = add_need_inst(
-            program,
+        ));
+        gate.need = NeedId::from((
+            &mut *program,
             ScreenNeed::Both {
                 left: gate.need,
                 right: m_need,
             },
-        );
-        let m_dom = add_domain_inst(
-            program,
+        ));
+        let m_dom = DomainId::from((
+            &mut *program,
             ScreenDomain::FactMatching {
                 slot,
                 column,
                 pattern: pat_slot,
                 polarity: Polarity::Positive,
             },
-        );
-        gate.domain = add_domain_inst(
-            program,
+        ));
+        gate.domain = DomainId::from((
+            &mut *program,
             ScreenDomain::Both {
                 left: gate.domain,
                 right: m_dom,
             },
-        );
+        ));
     } else if meta.provenance == ColumnProvenance::SourceText {
         let narrowed_syntax_domain = meta.alignment == DomainColumnAlignment::SameNode
             && gate.domain != DOMAIN_ANY
             && is_syntax_only_domain(program, gate.domain) == Presence::Present;
         if !narrowed_syntax_domain {
-            let m_need = add_need_inst(
-                program,
+            let m_need = NeedId::from((
+                &mut *program,
                 ScreenNeed::SyntaxMatches {
                     pattern: pat_slot,
                     polarity: Polarity::Positive,
                 },
-            );
-            gate.need = add_need_inst(
-                program,
+            ));
+            gate.need = NeedId::from((
+                &mut *program,
                 ScreenNeed::Both {
                     left: gate.need,
                     right: m_need,
                 },
-            );
+            ));
         }
         if meta.alignment == DomainColumnAlignment::SameNode {
-            let m_dom = add_domain_inst(
-                program,
+            let m_dom = DomainId::from((
+                &mut *program,
                 ScreenDomain::TextMatching {
                     pattern: pat_slot,
                     polarity: Polarity::Positive,
                 },
-            );
-            gate.domain = add_domain_inst(
-                program,
+            ));
+            gate.domain = DomainId::from((
+                &mut *program,
                 ScreenDomain::Both {
                     left: gate.domain,
                     right: m_dom,
                 },
-            );
+            ));
         } else {
             *exact_valid = PatternValidity::Refused;
         }
@@ -3578,7 +3636,7 @@ fn exact_emit_key_valid(row: &ExactRowState, emit_key: &[ColumnNumber]) -> Prese
 
 impl<C, A, Desc, I> CompileServicePort for CompileService<C, A, Desc, I>
 where
-    C: PatternsServicePort,
+    C: WordPatternsServicePort,
     A: RelationFactsServicePort + Send + Sync,
     Desc: Description + Send + Sync,
     I: Instruments,
@@ -3620,10 +3678,10 @@ where
         if let Some(cached) = state.nodes.get(&node) {
             return cached.clone();
         }
-        let shape = ryo_operators::prepare::service::shape(input.plan, node);
-        let sources = ryo_operators::prepare::service::sources(input.plan, node);
-        let summary = ryo_operators::prepare::service::summary(input.plan, node);
-        let call = ryo_operators::prepare::service::call(input.plan, node);
+        let shape = PreparedNode::from((input.plan, node)).shape;
+        let sources = PreparedNode::from((input.plan, node)).sources;
+        let summary = PreparedNode::from((input.plan, node)).summary;
+        let call = PreparedNode::from((input.plan, node)).call;
         if self.exact.operator_name(call) == OperatorName::Antijoin
             && sources.len() == 2_usize
             && matches!(&summary.gate, Gate::AllOf(req) if req.0.as_ref() == [InputNumber::from(0_usize)])
@@ -3654,41 +3712,42 @@ where
         let mut dom_state =
             initial_node_domain(summary, &compiled_inputs, &input_domains, gate.domain);
         let mut need = gate.need;
-        let select_capture =
-            if let SelectCall::Select(select) = prepare::select_arguments(input.plan, node) {
-                let cx = SelectCompileCtx {
-                    node,
-                    select,
-                    sources,
-                    compiled_inputs: &compiled_inputs,
-                    summary_columns: &summary.columns,
-                    step_tests: &summary.tests,
-                    exact_valid,
-                    all_of: if matches!(summary.gate, Gate::AllOf(_)) {
-                        Presence::Present
-                    } else {
-                        Presence::Absent
-                    },
-                };
-                let cond_res = self.apply_select_overlay(
-                    state,
-                    input,
-                    cx,
-                    &mut input_domains,
-                    &mut dom_state,
-                    &mut need,
-                );
-                Some((cx, cond_res))
-            } else {
-                None
+        let select_capture = if let SelectCall::Select(select) =
+            SelectCall::from(PreparedNode::from((input.plan, node)).call)
+        {
+            let cx = SelectCompileCtx {
+                node,
+                select,
+                sources,
+                compiled_inputs: &compiled_inputs,
+                summary_columns: &summary.columns,
+                step_tests: &summary.tests,
+                exact_valid,
+                all_of: if matches!(summary.gate, Gate::AllOf(_)) {
+                    Presence::Present
+                } else {
+                    Presence::Absent
+                },
             };
+            let cond_res = self.apply_select_overlay(
+                state,
+                input,
+                cx,
+                &mut input_domains,
+                &mut dom_state,
+                &mut need,
+            );
+            Some((cx, cond_res))
+        } else {
+            None
+        };
         if dom_state.domain != DOMAIN_ANY {
-            let some_dom = add_need_inst(&mut state.program, ScreenNeed::Some(dom_state.domain));
+            let some_dom = NeedId::from((&mut state.program, ScreenNeed::Some(dom_state.domain)));
             let both = ScreenNeed::Both {
                 left: need,
                 right: some_dom,
             };
-            need = add_need_inst(&mut state.program, both);
+            need = NeedId::from((&mut state.program, both));
         }
         let fact_slot = if let [single] = compiled_inputs.as_slice() {
             single.fact_slot
@@ -3732,7 +3791,7 @@ where
         let start = self.instruments.enter(ScreenPoint::PrepareRoots.into());
         let input = CompileInput {
             loaded: programs,
-            plan: ryo_programs::bound_plan(bound),
+            plan: BoundPlanView::from(bound).0,
             target,
         };
         let mut state = CompileState::with_scope(scope_tag);
@@ -3762,7 +3821,8 @@ where
             return Box::new([]);
         }
         let any_gate_filled = admitted.iter().any(|entry| {
-            ryo_programs::gate_reads(bound, entry.binding)
+            BoundGateReadsView::from((bound, entry.binding))
+                .0
                 .is_ok_and(|gate| !gate.gate_filled.is_empty())
         });
         let mut asked_inline: [Option<Relation>; INLINE_ASKED_RELATIONS] =
@@ -3775,11 +3835,13 @@ where
                 && self.is_provider_filled_for_file(fact.relation) == Presence::Present
                 && (!any_gate_filled
                     || admitted.iter().any(|entry| {
-                        ryo_programs::gate_reads(bound, entry.binding).is_ok_and(|gate| {
-                            gate.gate_filled
-                                .iter()
-                                .any(|filled| filled.relation == fact.relation)
-                        })
+                        BoundGateReadsView::from((bound, entry.binding))
+                            .0
+                            .is_ok_and(|gate| {
+                                gate.gate_filled
+                                    .iter()
+                                    .any(|filled| filled.relation == fact.relation)
+                            })
                     }))
             {
                 if asked_overflow.is_empty() {
@@ -3814,5 +3876,53 @@ where
         }
         asked_overflow.sort_unstable();
         asked_overflow.into_boxed_slice()
+    }
+}
+
+/// Collects every `StepNumber` referenced by a [`NodeDemand`] tree.
+fn collect_demand_steps(demand: &NodeDemand, out: &mut Vec<StepNumber>) {
+    match demand {
+        NodeDemand::Column { step, .. } => out.push(*step),
+        NodeDemand::Children(inner, _)
+        | NodeDemand::Below(inner, _)
+        | NodeDemand::Above(inner, _) => collect_demand_steps(inner, out),
+        NodeDemand::Union(items) => {
+            for item in items {
+                collect_demand_steps(item, out);
+            }
+        }
+    }
+}
+
+/// Resolves the single file-local origin step of a crossing bound, ignoring `BelowAncestorDomain`.
+#[must_use = "Use the resolved StepNumber to build a crossing's dead-origin witness root."]
+fn single_domain_step(bound: &CrossingBound) -> Option<StepNumber> {
+    let nodes = match bound {
+        CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => nodes,
+        CrossingBound::All | CrossingBound::BelowAncestorDomain(_) => return None,
+    };
+    let mut steps = Vec::new();
+    collect_demand_steps(nodes, &mut steps);
+    steps.sort_unstable();
+    steps.dedup();
+    if steps.len() == 1_usize {
+        steps.first().copied()
+    } else {
+        None
+    }
+}
+
+impl From<(&WitnessProgram, DomainId, NeedId)> for CertificateFacts {
+    fn from((program, nodes, guard): (&WitnessProgram, DomainId, NeedId)) -> Self {
+        let mut slots = Vec::new();
+        program.collect_fact_slots(nodes, &mut slots);
+        program.collect_need_fact_slots(guard, &mut slots);
+        Self(slots)
+    }
+}
+
+impl Debug for ClauseCollectionInput<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> Result<(), FmtError> {
+        Debug::fmt(&(self.symbols, self.offers, self.source_words), f)
     }
 }

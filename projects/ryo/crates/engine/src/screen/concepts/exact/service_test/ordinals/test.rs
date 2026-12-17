@@ -15,7 +15,10 @@ fn check(service: &impl ColumnMappingServicePort) {
     let first = ColumnNumber::from(0_u32);
     let last = ColumnNumber::from(4_u32);
     let shuffled = [last, first];
-    assert_eq!(service.physical_column(&shuffled, first), Some(last));
-    assert_eq!(service.physical_column(&shuffled, last), None);
-    assert_eq!(service.physical_column(&[], last), Some(last));
+    assert_eq!(
+        Option::from(service.physical_column(&shuffled, first)),
+        Some(last)
+    );
+    assert_eq!(Option::from(service.physical_column(&shuffled, last)), None);
+    assert_eq!(Option::from(service.physical_column(&[], last)), Some(last));
 }

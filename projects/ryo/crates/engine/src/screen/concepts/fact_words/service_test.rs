@@ -5,20 +5,25 @@ use crate::screen::concepts::compile::types::{
     WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::patterns::types::{CompiledMatcher, CompiledOutcome, CompiledPattern};
 use crate::screen::concepts::probe::types::PatternCheck;
 use crate::screen::concepts::witness_run::types::{NeedMemoAnswer, WitnessEvalState};
-use crate::screen::concepts::witness_scratch::interface::WitnessScratch as _;
-use crate::screen::interface::ScreenFile;
+use crate::screen::concepts::word_patterns::types::{
+    CompiledMatcher, CompiledOutcome, CompiledPattern,
+};
+use crate::screen::interface::ScreenFileServicePort;
+use crate::screen::types::ScreenText;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
     ScreenWord, WordMatch, WordScan,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_language::{ByteSlice, SourcePath};
-use ryo_operators::{
-    CompareService, CompareServicePort as _, FrontierPlace, Function, FunctionItems,
-};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_operators::CompareService;
+use ryo_operators::FunctionItems;
+use ryo_operators::compare::interface::CompareServicePort as _;
+use ryo_operators::compare::types::Function;
+use ryo_operators::prepare::types::FrontierPlace;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::interface::Catalog as _;
@@ -84,7 +89,7 @@ struct CountingWordFile<T> {
     test_text_calls: Cell<usize>,
 }
 
-impl<T: TreeReadServicePort> ScreenFile for CountingWordFile<T> {
+impl<T: TreeReadServicePort> ScreenFileServicePort for CountingWordFile<T> {
     type Reader<'r> = EmptyReader;
 
     fn tree(&self) -> &FileColumns {
@@ -121,16 +126,15 @@ impl<T: TreeReadServicePort> ScreenFile for CountingWordFile<T> {
     fn facts(&self, _relation: Relation) -> Facts<Self::Reader<'_>> {
         Facts::Unknown
     }
-    fn any_word(
+    fn word_column(
         &self,
         _relation: Relation,
         _column: ColumnNumber,
-        mut test: impl FnMut(ScreenWord<'_>) -> WordMatch,
-    ) -> WordScan {
+    ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
         self.any_word_calls
             .set(self.any_word_calls.get().saturating_add(1_usize));
-        for &id in &self.words {
-            let cell = if self.emit_raw_text == Presence::Present {
+        Facts::Rows(self.words.iter().map(|&id| {
+            if self.emit_raw_text == Presence::Present {
                 let raw = self
                     .texts
                     .get(usize::try_from(id).unwrap_or(0_usize))
@@ -139,23 +143,15 @@ impl<T: TreeReadServicePort> ScreenFile for CountingWordFile<T> {
                 ScreenWord::Text(TextBytes::from(raw))
             } else {
                 ScreenWord::Known(TextId::from(id))
-            };
-            if test(cell) == WordMatch::Matches {
-                return WordScan::Matched;
             }
-        }
-        WordScan::NoneMatched
+        }))
     }
-    fn test_text(
-        &self,
-        word: TextId,
-        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
-    ) -> WordMatch {
+    fn word_text(&self, word: TextId) -> ScreenText<'_> {
         self.test_text_calls
             .set(self.test_text_calls.get().saturating_add(1_usize));
         let idx = usize::try_from(u32::from(word)).unwrap_or(0_usize);
         let raw = self.texts.get(idx).copied().unwrap_or(b"");
-        test(TextBytes::from(raw))
+        ScreenText::Direct(raw)
     }
     fn field_words(&self) -> &[CellWord] {
         &[]

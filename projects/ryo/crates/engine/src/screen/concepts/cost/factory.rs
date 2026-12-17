@@ -7,7 +7,7 @@ use instrumentation::Instruments;
 use ryo_table::table::types::Count;
 
 /// Bind both policies and the preparation recorder.
-pub(crate) fn new<C, P, I>(compactor: C, price: P, instruments: I) -> impl CostServicePort
+pub fn new<C, P, I>(compactor: C, price: P, instruments: I) -> impl CostServicePort
 where
     C: CompactServicePort,
     P: Fn(WitnessFamily) -> Count + Send + Sync,

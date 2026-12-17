@@ -1,17 +1,19 @@
 //! Tests for `ClausesService`, clause interning, B1 gate narrowing, B2 plain-glob provenance, and early skip.
 use super::interface::ClausesServicePort;
 use super::service;
-use super::service::ClauseBinder;
 use super::types::{
     BindingClausePlan, BoundWordClause, ClauseId, ClauseList, ClauseSpelling, ClauseTable,
     CutStatus, DerivedBindingRequirements, DerivedRequirements, EarlyRetireEligibility, RawClause,
     RuleRequirements, UnsatisfiableFlag, WordClauseOrigin,
 };
-use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra as _;
+use crate::screen::concepts::clause_binding::{
+    factory as binding, interface::ClauseBindingServicePort as _,
+};
 use crate::screen::concepts::compile::types::{ClauseCollectionInput, WitnessProgram};
 use crate::screen::concepts::rule_clauses::interface::RuleClausesServicePort as _;
-use crate::screen::interface::ScreenFile;
+use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::service_test::RecordingKit;
+use crate::screen::types::ScreenText;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, NonAsciiBareWord, ParseRecovery, PositionWords,
     ProjectionCoverage, RowsKnown, ScreenScratch, ScreenTarget, ScreenWord, Screens, Verdict,
@@ -20,18 +22,53 @@ use crate::screen::types::{
 use bumpalo::Bump;
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{ByteSlice, SourcePath, SourceWords};
-use ryo_operators::{
-    AntijoinArguments, CountMark, ExpressionColumn, FrontierPlace, Function, FunctionCall,
-    HostedNumber, LiteralText, LogicalNode, OperatorCall, OperatorCatalogService, OperatorItems,
-    PlanConstant, PlanExpression, PlanInput, PlanInputList, PlanNodeId, PlanNumber, Prepare as _,
-    PreparedProgram, ProbeMark, RelationInput, RowCondition, RuleOrdinal, SelectArguments,
-    SelectItem, SelectSource, SelectedColumns, SetArguments, SourceAlias, StepInputs, StepNumber,
-    StepScope, TreeForm, TreeInput, WholeNumber, WorklistArguments,
-};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_operators::OperatorCatalogService;
+use ryo_operators::OperatorItems;
+use ryo_operators::Prepare as _;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::FunctionCall;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::AntijoinArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::SetArguments;
+use ryo_operators::operator_catalog::types::WorklistArguments;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::prepare::types::TreeInput;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
 use ryo_plan::lower::types::{BindingNumber, StepNodes};
 use ryo_plan::partition::types::RuleCut;
-use ryo_programs::{BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads};
+use ryo_programs::bind::types::BindEntry;
+use ryo_programs::bind::types::BoundEmit;
+use ryo_programs::bind::types::BoundRule;
+use ryo_programs::bind::types::FilledRead;
+use ryo_programs::bind::types::RuleReads;
 use ryo_relations::CatalogService;
 use ryo_relations::catalog::interface::Catalog as _;
 use ryo_relations::catalog::types::Relation;
@@ -101,7 +138,7 @@ struct CountingFile<'a, T> {
     field_words: &'a [CellWord],
 }
 
-impl<T: TreeReadServicePort> ScreenFile for CountingFile<'_, T> {
+impl<T: TreeReadServicePort> ScreenFileServicePort for CountingFile<'_, T> {
     type Reader<'r>
         = DummyReader
     where
@@ -140,21 +177,16 @@ impl<T: TreeReadServicePort> ScreenFile for CountingFile<'_, T> {
         let _prev = self.facts_asked.fetch_add(1_usize, Ordering::SeqCst);
         Facts::Unknown
     }
-    fn any_word(
+    fn word_column(
         &self,
         _relation: Relation,
         _column: ColumnNumber,
-        _test: impl FnMut(ScreenWord<'_>) -> WordMatch,
-    ) -> WordScan {
+    ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
         let _prev = self.any_word_asked.fetch_add(1_usize, Ordering::SeqCst);
-        WordScan::Unknown
+        Facts::<core::iter::Empty<ScreenWord<'_>>>::Unknown
     }
-    fn test_text(
-        &self,
-        _word: TextId,
-        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
-    ) -> WordMatch {
-        test(TextBytes::from(b"".as_slice()))
+    fn word_text(&self, _word: TextId) -> ScreenText<'_> {
+        ScreenText::Direct(b"".as_slice())
     }
     fn field_words(&self) -> &[CellWord] {
         self.field_words
@@ -342,10 +374,20 @@ fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
     let known = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "k:alpha",
     ))])));
-    let id_first =
-        service::intern_shape_clause(&known, &kinds, &fields, &mut shapes, &mut shape_dedup);
-    let id_second =
-        service::intern_shape_clause(&known, &kinds, &fields, &mut shapes, &mut shape_dedup);
+    let id_first = binding::new(ryo_symbols::factory::new(Off)).intern_shape_clause(
+        &known,
+        &kinds,
+        &fields,
+        &mut shapes,
+        &mut shape_dedup,
+    );
+    let id_second = binding::new(ryo_symbols::factory::new(Off)).intern_shape_clause(
+        &known,
+        &kinds,
+        &fields,
+        &mut shapes,
+        &mut shape_dedup,
+    );
     assert_eq!(
         id_first, id_second,
         "identical shape clauses must share one deduplicated ClauseId"
@@ -353,8 +395,13 @@ fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
     let unknown = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "k:missing",
     ))])));
-    let id_unknown =
-        service::intern_shape_clause(&unknown, &kinds, &fields, &mut shapes, &mut shape_dedup);
+    let id_unknown = binding::new(ryo_symbols::factory::new(Off)).intern_shape_clause(
+        &unknown,
+        &kinds,
+        &fields,
+        &mut shapes,
+        &mut shape_dedup,
+    );
     assert_eq!(
         shapes.get(id_unknown.0).map(|clause| clause.has_unknown),
         Some(Presence::Present)
@@ -365,7 +412,7 @@ fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
     let raw_word = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
         "token",
     ))])));
-    let binder = ClauseBinder::new(ryo_symbols::factory::new(Off));
+    let binder = binding::new(ryo_symbols::factory::new(Off));
     let w1 = binder.intern_word_clause(
         &raw_word,
         WordClauseOrigin::SourceText,
@@ -553,7 +600,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
     let kinds_vocab = [NameText::from("alpha"), NameText::from("beta")];
     let fields_vocab = [NameText::from("body")];
 
-    let missing_shape = service::intern_shape_clause(
+    let missing_shape = binding::new(ryo_symbols::factory::new(Off)).intern_shape_clause(
         &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
             "k:beta",
         ))]))),
@@ -562,7 +609,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
         &mut table.shape_clauses,
         &mut shape_dedup,
     );
-    let word_clause = ClauseBinder::new(ryo_symbols::factory::new(Off)).intern_word_clause(
+    let word_clause = binding::new(ryo_symbols::factory::new(Off)).intern_word_clause(
         &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
             "target",
         ))]))),
@@ -639,7 +686,7 @@ fn check(service: &impl ClausesServicePort) {
     if let Some(slot) = fields_vocab.get_mut(300_usize) {
         *slot = NameText::from("sparse_field");
     }
-    let alt_clause = service::intern_shape_clause(
+    let alt_clause = binding::new(ryo_symbols::factory::new(Off)).intern_shape_clause(
         &RawClause(Arc::new(BTreeSet::from([
             ClauseSpelling(Box::from("k:left")),
             ClauseSpelling(Box::from("f:sparse_field")),
@@ -805,7 +852,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
                 reads: RuleReads {
                     filled: Box::new([FilledRead {
                         relation: rel,
-                        demand: ryo_operators::Demand::Exists,
+                        demand: ryo_operators::prepare::types::Demand::Exists,
                     }]),
                     declared: Box::new([]),
                     tree: Box::new([]),
@@ -829,7 +876,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
         insertions: Count::from(0_usize),
     };
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let prepared = ClauseBinder::new(ryo_symbols::factory::new(Off)).bind_clause_atoms(
+    let prepared = binding::new(ryo_symbols::factory::new(Off)).bind_clause_atoms(
         &derived,
         &bound,
         ScreenTarget::Unclaimed,
@@ -919,7 +966,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
         insertions: Count::from(0_usize),
     };
     let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let prepared = ClauseBinder::new(ryo_symbols::factory::new(Off)).bind_clause_atoms(
+    let prepared = binding::new(ryo_symbols::factory::new(Off)).bind_clause_atoms(
         &derived,
         &bound,
         ScreenTarget::Unclaimed,
@@ -985,14 +1032,14 @@ fn either_preserves_shared_clauses_and_disjoins_differing_pair() {
     };
 
     let mut left = ClauseList::default();
-    left.include(&ClauseList::singleton(make(&["shared"])));
-    left.include(&ClauseList::singleton(make(&["alpha"])));
+    left &= &ClauseList::singleton(make(&["shared"]));
+    left &= &ClauseList::singleton(make(&["alpha"]));
 
     let mut right = ClauseList::default();
-    right.include(&ClauseList::singleton(make(&["shared"])));
-    right.include(&ClauseList::singleton(make(&["beta"])));
+    right &= &ClauseList::singleton(make(&["shared"]));
+    right &= &ClauseList::singleton(make(&["beta"]));
 
-    let merged = left.either(&right);
+    let merged = &left | &right;
     let rendered: Vec<Vec<String>> = merged
         .items
         .iter()

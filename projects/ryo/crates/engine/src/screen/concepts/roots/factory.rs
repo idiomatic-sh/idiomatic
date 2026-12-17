@@ -4,7 +4,7 @@ use super::service::RootsService;
 use instrumentation::Instruments;
 
 /// Bind the supplied collaborators to the screening scope.
-pub(crate) fn new<I>(instruments: I) -> impl RootsServicePort
+pub fn new<I>(instruments: I) -> impl RootsServicePort
 where
     I: Instruments,
 {

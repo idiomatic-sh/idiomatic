@@ -1,8 +1,8 @@
 //! Fact probing, lazy value-to-position indexing, and cached pattern probes.
 
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
-pub(crate) mod types;
+pub mod types;

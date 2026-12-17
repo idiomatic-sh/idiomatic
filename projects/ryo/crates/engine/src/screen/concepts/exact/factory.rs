@@ -4,11 +4,11 @@ use super::service::ExactService;
 use crate::screen::concepts::column_mapping::interface::ColumnMappingServicePort;
 use crate::screen::concepts::rule_clauses::interface::RuleClausesServicePort;
 use instrumentation::Instruments;
-use ryo_operators::OperatorCatalog;
-use ryo_relations::catalog::interface::Catalog;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 
 /// Select the caller's catalogs for both column analysis and rule clauses.
-pub(crate) fn new(
+pub fn new(
     catalog: impl Catalog + Send + Sync,
     operators: impl OperatorCatalog + Send + Sync,
     instruments: impl Instruments,

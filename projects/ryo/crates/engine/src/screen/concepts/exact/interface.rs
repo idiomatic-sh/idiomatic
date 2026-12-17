@@ -9,10 +9,14 @@ use crate::screen::concepts::compile::types::{
 };
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use rustc_hash::FxHashMap;
-use ryo_operators::{
-    BoundSource, InputNumber, OperatorCall, OperatorName, PlanNodeId, PreparedProgram,
-};
-use ryo_programs::{BoundPrograms, Programs};
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::prepare::types::BoundSource;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::{
     Expansions, FactForm, Relation, RowScope, TreeCoverage, TreeReading,
 };

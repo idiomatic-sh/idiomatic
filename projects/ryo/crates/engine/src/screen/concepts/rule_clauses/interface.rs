@@ -2,15 +2,18 @@
 use crate::screen::concepts::clauses::types::{CachedRequirementLookup, RawClause};
 use crate::screen::concepts::compile::types::ClauseCollectionInput;
 use crate::screen::concepts::exact::types::CollectedClauses;
+use crate::screen::concepts::exact::types::Proof;
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{SegmentSeparator, Spelling};
-use ryo_operators::{PlanNodeId, RuleOrdinal};
-use ryo_programs::Programs;
+use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
+use ryo_language::connection::concepts::vocabulary::types::Spelling;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_programs::load::types::Programs;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 
 /// Rule-level clause collection and caching.
-pub(crate) trait RuleClausesServicePort: WordClausesServicePort {
+pub trait RuleClausesServicePort: WordClausesServicePort {
     /// Looks up or computes file requirements for `rule` under `target` using a per-program lock.
     fn cached_rule_requirements(
         &self,
@@ -30,7 +33,7 @@ pub(crate) trait RuleClausesServicePort: WordClausesServicePort {
 }
 
 /// Derive word clauses from literals in the program dictionary.
-pub(crate) trait WordClausesServicePort {
+pub trait WordClausesServicePort {
     /// Builds one word clause from `GlobAny` `literals` using `spelling`, allowing prefix `*`/`?`
     /// wildcards ahead of the final separator for `Spelling::LastSegment` when the last segment is exact.
     fn plain_spelled_clause(
@@ -38,7 +41,7 @@ pub(crate) trait WordClausesServicePort {
         symbols: &FrozenDictionary,
         literals: &[TextId],
         spelling: Spelling,
-    ) -> Option<RawClause>;
+    ) -> Proof<RawClause>;
     /// Builds one word clause from `EndsWith` `literals` for a `Spelling::LastSegment(sep)` column
     /// when every suffix literal contains `sep` followed by a non-empty last segment.
     fn ends_with_last_segment_clause(
@@ -46,5 +49,5 @@ pub(crate) trait WordClausesServicePort {
         symbols: &FrozenDictionary,
         literals: &[TextId],
         sep: SegmentSeparator,
-    ) -> Option<RawClause>;
+    ) -> Proof<RawClause>;
 }

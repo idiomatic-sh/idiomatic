@@ -1,7 +1,8 @@
 //! Exact-certificate column types, provenance classifications, and proof descriptors.
-
+use super::constants::INLINE_EXACT_COLUMNS;
 use crate::screen::concepts::clauses::types::{ClauseList, WordClauseOrigin};
 use ryo_relations::catalog::types::Relation;
+use ryo_table::table::types::Count;
 use ryo_table::table::{schema::ColumnNumber, types::CellKind};
 
 /// A location column of a certified exact answer.
@@ -80,7 +81,7 @@ pub enum DomainColumnAlignment {
 
 /// Combined unbound shape and word clauses collected bottom-up for one prepared node.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct CollectedClauses {
+pub struct CollectedClauses {
     /// Kind (`k:<kind>`) and field (`f:<field>`) prerequisite clauses.
     pub shape: ClauseList,
     /// Candidate source-word prerequisite clauses prior to identifier filtering.
@@ -116,11 +117,12 @@ pub enum Proof<T> {
     Unproven,
 }
 
-impl<T> From<Proof<T>> for Option<T> {
-    fn from(proof: Proof<T>) -> Self {
-        match proof {
-            Proof::Proven(value) => Some(value),
-            Proof::Unproven => None,
-        }
-    }
+/// Stack-first accumulator producing `Arc<[ExactColumn]>` in one allocation for schemas up to 16 columns.
+pub(super) struct ExactColumnsBuf {
+    /// Inline stack storage covering ordinary catalog and syntax schemas without a temporary `Vec`.
+    pub(super) inline: [ExactColumn; INLINE_EXACT_COLUMNS],
+    /// Number of columns written into `inline`.
+    pub(super) inline_len: Count,
+    /// Fallback heap vector used only when a schema exceeds 16 columns.
+    pub(super) overflow: Vec<ExactColumn>,
 }

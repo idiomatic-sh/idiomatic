@@ -1,8 +1,6 @@
 //! Tests for content-screen clause types and normalization.
 
 use super::types::{ClauseAnswer, ClauseList, ClauseSpelling, FileClauseState, RawClause};
-use crate::screen::concepts::clause_algebra::interface::ClauseAlgebra as _;
-use crate::screen::concepts::clause_scratch::interface::ClauseScratch as _;
 use ryo_table::table::types::Count;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -16,8 +14,8 @@ fn clause_list_normalizes_dedups_and_combines_union_branches() {
         "k:beta",
     ))])));
     let mut list = ClauseList::singleton(left_clause.clone());
-    list.push_clause(right_clause.clone());
-    list.push_clause(left_clause.clone());
+    list &= right_clause.clone();
+    list &= left_clause.clone();
     assert_eq!(
         list.items.len(),
         2_usize,
@@ -26,7 +24,7 @@ fn clause_list_normalizes_dedups_and_combines_union_branches() {
 
     let left_branch = ClauseList::singleton(left_clause);
     let right_branch = ClauseList::singleton(right_clause);
-    let unioned = left_branch.either(&right_branch);
+    let unioned = &left_branch | &right_branch;
     assert_eq!(
         unioned.items.len(),
         1_usize,

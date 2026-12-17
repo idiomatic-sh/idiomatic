@@ -1,6 +1,6 @@
 //! Witness test pricing contract and caller-selected pricing and compaction policies.
 
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
 mod service;
 #[cfg(test)]
