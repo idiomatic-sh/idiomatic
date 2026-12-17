@@ -1,7 +1,12 @@
 //! Construct the measured file view behind its contract.
 use super::interface::FileViewServicePort;
 use super::service::FileViewService;
-use ryo_language::{Dictionaries, FileId, Instruments, NodeId, Position, TreeLookup};
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::TreeLookupServicePort as TreeLookup;
 
 /// Bind the worker's recorder and node codec once for every relation.
 pub(crate) fn new<I, C>(

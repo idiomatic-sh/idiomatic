@@ -90,3 +90,10 @@ operation = "fill.comment"
 point = "tree.text.property"
 calls = 1
 counts = {}
+
+[[points]]
+# One encoded row for each independently expected tuple in expected.rs.
+operation = "fill.comment"
+point = "relations.cells.encode-row"
+calls = 1
+counts = {}

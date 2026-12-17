@@ -3,13 +3,25 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    AbsenceCause, Coverage, EntryObservation, FilePath, GivenProjectInventory, LinkedProject,
-    ObservedEntries, ObservedEntryState, PrimaryFileRole, ProjectDependencies, ProjectEngine as _,
-    ProjectError, ProjectInputsServicePort as _, ProjectRequest, ProjectSearchScope, Relation,
-    Repository, RootPath, SourcePath,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::Relation;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 
 /// Case input type.
 type Input = ();
@@ -31,8 +43,8 @@ fn subject((): Input) -> Result<Value, Failure> {
     let language = super::factory::new(
         QuietKit,
         ProjectDependencies {
-            files: ryo_language::factory::new(QuietKit).files(),
-            context: ryo_language::factory::new(QuietKit).context(),
+            files: ryo_language::author::concepts::files::factory::new(QuietKit),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
         },
     );
     assert_eq!(
@@ -40,7 +52,7 @@ fn subject((): Input) -> Result<Value, Failure> {
         PrimaryFileRole::Source,
         "HTML source files must have PrimaryFileRole::Source"
     );
-    let observed = ObservedEntries::new(vec![EntryObservation {
+    let observed = ObservedEntries::from(vec![EntryObservation {
         path: FilePath::from("index.html".to_owned()),
         state: ObservedEntryState::File,
     }]);
@@ -59,20 +71,18 @@ fn subject((): Input) -> Result<Value, Failure> {
         wanted: &[],
     };
     assert!(
-        matches!(
-            language.entry_source(),
-            ryo_language::ProjectEntrySource::Absent
-        ),
+        matches!(language.entry_source(), ProjectEntrySource::Absent),
         "HTML declares no project entries"
     );
     let resolved = language.resolve(&request)?;
     assert_eq!(
         resolved.observed_entries.as_slice(),
-        observed.as_slice(),
+        observed.as_ref(),
         "observed entries must be preserved in order"
     );
     let manifest_count = language.manifests().len();
-    let linked_project = LinkedProject::new(language, QuietKit);
+    let linked_project =
+        ryo_language::link!(@project language,QuietKit,crate::lib_test::wiring::table(QuietKit));
     let manifest_relations = [
         Relation::PackageDependency,
         Relation::WorkspaceMember,

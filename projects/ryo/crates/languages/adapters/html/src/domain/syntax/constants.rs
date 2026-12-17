@@ -1,6 +1,7 @@
 //! The names of the `syntax` concept: the HTML vocabulary its readers match.
 
-use ryo_language::{NameText, PropertyId};
+use ryo_language::NameText;
+use ryo_language::PropertyId;
 
 /// HTML vocabulary spelling `article`.
 pub(crate) const ARTICLE: &str = "article";

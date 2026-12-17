@@ -1,6 +1,8 @@
 //! The types of the `bases` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use ryo_language::{NameText, ResolvedTarget, SourcePath};
+use ryo_language::NameText;
+use ryo_language::author::concepts::targets::types::ResolvedTarget;
+use ryo_language::author::types::SourcePath;
 
 /// What the targets of a document are resolved against: the file's own path, and the `<base href>` the document names, if it names one.
 #[derive(Clone, Debug)]
@@ -58,6 +60,6 @@ impl<'a> From<&'a LinkTarget<'_>> for NameText<'a> {
 pub(crate) enum RelativePathShape {
     /// No leading `/`, `#`, `\`, `.`, `..`, or empty segments: resolving against a root file returns verbatim.
     Normalized,
-    /// Requires path resolution via `TargetsService`.
+    /// Requires path resolution by the selected target policy.
     NeedsResolve,
 }

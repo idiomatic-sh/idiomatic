@@ -1,19 +1,50 @@
 //! Test support for the per-file `walk` use case: fake syntax port returning `WalkError::Library`,
 //! span-balance spy kit, and helper visitors for exercising `WalkUseCase::walk`.
-use crate::domain::file_view::types::HtmlScratch;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use ryo_language::author::concepts::targets::service::TargetResolutionService;
-use ryo_language::walk::interface::{
-    SyntaxOutboundPort, SyntaxReadServicePort, WalkProviderServicePort, WalkUseCase as _,
+use crate::lib_test::wiring;
+use ryo_language::AbsenceCause;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort as _, FactsServicePort, FileFactsServicePort, NamedFillServicePort as _,
+    WorkerFactsServicePort as _,
 };
-use ryo_language::{
-    AbsenceCause, BaseRoles, ByteSlice, CellsService, ColumnNumber, ColumnSet, Count, Demand,
-    DiagnosticRowsService, Dictionaries, Dictionary, Element, FactAnswer, FactSource as _,
-    FieldRequest, FileColumns, FileId, FileRelation, FileTrees, Fillers, Flag, FrozenDictionary,
-    Instruments, MeasurementCount, NamedRequest, OutcomeName, ParsedFile, ParsedVisitServicePort,
-    PointName, Position, Relation, SourcePath, SourceTextService, TargetsService, TextRoles,
-    TreeRead, WalkError, WalkParts, WalkRequest,
-};
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::NamedRequest;
+use ryo_language::connection::types::WalkRequest;
+
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::bound_walk::types::WalkParts;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -52,6 +83,7 @@ pub(crate) struct FailingSyntax;
 
 impl<I: Instruments> SyntaxOutboundPort<I> for FailingSyntax {
     type Scratch = ();
+    fn scratch(&self) {}
     type Reader<'a, Tree: TreeRead> = FailingReader;
 }
 
@@ -72,30 +104,26 @@ impl SyntaxReadServicePort for FailingReader {
 
 /// Builds a walk wired with `FailingSyntax` and a caller-provided `Instruments` spy.
 #[must_use = "returns a walk wired with FailingSyntax and the given spy kit"]
-pub(crate) fn failing_walk_with<I>(
-    instruments: I,
-) -> impl WalkProviderServicePort<Instruments = I, Scratch = HtmlScratch>
+pub(crate) fn failing_walk_with<I>(instruments: I) -> impl WalkProviderServicePort<Instruments = I>
 where
     I: Instruments,
 {
-    let words = ryo_language::testing::dictionaries::factory::new(instruments.clone());
-    let lookup = FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-        instruments.clone(),
-    ))
-    .clone();
+    let words = ryo_provider_fixtures::dictionaries(instruments.clone());
+    let lookup = FileTrees::lookup(&ryo_provider_fixtures::trees(instruments.clone())).clone();
     super::factory::new(
         instruments.clone(),
         WalkParts {
             roles: TextRoles {
                 dictionaries: words.clone(),
                 lookup: lookup.clone(),
-                cells: CellsService,
-                source: SourceTextService::owned(instruments.clone()),
-                diagnostics: DiagnosticRowsService::new(instruments.clone(), words.clone()),
-                relations: BaseRoles {
-                    links: TargetsService,
-                    base: TargetResolutionService::owned(instruments),
-                },
+                cells: ryo_provider_fixtures::cells(instruments.clone()),
+                source: wiring::source(instruments.clone()),
+                diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
+                    instruments.clone(),
+                    words.clone(),
+                    ryo_provider_fixtures::cells(instruments.clone()),
+                ),
+                relations: wiring::base_roles(instruments),
             },
             constructors: (
                 |_, _, _| FailingSyntax,
@@ -104,6 +132,7 @@ where
                 super::readers::fills::factory::new,
                 crate::domain::file_view::factory::new,
                 crate::domain::bases::factory::new,
+                crate::domain::buffers::factory::new,
                 crate::factory::build_readers,
             ),
         },
@@ -112,8 +141,7 @@ where
 
 /// Builds a walk wired with `FailingSyntax` to test `WalkError::Library` propagation.
 #[must_use = "returns a walk wired with FailingSyntax"]
-pub(crate) fn failing_walk()
--> impl WalkProviderServicePort<Instruments = QuietKit, Scratch = HtmlScratch> {
+pub(crate) fn failing_walk() -> impl WalkProviderServicePort<Instruments = QuietKit> {
     failing_walk_with(QuietKit)
 }
 
@@ -150,16 +178,28 @@ pub(crate) struct DemandVisitor<'a, W> {
     sink: ColumnSink,
 }
 
-impl<I: Instruments, W: Fillers<Instruments = I>> ParsedVisitServicePort<W>
+impl<I: Instruments, W: FillersServicePort<Instruments = I>> ParsedVisitServicePort<W>
     for DemandVisitor<'_, W>
 {
     fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
-        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
-        self.answer =
-            Some(facts.fill(self.relation, &self.demand, &mut self.words, &mut self.sink));
+        let policies = ryo_language::connection::concepts::facts::factory::new(
+            ryo_language::connection::concepts::filler_writer::factory::new(
+                ryo_provider_fixtures::cells(self.worker.instruments().clone()),
+                self.worker.instruments().clone(),
+            ),
+            self.worker.instruments().clone(),
+        );
+        let bound = bind(&policies, self.worker);
+        let mut facts = bound.open(file.model);
+
+        self.answer = Some(bind_sink(&mut facts, &mut self.sink).fill(
+            self.relation,
+            &self.demand,
+            &mut self.words,
+        ));
     }
 }
 
@@ -180,7 +220,7 @@ impl<'a, W: WalkProviderServicePort, T: TreeRead> FillProbe<'a, W, T> {
             walk,
             tree,
             words: Dictionaries::layer(
-                &ryo_language::testing::dictionaries::factory::new(kit),
+                &ryo_provider_fixtures::dictionaries(kit),
                 &FrozenDictionary::default(),
             ),
         }
@@ -193,7 +233,7 @@ impl<'a, W: WalkProviderServicePort, T: TreeRead> FillProbe<'a, W, T> {
         relation: Relation,
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
-        let mut scratch = W::Scratch::default();
+        let mut scratch = self.walk.parser_scratch();
         let tree = TreeRead::writer(&mut self.tree, W::KIND_COUNT);
         let mut visitor = DemandVisitor {
             worker: self.walk,
@@ -209,8 +249,7 @@ impl<'a, W: WalkProviderServicePort, T: TreeRead> FillProbe<'a, W, T> {
             source,
             fields: FieldRequest::Wanted,
         };
-        ryo_language::walk::factory::new(self.walk, tree, &mut scratch, &mut visitor)
-            .walk(request)?;
+        W::UseCase::from((self.walk, tree, &mut scratch, &mut visitor)).walk(request)?;
         let answer = visitor
             .answer
             .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));
@@ -234,26 +273,32 @@ pub(crate) struct UnsupportedNamedVisitor<'a, W> {
     pub(crate) unsupported: Flag,
 }
 
-impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W>
+impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W>
     for UnsupportedNamedVisitor<'_, W>
 {
     fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
-        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
+        let policies = ryo_language::connection::concepts::facts::factory::new(
+            ryo_language::connection::concepts::filler_writer::factory::new(
+                ryo_provider_fixtures::cells(*self.worker.instruments()),
+                *self.worker.instruments(),
+            ),
+            *self.worker.instruments(),
+        );
+        let bound = bind(&policies, self.worker);
+        let mut facts = bound.open(file.model);
+
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
-        let results = facts.named(
-            NamedRequest {
-                relations: &[&self.unknown],
-                words: &mut words,
-            },
-            &mut [&mut sink],
-        );
+        let results = bind_named(&mut facts, &mut [&mut sink]).named(NamedRequest {
+            relations: &[&self.unknown],
+            words: &mut words,
+        });
         self.unsupported = if matches!(results.as_slice(), [Err(WalkError::Unsupported)]) {
             Flag::Raised
         } else {
@@ -295,4 +340,27 @@ fn fixture_nodes(tree: &FileColumns) -> Vec<u32> {
         );
     }
     preorder
+}
+
+fn bind_sink<'a, F>(facts: &'a mut F, sink: &'a mut ColumnSink) -> F::Fill<'a, ColumnSink>
+where
+    F: FileFactsServicePort,
+{
+    F::Fill::from((facts, sink))
+}
+fn bind<'a, W, F>(factory: &'a F, worker: &'a W) -> F::Session<'a, W>
+where
+    W: FillersServicePort,
+    F: FactsServicePort<W::Instruments>,
+{
+    F::Session::from((factory, worker))
+}
+fn bind_named<'a, 'b, F>(
+    facts: &'a mut F,
+    sinks: &'a mut [&'b mut ColumnSink],
+) -> F::Named<'a, 'b, ColumnSink>
+where
+    F: FileFactsServicePort,
+{
+    F::Named::from((facts, sinks))
 }

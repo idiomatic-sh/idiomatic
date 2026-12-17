@@ -4,7 +4,6 @@
 use crate::domain::file_view::types::HtmlFile;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::Reference;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the `reference` relation is registered on.
 pub(super) struct ReferenceItem<I, V> {
@@ -24,23 +23,12 @@ impl<I, V> ReferenceItem<I, V> {
     }
 }
 
-impl<I, V> FillItem for ReferenceItem<I, V>
-where
-    I: Instruments,
-    V: WalkedValuesServicePort<I> + 'static,
-{
-    type Instruments = I;
-    type Relation = Reference;
-    type File<'a> = HtmlFile<'a>;
-
-    ryo_language::fills! {
-        method ReferenceItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            for row in self.values.reference_rows(file, words){rows.write(row);}
+ryo_language::fills! {
+    ReferenceItem<I, V: WalkedValuesServicePort<I>> => Reference,
+    file<'f>(HtmlFile<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.values.reference_rows(file, words) {
+            rows.write(row);
         }
+
     }
 }

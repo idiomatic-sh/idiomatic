@@ -8,10 +8,15 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{BASE, EMPTY, TARGET_PROPERTY};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind, Property, Reference};
-use ryo_language::{
-    ByteSpan, FieldCode, Instruments, NameText, Offset, PointName, PropertyId, TreeRead,
-    WrittenTarget,
-};
+use ryo_language::ByteSpan;
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::PropertyId;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
 use std::collections::HashSet;
 use swc_common::Span;
 use swc_html_ast::{Attribute, Child, Element, Namespace};

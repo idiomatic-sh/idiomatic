@@ -11,13 +11,42 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
 use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort as _;
 use crate::outbound::syntax::fixtures::contract;
-use ryo_language::{
-    ByteSlice, ByteSpan, Cells, CellsService, Count, DeclarationKind, DefinesRow,
-    DiagnosticRowsService, Dictionaries, Dictionary, FieldRequest, FileColumns, FileId, FileTrees,
-    FillItem as _, FrozenDictionary, Instruments, Missing, NameText, NodeId, Offset, Position,
-    ProseRow, ReferenceRow, RelationsItem as _, ReportText, Rows, Scope, ScopeRow, SourcePath,
-    Symbol, TextBytes, TextId, TreeRead, WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CatalogMembership;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Count;
+use ryo_language::DeclarationKind;
+use ryo_language::DefinesRow;
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::ProseRow;
+use ryo_language::ReferenceRow;
+use ryo_language::RelationsItem;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::Scope;
+use ryo_language::ScopeRow;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::concepts::fill_item::interface::FillItemServicePort as _;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -54,7 +83,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Verify the four writers share the same node identities, dictionary and section owner.
 fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &ViewProbe) {
     let source = SAMPLE;
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let writer = TreeRead::writer(&mut tree, Count::from(64_usize));
     let request = WalkRequest {
         path: SourcePath::from("doc.html"),
@@ -66,15 +95,15 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>, probe: &ViewProbe) {
     let mut scratch = HtmlScratch::default();
     let view = file_view::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
+        ryo_provider_fixtures::cells(QuietKit),
         Cells::node_id,
     );
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
         .open(TreeRead::finished(writer).as_ref(), &request);
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let defines_calls = (1, 4, 4);
@@ -260,9 +289,9 @@ fn succeeds() {
     let probe = ViewProbe::default();
     let view = file_view::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
-        CellsService,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
+        ryo_provider_fixtures::cells(QuietKit),
         Cells::node_id,
     );
     check(
@@ -283,7 +312,7 @@ fn direct_readers_use_the_injected_view() {
         source: ByteSlice::from(source.as_slice()),
         fields: FieldRequest::Wanted,
     };
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let writer = TreeRead::writer(&mut tree, Count::from(32_usize));
     contract::read(&contracts::syntax(), writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
@@ -291,45 +320,42 @@ fn direct_readers_use_the_injected_view() {
     let marker = NodeId::from(901_u64);
     let view = file_view::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
         marker,
         |value, _, _| *value,
     );
     let readers = crate::factory::build_readers(
         QuietKit,
-        DiagnosticRowsService::new(
+        ryo_language::author::concepts::diagnostics::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
         ObservedView::new(view.clone(), &probe),
     );
     let mut file = crate::fixtures::reading::file_reader(&view, &mut scratch)
         .open(TreeRead::finished(writer).as_ref(), &request);
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut comments = Captured(Vec::new());
-    readers.comment().fill(&mut file, &mut words, &mut comments);
+    bind(readers.comment(), &mut comments).fill(&mut file, &mut words);
     assert_eq!(probe.take(), (1, 1, 1));
     let [comment] = comments.0.as_slice() else {
         panic!("expected a comment")
     };
     assert_eq!(comment.id, marker);
     let mut literals = Captured(Vec::new());
-    readers
-        .string_literal()
-        .fill(&mut file, &mut words, &mut literals);
+    bind(readers.string_literal(), &mut literals).fill(&mut file, &mut words);
     assert_eq!(probe.take(), (1, 2, 1));
     let [literal] = literals.0.as_slice() else {
         panic!("expected one attribute")
     };
     assert_eq!((literal.occurrence, literal.owner), (marker, marker));
     let mut locations = Captured(Vec::new());
-    readers
-        .source_location()
-        .fill(&mut file, &mut words, &mut locations);
+    bind(readers.source_location(), &mut locations).fill(&mut file, &mut words);
     // Synthetic elements can have no source span. Every emitted location needs one id.
     assert!(locations.0.iter().any(|row| row.span == comment.span));
     assert!(locations.0.iter().any(|row| row.span == literal.span));
@@ -337,6 +363,17 @@ fn direct_readers_use_the_injected_view() {
     assert!(locations.0.iter().all(|row| row.id == marker));
 }
 
+fn bind<'a, B, R>(
+    binding: &'a B,
+    sink: &'a mut Captured<R::Row>,
+) -> B::Reader<'a, Captured<R::Row>, ()>
+where
+    B: FillBindingServicePort<Relation = R>,
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+{
+    B::Reader::from((binding, sink, ()))
+}
 fn worker_measures_each_writer() {
     macro_rules! measured {
         ($relation:ident, $name:literal, $method:literal,$pulls:literal) => {{
@@ -354,13 +391,17 @@ fn worker_measures_each_writer() {
                     "/input.html"
                 )),
             );
-            let count = check_with(fixture, ryo_language::$relation::kinds(), |path, source| {
-                point
-                    .verify_calls($pulls, || {
-                        reader.read_at::<ryo_language::$relation>(path, source)
-                    })
-                    .expect("each yielded row and the terminal pull on the worker")
-            });
+            let count = check_with(
+                fixture,
+                ryo_provider_fixtures::catalog(QuietKit).kinds(ryo_language::$relation::RELATION),
+                |path, source| {
+                    point
+                        .verify_calls($pulls, || {
+                            reader.read_at::<ryo_language::$relation>(path, source)
+                        })
+                        .expect("each yielded row and the terminal pull on the worker")
+                },
+            );
             assert_eq!(count + 1, $pulls);
         }};
     }

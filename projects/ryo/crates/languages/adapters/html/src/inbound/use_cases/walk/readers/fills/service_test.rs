@@ -5,10 +5,15 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::domain::relations::collections::relations::fixtures::contract::Source;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    AbsenceCause, Cells, CellsService, Comment, Coverage, DiagnosticRowsService, FileTrees,
-    Instruments, Relation, RelationsItem as _,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Comment;
+use ryo_language::Instruments;
+use ryo_language::Relation;
+use ryo_language::RelationsItem as _;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::Coverage;
 use ryo_replay::PointProbe;
 
 type Input = Relation;
@@ -55,22 +60,23 @@ where
 
 fn subject(input: Input) -> Value {
     let provider = crate::fixtures::contracts::linked().expect("link the production worker");
-    provider.walk().coverage(input)
+    provider.as_ref().walk.as_ref().coverage(input)
 }
 
 #[test]
 fn succeeds() {
     let readers = crate::factory::build_readers(
         QuietKit,
-        DiagnosticRowsService::new(
+        ryo_language::author::concepts::diagnostics::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
         crate::domain::file_view::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
-            CellsService,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
+            ryo_provider_fixtures::cells(QuietKit),
             Cells::node_id,
         ),
     );
@@ -89,7 +95,7 @@ fn measured_dispatch() {
         "comment/input.html",
         include_bytes!("../../../../../../tests/fixtures/relations/comment/input.html"),
     );
-    let count = contract::check_with(source, Comment::kinds(), |path, bytes| {
+    let count = contract::check_with(source, Comment::KINDS, |path, bytes| {
         point
             .verify_once(|| reader.read_at::<Comment>(path, bytes))
             .expect("one comment dispatch on the selected worker")
