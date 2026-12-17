@@ -953,9 +953,12 @@ def test_a_linux_job_that_builds_rust_without_mold_is_refused() -> None:
 
 def test_documented_ryo_checks_are_selectable() -> None:
     """The documented focused and stacked PR commands must select declared tools and groups."""
-    skill = (ROOT / ".agents/skills/asymptote/SKILL.md").read_text()
-    commands = [line for line in skill.splitlines() if "asymptote check --root projects/ryo " in line]
-    examples = "\n".join(commands)
+    plan = read(ROOT / "tools/perf/e2e-gate/PLAN.md")
+    _, heading, section = plan.partition("## Local checks for each crate\n")
+    assert heading, "Missing local Ryo check instructions in PLAN.md"
+    instructions = section.split("\n## ", 1)[0]
+    assert "From `projects/ryo`" in instructions
+    examples = "\n".join(re.findall(r"asymptote check [^`\n]+", instructions))
     tools = set(re.findall(r"--tool(?:=| )(\S+)", examples))
     groups = {group for names in re.findall(r"--groups(?:=| )(\S+)", examples) for group in names.split(",")}
     declared = tomllib.loads((ROOT / "projects/ryo/asymptote.toml").read_text())["tools"]
