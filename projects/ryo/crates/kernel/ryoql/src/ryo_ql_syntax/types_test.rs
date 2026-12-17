@@ -1,18 +1,29 @@
 //! Shared identities identify catalogs deterministically by their ordered module contents.
-use super::service;
-use super::service::{content, query_source_id_text, root, root_id, sites};
-use crate::{
-    CatalogContent, QueryBundleError, QuerySourceId, QueryTrace, QueryTraceSite, QueryView,
-};
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QueryTrace;
+use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::QueryView;
+use crate::ryo_ql_syntax::errors::QueryBundleError;
+use crate::ryo_ql_syntax::schema::CatalogContent;
+use crate::ryo_ql_syntax::schema::CatalogIdentity;
+use crate::ryo_ql_syntax::schema::CatalogSources;
+use crate::ryo_ql_syntax::schema::QueryBundle;
+use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
+use crate::ryo_ql_syntax::schema::QueryModuleSource;
+use crate::ryo_ql_syntax::schema::RyoQlQuery;
+use crate::ryo_ql_syntax::types::ModuleText;
 use std::collections::HashMap;
 
 #[test]
 fn source_and_module_catalog_preserve_bytes_order_and_identity() {
     let make = |text: &str| {
-        service::query_module_catalog_try_new(["beta", "alpha"].map(|name| {
-            service::query_module_source_try_new(name.into(), text.into())
-                .expect("nonblank identity")
-        }))
+        QueryModuleCatalog::try_from(Vec::from(["beta", "alpha"].map(|name| {
+            QueryModuleSource::try_from(ModuleText {
+                id: name.into(),
+                text: text.into(),
+            })
+            .expect("nonblank identity")
+        })))
         .expect("different names")
     };
     let catalog = make(" some text ");
@@ -20,16 +31,19 @@ fn source_and_module_catalog_preserve_bytes_order_and_identity() {
     let different = make(" other text ");
     assert_eq!(catalog, equal);
     assert_ne!(catalog, different);
-    assert_eq!(content(&catalog), CatalogContent::Modules);
+    assert_eq!(CatalogContent::from(&catalog), CatalogContent::Modules);
     assert_eq!(
-        content(&service::query_module_catalog_try_new([]).expect("empty")),
+        CatalogContent::from(&QueryModuleCatalog::try_from(Vec::from([])).expect("empty")),
         CatalogContent::Empty
     );
-    let keys = HashMap::from([(service::identity(&catalog), 1_u8)]);
-    assert_eq!(keys.get(&service::identity(&catalog.clone())), Some(&1_u8));
-    assert_eq!(keys.get(&service::identity(&equal)), Some(&1_u8));
-    assert_eq!(keys.get(&service::identity(&different)), None);
-    let docs = service::sources(&catalog)
+    let keys = HashMap::from([(CatalogIdentity::from(&catalog), 1_u8)]);
+    assert_eq!(
+        keys.get(&CatalogIdentity::from(&catalog.clone())),
+        Some(&1_u8)
+    );
+    assert_eq!(keys.get(&CatalogIdentity::from(&equal)), Some(&1_u8));
+    assert_eq!(keys.get(&CatalogIdentity::from(&different)), None);
+    let docs = CatalogSources::from(&catalog)
         .map(|source| {
             (
                 source.id.to_string(),
@@ -45,24 +59,36 @@ fn source_and_module_catalog_preserve_bytes_order_and_identity() {
             ("beta".to_owned(), "beta".to_owned(), " some text ")
         ]
     );
-    let root_doc = service::with_modules("root".into(), " literal ".into(), &catalog)
-        .expect("distinct, present root");
-    assert_eq!(<&str>::from(root(&root_doc)), " literal ");
+    let root_doc = RyoQlQuery::try_from(QueryBundle {
+        id: "root".into(),
+        text: " literal ".into(),
+        catalog: &catalog,
+    })
+    .expect("distinct, present root");
+    assert_eq!(<&str>::from(QueryView::from(&root_doc)), " literal ");
     assert_eq!(
-        <&str>::from(query_source_id_text(root_id(&root_doc))),
+        <&str>::from(QueryView::from(
+            (<&QuerySourceId>::from(&root_doc)).as_ref()
+        )),
         "root"
     );
     let doc = || {
-        service::query_module_source_try_new("alpha".into(), "".into())
-            .expect("empty module text is valid at collection")
+        QueryModuleSource::try_from(ModuleText {
+            id: "alpha".into(),
+            text: "".into(),
+        })
+        .expect("empty module text is valid at collection")
     };
     assert_eq!(
-        service::query_module_catalog_try_new([doc(), doc()]).expect_err("duplicate documents"),
+        QueryModuleCatalog::try_from(Vec::from([doc(), doc()])).expect_err("duplicate documents"),
         QueryBundleError::DuplicateSourceId {
             id: QuerySourceId::from(QueryView::from("alpha"))
         }
     );
-    assert_eq!(sites(&QueryTrace::from(Vec::new())), &[]);
+    assert_eq!(
+        AsRef::<[QueryTraceSite]>::as_ref(&QueryTrace::from(Vec::new())),
+        &[]
+    );
 }
 
 #[test]
@@ -75,6 +101,9 @@ fn cloned_traces_share_the_ordered_import_and_call_sites() {
     let expected = [site("root", "first", 3, 8), site("first", "child", 12, 19)];
     let trace = QueryTrace::from(expected.to_vec());
     let cloned = trace.clone();
-    assert_eq!(sites(&cloned), expected);
-    assert!(std::ptr::eq(sites(&trace), sites(&cloned)));
+    assert_eq!(AsRef::<[QueryTraceSite]>::as_ref(&cloned), expected);
+    assert!(std::ptr::eq(
+        AsRef::<[QueryTraceSite]>::as_ref(&trace),
+        AsRef::<[QueryTraceSite]>::as_ref(&cloned)
+    ));
 }

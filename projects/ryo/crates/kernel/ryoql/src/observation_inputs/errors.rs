@@ -1,5 +1,4 @@
 //! Invalid names in bound observation declarations.
-
 use crate::check::types::ObservationBindingName;
 use ryo_table::table::types::ColumnName;
 

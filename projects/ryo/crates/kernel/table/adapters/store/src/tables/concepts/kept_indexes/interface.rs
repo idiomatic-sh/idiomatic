@@ -8,16 +8,19 @@ use ryo_table::table::types::Count;
 use ryo_table::table::types::MatchedRows;
 
 /// Build and reuse per-column row indexes.
-pub(crate) trait KeptIndexesServicePort {
+pub trait KeptIndexesServicePort {
     /// Reserve one lazy index slot per column.
     fn new_kept(&self, width: Count) -> KeptIndexes;
     /// Borrow the existing index or build it from the supplied keys once.
+    ///
+    /// # Errors
+    /// Returns the requested column number when it lies outside the table.
     fn get_or_build<'a, K>(
         &self,
         kept: &'a KeptIndexes,
         column: ColumnNumber,
         keys: K,
-    ) -> Option<&'a ColumnIndex>
+    ) -> Result<&'a ColumnIndex, ColumnNumber>
     where
         K: ExactSizeIterator<Item = IndexKey>;
     /// Read row ordinals matching a key in index order.

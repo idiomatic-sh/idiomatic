@@ -6,7 +6,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowCount;
 
 /// Allocate located answer rows for publication.
-pub(crate) trait AnswerRowsServicePort {
+pub trait AnswerRowsServicePort {
     /// Published rows readable on any thread.
     type Answers: StoredReadServicePort + Send + Sync + 'static;
     /// Builder associated with this answer representation.

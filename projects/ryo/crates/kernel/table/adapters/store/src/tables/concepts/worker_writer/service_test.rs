@@ -170,42 +170,42 @@ where
     // Use separate writers so each publication depends on one command only.
     let before_single = service.open_pooled(&prepared, two);
     let empty_single = before_single.finish();
-    assert_eq!(RowCount::from(&empty_single), empty);
+    assert_eq!(RowCount::from(&*empty_single), empty);
     let mut single = service.open_pooled(&prepared, two);
     single.row(&[single_word]);
     let single_table = single.finish();
-    assert_eq!(RowCount::from(&single_table), one);
+    assert_eq!(RowCount::from(&*single_table), one);
     assert_eq!(reader.open(&single_table).cell(first, column), single_word);
 
     let before_selected = service.open_pooled(&prepared, two);
     let empty_selected = before_selected.finish();
-    assert_eq!(RowCount::from(&empty_selected), empty);
+    assert_eq!(RowCount::from(&*empty_selected), empty);
     let mut selected = service.open_pooled(&prepared, two);
     selected.gather([gathered_words.into_iter()].into_iter(), two);
     let gathered = selected.finish();
-    assert_eq!(RowCount::from(&gathered), two);
+    assert_eq!(RowCount::from(&*gathered), two);
     let view = reader.open(&gathered);
     assert_eq!(view.cell(first, column), gathered_words[0]);
     assert_eq!(view.cell(1.into(), column), gathered_words[1]);
 
     let before_appended = service.open_pooled(&prepared, two);
     let empty_appended = before_appended.finish();
-    assert_eq!(RowCount::from(&empty_appended), empty);
+    assert_eq!(RowCount::from(&*empty_appended), empty);
     let mut appended = service.open_pooled(&prepared, two);
     appended.append([[tail].into_iter()].into_iter(), one);
     let appended_table = appended.finish();
-    assert_eq!(RowCount::from(&appended_table), one);
+    assert_eq!(RowCount::from(&*appended_table), one);
     assert_eq!(reader.open(&appended_table).cell(first, column), tail);
 
     let width = Count::from(0);
     let copied_cells = vec![5_u64.into()];
     let before_prefix = service.open_prefix(&prepared, width, one);
     let empty_prefix = before_prefix.finish();
-    assert_eq!(RowCount::from(&empty_prefix), empty);
+    assert_eq!(RowCount::from(&*empty_prefix), empty);
     let mut prefix = service.open_prefix(&prepared, width, one);
     TableWriteServicePort::column(&mut prefix, copied_cells);
     let prefix_table = prefix.finish();
-    assert_eq!(RowCount::from(&prefix_table), one);
+    assert_eq!(RowCount::from(&*prefix_table), one);
     assert_single_column(&prefix_table, CellWord::from(5_u64), Count::from(0));
     let empty_column = Vec::<CellWord>::new();
     assert_eq!(service.open_retained(&prepared, two).take(), empty_column);
@@ -216,36 +216,39 @@ where
     cells.push(4_u64.into());
     let before_retained = service.open_retained(&prepared, two);
     let empty_retained = before_retained.finish();
-    assert_eq!(RowCount::from(&empty_retained), empty);
+    assert_eq!(RowCount::from(&*empty_retained), empty);
     let mut retained = service.open_retained(&prepared, two);
     TableFillServicePort::column(&mut retained, cells);
     let retained_table = retained.finish();
-    assert_eq!(RowCount::from(&retained_table), one);
+    assert_eq!(RowCount::from(&*retained_table), one);
     assert_single_column(&retained_table, CellWord::from(4_u64), Count::from(2));
     let submitted = vec![single_word];
     let blank = service.open_filler(&prepared);
-    assert_eq!(blank.filled().map(|table| table.inner.rows), Ok(empty));
+    assert_eq!(blank.filled().map(|table| table.as_ref().rows), Ok(empty));
     let mut single_fill = service.open_filler(&prepared);
     single_fill.column(submitted);
-    assert_eq!(single_fill.filled().map(|table| table.inner.rows), Ok(one));
+    assert_eq!(
+        single_fill.filled().map(|table| table.as_ref().rows),
+        Ok(one)
+    );
     let pair = types_test::test_shape(&[("left", CellKind::Number), ("right", CellKind::Number)]);
     let two_columns = shapes.open(&pair);
     let mut balanced = service.open_filler(&two_columns);
     balanced.column(vec![single_word]);
     balanced.column(vec![gathered_words[0]]);
-    assert_eq!(balanced.filled().map(|table| table.inner.rows), Ok(one));
+    assert_eq!(balanced.filled().map(|table| table.as_ref().rows), Ok(one));
     let mut uneven = service.open_filler(&two_columns);
     uneven.column(vec![single_word]);
     uneven.column(gathered_words.to_vec());
     assert_eq!(
-        uneven.filled().map(|table| table.inner.rows),
+        uneven.filled().map(|table| table.as_ref().rows),
         Err(TableError::UnequalColumnLengths)
     );
     let mut excess = service.open_filler(&prepared);
     excess.column(vec![1_u64.into()]);
     excess.column(vec![2_u64.into()]);
     assert_eq!(
-        excess.filled().map(|table| table.inner.rows),
+        excess.filled().map(|table| table.as_ref().rows),
         Err(TableError::WrongColumnCount {
             filled: 2.into(),
             shape: 1.into()
@@ -257,7 +260,7 @@ fn assert_single_column<C>(table: &WorkerTable<C>, word: CellWord, retained: Cou
 where
     C: WorkerTableServicePort,
 {
-    let inner = table.inner.as_ref().expect("published table");
+    let inner = table.inner_rc().expect("published table");
     let TableStorage::Owned(data) = &inner.storage else {
         panic!("expected owned columns")
     };
@@ -276,7 +279,7 @@ fn mixed_commands_append_to_the_same_batch_in_order() {
     pooled.gather([[CellWord::from(7_u64)].into_iter()].into_iter(), 1.into());
     pooled.append([[CellWord::from(3_u64)].into_iter()].into_iter(), 1.into());
     let table = pooled.finish();
-    let TableStorage::Owned(owned) = &table.inner.as_ref().expect("pooled table").storage else {
+    let TableStorage::Owned(owned) = &table.inner_rc().expect("pooled table").storage else {
         panic!("pooled writer must keep owned columns")
     };
     assert_eq!(owned.rows, RowCount::from(3));
@@ -307,7 +310,7 @@ fn provider_recovers_the_abandoned_pooled_buffer() {
     assert_eq!(
         filler
             .filled()
-            .map(|validated| validated.inner.columns.clone()),
+            .map(|validated| validated.as_ref().columns.clone()),
         Ok(vec![vec![CellWord::from(8_u64)]])
     );
 }

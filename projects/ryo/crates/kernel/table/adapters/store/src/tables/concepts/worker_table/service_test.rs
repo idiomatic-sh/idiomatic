@@ -7,6 +7,7 @@ use super::super::worker_column::types::ColumnCache;
 use super::super::worker_room::interface::WorkerRoomServicePort as _;
 use super::interface::{WorkerTable, WorkerTableServicePort};
 use super::types::{FilledInner, TableStorage};
+use crate::tables::concepts::worker_column::types::WordTranslation;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
 use crate::tables::types_test::SpanProbe;
 use crate::tables::{concepts, types_test};
@@ -31,7 +32,7 @@ fn table_rows_and_shape_report_owned_metadata() {
         RowCount::from(2),
         vec![vec![CellWord::from(1_u64), CellWord::from(2_u64)]],
     );
-    assert_eq!(RowCount::from(&table), RowCount::from(2));
+    assert_eq!(RowCount::from(&*table), RowCount::from(2));
     assert_eq!(table.shape(), Some(&shape));
 }
 
@@ -125,13 +126,13 @@ fn check<P>(
             0.into(),
             &[8_u64.into()],
             CellKind::Number,
-            None
+            WordTranslation::Original
         ),
         CellWord::from(8_u64)
     );
     let filled = single_fill(&shape, cache, service.indexes().new_kept(1.into()));
     assert_eq!(
-        RowCount::from(&service.wrap_filled(Rc::clone(&filled))),
+        RowCount::from(&*service.wrap_filled(Rc::clone(&filled))),
         RowCount::from(1)
     );
     let validated = service.wrap_filled(Rc::clone(&filled));
@@ -143,7 +144,7 @@ fn check<P>(
         Some(&shape)
     );
     assert_eq!(
-        RowCount::from(&service.wrap_owned_with_retained(
+        RowCount::from(&*service.wrap_owned_with_retained(
             shape.clone(),
             1.into(),
             vec![vec![6_u64.into()]],
@@ -156,7 +157,7 @@ fn check<P>(
         service.wrap_owned_with_retained(shape.clone(), 1.into(), retained_cells, 1.into());
     verify_retained(&retained);
     assert_eq!(
-        RowCount::from(&service.wrap_owned(shape.clone(), 1.into(), vec![vec![2_u64.into()]])),
+        RowCount::from(&*service.wrap_owned(shape.clone(), 1.into(), vec![vec![2_u64.into()]])),
         RowCount::from(1)
     );
     let vacant = service
@@ -171,7 +172,7 @@ fn check<P>(
         .expect("empty population");
     assert_eq!(service.wrap_population(vacant).shape(), Some(&shape));
     assert_eq!(
-        RowCount::from(&service.wrap_population(empty)),
+        RowCount::from(&*service.wrap_population(empty)),
         RowCount::from(0)
     );
 }

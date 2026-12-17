@@ -7,7 +7,7 @@ use instrumentation::Instruments;
 
 use std::rc::Rc;
 /// Bind dependencies to route lookups over a collection of packed files.
-pub(crate) fn new<I, R, X>(
+pub fn new<I, R, X>(
     rooms: Rc<R>,
     indexes: Rc<X>,
     instruments: I,

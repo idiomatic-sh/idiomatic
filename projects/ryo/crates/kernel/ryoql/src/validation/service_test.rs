@@ -1,40 +1,60 @@
 //! Validate complete programs through the validation contract and the checker.
 use super::errors::ValidationError;
-use crate::cases::Environment;
-use crate::{
-    Attribution, Call, Check as _, CheckError, Condition, Expression, Filter, Linking,
-    NamedRelationSchema, ObservationName, OperationName, QueryOrigin, QuerySourceId, QuerySpan,
-    QueryView, RyoQlSyntaxService, StepIdentified, StepName, StepSpelling, Syntax as _,
-    Validation as _, ValidationService, WrittenEmit, WrittenLiteral, WrittenObservation,
-    WrittenOperand, WrittenParameter, WrittenProgram, WrittenTest, cases,
-};
+use crate::cases_test as cases;
+use crate::check::errors::CheckError;
+use crate::check::interface::CheckServicePort as _;
+use crate::check::types::NamedRelationSchema;
+use crate::program::types::WrittenEmit;
+use crate::program::types::WrittenObservation;
+use crate::program::types::WrittenProgram;
+use crate::query_syntax::types::Call;
+use crate::query_syntax::types::Condition;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::Filter;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_syntax::types::WrittenTest;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::Linking;
+use crate::query_tokens::types::ObservationName;
+use crate::query_tokens::types::OperationName;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::StepIdentified;
+use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::StepSpelling;
+use crate::query_tokens::types::WrittenLiteral;
+use crate::query_tokens::types::WrittenParameter;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
+use crate::validation::interface::ValidationServicePort;
+use instrumentation::Instruments;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use instrumentation::{Instruments, Off};
-use ryo_operators::OperatorItems;
-use ryo_operators::operator_catalog::service::OperatorCatalogService;
-use ryo_relations::CatalogService;
-use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::ShapeColumn;
 use std::collections::BTreeMap;
 
 fn fixture_span() -> QuerySpan {
-    cases::span(3, 11)
+    crate::cases::span(3, 11)
 }
 
 const SOURCE: &str = "let rows = select * from \"function\"; emit rows subject file key(span);";
 
-fn validator<I>(kit: I) -> ValidationService<CatalogService, OperatorCatalogService<I>, I>
+fn validator<I>(kit: I) -> impl ValidationServicePort
 where
     I: Instruments,
 {
-    ValidationService::new(
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+    crate::validation::factory::new(
+        cases::relations(kit.clone()),
+        cases::operators(kit.clone()),
         kit,
     )
 }
 
 fn valid_program() -> WrittenProgram {
-    RyoQlSyntaxService::<Environment<Off>>::new(cases::grammar(Off), Off)
+    crate::ryo_ql_syntax::factory::new(cases::grammar(Off), Off)
         .read(SOURCE.into())
         .expect("valid step")
 }
@@ -263,7 +283,7 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
     let why = validator(Off)
         .validate(&program, &input)
         .expect_err("duplicate mismatched declarations");
-    let root_span = cases::span(0, SOURCE.len());
+    let root_span = crate::cases::span(0, SOURCE.len());
     assert!(
         matches!(why, ValidationError::IncompatibleNamed { name, span } if name.as_ref() == "function" && span == root_span)
     );
@@ -272,11 +292,11 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
         validator(Off)
             .validate(&program, &input)
             .expect("catalog owns function when no named schema does"),
-        Vec::<crate::PlanParameter>::new()
+        Vec::<crate::check::types::PlanParameter>::new()
     );
     let unknown =
         "let rows = project(from=missing, columns=[file]); emit rows subject file key(span);";
-    let missing = RyoQlSyntaxService::<Environment<Off>>::new(cases::grammar(Off), Off)
+    let missing = crate::ryo_ql_syntax::factory::new(cases::grammar(Off), Off)
         .read(unknown.into())
         .expect("a well-formed projection");
     let missing_err = validator(Off)
@@ -291,7 +311,7 @@ fn conflicting_declarations_reject_the_named_relation_at_the_request_span() {
 #[test]
 fn invalid_parameter_type_keeps_the_written_type_and_declaration_span() {
     let source = format!("param p: set<>; {SOURCE}");
-    let program = RyoQlSyntaxService::<Environment<Off>>::new(cases::grammar(Off), Off)
+    let program = crate::ryo_ql_syntax::factory::new(cases::grammar(Off), Off)
         .read(source.as_str().into())
         .expect("a syntactically valid declaration");
     let error = validator(Off)

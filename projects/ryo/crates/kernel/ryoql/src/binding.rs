@@ -1,6 +1,9 @@
 //! Binding of written RyoQL programs.
-pub(crate) mod service;
-pub(crate) mod types;
+pub mod factory;
+mod service;
+pub mod types;
 
 #[cfg(test)]
 mod service_test;
+
+pub mod interface;

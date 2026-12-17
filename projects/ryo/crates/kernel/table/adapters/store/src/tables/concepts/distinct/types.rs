@@ -31,11 +31,11 @@ pub(crate) enum DistinctKeysStorage {
 #[derive(Debug)]
 pub(crate) struct SharedKeyVec {
     /// Sorted unique words recycled to `room` on final drop.
-    pub words: RefCell<Vec<CellWord>>,
+    pub(crate) words: RefCell<Vec<CellWord>>,
     /// Cached key count.
-    pub len: Count,
+    pub(crate) len: Count,
     /// Owning worker room receiving the scratch vector on drop.
-    pub room: Rc<WorkerRoom>,
+    pub(crate) room: Rc<WorkerRoom>,
 }
 
 /// Maximum number of sorted key scratch vectors kept per worker room.
@@ -59,7 +59,7 @@ impl Drop for SharedKeyVec {
 
 /// Owned sorted unique-key iterator with independent cursor position and shared backing.
 #[derive(Debug)]
-pub(crate) struct DistinctKeys {
+pub struct DistinctKeys {
     /// Shared or inline key backing.
     pub(super) storage: DistinctKeysStorage,
     /// Zero-based index of the next key to yield.

@@ -1,9 +1,18 @@
 //! Written roots, fragments and their source locations.
-use crate::query_syntax::types::{ArgumentValue, Expression};
-use crate::query_tokens::types::{
-    Attribution, Linking, ObservationName, QueryOrigin, QuerySourceId, QuerySpan, StepIdentity,
-    StepName, TypeName, WrittenLiteral, WrittenName, WrittenParameter,
-};
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Expression;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::Linking;
+use crate::query_tokens::types::ObservationName;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::StepIdentity;
+use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::TypeName;
+use crate::query_tokens::types::WrittenLiteral;
+use crate::query_tokens::types::WrittenName;
+use crate::query_tokens::types::WrittenParameter;
 use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
 
@@ -205,7 +214,7 @@ pub(crate) struct DigestBuffered(pub usize);
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DigestLength(pub u64);
 
-/// Running SHA-256 state for computing [`crate::ryo_ql_syntax::types::CatalogDigest`].
+/// Running SHA-256 state for computing [`crate::ryo_ql_syntax::schema::CatalogDigest`].
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct CatalogDigestState {
     /// Eight 32-bit state words.

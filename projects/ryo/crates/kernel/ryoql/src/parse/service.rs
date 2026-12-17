@@ -1,20 +1,31 @@
 //! Batch reader bound to a syntax implementation and a recorder.
 use super::errors::MissingRule;
 use super::interface::ParseServicePort;
-use super::types::{
-    ParsedModules, RuleProgram, RuleText, RyoqlCount, RyoqlOutcome, RyoqlPoint, SharedProgram,
-    UnreadFragment,
-};
-use crate::program::types::{FragmentProgram, WrittenProgram};
+use crate::parse::types::ParsedModules;
+use crate::parse::types::RuleProgram;
+use crate::parse::types::RuleText;
+use crate::parse::types::RyoqlCount;
+use crate::parse::types::RyoqlOutcome;
+use crate::parse::types::RyoqlPoint;
+use crate::parse::types::SharedProgram;
+use crate::parse::types::UnreadFragment;
+use crate::program::types::FragmentProgram;
+use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::QuerySourceId;
-use crate::ryo_ql_syntax::interface::Syntax;
-use crate::ryo_ql_syntax::service as ryo_ql_syntax;
-use crate::ryo_ql_syntax::types::QueryModuleCatalog;
-use instrumentation::{
-    CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
-};
+use crate::ryo_ql_syntax::schema::CatalogSources;
+
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
+use instrumentation::CountAmount;
+use instrumentation::CountName;
+use instrumentation::Instruments;
+use instrumentation::MeasurementCount;
+use instrumentation::OutcomeName;
+use instrumentation::PointName;
 use std::collections::BTreeMap;
-use std::fmt::{Display, Formatter, Result as FmtResult};
+use std::fmt::Display;
+use std::fmt::Formatter;
+use std::fmt::Result as FmtResult;
 use std::sync::Arc;
 
 impl From<RyoqlPoint> for PointName {
@@ -102,7 +113,7 @@ pub(super) struct ParseService<S, I> {
     /// Recorder supplied when constructing this service.
     instruments: I,
 }
-impl<S: Syntax, I: Instruments> ParseService<S, I> {
+impl<S: RyoQlSyntaxServicePort, I: Instruments> ParseService<S, I> {
     /// Bind the services used for the full admission batch.
     #[must_use = "use the constructed parser to read this batch"]
     pub(super) const fn new(syntax: S, instruments: I) -> Self {
@@ -125,11 +136,11 @@ fn counts(input: CountAmount, output: CountAmount) -> [MeasurementCount; 2] {
         },
     ]
 }
-impl<S: Syntax, I: Instruments> ParseServicePort for ParseService<S, I> {
+impl<S: RyoQlSyntaxServicePort, I: Instruments> ParseServicePort for ParseService<S, I> {
     fn modules(&self, catalog: &QueryModuleCatalog) -> Result<ParsedModules, UnreadFragment> {
         let point = PointName::from(RyoqlPoint::ParseModules);
         let start = self.instruments.enter(point);
-        let result = ryo_ql_syntax::sources(catalog)
+        let result = CatalogSources::from(catalog)
             .map(|source| {
                 self.syntax
                     .read_fragment(source.id, source.text)
@@ -171,7 +182,7 @@ impl<S: Syntax, I: Instruments> ParseServicePort for ParseService<S, I> {
                 RuleText::Missing => Err(MissingRule.to_string()),
                 RuleText::Written(text) => self
                     .syntax
-                    .read(ryo_ql_syntax::query_text_text(text))
+                    .read(text.as_ref().into())
                     .map_err(|error| error.to_string()),
             };
             let outcome = match result {

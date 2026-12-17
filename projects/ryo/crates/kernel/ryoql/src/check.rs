@@ -1,8 +1,9 @@
 //! Link and check input declarations, then report program summary and origins.
 pub(crate) mod constants;
 pub mod errors;
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 pub mod types;
 
 #[cfg(test)]

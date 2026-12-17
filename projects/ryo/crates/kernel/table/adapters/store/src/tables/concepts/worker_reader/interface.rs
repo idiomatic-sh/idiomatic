@@ -5,7 +5,7 @@ use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 
 /// Open views over tables and file pieces.
-pub(crate) trait WorkerReaderServicePort<C> {
+pub trait WorkerReaderServicePort<C> {
     /// Table owned by the selected storage context.
     type Table;
     /// Borrowed reader that cannot outlive its table.

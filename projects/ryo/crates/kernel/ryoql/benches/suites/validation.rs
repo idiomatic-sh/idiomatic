@@ -1,25 +1,21 @@
 //! Original validation phase observations reached through the public checker.
-use super::check;
 use super::check::Input;
-use super::ryo_ql_syntax as syntax_suite;
-use instrumentation::{Instruments, Off};
-use ryo_operators::OperatorItems;
-use ryo_operators::operator_catalog::service::OperatorCatalogService;
-use ryo_relations::CatalogService;
-use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
-};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    Check as _, CheckError, CheckedQuery, PlanParameter, QueryRequest, Validation as _,
-    ValidationError, ValidationService, WrittenProgram,
-};
-use std::marker::PhantomData;
+use super::{check, ryo_ql_syntax as syntax_suite};
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::{CheckedQuery, PlanParameter, QueryRequest};
+use ryo_ryoql::program::types::WrittenProgram;
+use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
+use ryo_ryoql::ryo_ql_syntax::schema::{QueryBundle, QueryModuleCatalog, RyoQlQuery};
+use ryo_ryoql::validation::errors::ValidationError;
+use ryo_ryoql::validation::interface::ValidationServicePort;
 
 /// Replay the authenticated reject unregistered source expectation.
-pub(crate) struct ValidationReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for ValidationReplay<I> {
+pub(crate) struct ValidationReplay;
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for ValidationReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.validation");
     type Prepared = Input<I>;
     type Expected = (String, Vec<String>);
@@ -35,8 +31,8 @@ impl<I: Instruments> ReplayCase<I> for ValidationReplay<I> {
             .requests
             .pop()
             .ok_or_else(|| ReplayError::new("missing control captured root"))?;
-        let control_id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text).to_string();
-        let original = <&str>::from(ryo_ryoql::ryo_ql_syntax::service::root(&request.text));
+        let control_id = <&QuerySourceId>::from(&request.text).to_string();
+        let original = <&str>::from(QueryView::from(&request.text));
         let replaced = original.replace(
             &mutations.validation_relation,
             "unregistered-capture-source",
@@ -44,11 +40,11 @@ impl<I: Instruments> ReplayCase<I> for ValidationReplay<I> {
         if replaced == original {
             return Err(ReplayError::new("original control source has changed"));
         }
-        request.text = ryo_ryoql::ryo_ql_syntax::service::with_modules(
-            control_id.as_str().into(),
-            replaced.as_str().into(),
-            ryo_ryoql::ryo_ql_syntax::service::modules(&request.text),
-        )
+        request.text = RyoQlQuery::try_from(QueryBundle {
+            id: control_id.as_str().into(),
+            text: replaced.as_str().into(),
+            catalog: <&QueryModuleCatalog>::from(&request.text),
+        })
         .map_err(|error| ReplayError::new(error.to_string()))?;
         data.prepared.requests = vec![request];
         Ok(Preparation {
@@ -77,37 +73,33 @@ impl<I: Instruments> ReplayCase<I> for ValidationReplay<I> {
 
 /// Verify an unresolved emit using the independently recorded span of the original emit.
 pub(crate) struct EmitReplay;
-impl ReplayCase<RecordingKit> for EmitReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for EmitReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.missing-emit");
-    type Prepared = Input<ComponentKit>;
+    type Prepared = Input<I>;
     type Expected = Vec<String>;
     type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let mut data = check::primary(
-            capture,
-            kit.at_point("ryo_ryoql::validation::service::check_program_outputs"),
-            "rooting",
-        )?;
+        let mut data = check::primary(capture, kit, "rooting")?;
         let request = data
             .prepared
             .requests
             .first_mut()
             .ok_or_else(|| ReplayError::new("missing primary query"))?;
-        let id = ryo_ql_syntax::root_id(&request.text).to_string();
-        let original = <&str>::from(ryo_ql_syntax::root(&request.text));
+        let id = <&QuerySourceId>::from(&request.text).to_string();
+        let original = <&str>::from(QueryView::from(&request.text));
         // Both names occupy ten bytes, preserving the independently captured offsets.
         let changed = original.replacen("emit violations subject", "emit unresolved subject", 1);
         if changed == original {
             return Err(ReplayError::new("expected the captured violations emit"));
         }
-        request.text = ryo_ql_syntax::with_modules(
-            id.as_str().into(),
-            changed.as_str().into(),
-            ryo_ql_syntax::modules(&request.text),
-        )
+        request.text = RyoQlQuery::try_from(QueryBundle {
+            id: id.as_str().into(),
+            text: changed.as_str().into(),
+            catalog: <&QueryModuleCatalog>::from(&request.text),
+        })
         .map_err(|error| ReplayError::new(error.to_string()))?;
         Ok(data)
     }
@@ -141,10 +133,9 @@ impl ReplayCase<RecordingKit> for EmitReplay {
 }
 
 /// Prepared linked program and the exact input declarations of its original request.
-pub(crate) struct LinkedInput {
+pub(crate) struct LinkedInput<I> {
     /// Production validator with the selected recorder.
-    validator:
-        ValidationService<CatalogService, OperatorCatalogService<RecordingKit>, RecordingKit>,
+    validator: I,
     /// Original root and its source namespace.
     request: QueryRequest,
     /// Linked once before the standalone component clock begins.
@@ -190,30 +181,26 @@ fn linked_expected(capture: &Capture, id: &str) -> Result<usize, ReplayError> {
 
 /// Run the full validation operation independently of parsing and linking.
 pub(crate) struct LinkedReplay;
-impl ReplayCase<RecordingKit> for LinkedReplay {
+impl<K: Instruments, I: ValidationServicePort + 'static> ReplayCase<K, I> for LinkedReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.validate-linked");
-    type Prepared = LinkedInput;
+    type Prepared = LinkedInput<I>;
     type Expected = usize;
     type Output<'a> = Result<Vec<PlanParameter>, ValidationError>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let request = crate::fixtures::documents(capture)?
             .into_iter()
             .next()
             .ok_or_else(|| ReplayError::new("missing primary query"))?;
-        let id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text);
-        let expected = linked_expected(capture, &id.to_string())?;
+        let id = <&QuerySourceId>::from(&request.text);
+        let expected = linked_expected(capture, id.as_ref())?;
         let linked = check::checker(Off)
             .check(request.clone())
             .map_err(|error| ReplayError::new(error.to_string()))?
             .linked;
-        let validator = ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
-            kit,
-        );
+        let validator = kit;
         Ok(Preparation {
             prepared: LinkedInput {
                 validator,

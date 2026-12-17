@@ -1,10 +1,20 @@
 //! A call's arguments are read as the types their parameters declare, and bound parameters are substituted.
-use super::service;
-use super::types::{Bindings, FragmentBindingKey, ScalarMatch};
-use crate::{
-    ArgumentValue, Check as _, CheckError, Condition, Expression, TypeName, WrittenLiteral,
-    WrittenOperand, WrittenParameter, cases,
-};
+use super::interface::BindingServicePort as _;
+use crate::binding::types::BoundArguments;
+use crate::binding::types::CallSite;
+use crate::binding::types::FragmentBindingKey;
+use crate::cases_test as cases;
+use crate::check::errors::CheckError;
+use crate::check::interface::CheckServicePort as _;
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Condition;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QueryView;
+use crate::remapping::types::ParameterCheck;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::cells::types::Integer;
 
@@ -28,32 +38,77 @@ type Value = bool;
 type Input = Scenario;
 
 fn subject(scenario: Input) -> Value {
-    let integer = TypeName::from(String::from("integer"));
-    let parameter = ArgumentValue::Parameter(WrittenParameter::from(String::from("limit")));
-    let mut bindings = Bindings::default();
-    let previous = bindings.0.insert(
-        FragmentBindingKey("limit".into()),
-        ArgumentValue::Number(Integer::from(3)),
+    let fragment = "param limit: integer; output relation<file:file>; let rows=select file from \"function\"; return rows;";
+    let modules = cases::catalog(&[("limits", fragment)]);
+    let args = match scenario {
+        Scenario::NumberForInteger => "1",
+        Scenario::TextForInteger => "\"x\"",
+        Scenario::BoundParameter | Scenario::UnboundParameter => "$limit",
+    };
+    let source = format!(
+        r#"import run from "limits"; let a=run(limit={args}); emit a subject file key(file);"#
     );
-    assert!(previous.is_none());
+    let mut program = cases::parser().read(source.as_str().into()).expect("call");
+    let Expression::Call(call) = &mut program.steps[0].expression else {
+        panic!("call")
+    };
+    let original = call.arguments[0].value.clone();
+    let binder = super::factory::new(Off);
+    let mut inherited = BoundArguments::default();
+    let root = cases::request(&source, &modules);
+    let id = QuerySourceId::from(QueryView::from("limits"));
+    let parsed = cases::parser()
+        .read_bundle(&root.text)
+        .expect("parsed inputs");
     match scenario {
-        Scenario::NumberForInteger => {
-            service::scalar_matches(&integer, &ArgumentValue::Number(Integer::from(1)), &[])
-                == ScalarMatch::Matches
-        }
-        Scenario::TextForInteger => {
-            service::scalar_matches(
-                &integer,
-                &ArgumentValue::Text(WrittenLiteral::from(String::from("x"))),
-                &[],
-            ) == ScalarMatch::Matches
-        }
-        Scenario::BoundParameter => {
-            service::substitute_value(&parameter, &bindings)
-                == ArgumentValue::Number(Integer::from(3))
-        }
-        Scenario::UnboundParameter => {
-            service::substitute_value(&parameter, &Bindings::default()) == parameter
+        Scenario::NumberForInteger | Scenario::TextForInteger => match binder.bind_arguments(
+            &[],
+            CallSite {
+                source: &id,
+                trace: &[],
+            },
+            &parsed.fragments[&id],
+            call,
+            &[],
+            &inherited,
+        ) {
+            Ok(answer) => {
+                answer.parameters.0.get("limit") == Some(&ArgumentValue::Number(Integer::from(1)))
+            }
+            Err(error) => {
+                assert_eq!(
+                    error.to_string(),
+                    "parameter `limit` has a value of the wrong type"
+                );
+                false
+            }
+        },
+        Scenario::BoundParameter | Scenario::UnboundParameter => {
+            if matches!(scenario, Scenario::BoundParameter) {
+                let _old = inherited.parameters.0.insert(
+                    FragmentBindingKey("limit".into()),
+                    ArgumentValue::Number(Integer::from(3)),
+                );
+            }
+            binder
+                .remap_call_with_inputs(
+                    &[],
+                    call,
+                    &inherited,
+                    &[],
+                    CallSite {
+                        source: &id,
+                        trace: &[],
+                    },
+                    ParameterCheck::Lenient,
+                )
+                .expect("lenient binding");
+            call.arguments[0].value
+                == if matches!(scenario, Scenario::BoundParameter) {
+                    ArgumentValue::Number(Integer::from(3))
+                } else {
+                    original
+                }
         }
     }
 }

@@ -1,14 +1,20 @@
 //! Bound input admission proved with typed declarations and real `CheckService`.
 use super::errors::ObservationInputsError;
-use crate::{
-    BoundObservationInput, Check as _, CheckError, ObservationBindingName, ObservationColumn,
-    ObservationInputs as _, ObservationInputsService, cases,
-};
+use crate::cases_test as cases;
+use crate::check::errors::CheckError;
+use crate::check::interface::CheckServicePort as _;
+use crate::check::types::BoundObservationInput;
+use crate::check::types::ObservationBindingName;
+use crate::check::types::ObservationColumn;
+use crate::observation_inputs::interface::ObservationInputsServicePort as _;
+use crate::query_tokens::types::QueryView;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::StepScope;
-use ryo_relations::description::types::{HostRelationName, HostedRelation};
-use ryo_table::table::types::{CellKind, ColumnName};
+use ryo_operators::prepare::types::StepScope;
+use ryo_relations::description::types::HostRelationName;
+use ryo_relations::description::types::HostedRelation;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy)]
@@ -65,7 +71,7 @@ fn subject(input: Input) -> Result<Value, Failure> {
         Input::DuplicateColumn => vec![declaration("observed", &["id", "id"])],
     };
     let mut seen = BTreeSet::new();
-    let owner = ObservationInputsService::new(Off);
+    let owner = crate::observation_inputs::factory::new(Off);
     for entry in &inputs {
         owner.validate_local_input(&mut seen, &[], &hosted, entry)?;
     }
@@ -103,7 +109,7 @@ fn blank_input() {
 fn duplicate_input() {
     let error = &subject(Input::DuplicateInput).expect_err("original case is refused");
     assert!(
-        matches!(error, ObservationInputsError::SourceCollision { name } if <&str>::from(crate::check::service::observation_binding_name_text(name)) == "observed")
+        matches!(error, ObservationInputsError::SourceCollision { name } if <&str>::from(QueryView::from((name).as_ref())) == "observed")
     );
 }
 
@@ -123,7 +129,7 @@ fn catalog_collision() {
 fn hosted_collision() {
     let error = &subject(Input::HostedCollision).expect_err("original case is refused");
     assert!(
-        matches!(error, ObservationInputsError::SourceCollision { name } if <&str>::from(crate::check::service::observation_binding_name_text(name)) == "host.placed")
+        matches!(error, ObservationInputsError::SourceCollision { name } if <&str>::from(QueryView::from((name).as_ref())) == "host.placed")
     );
 }
 
@@ -131,7 +137,7 @@ fn hosted_collision() {
 fn blank_column() {
     let error = &subject(Input::BlankColumn).expect_err("original case is refused");
     assert!(
-        matches!(error, ObservationInputsError::Column { input, column } if <&str>::from(crate::check::service::observation_binding_name_text(input)) == "observed" && column.as_ref() == " ")
+        matches!(error, ObservationInputsError::Column { input, column } if <&str>::from(QueryView::from((input).as_ref())) == "observed" && column.as_ref() == " ")
     );
 }
 
@@ -139,7 +145,7 @@ fn blank_column() {
 fn duplicate_column() {
     let error = &subject(Input::DuplicateColumn).expect_err("original case is refused");
     assert!(
-        matches!(error, ObservationInputsError::Column { input, column } if <&str>::from(crate::check::service::observation_binding_name_text(input)) == "observed" && column.as_ref() == "id")
+        matches!(error, ObservationInputsError::Column { input, column } if <&str>::from(QueryView::from((input).as_ref())) == "observed" && column.as_ref() == "id")
     );
 }
 

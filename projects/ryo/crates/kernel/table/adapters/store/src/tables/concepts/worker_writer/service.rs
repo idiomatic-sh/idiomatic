@@ -1,11 +1,11 @@
 //! `WriterService`, `TableWriteServicePort`, `TableFillServicePort`, and validated-fill construction for `WorkerWriter` and `FillWriter`.
 use super::interface::WorkerWriterServicePort;
-use super::types::{FillerParts, RetentionMode, ValidatedFill, WriteState};
+use super::types::{FillerParts, RetentionMode, WriteState};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::FilledInner;
 use crate::tables::types::{StoreOutcome, StorePoint};
 use instrumentation::Instruments;
@@ -18,6 +18,7 @@ use ryo_table::table::types::{CellWord, Count, RowCount};
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use std::cell::OnceCell;
+
 use std::rc::Rc;
 
 /// A computed or retained table being written; unfinished drops return acquired columns through `P::give`.
@@ -307,10 +308,39 @@ impl<C: WorkerTableServicePort> FillWriter<C> {
     }
 }
 
-impl<C: WorkerTableServicePort> ValidatedFill<C> {
+/// Last owner of a validated fill returns its columns to the provider pool.
+#[derive(Debug)]
+pub(super) struct FillLease<C: WorkerTableServicePort> {
+    /// Provider columns and once-installed word map.
+    inner: Rc<FilledInner>,
+    /// Resource owner retained until the last shared fill is released.
+    context: Rc<C>,
+}
+impl<C: WorkerTableServicePort> AsRef<FilledInner> for FillLease<C> {
+    fn as_ref(&self) -> &FilledInner {
+        &self.inner
+    }
+}
+impl<C: WorkerTableServicePort> Clone for FillLease<C> {
+    fn clone(&self) -> Self {
+        Self::from_parts(Rc::clone(&self.inner), Rc::clone(&self.context))
+    }
+}
+impl<C: WorkerTableServicePort> Drop for FillLease<C> {
+    fn drop(&mut self) {
+        if let Some(filled) = Rc::get_mut(&mut self.inner) {
+            self.context.indexes().recycle(&mut filled.indexes);
+            let columns = core::mem::take(&mut filled.columns);
+            if !columns.is_empty() {
+                self.context.return_fill_columns(columns);
+            }
+        }
+    }
+}
+impl<C: WorkerTableServicePort> FillLease<C> {
     /// Wraps a validated `FilledInner` together with its shared worker context.
     #[must_use = "discarding the validated fill drops its filled columns"]
-    pub(crate) fn from_parts(inner: Rc<FilledInner>, context: Rc<C>) -> Self {
+    pub(super) fn from_parts(inner: Rc<FilledInner>, context: Rc<C>) -> Self {
         Self { inner, context }
     }
 }
@@ -346,6 +376,10 @@ where
 {
     type Writer = WorkerWriter<C>;
     type Filler = FillWriter<C>;
+    type Validated = FillLease<C>;
+    fn publish_fill(&self, slot: &Self::Validated) -> C::Table {
+        slot.context.wrap_filled(Rc::clone(&slot.inner))
+    }
     /// Opens a pooled `WorkerWriter` for the full width of `prepared`.
     fn open_pooled(&self, prepared: &PreparedShape, room: RowCount) -> Self::Writer {
         let start = self.instruments.enter(StorePoint::TablesWrite.into());
@@ -421,7 +455,7 @@ where
 }
 
 impl<C: WorkerTableServicePort> TableWriteServicePort for WorkerWriter<C> {
-    type Table = WorkerTable<C>;
+    type Table = C::Table;
 
     fn row(&mut self, cells: &[CellWord]) {
         let width = self.shape().as_ref().len();
@@ -469,7 +503,7 @@ impl<C: WorkerTableServicePort> TableWriteServicePort for WorkerWriter<C> {
         self.extend_columns(columns, rows);
         self.context().rooms().leave_rows(start, rows, rows);
     }
-    fn finish(mut self) -> WorkerTable<C> {
+    fn finish(mut self) -> C::Table {
         let rows = self.rows();
         let start = self
             .context()
@@ -576,7 +610,7 @@ impl<C: WorkerTableServicePort> TableFillServicePort for FillWriter<C> {
 }
 
 impl<C: WorkerTableServicePort> FillWriterServicePort for FillWriter<C> {
-    type Validated = ValidatedFill<C>;
+    type Validated = FillLease<C>;
     fn filled(self) -> Result<Self::Validated, TableError> {
         let context = Rc::clone(&self.context);
         let parts = self.into_parts();
@@ -625,7 +659,7 @@ impl<C: WorkerTableServicePort> FillWriterServicePort for FillWriter<C> {
             .outcome(StorePoint::TablesFilled.into(), StoreOutcome::Ok.into());
         context.rooms().leave_rows(start, row_count, row_count);
 
-        Ok(ValidatedFill::from_parts(
+        Ok(FillLease::from_parts(
             Rc::new(FilledInner {
                 shape,
                 rows: row_count,

@@ -19,41 +19,42 @@ use std::rc::Rc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct TableId(pub RoomStamp);
 
-/// Shared inner payload for a validated language fill (shared between `ValidatedFill` and `WorkerTable`).
+/// Shared inner payload for a validated language fill (shared between `FillLease` and `WorkerTable`).
 #[derive(Debug)]
-pub(crate) struct FilledInner {
+pub struct FilledInner {
     /// Declared shape of the filled table.
-    pub shape: Shape,
+    pub(crate) shape: Shape,
     /// Number of filled rows.
-    pub rows: RowCount,
+    pub(crate) rows: RowCount,
     /// Untranslated columns submitted by the language provider.
-    pub columns: Vec<Vec<CellWord>>,
+    pub(crate) columns: Vec<Vec<CellWord>>,
     /// Once-installed symbol map translating file-local words to run words.
-    pub word_map: OnceCell<WordMap>,
+    pub(crate) word_map: OnceCell<WordMap>,
     /// Threshold-triggered per-column translation cache.
-    pub cache: ColumnCache,
+    pub(crate) cache: ColumnCache,
     /// Lazily-built column indexes over run-namespace values.
-    pub indexes: KeptIndexes,
+    pub(crate) indexes: KeptIndexes,
 }
 
 /// Owned columnar storage for computed or retained tables.
 #[derive(Debug)]
-pub(crate) struct OwnedInner {
+pub struct OwnedInner {
     /// Declared shape of the computed or retained table.
-    pub shape: Shape,
+    pub(crate) shape: Shape,
     /// Number of stored rows.
-    pub rows: RowCount,
+    pub(crate) rows: RowCount,
     /// Owned columnar cell storage.
-    pub columns: Vec<Vec<CellWord>>,
+    pub(crate) columns: Vec<Vec<CellWord>>,
     /// Lazily-built column indexes.
-    pub indexes: KeptIndexes,
+    pub(crate) indexes: KeptIndexes,
     /// Retained cell capacity charged to `ColumnPoolServicePort::take_retained` (`0` for pooled tables).
-    pub retained_cells: Count,
+    pub(crate) retained_cells: Count,
 }
 
 /// Storage backing one `WorkerTable`.
 #[derive(Debug)]
-pub(crate) enum TableStorage {
+#[non_exhaustive]
+pub enum TableStorage {
     /// Computed or retained columnar table whose columns return to `ColumnPoolServicePort::give` on final drop.
     Owned(OwnedInner),
     /// Validated language fill whose columns return to `ColumnPoolServicePort` on final drop.
@@ -66,9 +67,17 @@ pub(crate) enum TableStorage {
 #[derive(Debug)]
 pub(crate) struct WorkerTableInner<C> {
     /// Stable domain identifier for fast same-table equality checks.
-    pub id: TableId,
+    pub(crate) id: TableId,
     /// Storage representation backing this table.
-    pub storage: TableStorage,
+    pub(crate) storage: TableStorage,
     /// Shared worker context holding pool, room, index, column, and population services.
-    pub context: Rc<C>,
+    pub(crate) context: Rc<C>,
+}
+
+/// Borrowed storage view. Only final release can detach the backing storage.
+pub(crate) enum TableView<'a, C> {
+    /// Storage lent by a live table lease.
+    Attached(&'a WorkerTableInner<C>),
+    /// The last owner has taken the storage for release.
+    Released,
 }

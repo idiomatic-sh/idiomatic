@@ -1,21 +1,39 @@
 //! Whole-document refusals and fragment source ranges.
-use super::interface::ProgramGrammar as _;
-use crate::program::interface::StepIdentities;
-use crate::program_line::interface::ProgramLines;
-use crate::program_line::types::{FragmentLine, ProgramLine};
+use crate::cases_test as cases;
+use crate::program::interface::ProgramServicePort;
+use crate::program::types::FragmentProgram;
+use crate::program::types::LetStep;
+use crate::program::types::WrittenObservation;
+use crate::program::types::WrittenProgram;
+use crate::program_line::interface::ProgramLineServicePort;
+use crate::program_line::types::FragmentLine;
+use crate::program_line::types::ProgramLine;
+use crate::program_text::interface::ProgramTextServicePort;
+use crate::query_syntax::types::Columns;
+use crate::query_syntax::types::Condition;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::Joining;
+use crate::query_syntax::types::Renaming;
+use crate::query_syntax::types::SourceReference;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_syntax::types::WrittenTest;
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::StepIdentity;
-use crate::{
-    Columns, Condition, Expression, FragmentProgram, Joining, LetStep, ProgramIdentityService,
-    ProgramLineService, ProgramTextService, QuerySourceId, QuerySyntaxService, QueryTokensService,
-    QueryView, ReadDocuments as _, Renaming, SourceReference, StepIdentified, StepName,
-    Syntax as _, SyntaxError, WrittenObservation, WrittenOperand, WrittenProgram, WrittenTest,
-    cases,
-};
+use crate::query_tokens::types::StepName;
+use crate::ryo_ql_syntax::errors::SyntaxError;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
+use crate::ryo_ql_syntax::schema::QueryBundle;
+use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
+use crate::ryo_ql_syntax::schema::QueryModuleSource;
+use crate::ryo_ql_syntax::schema::RyoQlQuery;
+use crate::ryo_ql_syntax::types::ModuleText;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use winnow::error::{ContextError, ErrMode};
-use winnow::stream::{LocatingSlice, Stream as _};
-use winnow::{ModalResult, Parser as _};
+use winnow::stream::Stream as _;
 
 const FRAGMENT_DOCUMENT: &str = "import nested from \"shared/predicate\";\ninput candidates: relation<id: node, file: file, span: span, line: number>;\nparam inline-pattern: string;\nparam range-pattern: string;\noutput relation<id: node, file: file, span: span>;\nlet violations = select id, file, span from candidates;\nreturn violations;";
 const MISSPELLED: &str = "let a = selekt * from \"x\"; emit a subject path key(path);";
@@ -25,19 +43,19 @@ const UNCLOSED: &str = "let a = select * from \"syntax-tree\" where (kind = \"a\
 const DANGLING_OR: &str = "let a = select * from \"syntax-tree\" where kind = \"a\" or;\nemit a subject \"file\" key(\"span\");";
 #[test]
 fn fragment_emit_is_rejected_at_its_original_module_span() {
-    let fragment=crate::ryo_ql_syntax::service::query_module_source_try_new("fragment".into(),"output relation<id: node>;\nlet rows = select id from \"syntax-tree\";\nreturn rows;\nemit rows subject id key(id);".into()).unwrap();
-    let modules = crate::ryo_ql_syntax::service::query_module_catalog_try_new([fragment]).unwrap();
-    let bundle = crate::ryo_ql_syntax::service::with_modules(
-        "root".into(),
-        "let rows = select id from \"syntax-tree\"; emit rows subject id key(id);".into(),
-        &modules,
-    )
+    let fragment=QueryModuleSource::try_from(ModuleText{id:"fragment".into(),text:"output relation<id: node>;\nlet rows = select id from \"syntax-tree\";\nreturn rows;\nemit rows subject id key(id);".into()}).unwrap();
+    let modules = QueryModuleCatalog::try_from(Vec::from([fragment])).unwrap();
+    let bundle = RyoQlQuery::try_from(QueryBundle {
+        id: "root".into(),
+        text: "let rows = select id from \"syntax-tree\"; emit rows subject id key(id);".into(),
+        catalog: &modules,
+    })
     .unwrap();
     let error = cases::parser()
         .read_bundle(&bundle)
         .expect_err("fragment modules have return, not emit");
     assert!(
-        matches!(error, SyntaxError::Located { origin, .. } if <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(&origin.source_id)) == "fragment" && usize::from(origin.span.start) > 0)
+        matches!(error, SyntaxError::Located { origin, .. } if <&str>::from(QueryView::from(origin.source_id.as_ref())) == "fragment" && usize::from(origin.span.start) > 0)
     );
 }
 #[test]
@@ -70,8 +88,8 @@ fn an_or_with_nothing_after_it_is_unreadable() {
 }
 #[test]
 fn fragment_document_reads_typed_signature_nested_import_and_return() {
-    let parsed = (|cursor: &mut LocatingSlice<&str>| cases::grammar(Off).fragment_program(cursor))
-        .parse(LocatingSlice::new(FRAGMENT_DOCUMENT))
+    let parsed = cases::grammar(Off)
+        .read_module(FRAGMENT_DOCUMENT.into())
         .expect("fragment has a signature and result");
     assert_eq!(parsed.imports.len(), 1);
     assert_eq!(parsed.imports[0].alias.as_ref(), "nested");
@@ -437,14 +455,12 @@ fn root_program_balances_a_complete_read_and_a_missing_emit() {
     let kit = Recorder::default();
     let reader = cases::grammar(kit.clone());
     let program = reader
-        .program(&mut LocatingSlice::new(cases::ROOT))
+        .read_program(cases::ROOT.into())
         .expect("complete root");
     assert_eq!(program.steps.len(), 1);
     assert!(matches!(
-        reader.program(&mut LocatingSlice::new(
-            "let hits=select * from \"function\";"
-        )),
-        Err(ErrMode::Cut(_))
+        reader.read_program(QueryView::from("let hits=select * from \"function\";")),
+        Err(SyntaxError::Unreadable { .. })
     ));
     let snapshot = kit.snapshot().expect("balanced parser spans");
     let thread = &snapshot.threads[&std::thread::current().id()];
@@ -454,7 +470,7 @@ fn root_program_balances_a_complete_read_and_a_missing_emit() {
 
 /// Distinguish original assignment from rebinding after syntax path expansion.
 struct MarkBindings;
-impl StepIdentities for MarkBindings {
+impl ProgramServicePort for MarkBindings {
     fn assign_root(
         &self,
         steps: &mut [LetStep],
@@ -483,10 +499,10 @@ impl StepIdentities for MarkBindings {
 
 #[test]
 fn selected_binder_receives_both_original_and_desugared_steps() {
-    let reader = ProgramTextService::new(
-        ProgramLineService::new(
-            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-            QueryTokensService::new(Off),
+    let reader = crate::program_text::factory::new(
+        crate::program_line::factory::new(
+            crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off),
+            crate::query_tokens::factory::new(Off),
             Off,
         ),
         MarkBindings,
@@ -532,24 +548,32 @@ struct StatementMarkers {
     root: WrittenProgram,
     module: FragmentProgram,
 }
-impl ProgramLines<LocatingSlice<&str>, ErrMode<ContextError>> for StatementMarkers {
-    fn line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<ProgramLine> {
-        Ok(match input.next_token() {
-            Some('s') => ProgramLine::Step(self.root.steps[0].clone()),
-            Some('e') => ProgramLine::Emit(self.root.emit.clone()),
-            other => panic!("unexpected root marker {other:?}"),
-        })
-    }
-    fn fragment_line(&self, input: &mut LocatingSlice<&str>) -> ModalResult<FragmentLine> {
-        Ok(match input.next_token() {
-            Some('o') => FragmentLine::Output {
-                signature: self.module.output.clone(),
-                span: self.module.output_span,
+impl ProgramLineServicePort<QueryCursor<'_>, GrammarFault> for StatementMarkers {
+    fn line(&self, input: &mut QueryCursor<'_>) -> Result<ProgramLine, GrammarFault> {
+        Ok(
+            match crate::ryo_ql_syntax::constants_test::read(input, |stream| {
+                Ok(stream.next_token())
+            })? {
+                Some('s') => ProgramLine::Step(self.root.steps[0].clone()),
+                Some('e') => ProgramLine::Emit(self.root.emit.clone()),
+                other => panic!("unexpected root marker {other:?}"),
             },
-            Some('s') => FragmentLine::Step(self.module.steps[0].clone()),
-            Some('r') => FragmentLine::Return(self.module.result.clone()),
-            other => panic!("unexpected module marker {other:?}"),
-        })
+        )
+    }
+    fn fragment_line(&self, input: &mut QueryCursor<'_>) -> Result<FragmentLine, GrammarFault> {
+        Ok(
+            match crate::ryo_ql_syntax::constants_test::read(input, |stream| {
+                Ok(stream.next_token())
+            })? {
+                Some('o') => FragmentLine::Output {
+                    signature: self.module.output.clone(),
+                    span: self.module.output_span,
+                },
+                Some('s') => FragmentLine::Step(self.module.steps[0].clone()),
+                Some('r') => FragmentLine::Return(self.module.result.clone()),
+                other => panic!("unexpected module marker {other:?}"),
+            },
+        )
     }
 }
 
@@ -562,12 +586,12 @@ fn document_assembly_uses_the_selected_statement_reader() {
     let module = standard
         .read_module(cases::FRAGMENT.into())
         .expect("fixture fragment");
-    let reader = ProgramTextService::new(
+    let reader = crate::program_text::factory::new(
         StatementMarkers {
             root: root.clone(),
             module: module.clone(),
         },
-        ProgramIdentityService::new(Off),
+        crate::program::factory::new(Off),
         Off,
     );
     assert_eq!(
@@ -578,4 +602,23 @@ fn document_assembly_uses_the_selected_statement_reader() {
         reader.read_module("o s r".into()).expect("marker fragment"),
         module
     );
+}
+
+fn check(service: &impl ProgramTextServicePort) {
+    assert_eq!(
+        service
+            .read_program(cases::ROOT.into())
+            .expect("root")
+            .steps
+            .len(),
+        1
+    );
+    assert!(matches!(
+        service.read_program("broken".into()),
+        Err(SyntaxError::Unreadable { .. })
+    ));
+}
+#[test]
+fn selected_service_contract() {
+    check(&crate::cases_test::grammar(Off));
 }

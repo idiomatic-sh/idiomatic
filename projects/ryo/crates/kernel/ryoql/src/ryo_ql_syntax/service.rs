@@ -1,214 +1,52 @@
 //! Reading syntax and assembling immutable source bundles.
 use super::errors::SyntaxError;
-use super::interface::Syntax;
-use super::schema::CheckedSourceId;
-use super::types::{
-    ArgumentName, CatalogContent, CatalogIdentity, CatalogSource, FragmentProgram, OperationName,
-    ParsedQueryBundle, QueryModuleCatalog, QueryModuleSource, QueryOrigin, QuerySourceId,
-    QueryText, QueryTrace, QueryTraceSite, QueryView, RyoQlQuery, StepSpelling, TypeName, WordText,
-    WrittenLiteral, WrittenName, WrittenParameter, WrittenProgram, WrittenRelation,
-};
-use crate::parse::types::RyoqlPoint;
-use crate::program_text::interface::ReadDocuments;
-use crate::query_tokens::types::SourceBytes;
-use crate::ryo_ql_syntax::errors::QueryBundleError;
-use instrumentation::{Instruments, PointName};
-use std::collections::BTreeMap;
-use std::fmt::{Display, Formatter, Result as FmtResult};
+use super::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::schema::CatalogSources;
 
-/// Document grammar and instrumentation selected when wiring a syntax service.
-pub trait RyoQlSyntaxEnv: Send + Sync {
-    /// Grammar selected at the application root.
-    type Documents: ReadDocuments;
-    /// The injected recorder or Off.
-    type Instruments: Instruments;
-}
-/// RyoQL grammar reader bound to its instrumentation.
+use crate::parse::types::RyoqlPoint;
+use crate::program::types::FragmentProgram;
+use crate::program::types::ParsedQueryBundle;
+use crate::program::types::WrittenProgram;
+use crate::program_text::interface::ProgramTextServicePort;
+use crate::query_tokens::types::ArgumentName;
+use crate::query_tokens::types::OperationName;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+
+use crate::query_tokens::types::QueryText;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::StepSpelling;
+use crate::query_tokens::types::TypeName;
+use crate::query_tokens::types::WordText;
+use crate::query_tokens::types::WrittenLiteral;
+use crate::query_tokens::types::WrittenName;
+use crate::query_tokens::types::WrittenParameter;
+use crate::query_tokens::types::WrittenRelation;
+use crate::ryo_ql_syntax::schema::RyoQlQuery;
+use instrumentation::Instruments;
+use instrumentation::PointName;
+use std::collections::BTreeMap;
+use std::fmt::Display;
+use std::fmt::Formatter;
+use std::fmt::Result as FmtResult;
+
+/// Retains the dependencies selected by the caller.
 #[derive(Debug)]
-pub struct RyoQlSyntaxService<E: RyoQlSyntaxEnv> {
-    /// Retained document grammar.
-    documents: E::Documents,
-    /// Recorder supplied when constructing this service.
-    instruments: E::Instruments,
+pub(super) struct RyoQlSyntaxService<S, C> {
+    /// Parse standalone and fragment documents.
+    documents: S,
+    /// Record calls for the selected instrumentation kit.
+    instruments: C,
 }
-impl<E: RyoQlSyntaxEnv> RyoQlSyntaxService<E> {
-    /// Bind the grammar and recorder for the lifetime of this service.
-    #[must_use = "use the constructed syntax reader to parse the source"]
-    pub const fn new(documents: E::Documents, instruments: E::Instruments) -> Self {
+impl<S: ProgramTextServicePort, C: Instruments> RyoQlSyntaxService<S, C> {
+    /// Retain the selected dependencies for subsequent requests.
+    pub(super) const fn new(documents: S, instruments: C) -> Self {
         Self {
             documents,
             instruments,
         }
     }
 }
-/// Borrow the import trace.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn sites(trace: &QueryTrace) -> &[QueryTraceSite] {
-    &trace.sites
-}
-/// Borrow the source id.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn root_id(query: &RyoQlQuery) -> &QuerySourceId {
-    &query.root.id
-}
-/// Borrow the exact document identifier.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn query_source_id_text(id: &QuerySourceId) -> QueryView<'_> {
-    id.0.as_ref().into()
-}
-/// Read the root source.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn root(query: &RyoQlQuery) -> QueryView<'_> {
-    (&query.root).into()
-}
-/// Read the module catalog.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn modules(query: &RyoQlQuery) -> &QueryModuleCatalog {
-    &query.modules
-}
-/// Identify the shared catalog deterministically by its ordered module contents.
-#[must_use = "use the resolved catalog identity when grouping documents"]
-pub fn identity(catalog: &QueryModuleCatalog) -> CatalogIdentity {
-    CatalogIdentity(catalog.clone())
-}
-/// Determine whether this catalog contains documents.
-#[must_use = "use the returned source information in the calling operation"]
-pub fn content(catalog: &QueryModuleCatalog) -> CatalogContent {
-    if catalog.index.modules.is_empty() {
-        CatalogContent::Empty
-    } else {
-        CatalogContent::Modules
-    }
-}
-/// Visit every module in source-id order.
-pub fn sources(catalog: &QueryModuleCatalog) -> impl Iterator<Item = CatalogSource<'_>> {
-    catalog
-        .index
-        .modules
-        .iter()
-        .map(|(id, source)| CatalogSource {
-            id,
-            name: &source.id,
-            text: source.into(),
-        })
-}
-/// Construct a source module without changing any bytes.
-///
-/// # Errors
-///
-/// Rejects a blank or whitespace-only source id.
-pub fn query_module_source_try_new(
-    id: QueryView<'_>,
-    text: QueryView<'_>,
-) -> Result<QueryModuleSource, QueryBundleError> {
-    Ok(QueryModuleSource {
-        id: QuerySourceId::from(*CheckedSourceId::try_from(id)?.as_ref()),
-        text: SourceBytes(<&str>::from(text).into()),
-    })
-}
-/// Index each module exactly once, rejecting duplicate identities.
-///
-/// # Errors
-///
-/// Rejects the first duplicate source id.
-pub fn query_module_catalog_try_new(
-    sources: impl IntoIterator<Item = QueryModuleSource>,
-) -> Result<QueryModuleCatalog, QueryBundleError> {
-    let mut indexed = BTreeMap::new();
-    for source in sources {
-        let id = source.id.clone();
-        if indexed.insert(id.clone(), source).is_some() {
-            return Err(QueryBundleError::DuplicateSourceId { id });
-        }
-    }
-    Ok(QueryModuleCatalog {
-        index: indexed.into(),
-    })
-}
-/// Bind a nonblank root to a validated catalog.
-///
-/// # Errors
-///
-/// Rejects blank root text, a blank root id or an id already present in the module catalog.
-pub fn with_modules(
-    id: QueryView<'_>,
-    text: QueryView<'_>,
-    catalog: &QueryModuleCatalog,
-) -> Result<RyoQlQuery, QueryBundleError> {
-    if <&str>::from(text).trim().is_empty() {
-        return Err(QueryBundleError::BlankRootText);
-    }
-    let root = query_module_source_try_new(id, text)?;
-    if catalog.index.modules.contains_key(&root.id) {
-        return Err(QueryBundleError::DuplicateSourceId { id: root.id });
-    }
-    Ok(RyoQlQuery {
-        root,
-        modules: catalog.clone(),
-    })
-}
-/// Validate a standalone source and assign its canonical root id.
-pub(super) fn standalone(text: QueryView<'_>) -> Result<RyoQlQuery, QueryBundleError> {
-    if <&str>::from(text).trim().is_empty() {
-        return Err(QueryBundleError::BlankQuery);
-    }
-    with_modules(
-        super::constants::STANDALONE_SOURCE.into(),
-        text,
-        &query_module_catalog_try_new([])?,
-    )
-}
-/// Borrow the original spelling.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn query_text_text(value: &QueryText) -> QueryView<'_> {
-    value.as_ref().into()
-}
-/// Borrow the original spelling.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn step_spelling_text(value: &StepSpelling) -> QueryView<'_> {
-    value.as_ref().into()
-}
-/// Borrow the original spelling.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn written_relation_text(value: &WrittenRelation) -> QueryView<'_> {
-    value.as_ref().into()
-}
-/// Borrow the original spelling.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn operation_name_text(value: &OperationName) -> QueryView<'_> {
-    value.as_ref().into()
-}
-/// Borrow the original spelling.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn argument_name_text(value: &ArgumentName) -> QueryView<'_> {
-    value.as_ref().into()
-}
-/// Borrow the original spelling.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn written_literal_text(value: &WrittenLiteral) -> QueryView<'_> {
-    value.as_ref().into()
-}
-/// Borrow the original spelling.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn word_text_text(value: &WordText) -> QueryView<'_> {
-    value.as_ref().into()
-}
-/// Borrow the original spelling.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn written_name_text(value: &WrittenName) -> QueryView<'_> {
-    value.as_ref().into()
-}
-/// Borrow the original spelling.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn written_parameter_text(value: &WrittenParameter) -> QueryView<'_> {
-    value.as_ref().into()
-}
-/// Borrow the original spelling.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn type_name_text(value: &TypeName) -> QueryView<'_> {
-    value.as_ref().into()
-}
-
 /// Attach `source_id` to an unlocated syntax refusal so root and fragment readers report
 /// identical `SyntaxError::Located` errors.
 fn locate_syntax_error(source_id: &QuerySourceId, error: SyntaxError) -> SyntaxError {
@@ -225,7 +63,9 @@ fn locate_syntax_error(source_id: &QuerySourceId, error: SyntaxError) -> SyntaxE
     }
 }
 
-impl<E: RyoQlSyntaxEnv> Syntax for RyoQlSyntaxService<E> {
+impl<S: ProgramTextServicePort, C: Instruments> RyoQlSyntaxServicePort
+    for RyoQlSyntaxService<S, C>
+{
     ///
     /// # Errors
     ///
@@ -250,7 +90,7 @@ impl<E: RyoQlSyntaxEnv> Syntax for RyoQlSyntaxService<E> {
         let result = (|| {
             let root = self.read_root(bundle)?;
             let mut fragments = BTreeMap::new();
-            for source in sources(modules(bundle)) {
+            for source in CatalogSources::from(&bundle.modules) {
                 let fragment = self.read_fragment(source.id, source.text)?;
                 let _previous_fragment = fragments.insert(source.id.clone(), fragment);
             }
@@ -289,8 +129,8 @@ impl<E: RyoQlSyntaxEnv> Syntax for RyoQlSyntaxService<E> {
             .instruments
             .enter(PointName::from(RyoqlPoint::SyntaxRoot));
         let result = self
-            .read(root(bundle))
-            .map_err(|error| locate_syntax_error(root_id(bundle), error));
+            .read((&bundle.root).into())
+            .map_err(|error| locate_syntax_error(&bundle.root.id, error));
         self.instruments.leave(start, &[]);
         result
     }

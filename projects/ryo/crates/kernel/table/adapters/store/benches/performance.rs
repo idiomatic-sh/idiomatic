@@ -1,10 +1,37 @@
 //! Register store replays across the four-corpus matrix and Divan growth workloads.
+use builder::TablesExpected;
 use builder::{AnswerReader, AnswerRows, AnswerWriter};
 use divan::{Bencher, Divan};
 use instrumentation::Off;
 use ryo_replay::{ReplayError, Suite, benches as paired};
+use ryo_store::tables::concepts::answer_rows::interface::AnswerRowsServicePort;
+use ryo_store::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
+use ryo_store::tables::concepts::packed_population::interface::PackedPopulationServicePort as _;
+use ryo_store::tables::concepts::packed_table::interface::PackedTableServicePort as _;
+use ryo_store::tables::concepts::packed_table::types::PackedTable;
+use ryo_store::tables::concepts::packed_words::interface::PackedWordsServicePort as _;
+use ryo_store::tables::concepts::packed_words::types::PackedCell;
+use ryo_store::tables::concepts::prepared_shape::interface::PreparedShapeServicePort;
+use ryo_store::tables::concepts::worker_column::interface::WorkerColumnServicePort as _;
+use ryo_store::tables::concepts::worker_column::types::{ColumnCache, WordTranslation};
+use ryo_store::tables::concepts::worker_reader::interface::WorkerReaderServicePort;
+use ryo_store::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
+use ryo_store::tables::concepts::worker_room::types::WorkerRoom;
+use ryo_store::tables::concepts::worker_table::interface::WorkerTableServicePort;
+use ryo_store::tables::concepts::{
+    answer_reader, answer_rows, answer_writer, kept_indexes, packed_population, packed_reader,
+    packed_table, packed_words, prepared_shape, worker_column, worker_reader, worker_room,
+    worker_table,
+};
+use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
+use ryo_table::column_pool::interface::ColumnPoolServicePort as _;
+use ryo_table::column_pool::types::PoolColumns;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::row_lookup::types::{IndexKey, IndexSpare};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::{AnswerLocation, CellKind, RowNumber};
 use ryo_table::table::types::{CellWord, Count, PackedColumn, RowCount};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
@@ -13,12 +40,15 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::io::{Error, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::rc::Rc;
 use std::{hint, io};
 use suites::tables::{
     AnswersReplay, AssembleReplay, DistinctReplay, EncoderReplay, FinishReplay, KeptIndexReplay,
     MatchReplay, MaterializeReplay, OwnedReplay, PackReplay, PackedOpenReplay, PostingsReplay,
     PrepareReplay, ReceiveReplay, ShortPackReplay, TablesReplay, TranslateReplay, WorkerReplay,
 };
+#[path = "../tests/support/store/builder.rs"]
+mod graph;
 
 #[path = "../tests/support/tables/builder.rs"]
 mod builder;
@@ -39,7 +69,9 @@ fn replay() -> Result<(), ReplayError> {
     let subject_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/tables");
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run_corpus_matrix_with::<KeptIndexReplay, _>(&subject_dir, builder::stores)?;
-    suite.run_corpus_matrix_with::<TablesReplay, _>(&subject_dir, builder::stores)?;
+    suite.run_corpus_matrix_with::<TablesReplay, _>(&subject_dir, |kit| {
+        (builder::stores(kit), check_components)
+    })?;
     suite.run_corpus_matrix_with::<PackReplay, _>(&subject_dir, |kit| {
         builder::stores(kit.at_point("store.tables.pack"))
     })?;
@@ -265,6 +297,206 @@ fn main() -> IoResult<()> {
             replay().map_err(Error::other)?;
         }
         _ => divan::main(),
+    }
+    Ok(())
+}
+
+/// Cross-check the direct component paths on the same capture in a separate, unmeasured room.
+fn check_components(
+    shape: &Shape,
+    keys: &[CellWord],
+    probes: &[CellWord],
+    expected: &TablesExpected,
+) -> Result<(), ReplayError> {
+    let rooms = Rc::new(worker_room::factory::new(
+        Rc::new(WorkerRoom::default()),
+        Off,
+    ));
+    let indexes = Rc::new(kept_indexes::factory::new(
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        Off,
+    ));
+    let population = packed_population::factory::new(Rc::clone(&rooms), Rc::clone(&indexes), Off);
+    let receiver = packed_table::factory::new(
+        Rc::clone(&rooms),
+        |packed| packed_reader::factory::new(packed, &Off),
+        Off,
+    );
+    let tables = Rc::new(worker_table::factory::new(
+        pool::new(Off),
+        Off,
+        rooms,
+        indexes,
+        worker_column::factory::new(Off),
+        population,
+    ));
+    let readers = worker_reader::factory::new(Off);
+    let answers = answer_rows::factory::new(
+        |decl, capacity| {
+            answer_writer::factory::new(
+                decl,
+                capacity,
+                |schema, rows| answer_reader::factory::new(schema, rows, &Off),
+                &Off,
+            )
+        },
+        Off,
+    );
+    let mut batch = AnswerRowsServicePort::open(&answers, shape, expected.rows);
+    for (line, &key) in (1_u32..).zip(keys) {
+        batch.answer(
+            Box::new([1_u64.into(), key]),
+            AnswerLocation {
+                line: line.into(),
+                column: 2_u32.into(),
+            },
+        );
+    }
+    let published = batch.finish();
+    let prepared = PreparedShapeServicePort::open(&prepared_shape::factory::new(Off), shape);
+    let factory = graph::stores(pool::new(Off), Off);
+    let mut store = factory.worker(WorkerShare(1.into()));
+    let mut writer = store.write(&prepared, expected.rows);
+    for &key in keys {
+        writer.row(&[1_u64.into(), key]);
+    }
+    let packed = store
+        .pack(
+            &writer.finish(),
+            1_u64.into(),
+            [PackedColumn::Constant(1_u64.into()), PackedColumn::Original],
+        )
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    let inspected = receiver.inspect(&packed);
+    let encoder = packed_words::factory::new(Off);
+    let payload = encoder.encode(keys);
+    let decoded: Vec<_> = (0_u32..)
+        .zip(keys)
+        .map(|(row, _)| CellWord::from(PackedCell(&payload, row.into())))
+        .collect();
+    let observed: Vec<_> = (0_u32..)
+        .zip(keys)
+        .map(|(row, _)| inspected.cell(row.into(), 1.into()))
+        .collect();
+    let published_keys: Vec<_> = (0_u32..)
+        .zip(keys)
+        .map(|(row, _)| published.cell(row.into(), 1.into()))
+        .collect();
+    if published_keys != keys
+        || observed != keys
+        || decoded != keys
+        || published.rows() != expected.rows
+        || inspected.rows() != expected.rows
+    {
+        return Err(ReplayError::new(
+            "packed keys or answer count differ from capture",
+        ));
+    }
+    check_storage(&tables, &readers, shape, keys, &packed)?;
+    check_postings(tables.indexes(), keys, probes, expected)
+}
+
+/// Compare ordered per-column postings with all captured replies.
+fn check_postings(
+    indexes: &impl KeptIndexesServicePort,
+    keys: &[CellWord],
+    probes: &[CellWord],
+    expected: &TablesExpected,
+) -> Result<(), ReplayError> {
+    let mut kept = indexes.new_kept(1.into());
+    let index = indexes
+        .get_or_build(
+            &kept,
+            0.into(),
+            keys.iter().map(|&word| IndexKey::from(u64::from(word))),
+        )
+        .map_err(|column| ReplayError::new(format!("missing key column {column:?}")))?;
+    for (&probe, rows) in probes.iter().zip(&expected.replies) {
+        let matched = indexes.rows_for(index, probe);
+        if matched.0 != rows {
+            return Err(ReplayError::new(
+                "direct postings differ from captured replies",
+            ));
+        }
+    }
+    indexes.recycle(&mut kept);
+    Ok(())
+}
+
+/// Verify owned, retained, lent and packed storage against the captured column.
+fn check_storage<C>(
+    tables: &Rc<C>,
+    readers: &impl WorkerReaderServicePort<C, Table = C::Table>,
+    shape: &Shape,
+    keys: &[CellWord],
+    packed: &PackedTable,
+) -> Result<(), ReplayError>
+where
+    C: WorkerTableServicePort,
+{
+    let rooms = tables.rooms();
+    let block = rooms.piece_block(packed);
+    let other = rooms.piece_block(packed);
+    if !Rc::ptr_eq(&block, &other) {
+        return Err(ReplayError::new("piece cache did not share a packed block"));
+    }
+    let first = std::ptr::from_ref(&*rooms.borrow_distinct());
+    let second = std::ptr::from_ref(&*rooms.borrow_distinct());
+    if first != second {
+        return Err(ReplayError::new("worker did not reuse distinct scratch"));
+    }
+    let population = tables
+        .population()
+        .assemble(shape, &[packed])
+        .map_err(|err| ReplayError::new(err.to_string()))?;
+    let full = tables.population().materialize(&population);
+    let again = tables.population().materialize(&population);
+    if !std::ptr::eq(full, again) {
+        return Err(ReplayError::new("materialized population changed on reuse"));
+    }
+    let shared = tables.wrap_population(population);
+    let rows = RowCount::from(keys.len());
+    let owned = tables.wrap_owned(
+        shape.clone(),
+        rows,
+        vec![vec![1_u64.into(); keys.len()], keys.to_vec()],
+    );
+    let mut columns = PoolColumns(Vec::new());
+    let charge = tables.pool().take_retained(rows, 2.into(), &mut columns);
+    for (column, data) in columns
+        .0
+        .iter_mut()
+        .zip([vec![1_u64.into(); keys.len()], keys.to_vec()])
+    {
+        column.extend(data);
+    }
+    let retained = tables.wrap_owned_with_retained(shape.clone(), rows, columns.0, charge);
+    let cache = ColumnCache::from(Count::from(1));
+    let cursor = tables.columns().lent_column(
+        &cache,
+        0.into(),
+        keys,
+        CellKind::Number,
+        WordTranslation::Original,
+    );
+    for table in [&owned, &retained, &shared] {
+        let reader = WorkerReaderServicePort::open(readers, table);
+        if reader.rows() != rows {
+            return Err(ReplayError::new("wrapped row count differs from capture"));
+        }
+        for (row, &key) in (0_u32..).map(RowNumber::from).zip(keys) {
+            let cell = tables.columns().lent_cell(
+                &cache,
+                0.into(),
+                row,
+                keys,
+                CellKind::Number,
+                WordTranslation::Original,
+            );
+            if cell != key || cursor.at(row) != key || reader.cell(row, 1.into()) != key {
+                return Err(ReplayError::new("storage path changed a captured key"));
+            }
+        }
     }
     Ok(())
 }

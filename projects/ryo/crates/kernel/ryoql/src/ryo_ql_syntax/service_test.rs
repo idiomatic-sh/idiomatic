@@ -1,21 +1,33 @@
 //! Source admission, catalog identity and borrowed values used by independent consumers.
-use super::service;
-use crate::cases::{Environment, ROOT};
-use crate::{
-    FragmentProgram, QueryBundleError, QueryText, QueryView, ReadDocuments, RyoQlQuery,
-    RyoQlSyntaxEnv, RyoQlSyntaxService, Syntax as _, SyntaxError, WrittenProgram, cases,
-};
+use crate::cases_test as cases;
+use crate::cases_test::ROOT;
+use crate::program::types::FragmentProgram;
+use crate::program::types::WrittenProgram;
+use crate::program_text::interface::ProgramTextServicePort;
+use crate::query_tokens::types::QueryText;
+use crate::query_tokens::types::QueryView;
+use crate::ryo_ql_syntax::errors::QueryBundleError;
+use crate::ryo_ql_syntax::errors::SyntaxError;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::schema::CatalogSources;
+use crate::ryo_ql_syntax::schema::QueryBundle;
+use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
+use crate::ryo_ql_syntax::schema::QueryModuleSource;
+use crate::ryo_ql_syntax::schema::RyoQlQuery;
+use crate::ryo_ql_syntax::types::ModuleText;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use std::collections::BTreeMap;
 
 #[test]
 fn blank_inputs_and_root_collisions_keep_their_original_refusals() {
-    let catalog = service::query_module_catalog_try_new([service::query_module_source_try_new(
-        "taken".into(),
-        "input".into(),
-    )
-    .expect("valid module")])
-    .expect("one module");
+    let catalog =
+        QueryModuleCatalog::try_from(Vec::from([QueryModuleSource::try_from(ModuleText {
+            id: "taken".into(),
+            text: "input".into(),
+        })
+        .expect("valid module")]))
+        .expect("one module");
     let cases = [
         (
             RyoQlQuery::try_from(QueryView::from(" \n")).expect_err("blank borrowed source"),
@@ -26,12 +38,21 @@ fn blank_inputs_and_root_collisions_keep_their_original_refusals() {
             (QueryBundleError::BlankQuery, "a query is not blank"),
         ),
         (
-            service::with_modules("".into(), "".into(), &catalog)
-                .expect_err("blank root bytes take priority"),
+            RyoQlQuery::try_from(QueryBundle {
+                id: "".into(),
+                text: "".into(),
+                catalog: &catalog,
+            })
+            .expect_err("blank root bytes take priority"),
             (QueryBundleError::BlankRootText, "root query text is blank"),
         ),
         (
-            service::with_modules(" ".into(), "root".into(), &catalog).expect_err("blank root id"),
+            RyoQlQuery::try_from(QueryBundle {
+                id: " ".into(),
+                text: "root".into(),
+                catalog: &catalog,
+            })
+            .expect_err("blank root id"),
             (QueryBundleError::BlankSourceId, "query source id is blank"),
         ),
     ];
@@ -49,9 +70,13 @@ fn blank_inputs_and_root_collisions_keep_their_original_refusals() {
         assert_eq!(error.to_string(), expected);
     }
     assert_eq!(
-        service::with_modules("taken".into(), "root".into(), &catalog)
-            .expect_err("collides with module")
-            .to_string(),
+        RyoQlQuery::try_from(QueryBundle {
+            id: "taken".into(),
+            text: "root".into(),
+            catalog: &catalog
+        })
+        .expect_err("collides with module")
+        .to_string(),
         "query source id `taken` is duplicated"
     );
 }
@@ -75,7 +100,7 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
         example: "let found = select * from \"function\"; emit found subject \"file\" key(\"span\");",
     },
     GrammarLine {
-        name: "line",
+        name: "parse_line",
         form: "import_line | parameter_line | step_line | observe_line | emit_line",
         example: "let found = select * from \"function\";",
     },
@@ -90,7 +115,7 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
         example: "input rows: relation<id: node>; output relation<id: node>; let result = select id from rows; return result;",
     },
     GrammarLine {
-        name: "fragment_line",
+        name: "parse_fragment_line",
         form: "import_line | fragment_input_line | parameter_line | fragment_output_line | step_line | fragment_return_line",
         example: "input rows: relation<id: node>;",
     },
@@ -135,7 +160,7 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
         example: "emit found subject \"file\" key(\"span\");",
     },
     GrammarLine {
-        name: "expression",
+        name: "parse_expression",
         form: "select | call",
         example: "select * from \"function\"",
     },
@@ -245,7 +270,7 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
         example: "l.\"span\"",
     },
     GrammarLine {
-        name: "call",
+        name: "parse_call",
         form: "word \"(\" [ argument { \",\" argument } [ \",\" ] ] \")\", word being an operator",
         example: "project(from=found, columns=[\"path\"])",
     },
@@ -295,8 +320,7 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
 #[test]
 fn read_records_one_entry_for_each_complete_root_and_refusal() {
     let kit = Recorder::default();
-    let reader =
-        RyoQlSyntaxService::<Environment<Recorder>>::new(cases::grammar(kit.clone()), kit.clone());
+    let reader = crate::ryo_ql_syntax::factory::new(cases::grammar(kit.clone()), kit.clone());
     let program = reader.read(ROOT.into()).expect("valid root");
     assert_eq!(program.steps.len(), 1);
     assert_eq!(program.emit.step.0.to_string(), "hits");
@@ -311,7 +335,7 @@ fn read_records_one_entry_for_each_complete_root_and_refusal() {
 
 #[test]
 fn truncated_step_preserves_the_captured_refusal_and_offset() {
-    let reader = RyoQlSyntaxService::<Environment<Off>>::new(cases::grammar(Off), Off);
+    let reader = crate::ryo_ql_syntax::factory::new(cases::grammar(Off), Off);
     let refusal = reader
         .read("let nope = ;".into())
         .expect_err("missing right-hand side");
@@ -321,13 +345,9 @@ fn truncated_step_preserves_the_captured_refusal_and_offset() {
     );
 }
 
-struct Selected;
 struct Grammar(WrittenProgram, FragmentProgram);
-impl RyoQlSyntaxEnv for Selected {
-    type Instruments = Recorder;
-    type Documents = Grammar;
-}
-impl ReadDocuments for Grammar {
+
+impl ProgramTextServicePort for Grammar {
     fn read_program(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError> {
         assert_eq!(<&str>::from(text), "root placeholder");
         Ok(self.0.clone())
@@ -345,7 +365,7 @@ fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
         "root placeholder",
         &cases::catalog(&[("chosen", "module placeholder")]),
     );
-    let id = service::sources(service::modules(&request.text))
+    let id = CatalogSources::from(<&QueryModuleCatalog>::from(&request.text))
         .next()
         .expect("named document")
         .id;
@@ -353,13 +373,10 @@ fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
         .read_fragment(id, cases::FRAGMENT.into())
         .expect("fixture fragment");
     let parser =
-        RyoQlSyntaxService::<Selected>::new(Grammar(root.clone(), module.clone()), kit.clone());
+        crate::ryo_ql_syntax::factory::new(Grammar(root.clone(), module.clone()), kit.clone());
     let actual = parser.read_bundle(&request.text).expect("selected grammar");
     assert_eq!(actual.root, root);
-    assert_eq!(
-        actual.fragments,
-        std::collections::BTreeMap::from([(id.clone(), module)])
-    );
+    assert_eq!(actual.fragments, BTreeMap::from([(id.clone(), module)]));
     let recording = kit.snapshot().expect("replacement balances syntax clocks");
     let points = &recording.threads[&std::thread::current().id()].points;
     for point in [
@@ -370,4 +387,25 @@ fn bundle_uses_the_selected_grammar_for_root_and_fragment() {
     ] {
         assert_eq!(points[point].calls, 1, "{point}");
     }
+}
+
+fn check(service: &impl RyoQlSyntaxServicePort) {
+    assert_eq!(
+        service
+            .read(ROOT.into())
+            .expect("root")
+            .emit
+            .step
+            .0
+            .as_ref(),
+        "hits"
+    );
+    assert!(matches!(
+        service.read("broken".into()),
+        Err(SyntaxError::Unreadable { .. })
+    ));
+}
+#[test]
+fn selected_service_contract() {
+    check(&cases::parser());
 }

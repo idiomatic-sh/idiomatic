@@ -8,6 +8,7 @@ use ::cucumber::writer::Stats;
 use ::std::io::{Result as IoResult, Write as _};
 use ::std::path::{Path, PathBuf};
 mod check;
+mod support;
 
 /// State of one public typecheck scenario.
 #[derive(Debug, Default, World)]

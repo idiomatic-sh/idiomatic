@@ -1,13 +1,22 @@
 //! A fragment's parameters are replaced by what its call binds them to, and a parameter nothing binds is refused.
-use super::service;
-use crate::binding::types::{Bindings, FragmentBindingKey};
+use super::interface::RemappingServicePort as _;
+use crate::binding::types::Bindings;
+use crate::binding::types::FragmentBindingKey;
+use crate::cases_test as cases;
+use crate::check::interface::CheckServicePort as _;
 use crate::linking::errors::LinkingError;
-use crate::{
-    ArgumentValue, Check as _, Condition, Expression, QuerySourceId, QuerySpan, QueryView,
-    WrittenOperand, WrittenParameter, cases,
-};
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Condition;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryView;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::cells::types::Integer;
+use std::collections::BTreeMap;
 
 /// What a row asks of the service.
 #[derive(Clone, Copy)]
@@ -24,7 +33,7 @@ type Failure = LinkingError;
 type Input = Scenario;
 
 fn fixture_span() -> QuerySpan {
-    cases::span(3, 11)
+    crate::cases::span(3, 11)
 }
 
 fn subject(scenario: Input) -> Result<Value, Failure> {
@@ -35,11 +44,24 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             ArgumentValue::Number(Integer::from(3)),
         );
     }
-    let mut operand = WrittenOperand::Parameter(WrittenParameter::from(String::from("limit")));
-    service::remap_operand(
-        &mut operand,
+    let mut parsed = cases::parser()
+        .read(
+            r#"let a=select * from "function" where id=$limit; emit a subject file key(file);"#
+                .into(),
+        )
+        .expect("valid filter");
+    let Expression::Select(select) = &mut parsed.steps[0].expression else {
+        panic!("select")
+    };
+    let Condition::Test(filter) = &mut select.filters[0] else {
+        panic!("filter")
+    };
+    filter.span = fixture_span();
+    super::factory::new(Off).remap_select(
+        select,
+        &BTreeMap::new(),
+        &Bindings::default(),
         &bindings,
-        fixture_span(),
         &QuerySourceId::from(QueryView::from("module")),
         &[],
     )

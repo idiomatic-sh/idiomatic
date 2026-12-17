@@ -1,5 +1,6 @@
 //! Unit tests for `worker_column` lent translation and `ColumnReadServicePort`.
 use super::interface::WorkerColumnServicePort;
+use super::types::WordTranslation;
 use super::types::{ColumnCache, NodeWord};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types_test;
@@ -27,17 +28,35 @@ fn check(columns: &impl WorkerColumnServicePort) {
         .collect();
     assert_eq!(
         columns
-            .lent_column(&cache, 0.into(), &slice, CellKind::Number, None)
+            .lent_column(
+                &cache,
+                0.into(),
+                &slice,
+                CellKind::Number,
+                WordTranslation::Original
+            )
             .at(3.into()),
         types_test::test_node(3, 3)
     );
     assert_eq!(
         columns
-            .lent_column(&cache, 0.into(), &slice, CellKind::Number, None)
+            .lent_column(
+                &cache,
+                0.into(),
+                &slice,
+                CellKind::Number,
+                WordTranslation::Original
+            )
             .direct_slice(),
         ryo_table::table::types::DirectSlice::Contiguous(&slice)
     );
-    let first = columns.lent_column(&cache, ColumnNumber::from(0), &slice, CellKind::Node, None);
+    let first = columns.lent_column(
+        &cache,
+        ColumnNumber::from(0),
+        &slice,
+        CellKind::Node,
+        WordTranslation::Original,
+    );
     assert_eq!(first.at(RowNumber::from(5)), CellWord::from(5_u64));
     assert!(matches!(
         first.direct_slice(),
@@ -45,7 +64,13 @@ fn check(columns: &impl WorkerColumnServicePort) {
     ));
     assert!(cache.cells.first().and_then(|slot| slot.get()).is_none());
 
-    let second = columns.lent_column(&cache, ColumnNumber::from(0), &slice, CellKind::Node, None);
+    let second = columns.lent_column(
+        &cache,
+        ColumnNumber::from(0),
+        &slice,
+        CellKind::Node,
+        WordTranslation::Original,
+    );
     assert_eq!(second.at(RowNumber::from(5)), CellWord::from(5_u64));
     assert!(
         matches!(second.direct_slice(), ryo_table::table::types::DirectSlice::Contiguous(values) if values == (0_u64..8).map(CellWord::from).collect::<Vec<_>>())
@@ -59,7 +84,7 @@ fn check(columns: &impl WorkerColumnServicePort) {
             RowNumber::from(7),
             &slice,
             CellKind::Node,
-            None,
+            WordTranslation::Original,
         ),
         CellWord::from(7_u64)
     );

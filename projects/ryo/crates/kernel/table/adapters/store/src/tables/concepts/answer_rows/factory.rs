@@ -8,7 +8,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowCount;
 
 /// Bind the provider before opening the worker.
-pub(crate) fn new<F, I, W, R>(open: F, instruments: I) -> impl AnswerRowsServicePort
+pub fn new<F, I, W, R>(open: F, instruments: I) -> impl AnswerRowsServicePort
 where
     I: Instruments,
     F: Fn(Shape, RowCount) -> W,

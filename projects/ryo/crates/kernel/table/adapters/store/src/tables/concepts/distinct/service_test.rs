@@ -1,7 +1,7 @@
 //! Unit tests for `distinct` row deduplication and `DistinctKeys` iteration.
 use super::interface::DistinctServicePort;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
-use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::types_test;
 use crate::tables::types_test::test_node;
 use instrumentation::Off;
@@ -27,7 +27,7 @@ fn distinct_table_and_keys_deduplicate_in_order() {
         &tables,
     );
 }
-fn check<C>(distinct: &impl DistinctServicePort<C, Table = WorkerTable<C>>, tables: &Rc<C>)
+fn check<C>(distinct: &impl DistinctServicePort<C, Table = C::Table>, tables: &Rc<C>)
 where
     C: WorkerTableServicePort,
 {
@@ -42,7 +42,7 @@ where
             CellWord::from(5_u64),
         ]],
     );
-    let storage = &table.inner.as_deref().expect("table inner").storage;
+    let storage = &table.inner_rc().expect("table inner").storage;
     assert_eq!(
         distinct
             .distinct_keys_for(storage, ColumnNumber::from(0))
@@ -53,7 +53,10 @@ where
             CellWord::from(9_u64),
         ]
     );
-    assert_eq!(RowCount::from(&distinct.distinct(table)), RowCount::from(3));
+    assert_eq!(
+        RowCount::from(&*distinct.distinct(table)),
+        RowCount::from(3)
+    );
 }
 
 #[test]

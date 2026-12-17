@@ -1,12 +1,13 @@
-//! Grammar operations on standalone and bundled RyoQL source documents.
-use super::{
-    errors::SyntaxError,
-    types::{
-        FragmentProgram, ParsedQueryBundle, QuerySourceId, QueryView, RyoQlQuery, WrittenProgram,
-    },
-};
+//! Grammar and source bundle contract.
+use super::errors::SyntaxError;
+use super::schema::RyoQlQuery;
+
+use crate::program::types::FragmentProgram;
+use crate::program::types::ParsedQueryBundle;
+use crate::program::types::WrittenProgram;
+use crate::query_tokens::types::{QuerySourceId, QueryView};
 /// Read source documents while retaining the original byte offsets.
-pub trait Syntax: Send + Sync {
+pub trait RyoQlSyntaxServicePort: Send + Sync {
     /// Parse a standalone root.
     ///
     /// # Errors

@@ -6,7 +6,7 @@ use crate::tables::concepts::worker_table::types::TableStorage;
 use ryo_table::table::schema::ColumnNumber;
 
 /// Group rows by their cell values and retain first occurrences.
-pub(crate) trait DistinctServicePort<C: WorkerTableServicePort> {
+pub trait DistinctServicePort<C: WorkerTableServicePort> {
     /// The worker-local table to compare.
     type Table;
     /// Keep the first occurrence of each unique row in source order.

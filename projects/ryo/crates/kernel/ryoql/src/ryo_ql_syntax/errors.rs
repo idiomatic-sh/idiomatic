@@ -1,7 +1,9 @@
 //! The `syntax` port's failures.
-use crate::query_tokens::types::{
-    ArgumentName, QueryOrigin, QuerySourceId, QuerySpan, RefusalMessage,
-};
+use crate::query_tokens::types::ArgumentName;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::RefusalMessage;
 
 /// Why the `syntax` port failed.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]

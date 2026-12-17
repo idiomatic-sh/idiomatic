@@ -1,15 +1,18 @@
 //! Every original grammar production, keyword and punctuation mark has a working example.
-use crate::program_line::interface::{DeclarationGrammar as _, ProgramLines as _};
-use crate::program_text::interface::ProgramGrammar as _;
-use crate::query_syntax::interface::{QueryExpressions as _, SelectGrammar as _};
-use crate::query_tokens::interface::{CallArgumentGrammar as _, QueryTokens as _};
+use crate::program_line::interface::ProgramLineServicePort as _;
+use crate::program_text::interface::ProgramTextServicePort as _;
+use crate::query_syntax::interface::QuerySyntaxServicePort as _;
+use crate::query_tokens::interface::QueryTokensServicePort as _;
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
+use crate::query_tokens::types::Keyword;
+use crate::query_tokens::types::Mark;
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
-use crate::ryo_ql_syntax::constants::{Keyword, Mark};
 use crate::ryo_ql_syntax::service_test::GRAMMAR;
-use crate::{ProgramLineService, QuerySyntaxService, QueryTokensService};
 use instrumentation::Off;
 use winnow::combinator;
 use winnow::combinator::eof;
+use winnow::error::ErrMode;
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
 
@@ -75,64 +78,61 @@ enum Coverage {
 /// Whether the parser fn `name` reads `text` to its end: 0 when it does, 1 when it does not or no parser fn has the name.
 fn misread(name: &str, text: &str) -> usize {
     fn whole<'i, O>(
-        parser: impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<O>,
+        parser: impl FnMut(&mut QueryCursor<'i>) -> Result<O, GrammarFault>,
         text: &'i str,
     ) -> usize {
-        combinator::terminated(parser, eof)
+        combinator::terminated(delegate(parser), eof)
             .parse(LocatingSlice::new(text))
             .map_or(1, |_| 0)
     }
 
-    let documents = crate::cases::grammar(Off);
-    let tokens = QueryTokensService::new(Off);
-    let expressions = QuerySyntaxService::new(QueryTokensService::new(Off), Off);
-    let lines = ProgramLineService::new(
-        QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-        QueryTokensService::new(Off),
+    let documents = crate::cases_test::grammar(Off);
+    let tokens = crate::query_tokens::factory::new(Off);
+    let expressions =
+        crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off);
+    let lines = crate::program_line::factory::new(
+        crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off),
+        crate::query_tokens::factory::new(Off),
         Off,
     );
+    let expression = |source: &str| whole(|cursor| expressions.expression(cursor), source);
+    let call = |source: &str| whole(|cursor| tokens.call(cursor), source);
     match name {
-        "program" => whole(|input| documents.program(input), text),
-        "fragment_program" => whole(|input| documents.fragment_program(input), text),
-        "fragment_line" => whole(|input| lines.fragment_line(input), text),
-        "fragment_input_line" => whole(|cursor| lines.fragment_input_line(cursor), text),
-        "fragment_output_line" => whole(|cursor| lines.fragment_output_line(cursor), text),
-        "relation_signature" => whole(|cursor| lines.relation_signature(cursor), text),
-        "fragment_return_line" => whole(|cursor| lines.fragment_return_line(cursor), text),
-        "line" => whole(|input| lines.line(input), text),
-        "import_line" => whole(|cursor| lines.import_line(cursor), text),
-        "parameter_line" => whole(|cursor| lines.parameter_line(cursor), text),
-        "step_line" => whole(|input| lines.step_line(input), text),
-        "emit_line" => whole(|input| lines.emit_line(input), text),
-        "observe_line" => whole(|cursor| lines.observe_line(cursor), text),
-        "expression" => whole(|input| expressions.expression(input), text),
-        "select" => whole(|cursor| expressions.select(cursor), text),
-        "select_column" => whole(|cursor| expressions.select_column(cursor), text),
-        "source" => whole(|cursor| expressions.source(cursor), text),
-        "join" => whole(|cursor| expressions.join(cursor), text),
-        "join_key" => whole(|cursor| expressions.join_key(cursor), text),
-        "filters" => whole(|cursor| expressions.filters(cursor), text),
-        "condition" => whole(|cursor| expressions.condition(cursor), text),
-        "conjunction" => whole(|cursor| expressions.conjunction(cursor), text),
-        "factor" => whole(|cursor| expressions.factor(cursor), text),
-        "written_membership" => whole(|cursor| expressions.written_membership(cursor), text),
-        "filter" => whole(|cursor| expressions.filter(cursor), text),
-        "float_text_filter" => whole(|cursor| expressions.float_text_filter(cursor), text),
-        "numeric_filter" => whole(|cursor| expressions.numeric_filter(cursor), text),
-        "integer_successor_filter" => {
-            whole(|cursor| expressions.integer_successor_filter(cursor), text)
-        }
-        "glob_filter" => whole(|cursor| expressions.glob_filter(cursor), text),
-        "affix_filter" => whole(|cursor| expressions.affix_filter(cursor), text),
-        "comparison_filter" => whole(|cursor| expressions.comparison_filter(cursor), text),
-        "test" => whole(|cursor| expressions.test(cursor), text),
+        "program" => documents.read_program(text.into()).map_or(1, |_| 0),
+        "fragment_program" => documents.read_module(text.into()).map_or(1, |_| 0),
+        "parse_fragment_line"
+        | "fragment_input_line"
+        | "fragment_output_line"
+        | "fragment_return_line" => whole(|cursor| lines.fragment_line(cursor), text),
+        "relation_signature" => whole(
+            |cursor| lines.fragment_line(cursor),
+            &format!("output {text};"),
+        ),
+        "parse_line" | "import_line" | "parameter_line" | "step_line" | "emit_line"
+        | "observe_line" => whole(|cursor| lines.line(cursor), text),
+        "parse_expression" | "select" => expression(text),
+        "select_column" => expression(&format!("select {text} from l")),
+        "source" => expression(&format!("select * from {text}")),
+        "join" | "filters" => expression(&format!("select * from l{text}")),
+        "join_key" => expression(&format!("select * from l join r on {text}")),
+        "condition"
+        | "conjunction"
+        | "factor"
+        | "written_membership"
+        | "filter"
+        | "float_text_filter"
+        | "numeric_filter"
+        | "integer_successor_filter"
+        | "glob_filter"
+        | "affix_filter"
+        | "comparison_filter" => expression(&format!("select * from l where {text}")),
+        "test" => expression(&format!("select * from l where kind {text} [1]")),
+        "argument" => call(&format!("project({text})")),
+        "value" | "parameter" => call(&format!("project(from={text})")),
         "operand" => whole(|cursor| tokens.operand(cursor), text),
         "function" => whole(|cursor| tokens.function(cursor), text),
         "column_reference" => whole(|cursor| tokens.column_reference(cursor), text),
-        "call" => whole(|input| tokens.call(input), text),
-        "argument" => whole(|cursor| tokens.argument(cursor), text),
-        "value" => whole(|cursor| tokens.value(cursor), text),
-        "parameter" => whole(|cursor| tokens.parameter(cursor), text),
+        "parse_call" => whole(|input| tokens.call(input), text),
         "number" => whole(|cursor| tokens.number(cursor), text),
         "name_or_string" => whole(|cursor| tokens.name_or_string(cursor), text),
         "quoted" => whole(|cursor| tokens.quoted(cursor), text),
@@ -178,4 +178,38 @@ fn uncovered(coverage: Coverage) -> usize {
             missing + unlisted
         }
     }
+}
+
+pub(crate) fn read<'i, T>(
+    cursor: &mut QueryCursor<'i>,
+    mut production: impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<T>,
+) -> Result<T, GrammarFault> {
+    let mut input = ryo_ql_syntax_constants::stream(*cursor)?;
+    let result = production(&mut input);
+    ryo_ql_syntax_constants::finish(cursor, input, result)
+}
+fn delegate<'i, T>(
+    mut operation: impl FnMut(&mut QueryCursor<'i>) -> Result<T, GrammarFault>,
+) -> impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<T> {
+    move |input| {
+        let mut cursor = QueryCursor::from(*input);
+        let result = operation(&mut cursor);
+        ryo_ql_syntax_constants::advance(input, cursor, result)
+    }
+}
+
+#[test]
+fn reader_cannot_consume_by_substituting_an_unrelated_suffix() {
+    for replacement in ["xxx", "longer than the whole source", "øabc", "abcd"] {
+        let mut source = LocatingSlice::new("øabcd");
+        let answer =
+            ryo_ql_syntax_constants::advance(&mut source, QueryCursor::from(replacement), Ok(()));
+        assert!(matches!(answer, Err(ErrMode::Cut(_))));
+        assert_eq!(*source, "øabcd");
+    }
+    let mut source = LocatingSlice::new("øabcd");
+    let cursor = QueryCursor::try_from((QueryCursor::from(source), "ø".len().into()))
+        .expect("complete UTF-8 character");
+    ryo_ql_syntax_constants::advance(&mut source, cursor, Ok(())).expect("actual suffix");
+    assert_eq!(*source, "abcd");
 }

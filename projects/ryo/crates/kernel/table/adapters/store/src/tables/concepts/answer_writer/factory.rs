@@ -8,7 +8,7 @@ use ryo_table::table::types::RowCount;
 
 /// Reserve one batch with its selected publisher. The writer only hands off owned
 /// data. The answer stream provider requires a readable result when binding it.
-pub(crate) fn new<F, R, I>(
+pub fn new<F, R, I>(
     shape: Shape,
     room: RowCount,
     publish: F,

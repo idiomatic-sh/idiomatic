@@ -3,7 +3,7 @@ use super::interface::PreparedShapeServicePort;
 use super::service::PreparedShapeService;
 use instrumentation::Instruments;
 /// Bind dependencies to intern table shapes for repeated writes.
-pub(crate) fn new<I>(instruments: I) -> impl PreparedShapeServicePort
+pub fn new<I>(instruments: I) -> impl PreparedShapeServicePort
 where
     I: Instruments,
 {

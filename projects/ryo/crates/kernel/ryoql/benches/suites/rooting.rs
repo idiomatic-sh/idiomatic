@@ -3,16 +3,15 @@ use super::check;
 use super::check::Input;
 use super::linking::LinkingReplay;
 use instrumentation::Instruments;
-use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
-};
-use ryo_ryoql::{Attribution, CheckError, CheckedQuery};
-use std::marker::PhantomData;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::interface::CheckServicePort;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_tokens::types::{Attribution, QuerySourceId};
 
 /// Replay the authenticated root emit attribution expectation.
-pub(crate) struct RootingReplay<I>(PhantomData<I>);
-impl<I: Instruments> ReplayCase<I> for RootingReplay<I> {
+pub(crate) struct RootingReplay;
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for RootingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.rooting");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -42,26 +41,22 @@ impl<I: Instruments> ReplayCase<I> for RootingReplay<I> {
 
 /// Attribute all linked step sites while preserving the root emit's own span.
 pub(crate) struct AttributionReplay;
-impl ReplayCase<RecordingKit> for AttributionReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for AttributionReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.root-sites");
-    type Prepared = Input<ComponentKit>;
+    type Prepared = Input<I>;
     type Expected = (Vec<String>, Vec<String>);
     type Output<'a> = Vec<Result<CheckedQuery, CheckError>>;
     fn prepare(
         capture: &Capture,
-        kit: RecordingKit,
+        kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = check::primary(
-            capture,
-            kit.at_point("ryo_ryoql::rooting::service::attribute_root"),
-            "linking",
-        )?;
+        let data = check::primary(capture, kit, "linking")?;
         let request = data
             .prepared
             .requests
             .first()
             .ok_or_else(|| ReplayError::new("missing primary query"))?;
-        let id = ryo_ryoql::ryo_ql_syntax::service::root_id(&request.text);
+        let id = <&QuerySourceId>::from(&request.text);
         let prefix = format!("rooting\t{id}\t");
         let emit = crate::fixtures::text(capture, "front.capture")?
             .lines()
@@ -85,7 +80,7 @@ impl ReplayCase<RecordingKit> for AttributionReplay {
             _ => String::from("expected one admitted root"),
         };
         check::matches_rows(checks, "root-emit-attribution", &expected.0, &[row]);
-        LinkingReplay::<ComponentKit>::verify(&expected.1, actual, checks);
+        <LinkingReplay as ReplayCase<K, I>>::verify(&expected.1, actual, checks);
     }
 }
 

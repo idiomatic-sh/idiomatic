@@ -9,7 +9,7 @@ use crate::tables::concepts::packed_words::interface::PackedWordsServicePort;
 use crate::tables::concepts::prepared_shape::interface::PreparedShapeServicePort;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_reader::interface::WorkerReaderServicePort;
-use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_writer::interface::WorkerWriterServicePort;
 use instrumentation::Instruments;
 use ryo_table::table::interface::TableServicePort;
@@ -17,24 +17,24 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::rc::Rc;
 
 /// Bind dependencies to pack selected columns of a worker table.
-pub(crate) fn new<C, I, D, W, E, T, B, S, A, R, H>(
+pub fn new<C, I, D, W, E, T, B, S, A, R, H>(
     context: Rc<C>,
     instruments: I,
     operations: Operations<D, S, R, W, A>,
     storage: ColumnStorage<E, B, T, H>,
 ) -> impl StoreServicePort
-+ WorkerTablesServicePort<Packed = PackedTable, Prepared = PreparedShape, Table = WorkerTable<C>>
++ WorkerTablesServicePort<Packed = PackedTable, Prepared = PreparedShape, Table = C::Table>
 where
     C: WorkerTableServicePort<Kit = I>,
     I: Instruments,
-    D: DistinctServicePort<C, Table = WorkerTable<C>>,
+    D: DistinctServicePort<C, Table = C::Table>,
     W: WorkerWriterServicePort<C>,
     E: PackedWordsServicePort,
     T: TableServicePort,
     B: PackedTableServicePort,
     S: PreparedShapeServicePort,
     A: AnswerRowsServicePort,
-    R: WorkerReaderServicePort<C, Table = WorkerTable<C>>,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
 {
     StoreService::new(context, instruments, operations, storage)
 }

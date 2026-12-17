@@ -1,15 +1,16 @@
 //! Replay native Ruff admission and measure each signed public method at both input sizes.
 use divan::Divan;
-use instrumentation::Instruments;
-use ryo_replay::{Capture, RecordingKit, ReplayError, Suite};
-use ryo_ryoql::RyoQlSyntaxService;
+use instrumentation::{Instruments, Off};
+use ryo_replay::{Capture, ReplayError, Suite};
+use ryo_ryoql::check::types::{CallBinding, ModuleChecks};
+
 use ryo_ryoql::parse::interface::ParseServicePort;
 use std::io;
 use std::io::{Error, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use suites::binding::{ArgumentsReplay, BindingReplay};
-use suites::check::{BASE_INPUTS, CheckReplay, Environment, SummaryReplay};
+use suites::check::{BASE_INPUTS, CheckReplay, SummaryReplay};
 use suites::checking::{CheckingReplay, SignatureReplay};
 use suites::conditions::{ConditionsReplay, LocationReplay, SiteReplay};
 use suites::expanding::{ExpandingReplay, RootLinkReplay};
@@ -86,60 +87,152 @@ where
     I: Instruments,
 {
     let reader =
-        RyoQlSyntaxService::<Environment<I>>::new(suites::check::grammar(kit.clone()), kit.clone());
+        ryo_ryoql::ryo_ql_syntax::factory::new(suites::check::grammar(kit.clone()), kit.clone());
     ryo_ryoql::factory::new(reader, kit)
+}
+
+/// Compose independent control readers outside the timed checker.
+fn verify_binding(capture: &Capture, expected: &[String]) -> Result<(), ReplayError> {
+    suites::binding::verify_invocation(
+        capture,
+        expected,
+        &suites::check::reader(Off),
+        &ryo_ryoql::program::factory::new(Off),
+        &ModuleChecks {
+            checking: ryo_ryoql::checking::factory::new(Off),
+            rooting: ryo_ryoql::rooting::factory::new(suites::check::operators(Off), Off),
+            expanding: suites::check::expansion(Off),
+            linking: ryo_ryoql::linking::factory::new(Off),
+        },
+        &CallBinding {
+            binding: ryo_ryoql::binding::factory::new(Off),
+            remapping: ryo_ryoql::remapping::factory::new(Off),
+        },
+    )
+}
+/// Exercise the control document using the selected lexical and statement readers.
+fn verify_tokens(capture: &Capture) -> Result<(), ReplayError> {
+    let tokens = || ryo_ryoql::query_tokens::factory::new(Off);
+    let syntax = || ryo_ryoql::query_syntax::factory::new(tokens(), Off);
+    suites::query_tokens::verify_grammar(
+        capture,
+        tokens(),
+        syntax(),
+        ryo_ryoql::program_line::factory::new(syntax(), tokens(), Off),
+    )
 }
 
 /// Run the selected package replay cases across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
     let subject_dir = fixtures::subject_dir();
     let mut suite = Suite::from_env(io::stdout())?;
-    suite.run_corpus_matrix::<CheckReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<SyntaxReplay<RecordingKit>>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<CheckReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<SyntaxReplay, _>(&subject_dir, suites::check::reader)?;
     suite.run_corpus_matrix_with::<ParseReplay, _>(&subject_dir, parser)?;
-    suite.run_corpus_matrix::<BindingReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<CheckingReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<SummaryReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<ReadReplay<RecordingKit>>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<BindingReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<CheckingReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<SummaryReplay, _>(&subject_dir, |kit| {
+        suites::check::checker(kit.at_point("ryoql.check.summary"))
+    })?;
+    suite.run_corpus_matrix_with::<ReadReplay, _>(&subject_dir, suites::check::reader)?;
     suite.run_corpus_matrix_with::<RulesReplay, _>(&subject_dir, |kit| {
         parser(kit.at_point("ryoql.parse.rules"))
     })?;
-    suite.run_corpus_matrix::<ColumnsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<SignatureReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<AttributionReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<RootLinkReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<EmitReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<SiteReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<LocalReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<LinkedReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<FirstUseReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<CallLinkReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<ArgumentsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<RemapReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<ProgramReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<ModuleReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<IdentityReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<ProgramLineEmitReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<ExpressionReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<CallReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<LocationReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<ConditionsReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<ExpandingReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<LinkingReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<ObservationInputsReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<OperationShapesReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<ProgramLineReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<ProgramTextReplay<RecordingKit>>(&subject_dir)?;
-    suite.run::<SyntaxPathReplay<RecordingKit>>(Capture::manifest(
-        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/program_text/syntax_path"),
-    ))?;
-    suite.run_corpus_matrix::<RemappingReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<RootingReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<ValidationReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<ProgramProgramReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<QuerySyntaxReplay<RecordingKit>>(&subject_dir)?;
-    suite.run_corpus_matrix::<QueryTokensReplay<RecordingKit>>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<ColumnsReplay, _>(&subject_dir, |kit| {
+        suites::check::checker(
+            kit.at_point("ryo_ryoql::observation_inputs::service::validate_local_input"),
+        )
+    })?;
+    suite.run_corpus_matrix_with::<SignatureReplay, _>(&subject_dir, |kit| {
+        suites::check::checker(kit.at_point("ryo_ryoql::checking::service::fragments_checked"))
+    })?;
+    suite.run_corpus_matrix_with::<AttributionReplay, _>(&subject_dir, |kit| {
+        suites::check::checker(kit.at_point("ryo_ryoql::rooting::service::attribute_root"))
+    })?;
+    suite.run_corpus_matrix_with::<RootLinkReplay, _>(&subject_dir, |kit| {
+        suites::check::checker(kit.at_point("ryo_ryoql::expanding::service::prepare_root_link"))
+    })?;
+    suite.run_corpus_matrix_with::<EmitReplay, _>(&subject_dir, |kit| {
+        suites::check::checker(
+            kit.at_point("ryo_ryoql::validation::service::check_program_outputs"),
+        )
+    })?;
+    suite.run_corpus_matrix_with::<SiteReplay, _>(
+        &subject_dir,
+        ryo_ryoql::conditions::factory::new,
+    )?;
+    suite.run_corpus_matrix_with::<LocalReplay, _>(
+        &subject_dir,
+        ryo_ryoql::observation_inputs::factory::new,
+    )?;
+    suite.run_corpus_matrix_with::<LinkedReplay, _>(&subject_dir, suites::check::validator)?;
+    suite.run_corpus_matrix_with::<FirstUseReplay, _>(&subject_dir, |kit| {
+        suites::check::checker(kit.at_point("ryo_ryoql::operation_shapes::service::operators_used"))
+    })?;
+    suite.run_corpus_matrix_with::<CallLinkReplay, _>(&subject_dir, |kit| {
+        suites::check::checker(kit.at_point("ryo_ryoql::linking::service::link_call"))
+    })?;
+    suite.run_corpus_matrix_with::<ArgumentsReplay, _>(&subject_dir, |kit| {
+        (
+            suites::check::checker(kit.at_point("ryo_ryoql::binding::service::bind_arguments")),
+            verify_binding,
+        )
+    })?;
+    suite.run_corpus_matrix_with::<RemapReplay, _>(&subject_dir, |kit| {
+        suites::check::checker(kit.at_point("ryo_ryoql::remapping::service::remap_select"))
+    })?;
+    replay_readers(&mut suite, &subject_dir)?;
+    suite.run_corpus_matrix_with::<LocationReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<ConditionsReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<ExpandingReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<LinkingReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<ObservationInputsReplay, _>(
+        &subject_dir,
+        suites::check::checker,
+    )?;
+    suite
+        .run_corpus_matrix_with::<OperationShapesReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<ProgramLineReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<ProgramTextReplay, _>(&subject_dir, suites::check::reader)?;
+    suite.run_with::<SyntaxPathReplay, _>(
+        Capture::manifest(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/program_text/syntax_path"),
+        ),
+        suites::check::checker,
+    )?;
+    suite.run_corpus_matrix_with::<RemappingReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<RootingReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<ValidationReplay, _>(&subject_dir, suites::check::checker)?;
+    suite
+        .run_corpus_matrix_with::<ProgramProgramReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<QuerySyntaxReplay, _>(&subject_dir, suites::check::checker)?;
+    suite.run_corpus_matrix_with::<QueryTokensReplay, _>(&subject_dir, suites::check::checker)?;
     suite.finish()
+}
+/// Exercise each grammar reader using its selected instrumentation point.
+fn replay_readers(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError> {
+    suite.run_corpus_matrix_with::<ProgramReplay, _>(subject_dir, |kit| {
+        suites::check::grammar(kit.at_point("ryo_ryoql::program_text::service::program"))
+    })?;
+    suite.run_corpus_matrix_with::<ModuleReplay, _>(subject_dir, |kit| {
+        suites::check::grammar(kit.at_point("ryo_ryoql::program_text::service::fragment_program"))
+    })?;
+    suite.run_corpus_matrix_with::<IdentityReplay, _>(subject_dir, |kit| {
+        suites::check::reader(kit.at_point("ryo_ryoql::program::service::assign_root"))
+    })?;
+    suite.run_corpus_matrix_with::<ProgramLineEmitReplay, _>(subject_dir, |kit| {
+        suites::check::checker(kit.at_point("ryo_ryoql::program_line::service::emit_line"))
+    })?;
+    suite.run_corpus_matrix_with::<ExpressionReplay, _>(subject_dir, |kit| {
+        suites::check::reader(kit.at_point("ryo_ryoql::query_syntax::service::expression"))
+    })?;
+    suite.run_corpus_matrix_with::<CallReplay, _>(subject_dir, |kit| {
+        (
+            suites::check::reader(kit.at_point("ryo_ryoql::query_tokens::service::call")),
+            verify_tokens,
+        )
+    })?;
+    Ok(())
 }
 /// Run the growth kernel and retain its Divan report.
 fn divan_report(program: &Path, samples: u32) -> IoResult<String> {

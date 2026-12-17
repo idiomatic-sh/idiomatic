@@ -1,24 +1,43 @@
 //! Step identity and source document checks.
-use super::interface::StepIdentities;
+use super::interface::ProgramServicePort;
 use crate::check::errors::CheckError;
-use crate::check::types::{
-    ObservationBindingName, ObservationName, RefusalMessage, RefusedKind, RefusedQuery,
-};
-use crate::program::types::{
-    CatalogDigestState, DigestBlock, DigestBuffered, DigestLength, DigestWords, LetStep,
-    WrittenObservation,
-};
-use crate::query_syntax::types::{Expression, Joining, QuerySource, SourceReference};
-use crate::query_tokens::types::{
-    Attribution, QuerySourceId, QuerySpan, QueryTrace, QueryTraceSite, QueryView, StepIdentified,
-    StepIdentity, StepName,
-};
-use crate::ryo_ql_syntax::types::{CatalogDigest, ModuleIndex, QueryModuleSource, RyoQlQuery};
+use crate::check::types::ObservationBindingName;
+use crate::check::types::RefusedKind;
+use crate::check::types::RefusedQuery;
+use crate::program::types::CatalogDigestState;
+use crate::program::types::DigestBlock;
+use crate::program::types::DigestBuffered;
+use crate::program::types::DigestLength;
+use crate::program::types::DigestWords;
+use crate::program::types::LetStep;
+use crate::program::types::WrittenObservation;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::Joining;
+use crate::query_syntax::types::QuerySource;
+use crate::query_syntax::types::SourceReference;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::ObservationName;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryTrace;
+use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::RefusalMessage;
+use crate::query_tokens::types::StepIdentified;
+use crate::query_tokens::types::StepIdentity;
+use crate::query_tokens::types::StepName;
+use crate::ryo_ql_syntax::schema::CatalogDigest;
+use crate::ryo_ql_syntax::schema::ModuleIndex;
+use crate::ryo_ql_syntax::schema::QueryModuleSource;
+use crate::ryo_ql_syntax::schema::RyoQlQuery;
 use instrumentation::Instruments;
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
-use std::fmt::{Display, Formatter, Result as FmtResult};
-use std::hash::{Hash, Hasher};
+use std::fmt::Display;
+use std::fmt::Formatter;
+use std::fmt::Result as FmtResult;
+use std::hash::Hash;
+use std::hash::Hasher;
 use std::sync::Arc;
 
 impl From<Vec<QueryTraceSite>> for QueryTrace {
@@ -326,10 +345,12 @@ fn new_digest_state() -> CatalogDigestState {
 }
 /// Compute a deterministic 256-bit SHA-256 digest over a UTF-8 view for vector verification.
 #[cfg(test)]
-pub(crate) fn sha256_view(view: QueryView<'_>) -> CatalogDigest {
-    let mut state = new_digest_state();
-    sha256_update_view(&mut state, view);
-    sha256_finalize(state)
+impl From<QueryView<'_>> for CatalogDigest {
+    fn from(view: QueryView<'_>) -> Self {
+        let mut state = new_digest_state();
+        sha256_update_view(&mut state, view);
+        sha256_finalize(state)
+    }
 }
 /// Compute a deterministic 256-bit length-delimited SHA-256 digest over ordered catalog modules.
 fn catalog_digest(modules: &BTreeMap<QuerySourceId, QueryModuleSource>) -> CatalogDigest {
@@ -479,18 +500,18 @@ fn resolve_source_step(source: &mut QuerySource, preceding: &[LetStep]) {
 
 /// Bind references to local step identities.
 #[derive(Debug)]
-pub struct ProgramIdentityService<I> {
+pub(super) struct ProgramService<I> {
     /// Root-selected instrumentation.
     instruments: I,
 }
-impl<I: Instruments> ProgramIdentityService<I> {
+impl<I: Instruments> ProgramService<I> {
     /// Bind identity assignment to the selected recorder.
     #[must_use = "use this binder to assign program step identities"]
-    pub const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> StepIdentities for ProgramIdentityService<I> {
+impl<I: Instruments> ProgramServicePort for ProgramService<I> {
     fn assign_root(
         &self,
         steps: &mut [LetStep],
@@ -511,5 +532,16 @@ impl<I: Instruments> StepIdentities for ProgramIdentityService<I> {
     }
     fn assign_fragment(&self, steps: &mut [LetStep], result: &mut StepName) {
         assign_step_identities(steps, result);
+    }
+}
+
+impl AsRef<[QueryTraceSite]> for QueryTrace {
+    fn as_ref(&self) -> &[QueryTraceSite] {
+        &self.sites
+    }
+}
+impl AsRef<str> for QuerySourceId {
+    fn as_ref(&self) -> &str {
+        &self.0
     }
 }
