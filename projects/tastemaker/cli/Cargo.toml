@@ -31,8 +31,8 @@ thiserror.workspace = true
 tracing.workspace = true
 tracing-chrome.workspace = true
 tracing-subscriber.workspace = true
-tastemaker_core = { package = "idiomatic-sh-tastemaker-core", path = "../crates/core", version = "0.1.10" }
-tastemaker_values = { package = "idiomatic-sh-tastemaker-values", path = "../crates/values", version = "0.1.10" }
+tastemaker_core = { package = "idiomatic-sh-tastemaker-core", path = "../crates/core", version = "0.1.11" }
+tastemaker_values = { package = "idiomatic-sh-tastemaker-values", path = "../crates/values", version = "0.1.11" }
 ryo = { package = "idiomatic-sh-ryo-sdk", version = "0.2.4" }
 tempfile = { workspace = true, optional = true }
 ryo_json = { package = "idiomatic-sh-ryo-json", optional = true, version = "0.2.4" }
