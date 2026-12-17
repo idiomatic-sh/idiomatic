@@ -1,5 +1,5 @@
 description = "In any crate that has benchmark or replay files under `benches/`, every production method of a local service trait or imported ServicePort implemented in that crate's services, use cases or collection items is exercised in `benches/**/*.rs`."
-why = "When a crate ships replay or benchmark workloads under `benches/`, adding a new method to an implemented service contract without exercising it in `benches/` leaves the new entry point unmeasured and unverified against replay corpora. Pure handle or outbound port traits that are not implemented by those roles are excluded, as are crates without `benches/`. Calls under unit-test declarations cannot prove a production route. An explicit call via an imported local trait identifies its implementations even when another service shares the verb. The library and module paths must agree with the contract declaration. A qualified call via a glob or re-export cannot establish the identity of a shared method. A direct self call may continue through a private inherent method on the same written type in file-level implementations in one source file. This does not infer aliases, generic specialization or runtime execution."
+why = "When a crate ships replay or benchmark workloads under `benches/`, adding a new method to an implemented service contract without exercising it in `benches/` leaves the new entry point unmeasured and unverified against replay corpora. Pure handle or outbound port traits that are not implemented by those roles are excluded, as are crates without `benches/`. Calls under unit-test declarations cannot prove a production route. An explicit call via an imported local trait identifies its implementations even when another service shares the verb. The library and module paths must agree with the contract declaration. A qualified call via a glob or re-export cannot establish the identity of a shared method. A direct self call may continue through a private inherent method on the same type path in file-level implementations in one source file. Multiple same-named helpers on that path require direct evidence. This does not infer aliases, generic specialization or runtime execution."
 
 query = '''
 let all-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -170,12 +170,19 @@ let method-lists = select r.owner as owner,r.file as file,r.receiver as receiver
 let receiver-items = select l.owner as owner,l.file as file,l.receiver as receiver,c.child as id from method-lists as l join "syntax-child" as c on l.id=c.parent;
 let members = select i.owner as owner,i.file as file,i.receiver as receiver,f.id as id,f.name as method_name from receiver-items as i join "function" as f on i.id=f.id;
 let helper-items = select m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name from members as m join inherent as i on m.owner=i.id;
-let private-items = antijoin(left=helper-items,right="visibility",left-on=["id"],right-on=["declaration"]);
+let visibilities = select id from tree-nodes where kind="visibility";
+let local-keyword = select id from tree-tokens where kind="self-kw";
+let local-visibility = axis(from=visibilities,relation="syntax-child",direction=descendant,domain=local-keyword);
+let nonlocal-visibility = antijoin(left=visibilities,right=local-visibility,left-on=["id"],right-on=["id"]);
+let exposed-helpers = select c.parent as id from nonlocal-visibility as v join "syntax-child" as c on v.id=c.child;
+let private-items = antijoin(left=helper-items,right=exposed-helpers,left-on=["id"],right-on=["id"]);
 let live-items = antijoin(left=private-items,right=test-only,left-on=["id"],right-on=["id"]);
 let self-params = select id from tree-nodes where kind="self-param";
 let receiver-lists = select c.parent as id from self-params as p join "syntax-child" as c on p.id=c.child;
 let receiver-methods = select c.parent as id from receiver-lists as l join "syntax-child" as c on l.id=c.child;
-let helpers = select m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name from live-items as m join receiver-methods as r on m.id=r.id;
+let receiver-helpers = select m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name from live-items as m join receiver-methods as r on m.id=r.id;
+let ambiguous-helpers = select l.id as id from receiver-helpers as l join receiver-helpers as r on l.file=r.file and l.receiver=r.receiver and l.method_name=r.method_name where l.id != r.id;
+let helpers = antijoin(left=receiver-helpers,right=ambiguous-helpers,left-on=["id"],right-on=["id"]);
 let receiver-exprs = select c.call as call,c.id as id from method-children as c join tree-nodes as n on c.id=n.id where n.kind="path-expr";
 let receiver-paths = select e.call as call,c.child as id from receiver-exprs as e join "syntax-child" as c on e.id=c.parent;
 let self-calls = select p.call as id from receiver-paths as p join "reference" as r on p.id=r.occurrence where r.target="self";
@@ -883,7 +890,11 @@ given.files.'src/post/service.rs' = '''
 struct Worker<T>(T);
 struct Other;
 impl<T> PostServicePort for Worker<T> {
-    fn post(&self) { self.stage(); self.0.skip(); }
+    fn post(&self) {
+        struct Inner;
+        impl Inner { fn dead(&self) { self.unused(); } fn unused(&self) {} }
+        self.stage(); self.0.skip();
+    }
 }
 impl<T> Worker<T> {
     fn stage(&self) { self.dispatch(); }
@@ -925,12 +936,14 @@ id = "private-route-boundaries"
 scenario = "Test-only, externally callable and other-file helpers do not establish private replay routes."
 given.files.'src/post/interface.rs' = 'pub trait PostServicePort { fn post(&self); }'
 given.files.'src/post/service.rs' = '''
+struct Worker;
 impl PostServicePort for Worker {
-    fn post(&self) { self.preview(); self.publish(); self.flush(); self.rotate(); }
+    fn post(&self) { self.preview(); self.publish(); self.flush(); self.rotate(); self.local(); }
 }
 trait Rotation { fn rotate(&self); }
 impl Rotation for Worker { fn rotate(&self) {} }
 impl Worker {
+    pub(self) fn local(&self) { self.complete(); }
     fn rotate(log: &impl LogServicePort) { log.truncate(); }
     #[cfg(test)] fn preview(&self) { self.discard(); }
     pub(crate) fn publish(&self) { self.write(); }
@@ -943,6 +956,7 @@ pub trait LogServicePort {
     fn write(&self);
     fn persist(&self);
     fn truncate(&self);
+    fn complete(&self);
 }
 '''
 given.files.'src/log/service.rs' = '''
@@ -951,6 +965,7 @@ impl LogServicePort for LogService {
     fn write(&self) {}
     fn persist(&self) {}
     fn truncate(&self) {}
+    fn complete(&self) {}
 }
 '''
 given.files.'benches/performance.rs' = 'fn run(worker: impl PostServicePort) { worker.post(); }'
@@ -960,3 +975,18 @@ then.findings = [
   { path = "src/log/interface.rs", line = 4 },
   { path = "src/log/interface.rs", line = 5 },
 ]
+
+[[scenarios]]
+id = "ambiguous-private-receiver"
+scenario = "When a helper has multiple specializations, require direct evidence instead of crediting every implementation."
+given.files.'src/post/interface.rs' = 'pub trait PostServicePort { fn post(&self); }'
+given.files.'src/post/service.rs' = '''
+struct Worker<T>(T);
+impl PostServicePort for Worker<u8> { fn post(&self) { self.stage(); } }
+impl Worker<u8> { fn stage(&self) {} }
+impl Worker<u16> { fn stage(&self) { self.cancel(); } }
+'''
+given.files.'src/log/interface.rs' = 'pub trait LogServicePort { fn cancel(&self); }'
+given.files.'src/log/service.rs' = 'impl LogServicePort for Worker<u16> { fn cancel(&self) {} }'
+given.files.'benches/performance.rs' = 'fn run(worker: impl PostServicePort) { worker.post(); }'
+then.findings = [{ path = "src/log/interface.rs", line = 1 }]
