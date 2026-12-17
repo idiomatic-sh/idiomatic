@@ -29,7 +29,7 @@ impl Instruments for Quiet {
 
 fn main() -> Result<(), FixedNamesError> {
     let kit = Quiet;
-    let project = move || ProjectDependencies {
+    let project = || ProjectDependencies {
         files: files::factory::new(kit),
         context: project_context::factory::new(kit),
     };
@@ -60,6 +60,9 @@ fn main() -> Result<(), FixedNamesError> {
         provider::description(kit),
         &registrar,
     )?;
+    // Registration consumes the borrowed project selection.
+    fn owns_inputs<T: 'static>(_: &T) {}
+    owns_inputs(&go);
     let path = SourcePath::from("cmd/server/main.go");
     assert_eq!(go.as_ref().walk.recognizes(path), Recognition::Reads);
     Ok(())
