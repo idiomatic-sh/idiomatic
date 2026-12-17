@@ -1,6 +1,11 @@
 //! Local [`instrumentation::Instruments`] recorder capturing entries, exits, counts, and outcomes.
-use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use std::sync::{Arc, Mutex, PoisonError};
+use instrumentation::Instruments;
+use instrumentation::MeasurementCount;
+use instrumentation::OutcomeName;
+use instrumentation::PointName;
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 
 /// One recorded instrumentation event.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -3,19 +3,23 @@
 use crate::bind::concepts::binding_merge::types::BindingSlot;
 use crate::bind::types::{BoundCrossing, InputSource, TreeNeed};
 use crate::load::types::CompactCatalog;
-use ryo_operators::{HostedNumber, RelationInput, RuleOrdinal, StepNumber};
-use ryo_plan::{
-    lower::types::{BindingNumber, PlanEmit, WorkerRule},
-    partition::types::RuleCut,
-};
-use ryo_relations::{
-    catalog::types::{FactForm, Relation, RowScope, TreeReading},
-    description::types::RelationName,
-};
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_plan::partition::types::RuleCut;
+use ryo_relations::catalog::types::FactForm;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::RowScope;
+use ryo_relations::catalog::types::TreeReading;
+use ryo_relations::description::types::RelationName;
 
 /// Whether a local file step lies on a gate-required path or a deferred tail-only path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum BindStepReach {
+pub enum BindStepReach {
     /// Step is required along the `Gate` chain feeding `emit` or a split crossing.
     Gate,
     /// Step is only reachable through non-gate inputs (such as an `Antijoin`/`Difference` RHS).
@@ -33,8 +37,8 @@ pub(crate) struct CatalogFacts {
 }
 
 /// Candidate filled catalog relation collected before demand extraction from the merged plan.
-#[derive(Clone, Copy)]
-pub(crate) struct FilledCandidate {
+#[derive(Clone, Copy, Debug)]
+pub struct FilledCandidate {
     /// Lowered relation input slot for matching `InputDemand.input`.
     pub input: RelationInput,
     /// Built-in catalog relation.
@@ -44,7 +48,8 @@ pub(crate) struct FilledCandidate {
 }
 
 /// Optional gate-vs-tail tree-need split allocated only when tail tree needs are non-empty.
-pub(crate) struct TailTreeSplit {
+#[derive(Debug)]
+pub struct TailTreeSplit {
     /// Tree needs on gate-required file paths.
     pub gate_tree: Box<[TreeNeed]>,
     /// Tree needs read only on deferred tail file paths.
@@ -52,7 +57,8 @@ pub(crate) struct TailTreeSplit {
 }
 
 /// Surviving binding awaiting merged `Lower::logical` + `Prepare::prepare`.
-pub(crate) struct PreparedAttempt {
+#[derive(Debug)]
+pub struct PreparedAttempt {
     /// Original load ordinal.
     pub rule: RuleOrdinal,
     /// Actual binding number.
@@ -68,7 +74,7 @@ pub(crate) struct PreparedAttempt {
     /// Canonical tree needs of selected file steps.
     pub tree: Box<[TreeNeed]>,
     /// Optional gate-vs-tail tree-need split (absent when `gate_tree == tree`).
-    pub tail_tree_split: Option<TailTreeSplit>,
+    pub tail_tree_split: TreePartition,
     /// Hosted declarations read during selected file steps.
     pub hosted: Vec<HostedNumber>,
     /// Crossing filter keys interned into the lent owner dictionary.
@@ -76,9 +82,10 @@ pub(crate) struct PreparedAttempt {
 }
 
 /// Mutable state accumulated across bindings during one `Bind::bind` call.
-pub(crate) struct BindAccum<'a> {
+#[derive(Debug)]
+pub struct BindAccum<'a> {
     /// Active compacted catalog plan for the bindings.
-    pub merge_plan: Option<&'a CompactCatalog>,
+    pub merge_plan: MergeSource<'a>,
     /// Classified ordinary inputs indexed by relation input.
     pub inputs: Vec<InputSource>,
     /// Reusable step-reach classification buffer across bindings.
@@ -88,7 +95,8 @@ pub(crate) struct BindAccum<'a> {
 }
 
 /// Ordered slots paired with the dense workers that still require preparation.
-pub(crate) struct ClassifiedBindings<'a> {
+#[derive(Debug)]
+pub struct ClassifiedBindings<'a> {
     /// Catalog and inputs selected by the complete binding pass.
     pub accum: BindAccum<'a>,
     /// Original order, including refused workers.
@@ -139,4 +147,22 @@ pub(super) enum BaseScanAction {
     Handled,
     /// Base names a built-in catalog relation requiring catalog facts.
     NeedsCatalog(Relation),
+}
+
+/// Catalog chosen for binding workers, when the load has a plan.
+#[derive(Clone, Copy, Debug)]
+pub enum MergeSource<'a> {
+    /// The load did not supply a planned rule.
+    Empty,
+    /// Source catalog shared by the selected workers.
+    Catalog(&'a CompactCatalog),
+}
+
+/// Whether the gate and tail read different parts of the tree.
+#[derive(Debug)]
+pub enum TreePartition {
+    /// All tree needs are already covered by the gate.
+    GateOnly,
+    /// Some inputs are needed only by the tail.
+    Split(TailTreeSplit),
 }

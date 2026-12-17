@@ -1,11 +1,12 @@
 //! Request-order classification and the dense worker list for shared preparation.
-use crate::load::types::RuleRefusal;
-use ryo_operators::RuleOrdinal;
+use crate::load::errors::RuleRefusal;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::WorkerRule;
 use ryo_table::table::types::Count;
 
 /// Pre-preparation classification for one non-observed rule in original request order.
-pub(crate) enum CandidateSlot {
+#[derive(Debug)]
+pub enum CandidateSlot {
     /// Already refused before shared preparation (parse, module, unplanned, or missing emit).
     Refused {
         /// Original request ordinal.
@@ -25,7 +26,8 @@ pub(crate) enum CandidateSlot {
 }
 
 /// Partitioned request-order candidate slots paired with the dense workers to prepare together.
-pub(crate) struct ClassifiedCandidates {
+#[derive(Debug)]
+pub struct ClassifiedCandidates {
     /// Pre-preparation slots in original request order.
     pub slots: Vec<CandidateSlot>,
     /// Worker descriptors passed to a single shared `Lower::logical` + `Prepare::prepare` call.

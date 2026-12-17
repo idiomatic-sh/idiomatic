@@ -11,13 +11,16 @@ use crate::load::types::{
     PoolStepIndex, Programs, ProgramsState, SharedLoadedPlan, SharedPrograms,
 };
 use instrumentation::Instruments;
-use ryo_operators::prepare::service as prepare;
-use ryo_operators::{
-    PlanNodeId, PreparedProgram, PreparedSnapshot, RuleOrdinal,
-    SnapshotServicePort as PlanSnapshots,
-};
-use ryo_plan::lower::types::{RuleEmit, StepNodes};
-use ryo_plan::partition::types::{RuleCut, RuleSlice};
+use ryo_operators::prepare::types::PreparedOverview;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::snapshot::interface::SnapshotServicePort as PlanSnapshots;
+use ryo_operators::snapshot::types::PreparedSnapshot;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::lower::types::StepNodes;
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::TextCount;
 use ryo_table::table::types::Count;
@@ -136,20 +139,21 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                 let shared_node_count = state
                     .shared_build
                     .as_ref()
-                    .map(|shared| prepare::node_count(&shared.plan));
+                    .map(|shared| PreparedOverview::from(shared.plan.as_ref()).node_count);
 
                 let admitted = state
                     .admitted
                     .iter()
                     .map(|record| {
-                        let plan_id =
-                            if shared_node_count == Some(prepare::node_count(&record.plan)) {
-                                PlanPoolId(0_u32)
-                            } else {
-                                let id = PlanPoolId(u32::try_from(plans.len()).unwrap_or(u32::MAX));
-                                plans.push(self.plans.snapshot_prepared(&record.plan));
-                                id
-                            };
+                        let plan_id = if shared_node_count
+                            == Some(PreparedOverview::from(record.plan.as_ref()).node_count)
+                        {
+                            PlanPoolId(0_u32)
+                        } else {
+                            let id = PlanPoolId(u32::try_from(plans.len()).unwrap_or(u32::MAX));
+                            plans.push(self.plans.snapshot_prepared(&record.plan));
+                            id
+                        };
                         AdmittedRecordSnapshot {
                             plan_id,
                             rule_bases: record.bases.to_vec(),
@@ -260,7 +264,8 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                     if let Some(&adm_pos) = admitted_index.get(rule)
                         && let Some(record) = admitted.get(usize::from(adm_pos))
                         && let Some(emit) = snapshot.emits.get(usize::from(emit_pos))
-                        && usize::from(emit.step) >= usize::from(prepare::node_count(&record.plan))
+                        && usize::from(emit.step)
+                            >= usize::from(PreparedOverview::from(record.plan.as_ref()).node_count)
                     {
                         return Err(ProgramsRestoreFault::InvalidNodeIndex);
                     }
@@ -317,7 +322,7 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
 fn check_plan_node(plan: &PreparedProgram, id: PlanNodeId) -> Result<(), ProgramsRestoreFault> {
     let idx =
         usize::try_from(u32::from(id)).map_err(|_err| ProgramsRestoreFault::InvalidNodeIndex)?;
-    if idx >= usize::from(prepare::node_count(plan)) {
+    if idx >= usize::from(PreparedOverview::from(plan).node_count) {
         return Err(ProgramsRestoreFault::InvalidNodeIndex);
     }
     Ok(())
@@ -470,7 +475,7 @@ fn restore_admitted_records(
             OptionalRuleCut::Absent => None,
             OptionalRuleCut::Cut(remapped) => {
                 if let RuleCut::Split(split) = &remapped {
-                    let plan_nodes = usize::from(prepare::node_count(&plan));
+                    let plan_nodes = usize::from(PreparedOverview::from(plan.as_ref()).node_count);
                     if split
                         .crossing
                         .iter()

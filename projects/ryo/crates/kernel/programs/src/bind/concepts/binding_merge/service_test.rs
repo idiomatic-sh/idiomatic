@@ -1,37 +1,80 @@
 //! Unit tests for step-phase classification, crossing interning, merging, and prepare faults.
 use super::interface::BindingMergeServicePort;
-use super::service::{effective_cut, engine_supply, step_phase};
-use super::types::{BindingSlot, EngineSupply, MergedBuild, PublishedEntry, StepPhase};
+use super::types::EffectiveCut;
+use crate::bind::concepts::binding_merge::types::GraphReuse;
+use crate::bind::concepts::binding_merge::types::PublishedReads;
+use crate::bind::types::BoundBindingsView;
+use crate::bind::types::BoundCrossingsView;
+use crate::bind::types::BoundCutView;
+use crate::bind::types::BoundEmitView;
+use crate::bind::types::BoundNodeView;
+use crate::bind::types::BoundReadsView;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::types::LogicalProgram;
+
+use super::types::BindingSlot;
+use super::types::EngineSupply;
+use super::types::MergedBuild;
+use super::types::PublishedEntry;
+use super::types::StepPhase;
 use crate::bind::interface::BindServicePort as _;
-use crate::bind::service as bind;
-use crate::bind::service::{bindings, crossings, cut, emit, node};
-use crate::bind::types::{BindLanguage, BindRequest, BoundCrossing, BoundKey};
-use crate::cases::{MockLower, MockPrepare, base, catalog_rel};
-use crate::load::types::{CompactPlannedRule, PoolStepIndex, RuleRefusal};
+
+use crate::bind::types::BindLanguage;
+use crate::bind::types::BindRequest;
+use crate::bind::types::BoundCrossing;
+use crate::bind::types::BoundKey;
+use crate::cases;
+use crate::cases::MockLower;
+use crate::cases::MockPrepare;
+use crate::cases::base;
+use crate::cases::catalog_rel;
+use crate::composition::BindParts;
+use crate::load::errors::RuleRefusal;
+use crate::load::types::CompactPlannedRule;
+use crate::load::types::PoolStepIndex;
+use crate::lower_fixture;
 use crate::selection::interface::SelectionServicePort as _;
-use crate::selection::types::BindParts;
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::{
-    ColumnSet, CompareService, FunctionItems, KernelsService, LogicalNode, OperatorCall,
-    OperatorCatalogService, OperatorFault, OperatorItems, PlanInput, PlanInputList, PlanNodeId,
-    Prepare as _, PrepareService, PreparedProgram, RelationInput, RuleOrdinal, StepNumber,
-    StepScope, SubjectScope,
-};
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::SubjectScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::RuleEmit;
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{
-    BaseAlias, BindingNumber, BindingSlice, GivenBase, PlannedRule, RuleEmit, StepNodes,
-    UnplannedRule, WorkerRule,
-};
-use ryo_plan::partition::types::{
-    Crossing, CrossingBound, CrossingKey, Cut, FileSlice, KeyBytes, RuleCut, RuleSlice,
-};
-use ryo_relations::CatalogService;
+use ryo_plan::lower::types::BaseAlias;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::GivenBase;
+use ryo_plan::lower::types::PlannedRule;
+use ryo_plan::lower::types::StepNodes;
+use ryo_plan::lower::types::UnplannedRule;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_plan::partition::types::Crossing;
+use ryo_plan::partition::types::CrossingBound;
+use ryo_plan::partition::types::CrossingKey;
+use ryo_plan::partition::types::Cut;
+use ryo_plan::partition::types::FileSlice;
+use ryo_plan::partition::types::KeyBytes;
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
+
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextLookup};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
@@ -54,26 +97,17 @@ fn single_crossing_cut(column: u32, keys: Vec<CrossingKey>) -> RuleCut {
 
 /// Build a `PreparedProgram` with valid dense ordinal 0 and refused dense ordinal 1.
 fn prepared_with_partial_fault_on_second() -> PreparedProgram {
-    let real = PrepareService::new(
-        KernelsService::new(
-            &OperatorCatalogService::new(OperatorItems::all(), Off),
-            CompareService::new(FunctionItems::all(), Off),
-            ryo_symbols::factory::new(Off),
-            Off,
-        ),
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
-    let mut graph = ryo_operators::prepare::service::logical_program();
+    let real = crate::prepare::preparation(crate::composition::symbols(Off), Off);
+    let mut graph = LogicalProgram::default();
     let (rel0, missing) = (RelationInput::from(0_u32), RelationInput::from(99_u32));
-    ryo_operators::prepare::service::input(
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
         &mut graph,
         PlanInput::Relation(rel0),
         cases::file_span_shape(),
     );
     let (ok_call, bad_call) = (OperatorCall::Base(rel0), OperatorCall::Base(missing));
     let (ok_in, bad_in) = ([PlanInput::Relation(rel0)], [PlanInput::Relation(missing)]);
-    let n0 = ryo_operators::prepare::service::node(
+    let n0 = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut graph,
         LogicalNode {
             call: &ok_call,
@@ -81,7 +115,7 @@ fn prepared_with_partial_fault_on_second() -> PreparedProgram {
             scope: StepScope::PerFile,
         },
     );
-    let n1 = ryo_operators::prepare::service::node(
+    let n1 = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut graph,
         LogicalNode {
             call: &bad_call,
@@ -89,37 +123,41 @@ fn prepared_with_partial_fault_on_second() -> PreparedProgram {
             scope: StepScope::PerFile,
         },
     );
-    ryo_operators::prepare::service::emit(
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).emit(
         &mut graph,
         RuleOrdinal::from(0_u32),
         n0,
         ColumnNumber::from(0_u32),
     );
-    ryo_operators::prepare::service::emit(
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).emit(
         &mut graph,
         RuleOrdinal::from(1_u32),
         n1,
         ColumnNumber::from(0_u32),
     );
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = crate::composition::symbols(Off).layer(&FrozenDictionary::default());
     real.prepare(&graph, &[], &mut dict)
         .unwrap_or_else(|err| panic!("{err}"))
 }
 
 #[test]
-fn crossings_equal_tip() {
+fn filesystem_relations_have_engine_supply() {
     assert_eq!(
-        engine_supply(Relation::FilesystemFile),
+        EngineSupply::from(Relation::FilesystemFile),
         EngineSupply::Filesystem
     );
     assert_eq!(
-        engine_supply(Relation::FilesystemLine),
+        EngineSupply::from(Relation::FilesystemLine),
         EngineSupply::Filesystem
     );
     assert_eq!(
-        engine_supply(Relation::Function),
+        EngineSupply::from(Relation::Function),
         EngineSupply::LanguageOrCatalog
     );
+}
+
+#[test]
+fn crossings_equal_tip() {
     let [ord0, ord1] = [0_u32, 1].map(RuleOrdinal::from);
     let cut0 = single_crossing_cut(
         0,
@@ -153,15 +191,15 @@ fn crossings_equal_tip() {
         cases::ordinary_worker(ord0, b0),
         cases::ordinary_worker(ord1, b1),
     ];
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let bound = crate::factory::new(BindParts {
+    let mut words = crate::composition::symbols(Off).layer(&FrozenDictionary::default());
+    let bound = crate::composition::bind(BindParts {
         lower: MockLower::empty(lower_fixture::real_lower()),
         prepare: lower_fixture::scripted_prepare(
             MockPrepare::default(),
-            ryo_symbols::factory::new(Off),
+            crate::composition::symbols(Off),
         ),
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(Off),
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(Off),
         instruments: Off,
     })
     .binder()
@@ -175,14 +213,14 @@ fn crossings_equal_tip() {
         &mut words,
     );
     let TextLookup::Found(alpha_id) = LookupServicePort::find(
-        &ryo_symbols::factory::new(Off),
+        &crate::composition::symbols(Off),
         &words,
         TextBytes::from(&b"alpha-key"[..]),
     ) else {
         panic!("alpha-key")
     };
     let TextLookup::Found(beta_id) = LookupServicePort::find(
-        &ryo_symbols::factory::new(Off),
+        &crate::composition::symbols(Off),
         &words,
         TextBytes::from(&b"beta-key"[..]),
     ) else {
@@ -200,10 +238,19 @@ fn crossings_equal_tip() {
             },
         ]),
     }];
-    assert_eq!(crossings(&bound, b0), expected);
-    assert_eq!(crossings(&bound, b0)[0].keys[0].word, alpha_id);
-    assert_eq!(crossings(&bound, b0)[0].keys[1].word, beta_id);
-    assert_eq!(crossings(&bound, b1)[0].keys[0].word, alpha_id);
+    assert_eq!(BoundCrossingsView::from((&bound, b0)).0, expected);
+    assert_eq!(
+        BoundCrossingsView::from((&bound, b0)).0[0].keys[0].word,
+        alpha_id
+    );
+    assert_eq!(
+        BoundCrossingsView::from((&bound, b0)).0[0].keys[1].word,
+        beta_id
+    );
+    assert_eq!(
+        BoundCrossingsView::from((&bound, b1)).0[0].keys[0].word,
+        alpha_id
+    );
 }
 
 #[test]
@@ -249,34 +296,38 @@ fn a_failed_prepare_refuses_the_binding() {
     let bound_err =
         lower_fixture::bind_with(&loaded, BindLanguage::Claimed(&lang), &workers, prep_err);
     assert_eq!(
-        crate::bind::service::reads(&bound_err, b_bad)
+        BoundReadsView::from((&bound_err, b_bad))
+            .0
             .err()
             .map(ToString::to_string)
             .as_deref(),
         Some("missing query emit")
     );
     assert_eq!(
-        crate::bind::service::reads(&bound_err, b_miss)
+        BoundReadsView::from((&bound_err, b_miss))
+            .0
             .err()
             .map(ToString::to_string)
             .as_deref(),
         Some("package-dependency needs closed project facts")
     );
     assert_eq!(
-        crate::bind::service::reads(&bound_err, b_a0)
+        BoundReadsView::from((&bound_err, b_a0))
+            .0
             .err()
             .map(ToString::to_string)
             .as_deref(),
         Some("literal row width")
     );
     assert_eq!(
-        crate::bind::service::reads(&bound_err, b_a1)
+        BoundReadsView::from((&bound_err, b_a1))
+            .0
             .err()
             .map(ToString::to_string)
             .as_deref(),
         Some("literal row width")
     );
-    assert_eq!(bindings(&bound_err, ord_ok), []);
+    assert_eq!(BoundBindingsView::from((&bound_err, ord_ok)).0, []);
 
     let prep_partial = MockPrepare::default();
     cases::lock(&prep_partial.answers).push_back(Ok(prepared_with_partial_fault_on_second()));
@@ -286,13 +337,18 @@ fn a_failed_prepare_refuses_the_binding() {
         &workers,
         prep_partial,
     );
-    assert_eq!(bindings(&bound_partial, ord_ok), &[b_a0]);
-    let ok_reads = bind::reads(&bound_partial, b_a0).unwrap_or_else(|err| panic!("{err}"));
+    assert_eq!(BoundBindingsView::from((&bound_partial, ord_ok)).0, &[b_a0]);
+    let ok_reads = BoundReadsView::from((&bound_partial, b_a0))
+        .0
+        .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(ok_reads.filled[0].relation, Relation::Function);
-    assert_eq!(emit(&bound_partial, b_a0).node, PlanNodeId::from(0_u32));
-    assert_eq!(crossings(&bound_partial, b_a0), []);
+    assert_eq!(
+        BoundEmitView::from((&bound_partial, b_a0)).0.node,
+        PlanNodeId::from(0_u32)
+    );
+    assert_eq!(BoundCrossingsView::from((&bound_partial, b_a0)).0, []);
     assert!(matches!(
-        crate::bind::service::reads(&bound_partial, b_a1),
+        BoundReadsView::from((&bound_partial, b_a1)).0,
         Err(RuleRefusal::Operator(_))
     ));
 }
@@ -320,25 +376,25 @@ fn compact_planned_rule_slice_phases() {
         scopes: vec![StepScope::PerFile, StepScope::CrossFile],
     };
     assert!(matches!(
-        effective_cut(&compact_planned, BindingSlice::FileSlice),
+        EffectiveCut::from((&compact_planned, BindingSlice::FileSlice)).0,
         RuleCut::FileLocal
     ));
     assert_eq!(
-        step_phase(
+        StepPhase::from((
             &compact_planned,
             &split_cut,
             BindingSlice::Ordinary,
-            Count::from(1_usize),
-        ),
+            Count::from(1_usize)
+        )),
         StepPhase::Closed
     );
     assert_eq!(
-        step_phase(
+        StepPhase::from((
             &compact_planned,
             &RuleCut::FileLocal,
             BindingSlice::FileSlice,
-            Count::from(1_usize),
-        ),
+            Count::from(1_usize)
+        )),
         StepPhase::File
     );
 }
@@ -387,15 +443,15 @@ fn bound_plan_shares_equal_steps() {
             slice: BindingSlice::FileSlice,
         },
     ];
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let binder = crate::factory::new(BindParts {
+    let mut words = crate::composition::symbols(Off).layer(&FrozenDictionary::default());
+    let binder = crate::composition::bind(BindParts {
         lower: lower.clone(),
         prepare: lower_fixture::scripted_prepare(
             MockPrepare::default(),
-            ryo_symbols::factory::new(Off),
+            crate::composition::symbols(Off),
         ),
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(Off),
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(Off),
         instruments: Off,
     })
     .binder();
@@ -406,16 +462,27 @@ fn bound_plan_shares_equal_steps() {
     };
     let bound = binder.bind(&loaded, req, &mut words);
     let (s0, s1) = (StepNumber::from(0_usize), StepNumber::from(1_usize));
-    assert_eq!(bindings(&bound, ord), &[b_ord, b_lay]);
-    assert_eq!(node(&bound, b_ord, s0), node(&bound, b_lay, s0));
-    assert_ne!(node(&bound, b_ord, s1), node(&bound, b_lay, s1));
-    assert!(
-        matches!(cut(&bound, b_ord), RuleCut::Split(_)) && !crossings(&bound, b_ord).is_empty()
+    assert_eq!(BoundBindingsView::from((&bound, ord)).0, &[b_ord, b_lay]);
+    assert_eq!(
+        BoundNodeView::from((&bound, b_ord, s0)).0,
+        BoundNodeView::from((&bound, b_lay, s0)).0
+    );
+    assert_ne!(
+        BoundNodeView::from((&bound, b_ord, s1)).0,
+        BoundNodeView::from((&bound, b_lay, s1)).0
     );
     assert!(
-        matches!(cut(&bound, b_lay), RuleCut::FileLocal) && crossings(&bound, b_lay).is_empty()
+        matches!(BoundCutView::from((&bound, b_ord)).0, RuleCut::Split(_))
+            && !BoundCrossingsView::from((&bound, b_ord)).0.is_empty()
     );
-    assert_eq!(emit(&bound, b_lay).node, node(&bound, b_lay, s1));
+    assert!(
+        matches!(BoundCutView::from((&bound, b_lay)).0, RuleCut::FileLocal)
+            && BoundCrossingsView::from((&bound, b_lay)).0.is_empty()
+    );
+    assert_eq!(
+        BoundEmitView::from((&bound, b_lay)).0.node,
+        BoundNodeView::from((&bound, b_lay, s1)).0
+    );
     assert_eq!(
         cases::lock(&lower.trace().workers)[0][1].given[0].alias,
         BaseAlias::from(7_u32)
@@ -445,8 +512,7 @@ fn check(owner: &impl BindingMergeServicePort, kit: &Recorder) {
     let build = MergedBuild {
         prepared: Err(OperatorFault::MissingInput),
         nodes: StepNodes::from(BTreeMap::new()),
-        dense_ordinals: None,
-        slice_plan: None,
+        reuse: GraphReuse::Fresh,
     };
 
     let expected = [
@@ -488,6 +554,8 @@ impl PartialEq<ExpectedEntry> for PublishedEntry {
             }
             ExpectedEntry::MissingEmit(..) | ExpectedEntry::Unresolved(..) => return false,
         };
-        self.entry.binding == *binding && self.entry.rule == *rule && self.tail_split.is_none()
+        self.entry.binding == *binding
+            && self.entry.rule == *rule
+            && matches!(self.tail_split, PublishedReads::GateOnly)
     }
 }

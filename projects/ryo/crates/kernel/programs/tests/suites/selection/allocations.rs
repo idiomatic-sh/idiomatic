@@ -1,7 +1,8 @@
 //! Isolated allocation cost of selection.
 use crate::fixtures;
 use crate::recorder::Recorder;
-use dhat::{HeapStats, Profiler};
+use dhat::HeapStats;
+use dhat::Profiler;
 use instrumentation::Off;
 use ryo_programs::selection::interface::SelectionServicePort as _;
 
@@ -14,7 +15,7 @@ fn allocation_budget() {
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
-        let _output = std::hint::black_box(ryo_programs::factory::new(parts).loader());
+        let _output = std::hint::black_box(crate::composition::load(parts).loader());
     }
     let after = HeapStats::get();
     let blocks = after.total_blocks - before.total_blocks;
@@ -33,7 +34,7 @@ fn recording_allocation_budget() {
     let _profiler = Profiler::builder().testing().build();
     let before = HeapStats::get();
     {
-        let _output = std::hint::black_box(ryo_programs::factory::new(parts).loader());
+        let _output = std::hint::black_box(crate::composition::load(parts).loader());
     }
     let after = HeapStats::get();
     assert_eq!(after.total_blocks - before.total_blocks, 1);

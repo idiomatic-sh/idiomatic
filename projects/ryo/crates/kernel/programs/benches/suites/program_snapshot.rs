@@ -1,20 +1,24 @@
 //! Replay program persistence and verify a separate restoration against the load oracle.
 use super::load;
 use super::load::LoadExpected;
+use crate::composition::SnapshotParts;
 use crate::fixtures;
-use instrumentation::{Instruments, Off};
-use ryo_operators::SnapshotServicePort;
-use ryo_operators::worker::interface::WorkerServicePort as _;
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::snapshot::interface::SnapshotServicePort;
+use ryo_programs::load::types::LoadedRules;
+use ryo_programs::load::types::Programs;
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
+use ryo_programs::program_snapshot::types::ProgramsSnapshot;
+use ryo_programs::program_snapshot::types::ProgramsSnapshotFault;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_programs::selection::types::SnapshotParts;
-use ryo_programs::{LoadedRules, Programs, ProgramsSnapshot, ProgramsSnapshotFault};
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
-use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort as _;
+use ryo_replay::Capture;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
 use std::marker::PhantomData;
 
 /// Extract the refusal-free program pool and verify the restored rule projections.
@@ -62,7 +66,7 @@ impl<S: ProgramSnapshotServicePort + 'static, V: ProgramSnapshotServicePort + 's
                 );
             }
         };
-        let shared = matches!(&snapshot.shared_build,ryo_programs::OptionalSharedPlan::Shared(pool) if pool.shared_plan_id.0==0 && pool.loaded_bindings.len()==expected.rule_names.len());
+        let shared = matches!(&snapshot.shared_build,ryo_programs::program_snapshot::types::OptionalSharedPlan::Shared(pool) if pool.shared_plan_id.0==0 && pool.loaded_bindings.len()==expected.rule_names.len());
         if !shared
             || snapshot.plans.len() != 1
             || snapshot.admitted.len() != expected.rule_names.len()
@@ -105,15 +109,15 @@ pub(crate) fn snapshots(
 ) {
     let kit = kit.at_point("ryo_programs::load::concepts::snapshot::service::snapshot_programs");
     (
-        ryo_programs::factory::new(SnapshotParts {
+        crate::composition::snapshot(SnapshotParts {
             plan_codec: plan_snapshots(kit.clone()),
-            dictionaries: ryo_symbols::factory::new(kit.clone()),
+            dictionaries: crate::composition::symbols(kit.clone()),
             instruments: kit,
         })
         .snapshots(),
-        ryo_programs::factory::new(SnapshotParts {
+        crate::composition::snapshot(SnapshotParts {
             plan_codec: plan_snapshots(Off),
-            dictionaries: ryo_symbols::factory::new(Off),
+            dictionaries: crate::composition::symbols(Off),
             instruments: Off,
         })
         .snapshots(),
@@ -122,7 +126,5 @@ pub(crate) fn snapshots(
 
 /// Use the same worker configuration for the graph and both codec directions.
 fn plan_snapshots(kit: impl Instruments) -> impl SnapshotServicePort + Clone + Send + Sync {
-    let tables = ryo_table::factory::new(kit.clone(), IndexSpare::default());
-    let trees = ryo_tree::factory::new(kit.clone(), tables.row_lookup());
-    ryo_operators::factory::new(kit, trees.lookup().clone()).snapshots()
+    crate::composition::codec(kit)
 }

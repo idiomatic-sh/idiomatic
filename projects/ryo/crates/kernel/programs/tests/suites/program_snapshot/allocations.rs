@@ -1,6 +1,7 @@
 //! Isolated allocation cost of snapshot.
 use crate::fixtures;
-use dhat::{HeapStats, Profiler};
+use dhat::HeapStats;
+use dhat::Profiler;
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort as _;
 
 #[test]

@@ -4,13 +4,15 @@ use super::concepts::classification::interface::ClassificationServicePort;
 use super::interface::BindServicePort;
 use super::service::BindService;
 use instrumentation::Instruments;
-use ryo_operators::Prepare;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
+use ryo_operators::prepare::interface::PrepareServicePort as Prepare;
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 
 /// Configure the selected services once for all requests.
-pub(crate) fn new<I>(
+pub fn new<I>(
     lower: impl LowerServicePort,
+    logical: impl LogicalProgramServicePort + Send + Sync,
     prepare: impl Prepare + Send,
     classifier: impl ClassificationServicePort,
     publisher: impl BindingMergeServicePort,
@@ -22,6 +24,7 @@ where
 {
     BindService::new(
         lower,
+        logical,
         prepare,
         classifier,
         publisher,

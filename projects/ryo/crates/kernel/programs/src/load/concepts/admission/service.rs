@@ -2,23 +2,36 @@
 use super::interface::AdmissionServicePort;
 use super::types::{CandidateSlot, ClassifiedCandidates};
 use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
-use crate::load::service as load;
-use crate::load::types::{
-    Admission, CompactCatalog, CompactPlannedRule, HostFiles, HostSlicing, InventoryNeed,
-    LayoutUse, RuleCoverage, RuleRefusal,
-};
+use crate::load::errors::RuleRefusal;
+use crate::load::types::Admission;
+use crate::load::types::CompactCatalog;
+use crate::load::types::CompactPlannedRule;
+use crate::load::types::HostFiles;
+use crate::load::types::HostSlicing;
+use crate::load::types::InventoryNeed;
+use crate::load::types::LayoutUse;
+use crate::load::types::RuleCoverage;
 use instrumentation::Instruments;
-use ryo_operators::{
-    HostedNumber, OperatorCall, RelationInput, RuleOrdinal, StepNumber, StepScope,
-};
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::expansion::types::RelationSource;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::expansion::types::RuleRole;
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, Plan, PlanEmit, RelationSource, RuleEmit, RuleRole, WorkerRule,
-};
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::WorkerRule;
 use ryo_plan::partition::types::RuleSlice;
-use ryo_relations::catalog::interface::Catalog;
+use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::description::types::{HostKind, HostedRelation, RelationName};
+use ryo_relations::description::types::HostKind;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::RelationName;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeSet, HashMap};
 
@@ -29,12 +42,7 @@ fn rule_step<'a>(
     step_index: StepNumber,
 ) -> Option<&'a OperatorCall> {
     let &pool_idx = rule.step_indices.get(usize::from(step_index))?;
-    load::compact_step_call(catalog, pool_idx)
-}
-
-/// Convert a [`RelationInput`] into a slice index.
-fn relation_index(input: RelationInput) -> Count {
-    Count::from(usize::try_from(u32::from(input)).unwrap_or(usize::MAX))
+    catalog.step_pool.get(usize::from(pool_idx))
 }
 
 /// Check whether a hosted declaration carries any `File` column.
@@ -61,8 +69,10 @@ fn host_slicing_for(
     scopes: &[StepScope],
 ) -> HostSlicing {
     for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
-        if let Some(OperatorCall::Base(input)) = load::compact_step_call(catalog, pool_idx)
-            && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
+        if let Some(OperatorCall::Base(input)) = catalog.step_pool.get(usize::from(pool_idx))
+            && let Some(relation) = catalog
+                .relations
+                .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
             && let RelationSource::Hosted(number) = relation.source
             && host_file_keying(hosted, number) == HostFiles::Keyed
             && scopes.get(step_index) != Some(&StepScope::PerFile)
@@ -215,8 +225,10 @@ impl<C: Catalog + Send + Sync, I: Instruments> AdmissionServicePort for Admissio
             HostFiles::Keyed => host_slicing_for(catalog, planned, hosted, &planned.scopes),
         };
         let reads_inventory = planned.step_indices.iter().any(|&pool_idx| {
-            if let Some(OperatorCall::Base(input)) = load::compact_step_call(catalog, pool_idx)
-                && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
+            if let Some(OperatorCall::Base(input)) = catalog.step_pool.get(usize::from(pool_idx))
+                && let Some(relation) = catalog
+                    .relations
+                    .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
             {
                 return relation.source == RelationSource::Catalog(Relation::FilesystemFile)
                     || relation.name.as_ref()
@@ -318,8 +330,10 @@ impl<C: Catalog + Send + Sync, I: Instruments> AdmissionServicePort for Admissio
         let mut neg_file_list = Vec::new();
         let mut neg_project_list = Vec::new();
         for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
-            if let Some(OperatorCall::Base(input)) = load::compact_step_call(catalog, pool_idx)
-                && let Some(relation) = catalog.relations.get(usize::from(relation_index(*input)))
+            if let Some(OperatorCall::Base(input)) = catalog.step_pool.get(usize::from(pool_idx))
+                && let Some(relation) = catalog
+                    .relations
+                    .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
                 && matches!(relation.source, RelationSource::Catalog(_))
             {
                 if reached.get(step_index).copied().unwrap_or(false) {

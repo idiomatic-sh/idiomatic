@@ -1,6 +1,7 @@
 //! Public selection behavior.
 use crate::fixtures;
-use crate::recorder::{Event, Recorder};
+use crate::recorder::Event;
+use crate::recorder::Recorder;
 
 #[test]
 fn only_the_selected_graph_is_built() {

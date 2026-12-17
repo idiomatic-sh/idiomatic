@@ -1,9 +1,13 @@
-//! Configure the one-shot program component selector.
+//! Build a single-use selection with the constructor supplied at the edge.
 use super::interface::SelectionServicePort;
 use super::service::SelectionService;
 use instrumentation::Instruments;
 
-/// Capture the dependencies and measure construction on the selected recorder.
-pub(crate) fn new<T>(inputs: T, instruments: impl Instruments) -> impl SelectionServicePort<T> {
-    SelectionService::new(inputs, instruments)
+/// Measure only the selected component construction.
+pub(crate) fn new<I, F, T>(instruments: I, build: F) -> impl SelectionServicePort<Output = T>
+where
+    I: Instruments,
+    F: FnOnce() -> T,
+{
+    SelectionService::new(instruments, build)
 }

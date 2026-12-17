@@ -1,15 +1,21 @@
-//! Plain-data snapshot types mirroring [`crate::Programs`] without serialization deps.
+//! Plain-data snapshot types mirroring [`crate::load::types::Programs`] without serialization deps.
 
 use crate::load::types::{Admission, ProgramBase, RuleCoverage};
-use ryo_operators::{
-    HostedNumber, OperatorCall, PlanNodeId, PreparedRestoreFault, PreparedSnapshot, RuleOrdinal,
-    StepScope,
-};
-use ryo_plan::{
-    lower::types::{BindingNumber, PlanEmit, PlanRelation, RuleEmit},
-    partition::types::{RuleCut, RuleSlice},
-};
-use ryo_symbols::intern::types::{DictionaryRestoreFault, DictionarySnapshot};
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::snapshot::types::PreparedRestoreFault;
+use ryo_operators::snapshot::types::PreparedSnapshot;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::expansion::types::PlanRelation;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
+use ryo_symbols::intern::types::DictionaryRestoreFault;
+use ryo_symbols::intern::types::DictionarySnapshot;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::Count;
 
@@ -133,7 +139,7 @@ pub struct PlanLocationSnapshot {
     pub planned_index: Count,
 }
 
-/// Complete plain-data snapshot of an accepted (refusal-free) [`crate::Programs`].
+/// Complete plain-data snapshot of an accepted (refusal-free) [`crate::load::types::Programs`].
 #[derive(Clone, Debug)]
 pub struct ProgramsSnapshot {
     /// Frozen load dictionary snapshot.
@@ -164,14 +170,14 @@ pub struct ProgramsSnapshot {
     pub shared_build: OptionalSharedPlan,
 }
 
-/// Why [`crate::program_snapshot::interface::ProgramSnapshotServicePort::snapshot_programs`] refused to snapshot a [`crate::Programs`].
+/// Why [`crate::program_snapshot::interface::ProgramSnapshotServicePort::snapshot_programs`] refused to snapshot a [`crate::load::types::Programs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProgramsSnapshotFault {
     /// Only refusal-free loads may be snapshotted and cached.
     HasRefusals,
 }
 
-/// Why a [`ProgramsSnapshot`] could not be restored into a [`crate::Programs`].
+/// Why a [`ProgramsSnapshot`] could not be restored into a [`crate::load::types::Programs`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProgramsRestoreFault {
     /// Dictionary snapshot failed validation.

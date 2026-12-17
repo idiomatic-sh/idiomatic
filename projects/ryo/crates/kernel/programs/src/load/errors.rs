@@ -1,9 +1,9 @@
 //! Refusal errors retained per rule across load and bind.
 
-use ryo_operators::OperatorFault;
+use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_plan::lower::errors::PlanError;
 use ryo_relations::description::types::RelationName;
-use ryo_ryoql::UnreadFragment;
+use ryo_ryoql::parse::types::UnreadFragment;
 
 /// Why a rule cannot run, kept per rule across load and bind.
 #[derive(Clone, Debug, thiserror::Error)]

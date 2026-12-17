@@ -1,4 +1,5 @@
 //! Verify the shared domain helper against an independently known result.
+use ryo_operators::prepare::types::PreparedOverview;
 
 #[test]
 fn succeeds() {
@@ -13,7 +14,15 @@ pub(crate) mod lower_fixture;
 #[test]
 fn prepared_fixture_preserves_the_requested_refusals() {
     let plan = lower_fixture::prepared_with_refused_rules(&[0.into(), 1.into()]);
-    let refusals = ryo_operators::prepare::service::refused(&plan);
+    let refusals = PreparedOverview::from(&plan).refused;
     let ordinals: Vec<_> = refusals.iter().map(|fault| u32::from(fault.rule)).collect();
     assert_eq!(ordinals, [0, 1]);
 }
+#[path = "../tests/support/selection/builder.rs"]
+pub(crate) mod composition;
+
+#[path = "../tests/support/graph/builder.rs"]
+pub(crate) mod graph;
+
+#[path = "../tests/support/prepare/builder.rs"]
+pub(crate) mod prepare;

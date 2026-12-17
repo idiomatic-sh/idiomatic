@@ -1,14 +1,27 @@
 //! Growth and multi-corpus replay benchmark runner for `ryo_programs`.
-use divan::{Bencher, Divan};
-use ryo_replay::{ReplayError, Suite};
+use divan::Bencher;
+use divan::Divan;
+use ryo_replay::ReplayError;
+use ryo_replay::Suite;
 use std::io;
-use std::io::{Error, Result as IoResult, Write as _};
+use std::io::Error;
+use std::io::Result as IoResult;
+use std::io::Write as _;
 use std::path::Path;
-use std::process::{Command, Stdio};
-use suites::bind::{BindReplay, BindTarget, ClassifyBindings, FullBind, PublishBindings};
-use suites::load::{
-    AdmitCandidates, Assemble, BASE_RULES, LoadReplay, LoadStageReplay, LoadTarget, ParsePacks,
-};
+use std::process::Command;
+use std::process::Stdio;
+use suites::bind::BindReplay;
+use suites::bind::BindTarget;
+use suites::bind::ClassifyBindings;
+use suites::bind::FullBind;
+use suites::bind::PublishBindings;
+use suites::load::AdmitCandidates;
+use suites::load::Assemble;
+use suites::load::BASE_RULES;
+use suites::load::LoadReplay;
+use suites::load::LoadStageReplay;
+use suites::load::LoadTarget;
+use suites::load::ParsePacks;
 use suites::program_snapshot::SnapshotReplay;
 
 /// Construct replay fixtures and verify the independent oracles.
@@ -44,7 +57,8 @@ fn replay() -> Result<(), ReplayError> {
     let subject_dir = fixtures::subject_dir();
     let mut suite = Suite::from_env(io::stdout())?;
     suites::selection::register(&mut suite, &subject_dir)?;
-    suite.run_corpus_matrix_with::<LoadReplay<_>, _>(&subject_dir, fixtures::build_loader)?;
+    suite
+        .run_corpus_matrix_with::<LoadReplay<_>, _>(&subject_dir, suites::load::measured_loader)?;
     suite.run_corpus_matrix_with::<BindReplay<FullBind, _>, _>(&subject_dir, |kit| {
         suites::bind::build_binder(<FullBind as BindTarget>::kit(kit))
     })?;
@@ -126,3 +140,12 @@ fn main() -> IoResult<()> {
     }
     Ok(())
 }
+
+#[path = "../tests/support/selection/builder.rs"]
+mod composition;
+
+#[path = "../tests/support/graph/builder.rs"]
+pub(crate) mod graph;
+
+#[path = "../tests/support/prepare/builder.rs"]
+pub(crate) mod prepare;

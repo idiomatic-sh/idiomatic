@@ -6,7 +6,7 @@ use crate::load::concepts::{
 use instrumentation::Instruments;
 
 /// Bind the collaborators and recorder selected by the loader.
-pub(crate) fn new(
+pub fn new(
     parse: impl CatalogParseServicePort,
     assembly: impl AssemblyServicePort,
     instruments: impl Instruments,

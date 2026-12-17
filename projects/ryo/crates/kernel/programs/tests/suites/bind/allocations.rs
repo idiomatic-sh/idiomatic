@@ -1,6 +1,7 @@
 //! Isolated allocation cost of bind.
 use crate::fixtures;
-use dhat::{HeapStats, Profiler};
+use dhat::HeapStats;
+use dhat::Profiler;
 use instrumentation::Off;
 
 #[test]

@@ -1,66 +1,114 @@
 //! Unit tests for dictionary seeding, own-plan preparation, bases, and refusal isolation
 //! exercised through the real production [`LoadServicePort`] wiring.
 use super::interface::AssemblyServicePort;
-use crate::cases::{
-    ExpectedLoad, MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, base, catalog_rel, simple_rule,
-};
-use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
+use crate::cases::ExpectedLoad;
+use crate::cases::MockLower;
+use crate::cases::MockPrepare;
+use crate::cases::SAMPLE_QUERY;
+use crate::cases::base;
+use crate::cases::catalog_rel;
+use crate::cases::simple_rule;
+use crate::composition::LoadParts;
+use crate::load::concepts::catalog_parse::types::ParsedLoad;
+use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
 use crate::load::interface::LoadServicePort as _;
-use crate::load::service as load;
-use crate::load::service::{emit, hosted};
-use crate::load::types::{
-    CompactCatalog, LoadRequest, LoadedRules, PackSource, RuleRefusal, RuleSource,
-};
+use crate::load::types::ProgramAbsentWordView;
+use crate::load::types::ProgramBasesView;
+use crate::load::types::ProgramEmitView;
+use crate::load::types::ProgramHostedView;
+use crate::load::types::ProgramPlanView;
+use crate::load::types::ProgramSymbolsView;
+use crate::load::types::WorkerPlan;
+use ryo_relations::terms::types::WordBlock;
+
+use crate::cases;
+use crate::load::errors::RuleRefusal;
+use crate::load::types::CompactCatalog;
+use crate::load::types::LoadRequest;
+use crate::load::types::LoadedRules;
+use crate::load::types::PackSource;
+use crate::load::types::RuleSource;
+use crate::lower_fixture;
 use crate::selection::interface::SelectionServicePort as _;
-use crate::selection::types::LoadParts;
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::{
-    HostedNumber, OperatorCall, OperatorFault, PlanNodeId, RowsArguments, RuleOrdinal, SharedRows,
-    StepNumber,
-};
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::RowsArguments;
+use ryo_operators::operator_catalog::types::SharedRows;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::RelationSource;
+use ryo_plan::expansion::types::RuleRole;
+use ryo_plan::lower::errors::PackAlias;
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, PackAlias, Plan, PlanLoweringError, RelationSource, RuleRole,
-    UnplannedLine, UnplannedPack, UnplannedRule, WorkerRule, WrittenText,
-};
+use ryo_plan::lower::errors::PlanLoweringError;
+use ryo_plan::lower::errors::UnplannedLine;
+use ryo_plan::lower::errors::UnplannedPack;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::UnplannedRule;
+use ryo_plan::lower::types::WorkerRule;
 use ryo_plan::partition::types::RuleCut;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::description::types::{
-    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation,
-};
-use ryo_relations::terms::interface::{Term, Terms};
-use ryo_relations::terms::types::{
-    AbsenceCause, DeclaredTerm, Symbol, SymbolMeaning, UnknownReason, Wordness,
-};
-use ryo_relations::{CatalogService, TermsService};
-use ryo_ryoql::{
-    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
-    RuleText, RyoQlSyntaxService,
-};
-use ryo_symbols::lookup::types::{TextBytes, TextLookup};
-use ryo_table::table::types::{ColumnName, Count, NameText};
+use ryo_relations::description::types::HostColumnName;
+use ryo_relations::description::types::HostKind;
+use ryo_relations::description::types::HostRelationName;
+use ryo_relations::description::types::HostedColumn;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::terms::interface::Term;
+use ryo_relations::terms::interface::TermsServicePort as Terms;
+use ryo_relations::terms::types::AbsenceCause;
+use ryo_relations::terms::types::DeclaredTerm;
+use ryo_relations::terms::types::Symbol;
+use ryo_relations::terms::types::SymbolMeaning;
+use ryo_relations::terms::types::UnknownReason;
+use ryo_relations::terms::types::Wordness;
+
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::ByteOffset;
+use ryo_ryoql::query_tokens::types::QueryOrigin;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_ryoql::query_tokens::types::QueryTrace;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextLookup;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::NameText;
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 
 /// Custom [`Terms`] mock returning explicit declared terms.
 struct SampleTerms;
 impl Terms for SampleTerms {
+    fn words_of(&self, block: WordBlock) -> Vec<NameText<'static>> {
+        crate::graph::terms(Off).words_of(block)
+    }
+    fn owner_of(&self, block: WordBlock) -> NameText<'static> {
+        crate::graph::terms(Off).owner_of(block)
+    }
+
     fn symbol_meaning(&self, symbol: Symbol) -> SymbolMeaning {
-        TermsService.symbol_meaning(symbol)
+        crate::graph::terms(Off).symbol_meaning(symbol)
     }
     fn is_term(&self, symbol: Symbol) -> Wordness {
-        TermsService.is_term(symbol)
+        crate::graph::terms(Off).is_term(symbol)
     }
     fn term_symbol<T>(&self, term: T) -> Symbol
     where
         T: Term,
     {
-        TermsService.term_symbol(term)
+        crate::graph::terms(Off).term_symbol(term)
     }
     fn unknown_symbol(&self, reason: UnknownReason) -> Symbol {
-        TermsService.unknown_symbol(reason)
+        crate::graph::terms(Off).unknown_symbol(reason)
     }
     fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm> {
         let term = |sym, text| DeclaredTerm {
@@ -70,7 +118,7 @@ impl Terms for SampleTerms {
         [term(1_u32, "declared-alpha"), term(2_u32, "declared-beta")].into_iter()
     }
     fn reason_name(&self, cause: AbsenceCause) -> NameText<'static> {
-        TermsService.reason_name(cause)
+        crate::graph::terms(Off).reason_name(cause)
     }
 }
 
@@ -81,16 +129,13 @@ fn load_with_specs(
     prepare: MockPrepare,
     hosted_decls: &[HostedRelation],
 ) -> LoadedRules {
-    let loader = crate::factory::new(LoadParts {
-        parse: ryo_ryoql::factory::new(
-            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-            Off,
-        ),
+    let loader = crate::composition::load(LoadParts {
+        parse: ryo_ryoql::factory::new(crate::graph::reader(Off), Off),
         lower: MockLower::with_plan(lower_fixture::real_lower(), plan_data),
-        prepare: lower_fixture::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
+        prepare: lower_fixture::scripted_prepare(prepare, crate::composition::symbols(Off)),
         terms: SampleTerms,
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(Off),
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(Off),
         instruments: Off,
     })
     .loader();
@@ -177,11 +222,14 @@ fn adm_unplanned(
 fn seed_words_are_the_declared_words() {
     let empty = cases::make_plan(Vec::new(), Vec::new(), Vec::new());
     let loaded = load_emitting(empty, &[], MockPrepare::default(), &[]).programs;
-    let (dict, absent) = (load::symbols(&loaded), load::absent_word(&loaded));
+    let (dict, absent) = (
+        ProgramSymbolsView::from(&loaded).0,
+        ProgramAbsentWordView::from(&loaded).0,
+    );
     assert_eq!(TextBytes::from(&dict[absent]), TextBytes::from(&b""[..]));
     assert_ne!(
         ryo_symbols::lookup::interface::LookupServicePort::find(
-            &ryo_symbols::factory::new(Off),
+            &crate::composition::symbols(Off),
             dict,
             TextBytes::from(&b""[..])
         ),
@@ -190,7 +238,7 @@ fn seed_words_are_the_declared_words() {
     for word in [&b"declared-alpha"[..], &b"declared-beta"[..]] {
         assert!(matches!(
             ryo_symbols::lookup::interface::LookupServicePort::find(
-                &ryo_symbols::factory::new(Off),
+                &crate::composition::symbols(Off),
                 dict,
                 TextBytes::from(word)
             ),
@@ -203,7 +251,7 @@ fn seed_words_are_the_declared_words() {
 fn load_seeds_ordinary_empty_links_and_terms() {
     let empty = cases::make_plan(Vec::new(), Vec::new(), Vec::new());
     let loaded = load_emitting(empty, &[], MockPrepare::default(), &[]).programs;
-    let dict = load::symbols(&loaded);
+    let dict = ProgramSymbolsView::from(&loaded).0;
     for word in [
         &b""[..],
         &b"next-token"[..],
@@ -214,7 +262,7 @@ fn load_seeds_ordinary_empty_links_and_terms() {
     ] {
         assert!(matches!(
             ryo_symbols::lookup::interface::LookupServicePort::find(
-                &ryo_symbols::factory::new(Off),
+                &crate::composition::symbols(Off),
                 dict,
                 TextBytes::from(word)
             ),
@@ -254,19 +302,22 @@ fn each_rule_keeps_its_load_time_plan() {
     );
     let loaded = load_emitting(plan_data, &[ord0, ord1], prepare, &hosted_decls);
     assert!(loaded.refused.is_empty());
-    let _p = load::plan(&loaded.programs, ord0);
+    let _p = ProgramPlanView::from((&loaded.programs, ord0)).0;
     assert!(matches!(
-        ryo_symbols::lookup::interface::LookupServicePort::find(&ryo_symbols::factory::new(Off),crate::load::service::symbols(&loaded.programs),TextBytes::from(&b"own-plan-literal"[..])),
-        TextLookup::Found(id) if u64::from(u32::from(id)) < u64::from(ryo_symbols::lookup::types::TextCount::from(crate::load::service::symbols(&loaded.programs)))
+        ryo_symbols::lookup::interface::LookupServicePort::find(&crate::composition::symbols(Off),ProgramSymbolsView::from(&loaded.programs).0,TextBytes::from(&b"own-plan-literal"[..])),
+        TextLookup::Found(id) if u64::from(u32::from(id)) < u64::from(ryo_symbols::lookup::types::TextCount::from(ProgramSymbolsView::from(&loaded.programs).0))
     ));
-    assert_eq!(hosted(&loaded.programs, ord0), &[HostedNumber::from(0_u32)]);
-    let bl = load::bases(&loaded.programs, ord0);
+    assert_eq!(
+        ProgramHostedView::from((&loaded.programs, ord0)).0,
+        &[HostedNumber::from(0_u32)]
+    );
+    let bl = ProgramBasesView::from((&loaded.programs, ord0)).0;
     assert_eq!(bl.len(), 3);
     let pair = |idx: usize| (bl[idx].name.as_ref(), bl[idx].node);
     assert_eq!(pair(0), ("function", PlanNodeId::from(0_u32)));
     assert_eq!(pair(1), ("caller-host", PlanNodeId::from(1_u32)));
     assert_eq!(pair(2), ("function", PlanNodeId::from(0_u32)));
-    assert_eq!(crate::load::service::bases(&loaded.programs, ord1), []);
+    assert_eq!(ProgramBasesView::from((&loaded.programs, ord1)).0, []);
 }
 
 #[test]
@@ -281,13 +332,13 @@ fn compiles_each_pattern_once() {
     let loaded = load_emitting(plan_data, &[ord0, ord1], prepare.clone(), &[]);
     assert!(loaded.refused.is_empty() && prepare.calls.load(Ordering::Relaxed) == 1);
     assert!(std::ptr::eq(
-        crate::load::service::plan(&loaded.programs, ord0),
-        crate::load::service::plan(&loaded.programs, ord1)
+        ProgramPlanView::from((&loaded.programs, ord0)).0,
+        ProgramPlanView::from((&loaded.programs, ord1)).0
     ));
     assert_eq!(
         (
-            crate::load::service::bases(&loaded.programs, ord0).len(),
-            crate::load::service::bases(&loaded.programs, ord1).len()
+            ProgramBasesView::from((&loaded.programs, ord0)).0.len(),
+            ProgramBasesView::from((&loaded.programs, ord1)).0.len()
         ),
         (1, 1)
     );
@@ -341,7 +392,7 @@ fn one_bad_rule_refuses_only_itself() {
     assert!(
         matches!(&loaded.refused[3].refusal, RuleRefusal::Plan(PlanError::Admission { step, origin, span, .. }) if *step == StepNumber::from(2_usize) && origin == &orig_b && *span == span_b)
     );
-    assert_eq!(crate::load::service::bases(&loaded.programs, o_ok).len(), 1);
+    assert_eq!(ProgramBasesView::from((&loaded.programs, o_ok)).0.len(), 1);
 }
 
 #[test]
@@ -426,7 +477,10 @@ fn load_accepts_the_rules_it_can_lower_and_names_each_one_it_refuses() {
         loaded.refused[0].refusal.to_string(),
         "unplanned query unknown step missing"
     );
-    assert_eq!(emit(&loaded.programs, ord0).step, StepNumber::from(0_usize));
+    assert_eq!(
+        ProgramEmitView::from((&loaded.programs, ord0)).0.step,
+        StepNumber::from(0_usize)
+    );
 }
 
 #[test]
@@ -453,7 +507,7 @@ fn compact_plan_deduplicates_shared_steps_and_materializes_losslessly() {
         binding: BindingNumber(Count::from(0_usize)),
         slice: BindingSlice::Ordinary,
     };
-    let materialized = crate::load::service::materialize_plan_for_workers(&compact, &[worker]);
+    let materialized = WorkerPlan::from((&compact, &[worker][..])).0;
     assert_eq!(materialized.rules.len(), 1);
     assert_eq!(materialized.rules[0].rule, ord1);
     assert_eq!(materialized.rules[0].steps, expected_steps);
@@ -464,13 +518,14 @@ fn build_reports_empty_lowering_and_assembly_once() {
     let kit = Recorder::default();
     let owner = super::factory::new(
         MockLower::empty(lower_fixture::real_lower()),
+        ryo_operators::prepare::concepts::logical_program::factory::new(kit.clone()),
         lower_fixture::scripted_prepare(
             MockPrepare::default(),
-            ryo_symbols::factory::new(kit.clone()),
+            crate::composition::symbols(kit.clone()),
         ),
         SampleTerms,
-        ryo_symbols::factory::new(kit.clone()),
-        crate::load::concepts::admission::factory::new(CatalogService, kit.clone()),
+        crate::composition::symbols(kit.clone()),
+        crate::load::concepts::admission::factory::new(crate::graph::relations(Off), kit.clone()),
         kit.clone(),
     );
     check_empty(&owner);
@@ -504,10 +559,11 @@ fn check_empty(service: &impl AssemblyServicePort) {
 fn assembles_the_missing_emit_refusal() {
     check(&super::factory::new(
         MockLower::empty(lower_fixture::real_lower()),
-        lower_fixture::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
+        ryo_operators::prepare::concepts::logical_program::factory::new(Off),
+        lower_fixture::scripted_prepare(MockPrepare::default(), crate::composition::symbols(Off)),
         SampleTerms,
-        ryo_symbols::factory::new(Off),
-        crate::load::concepts::admission::factory::new(CatalogService, Off),
+        crate::composition::symbols(Off),
+        crate::load::concepts::admission::factory::new(crate::graph::relations(Off), Off),
         Off,
     ));
 }

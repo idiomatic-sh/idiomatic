@@ -4,7 +4,7 @@ use instrumentation::Instruments;
 use ryo_ryoql::parse::interface::ParseServicePort;
 
 /// Bind the collaborators and recorder selected by the loader.
-pub(crate) fn new(
+pub fn new(
     parse: impl ParseServicePort,
     instruments: impl Instruments,
 ) -> impl CatalogParseServicePort {

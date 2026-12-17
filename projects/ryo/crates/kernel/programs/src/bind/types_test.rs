@@ -1,6 +1,9 @@
 //! Behavior proofs for [`BoundPrograms`] value conversions and projections.
-use super::types::{BoundPlan, BoundPrograms, BoundState, InputSource};
-use ryo_operators::PreparedProgram;
+use super::types::BoundPlan;
+use super::types::BoundPrograms;
+use super::types::BoundState;
+use super::types::InputSource;
+use ryo_operators::prepare::types::PreparedProgram;
 use ryo_plan::lower::types::StepNodes;
 use std::collections::BTreeMap;
 use std::sync::Arc;

@@ -3,32 +3,57 @@
 use super::interface::CatalogParseServicePort;
 use super::types::RuleOrderEntry;
 use crate::cases;
-use crate::cases::{MockLower, MockPrepare, SAMPLE_QUERY, TestEnv};
+use crate::cases::MockLower;
+use crate::cases::MockPrepare;
+use crate::cases::SAMPLE_QUERY;
+use crate::composition::LoadParts;
+use crate::load::errors::RuleRefusal;
 use crate::load::interface::LoadServicePort as _;
-use crate::load::types::{
-    LoadRequest, LoadedRules, PackSource, Parameter, RuleRefusal, RuleSource,
-};
+use crate::load::types::LoadRequest;
+use crate::load::types::LoadedRules;
+use crate::load::types::PackSource;
+use crate::load::types::Parameter;
+use crate::load::types::RuleSource;
 use crate::selection::interface::SelectionServicePort as _;
-use crate::selection::types::LoadParts;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::{ParameterName, PlanConstant, PlanNumber, RuleOrdinal, WholeNumber};
-use ryo_plan::lower::types::{
-    ContextEntry, ContextObservation, ContextTable, ContextValue, ObservationProducer,
-    PackPrograms, RuleId, RuleRole,
-};
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::expansion::types::RuleRole;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::ContextEntry;
+use ryo_plan::lower::types::ContextObservation;
+use ryo_plan::lower::types::ContextTable;
+use ryo_plan::lower::types::ContextValue;
+use ryo_plan::lower::types::ObservationProducer;
+use ryo_plan::lower::types::PackPrograms;
 use ryo_relations::description::types::RelationName;
-use ryo_relations::{CatalogService, TermsService};
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleSource;
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
+
 use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_ryoql::{
-    ObservationName, ParsedModules, QueryModuleCatalog, QueryView, RuleProgram, RuleText,
-    RyoQlSyntaxService, SharedProgram, Syntax as _, UnreadFragment, UnreadQuery,
-};
+use ryo_ryoql::parse::types::ParsedModules;
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::parse::types::SharedProgram;
+use ryo_ryoql::parse::types::UnreadFragment;
+use ryo_ryoql::parse::types::UnreadQuery;
+use ryo_ryoql::query_tokens::types::ObservationName;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::ShapeColumn;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 /// Construct a [`RuleSource`] with empty context.
 fn rule_src<'a>(rule: &'a RuleId, text: &'a RuleText, ordinal: RuleOrdinal) -> RuleSource<'a> {
@@ -46,7 +71,7 @@ fn rule_src<'a>(rule: &'a RuleId, text: &'a RuleText, ordinal: RuleOrdinal) -> R
 /// Parse [`SAMPLE_QUERY`] into a [`SharedProgram`] for mock responses.
 fn sample_program() -> SharedProgram {
     SharedProgram::from(
-        RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off)
+        crate::graph::reader(Off)
             .read(QueryView::from(SAMPLE_QUERY))
             .unwrap_or_else(|err| panic!("{err}")),
     )
@@ -115,16 +140,16 @@ struct ParseCapture {
 /// Execute `request` through real [`LoadServicePort`] and capture the parsed packs forwarded to `Lower`.
 fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
     let lower = MockLower::empty(crate::lower_fixture::real_lower());
-    let service = crate::factory::new(LoadParts {
+    let service = crate::composition::load(LoadParts {
         parse: parse.clone(),
         lower: lower.clone(),
         prepare: crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
-            ryo_symbols::factory::new(Off),
+            crate::composition::symbols(Off),
         ),
-        terms: TermsService,
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(Off),
+        terms: crate::graph::terms(Off),
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(Off),
         instruments: Off,
     })
     .loader();
@@ -143,13 +168,12 @@ fn run_parse(parse: &MockParse, request: LoadRequest<'_>) -> ParseCapture {
 
 /// Build a [`QueryModuleCatalog`] containing one named fragment source.
 fn single_module_catalog(name: &str, body: &str) -> QueryModuleCatalog {
-    let src = ryo_ryoql::ryo_ql_syntax::service::query_module_source_try_new(
-        QueryView::from(name),
-        QueryView::from(body),
-    )
+    let src = QueryModuleSource::try_from(QueryModuleText {
+        id: QueryView::from(name),
+        text: QueryView::from(body),
+    })
     .unwrap_or_else(|err| panic!("{err}"));
-    ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new([src])
-        .unwrap_or_else(|err| panic!("{err}"))
+    QueryModuleCatalog::try_from(vec![src]).unwrap_or_else(|err| panic!("{err}"))
 }
 
 #[test]
@@ -443,13 +467,10 @@ fn closure_runs_every_partition_and_empty_input_through_the_owner() {
     assert_eq!(parse.module_calls.load(Ordering::Relaxed), 0);
 
     let bad_cat = single_module_catalog("broken-frag", "not valid syntax");
-    let unread = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-        Off,
-    )
-    .modules(&bad_cat)
-    .err()
-    .unwrap_or_else(|| panic!("expected unread fragment"));
+    let unread = ryo_ryoql::factory::new(crate::graph::reader(Off), Off)
+        .modules(&bad_cat)
+        .err()
+        .unwrap_or_else(|| panic!("expected unread fragment"));
     *cases::lock(&parse.module_error) = Some(unread.clone());
     let id = cases::rule_id("mod-rule");
     let text = RuleText::Written("emit rows;".to_owned().into());

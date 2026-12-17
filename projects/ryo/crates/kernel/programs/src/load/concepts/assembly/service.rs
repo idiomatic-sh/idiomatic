@@ -7,30 +7,61 @@ use crate::load::concepts::admission::interface::AdmissionServicePort;
 use crate::load::concepts::admission::types::{CandidateSlot, ClassifiedCandidates};
 use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
 use crate::load::constants::{EMPTY_BYTES, LINK_WORDS};
-use crate::load::service as load;
-use crate::load::types::{
-    AdmittedRecord, CompactCatalog, CompactPlannedRule, LayoutUse, LinkedLanguage, LoadRequest,
-    LoadedRuleBinding, LoadedRules, PlanLocation, ProgramBase, Programs, ProgramsCount,
-    ProgramsOutcome, ProgramsPoint, ProgramsState, RefusedRule, RuleRefusal, SharedLoadedPlan,
-    SharedPrograms,
-};
+use crate::load::errors::RuleRefusal;
+use crate::load::types::AdmittedRecord;
+use crate::load::types::CompactCatalog;
+use crate::load::types::CompactPlannedRule;
+use crate::load::types::LayoutUse;
+use crate::load::types::LinkedLanguage;
+use crate::load::types::LoadRequest;
+use crate::load::types::LoadedRuleBinding;
+use crate::load::types::LoadedRules;
+use crate::load::types::PlanLocation;
+use crate::load::types::ProgramBase;
+use crate::load::types::Programs;
+use crate::load::types::ProgramsOutcome;
+use crate::load::types::ProgramsPoint;
+use crate::load::types::ProgramsState;
+use crate::load::types::RefusedRule;
+use crate::load::types::RowCounts;
+use crate::load::types::SharedLoadedPlan;
+use crate::load::types::SharedPrograms;
 use instrumentation::Instruments;
-use ryo_operators::{
-    OperatorCall, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
-};
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
+use ryo_operators::prepare::interface::PrepareServicePort as Prepare;
+use ryo_operators::prepare::types::PreparedOverview;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::expansion::types::RelationSource;
+use ryo_plan::expansion::types::RuleEmit;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, DeclaredShape, LowerRequest, Plan, PlanEmit, RelationSource,
-    RuleEmit, StepNodes,
-};
-use ryo_plan::partition::types::{Crossing, Cut, RuleCut, RuleSlice};
-use ryo_relations::description::types::{HostedRelation, KindVocabularies, RelationName};
-use ryo_relations::terms::interface::Terms;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::DeclaredShape;
+use ryo_plan::lower::types::LogicalInputs;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::StepNodes;
+use ryo_plan::partition::types::Crossing;
+use ryo_plan::partition::types::Cut;
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::terms::interface::TermsServicePort as Terms;
 use ryo_relations::terms::types::DeclaredTerm;
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -107,11 +138,13 @@ struct SharedGraph<'a> {
 
 /// Builds one program pool for a collection of parsed packs.
 #[derive(Debug)]
-pub(super) struct AssemblyService<L, P, T, D, A, I> {
+pub(super) struct AssemblyService<L, G, P, T, D, A, I> {
     /// Opens a dictionary for each assembly.
     dictionaries: D,
     /// Shared lowering service used for both catalog and worker plans.
     lower: L,
+    /// Capture merged logical programs before releasing the source plan.
+    logical: G,
     /// Binds the merged logical program.
     prepare: P,
     /// Seeds the load dictionary.
@@ -123,16 +156,18 @@ pub(super) struct AssemblyService<L, P, T, D, A, I> {
 }
 impl<
     L: LowerServicePort,
+    G: LogicalProgramServicePort + Send + Sync,
     P: Prepare + Send,
     T: Terms + Send + Sync,
     D: Dictionaries<Instruments = I>,
     A: AdmissionServicePort,
     I: Instruments,
-> AssemblyService<L, P, T, D, A, I>
+> AssemblyService<L, G, P, T, D, A, I>
 {
     /// Construct the assembly owner when the application creates a loader.
     pub(super) fn new(
         lower: L,
+        logical: G,
         prepare: P,
         terms: T,
         dictionaries: D,
@@ -142,6 +177,7 @@ impl<
         Self {
             dictionaries,
             lower,
+            logical,
             prepare,
             terms,
             admission,
@@ -189,7 +225,7 @@ impl<
         let mut rule_bases = Vec::new();
         let mut rule_hosted = Vec::new();
         for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
-            if let Some(OperatorCall::Base(input)) = load::compact_step_call(catalog, pool_idx)
+            if let Some(OperatorCall::Base(input)) = catalog.step_pool.get(usize::from(pool_idx))
                 && let Some(relation) = catalog
                     .relations
                     .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
@@ -325,18 +361,18 @@ impl<
         let captured = if workers.is_empty() {
             None
         } else {
-            Some(self.lower.logical(&plan, &workers, |logical, nodes| {
-                (
-                    ryo_operators::prepare::service::capture_logical(logical),
-                    nodes,
-                )
-            }))
+            let prepared = self.lower.logical(&plan, &workers);
+            let owned = {
+                let inputs = LogicalInputs::from(&prepared);
+                let borrowed = self.lower.program(&inputs);
+                self.logical.capture_logical(&borrowed)
+            };
+            Some((owned, StepNodes::from(prepared)))
         };
         let compact = CompactCatalog::from(plan);
         let shared_build = captured.map(|(owned_logical, nodes)| {
-            let lists = ryo_operators::prepare::service::borrow_owned_lists(&owned_logical);
-            let logical =
-                ryo_operators::prepare::service::build_borrowed_logical(&owned_logical, &lists);
+            let lists = self.logical.borrow_owned_lists(&owned_logical);
+            let logical = self.logical.build_borrowed_logical(&owned_logical, &lists);
             let prepared = self.prepare.prepare(&logical, &[], &mut dictionary);
             drop(logical);
             drop(lists);
@@ -351,7 +387,7 @@ impl<
         if let Some(build) = &shared_build
             && let Ok(shared_plan) = &build.prepared
         {
-            for fault in ryo_operators::prepare::service::refused(shared_plan) {
+            for fault in PreparedOverview::from(shared_plan.as_ref()).refused {
                 let _entry = refused_by_dense
                     .entry(fault.rule)
                     .or_insert_with(|| fault.fault.clone());
@@ -421,12 +457,13 @@ impl<
 }
 impl<
     L: LowerServicePort,
+    G: LogicalProgramServicePort + Send + Sync,
     P: Prepare + Send,
     T: Terms + Send + Sync,
     D: Dictionaries<Instruments = I>,
     A: AdmissionServicePort,
     I: Instruments,
-> AssemblyServicePort for AssemblyService<L, P, T, D, A, I>
+> AssemblyServicePort for AssemblyService<L, G, P, T, D, A, I>
 {
     /// Lower the parsed packs and materialize the admitted rule pool.
     fn build(&self, request: &LoadRequest<'_>, parsed: ParsedLoad) -> LoadedRules {
@@ -466,7 +503,7 @@ impl<
         drop(kinds);
         let planned_count = Count::from(plan.rules.len());
         self.instruments
-            .leave(lower_start, &ProgramsCount::rows(pack_count, planned_count));
+            .leave(lower_start, &RowCounts::from((pack_count, planned_count)).0);
 
         let assemble_start = self.instruments.enter(ProgramsPoint::LoadAssemble.into());
         let assembled = self.assemble_load(plan, &order, &pre_refused, request.hosted);
@@ -484,7 +521,7 @@ impl<
         };
         self.instruments.leave(
             assemble_start,
-            &ProgramsCount::rows(planned_count, accepted_count),
+            &RowCounts::from((planned_count, accepted_count)).0,
         );
 
         loaded

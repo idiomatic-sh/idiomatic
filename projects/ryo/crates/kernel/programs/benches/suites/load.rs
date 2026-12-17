@@ -1,19 +1,54 @@
 //! Replay and growth benchmarks for [`ryo_programs::load::interface::LoadServicePort`].
+use crate::composition::LoadParts;
 use crate::fixtures;
-use crate::fixtures::{CorpusInputs, format_cut};
+use crate::fixtures::CorpusInputs;
+use crate::fixtures::format_cut;
 use divan::Bencher;
+use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_operators::{PlanNodeId, RuleOrdinal};
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_plan::expansion::types::PlanEmit;
 use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::Plan;
+use ryo_programs::load::concepts::admission::interface::AdmissionServicePort;
+use ryo_programs::load::concepts::admission::types::ClassifiedCandidates;
+use ryo_programs::load::concepts::catalog_parse::types::RuleOrderEntry;
+use ryo_programs::load::concepts::{admission, assembly, catalog_parse};
+use ryo_programs::load::errors::RuleRefusal;
+use ryo_programs::load::types::Admission;
+use ryo_programs::load::types::CompactCatalog;
+use ryo_programs::load::types::CompactPlannedRule;
+use ryo_programs::load::types::ProgramAbsentWordView;
+use ryo_programs::load::types::ProgramAdmissionView;
+use ryo_programs::load::types::ProgramBasesView;
+use ryo_programs::load::types::ProgramCoverageView;
+use ryo_programs::load::types::ProgramCutView;
+use ryo_programs::load::types::ProgramEmitView;
+use ryo_programs::load::types::ProgramHostedView;
+use ryo_programs::load::types::ProgramPlanView;
+use ryo_programs::load::types::RuleCoverage;
+use ryo_relations::description::types::HostedRelation;
+use std::collections::HashMap;
+
 use ryo_programs::load::interface::LoadServicePort;
-use ryo_programs::{
-    HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadedRules, absent_word, bases, hosted,
-    program_cut as load_cut,
-};
-use ryo_replay::{
-    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
-};
+use ryo_programs::load::types::HostFiles;
+use ryo_programs::load::types::HostSlicing;
+use ryo_programs::load::types::InventoryNeed;
+use ryo_programs::load::types::LayoutUse;
+use ryo_programs::load::types::LoadedRules;
+
+use ryo_replay::Capture;
+use ryo_replay::Counterexample;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
 use std::marker::PhantomData;
 
 /// Base rule count `N` for two-size growth measurements (`N = 64`, `4N = 256`).
@@ -103,7 +138,7 @@ pub(super) fn verify_load(
     let summary_found = vec![format!(
         "LOAD_SUMMARY\tadmitted={admitted}\trefused={}\tabsent={}",
         actual.refused.len(),
-        u32::from(absent_word(&actual.programs)),
+        u32::from(ProgramAbsentWordView::from(&actual.programs).0),
     )];
     let mut rules_found = Vec::with_capacity(expected.rule_names.len());
     for (index, name) in expected.rule_names.iter().enumerate() {
@@ -115,9 +150,10 @@ pub(super) fn verify_load(
             ));
             continue;
         }
-        let adm = ryo_programs::admission(&actual.programs, ordinal);
-        let em = ryo_programs::program_emit(&actual.programs, ordinal);
-        let reads = ryo_programs::coverage(&actual.programs, ordinal, BindingSlice::Ordinary)
+        let adm = ProgramAdmissionView::from((&actual.programs, ordinal)).0;
+        let em = ProgramEmitView::from((&actual.programs, ordinal)).0;
+        let reads = ProgramCoverageView::from((&actual.programs, ordinal, BindingSlice::Ordinary))
+            .0
             .reads
             .iter()
             .map(AsRef::as_ref)
@@ -152,8 +188,8 @@ pub(super) fn verify_load(
             );
             return;
         };
-        let plan = ryo_programs::program_plan(&actual.programs, ordinal);
-        let shape = ryo_operators::prepare::service::shape(plan, PlanNodeId::from(step));
+        let plan = ProgramPlanView::from((&actual.programs, ordinal)).0;
+        let shape = PreparedNode::from((plan, PlanNodeId::from(step))).shape;
         let columns = shape
             .as_ref()
             .iter()
@@ -168,9 +204,9 @@ pub(super) fn verify_load(
             .join(",");
         rules_found.push(format!(
                 "LOAD_RULE\t{index}\t{name}\tbases={}\thosted={}\tcut={}\tfile_cells={fc}\tsliced_host={sh}\tinventory={inv}\tlayout={lay}\temit_step={step}\temit_column={}\temit_key={keys}\temit_shape={columns}\temit_subject={}\treads={reads}",
-                bases(&actual.programs, ordinal).len(),
-                hosted(&actual.programs, ordinal).len(),
-                format_cut(load_cut(&actual.programs, ordinal)),
+                ProgramBasesView::from((&actual.programs, ordinal)).0.len(),
+                ProgramHostedView::from((&actual.programs, ordinal)).0.len(),
+                format_cut(ProgramCutView::from((&actual.programs, ordinal)).0),
                 u32::from(em.subject_column),
                 em.subject.as_ref(),
             ));
@@ -185,6 +221,13 @@ pub(super) fn load_case(
     operation: OperationId,
 ) -> Result<(CorpusInputs, LoadExpected), ReplayError> {
     let inputs = fixtures::load_inputs(capture)?;
+    if inputs.rule_ids.len() != inputs.ordinals.len()
+        || inputs.rule_texts.len() != inputs.ordinals.len()
+    {
+        return Err(ReplayError::new(
+            "every captured ordinal must have a rule id and text",
+        ));
+    }
     if capture.operation_count(operation)? != 1_u64 {
         return Err(ReplayError::new("expected one program operation"));
     }
@@ -258,4 +301,76 @@ impl LoadTarget for AdmitCandidates {
     const OPERATION: OperationId = OperationId::new("programs.admit-candidates");
     const POINT: &'static str =
         "ryo_programs::load::concepts::admission::service::classify_load_candidates";
+}
+
+/// Time both decisions per admitted rule while preserving the real candidate classification clock.
+struct MeasuredAdmission<A, I> {
+    /// Selected production classifier.
+    inner: A,
+    /// Recorder selected for the complete load.
+    kit: I,
+}
+impl<A: AdmissionServicePort, I: Instruments> AdmissionServicePort for MeasuredAdmission<A, I> {
+    fn classify_load_candidates(
+        &self,
+        plan: &Plan,
+        order: &[RuleOrderEntry],
+        pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
+    ) -> ClassifiedCandidates {
+        self.inner
+            .classify_load_candidates(plan, order, pre_refused)
+    }
+    fn compute_admission(
+        &self,
+        catalog: &CompactCatalog,
+        planned: &CompactPlannedRule,
+        referenced_hosts: &[HostedNumber],
+        hosted: &[HostedRelation],
+    ) -> Admission {
+        self.kit.measure("programs.load.admission".into(), || {
+            self.inner
+                .compute_admission(catalog, planned, referenced_hosts, hosted)
+        })
+    }
+    fn compute_coverage(
+        &self,
+        catalog: &CompactCatalog,
+        planned: &CompactPlannedRule,
+        emit_info: &PlanEmit,
+        scopes: &[StepScope],
+    ) -> RuleCoverage {
+        self.kit.measure("programs.load.coverage".into(), || {
+            self.inner
+                .compute_coverage(catalog, planned, emit_info, scopes)
+        })
+    }
+}
+/// Select a full load with separate clocks for admission and reachability.
+pub(crate) fn measured_loader(kit: RecordingKit) -> impl LoadServicePort {
+    let LoadParts {
+        parse,
+        lower,
+        prepare,
+        terms,
+        catalog,
+        dictionaries,
+        instruments,
+    } = fixtures::loader_parts(kit);
+    let parser = catalog_parse::factory::new(parse, instruments.clone());
+    let decisions = MeasuredAdmission {
+        inner: admission::factory::new(catalog, instruments.clone()),
+        kit: instruments.clone(),
+    };
+    let logical =
+        ryo_operators::prepare::concepts::logical_program::factory::new(instruments.clone());
+    let assemble = assembly::factory::new(
+        lower,
+        logical,
+        prepare,
+        terms,
+        dictionaries,
+        decisions,
+        instruments.clone(),
+    );
+    ryo_programs::load::factory::new(parser, assemble, instruments)
 }

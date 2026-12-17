@@ -1,108 +1,120 @@
 //! Merging prepared bindings, step-phase classification, and entry publishing.
 use super::interface::BindingMergeServicePort;
+use super::types::EffectiveCut;
 use super::types::{
-    BindingSlot, EngineSupply, FingerprintHasher, GivenOverlap, MergedBuild, PublishedEntry,
-    PublishedTailSplit, SeedMatch, SliceCacheHit, SlicePlanEligibility, SliceWorkers, StepPhase,
+    BindingSlot, EngineSupply, FingerprintHasher, MergedBuild, PublishedEntry, PublishedTailSplit,
+    StepPhase,
 };
+use crate::bind::concepts::binding_merge::types::GraphReuse;
+use crate::bind::concepts::binding_merge::types::PublishedReads;
+use crate::bind::concepts::classification::types::TreePartition;
 use crate::bind::concepts::classification::types::{
     BindStepReach, FilledCandidate, PreparedAttempt,
 };
 use crate::bind::types::{
-    BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads, SliceCacheOutcome,
-    SlicePlanFingerprint, TreeNeed, WeakSlicePlan,
+    BindEntry, BoundEmit, BoundRule, FilledRead, RuleReads, SlicePlanFingerprint, TreeNeed,
 };
-use crate::load::service as load;
-use crate::load::service::compact_step_call;
-use crate::load::types::{
-    CompactCatalog, CompactPlannedRule, LoadedRuleBinding, Programs, RuleRefusal, SharedLoadedPlan,
-};
+use crate::load::errors::RuleRefusal;
+use crate::load::types::CompactCatalog;
+use crate::load::types::CompactPlannedRule;
+use crate::load::types::Programs;
+use crate::load::types::SharedLoadedPlan;
 use core::hash::{Hash as _, Hasher};
 use instrumentation::Instruments;
-use ryo_operators::{
-    ColumnSet, Demand, OperatorCall, OperatorFault, PlanNodeId, PreparedProgram, RelationInput,
-    RuleOrdinal, StepScope, SubjectScope,
-};
-use ryo_plan::lower::types::{
-    BindingNodes, BindingNumber, BindingSlice, PlanEmit, RelationSource, RuleEmit, StepNodes,
-    WorkerRule,
-};
-use ryo_plan::partition::types::{RuleCut, RuleSlice};
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::prepare::types::PreparedOverview;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleDemands;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::SubjectScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::expansion::types::RelationSource;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::StepNodes;
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
 use ryo_relations::catalog::types::Relation;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextCount, TextId};
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{Count, NameText};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use ryo_symbols::lookup::types::TextCount;
+use ryo_symbols::lookup::types::TextId;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::NameText;
+use std::collections::HashMap;
 use std::sync::Arc;
 
-/// Convert a [`RelationInput`] into a slice index.
-pub(crate) fn relation_index(input: RelationInput) -> Count {
-    Count::from(usize::try_from(u32::from(input)).unwrap_or(usize::MAX))
-}
-
 /// Classify whether a catalog relation is supplied directly by the filesystem engine.
-pub(crate) const fn engine_supply(relation: Relation) -> EngineSupply {
-    if matches!(
-        relation,
-        Relation::FilesystemFile
-            | Relation::FilesystemExecutable
-            | Relation::FilesystemReadFailure
-            | Relation::FilesystemLineCount
-            | Relation::FilesystemLine
-    ) {
-        EngineSupply::Filesystem
-    } else {
-        EngineSupply::LanguageOrCatalog
+impl From<Relation> for EngineSupply {
+    fn from(relation: Relation) -> Self {
+        if matches!(
+            relation,
+            Relation::FilesystemFile
+                | Relation::FilesystemExecutable
+                | Relation::FilesystemReadFailure
+                | Relation::FilesystemLineCount
+                | Relation::FilesystemLine
+        ) {
+            EngineSupply::Filesystem
+        } else {
+            EngineSupply::LanguageOrCatalog
+        }
     }
 }
 
 /// Resolve the effective cut for a binding given its selected slice.
-pub(crate) fn effective_cut(planned: &CompactPlannedRule, slice: BindingSlice) -> RuleCut {
-    match slice {
-        BindingSlice::Ordinary => planned.cut.clone(),
-        BindingSlice::FileSlice => RuleCut::FileLocal,
+impl From<(&CompactPlannedRule, BindingSlice)> for EffectiveCut {
+    fn from((planned, slice): (&CompactPlannedRule, BindingSlice)) -> Self {
+        Self(match slice {
+            BindingSlice::Ordinary => planned.cut.clone(),
+            BindingSlice::FileSlice => RuleCut::FileLocal,
+        })
     }
 }
 
 /// Classify whether a step runs in the file phase under the selected cut and slice.
-pub(crate) fn step_phase(
-    planned: &CompactPlannedRule,
-    cut: &RuleCut,
-    slice: BindingSlice,
-    step_index: Count,
-) -> StepPhase {
-    let index = usize::from(step_index);
-    let scope = match slice {
-        BindingSlice::FileSlice => match &planned.slice {
-            RuleSlice::Sliced(file_slice) => file_slice
-                .steps
-                .get(index)
-                .copied()
-                .unwrap_or(StepScope::PerFile),
-            RuleSlice::Unsliced => planned
-                .scopes
-                .get(index)
-                .copied()
-                .unwrap_or(StepScope::PerFile),
-        },
-        BindingSlice::Ordinary => match cut {
-            RuleCut::ProjectOnly => StepScope::CrossFile,
-            RuleCut::FileLocal => planned
-                .scopes
-                .get(index)
-                .copied()
-                .unwrap_or(StepScope::PerFile),
-            RuleCut::Split(split) => split
-                .steps
-                .get(index)
-                .or_else(|| planned.scopes.get(index))
-                .copied()
-                .unwrap_or(StepScope::PerFile),
-        },
-    };
-    match scope {
-        StepScope::PerFile => StepPhase::File,
-        StepScope::CrossFile => StepPhase::Closed,
+impl From<(&CompactPlannedRule, &RuleCut, BindingSlice, Count)> for StepPhase {
+    fn from(
+        (planned, cut, slice, step_index): (&CompactPlannedRule, &RuleCut, BindingSlice, Count),
+    ) -> Self {
+        let index = usize::from(step_index);
+        let scope = match slice {
+            BindingSlice::FileSlice => match &planned.slice {
+                RuleSlice::Sliced(file_slice) => file_slice
+                    .steps
+                    .get(index)
+                    .copied()
+                    .unwrap_or(StepScope::PerFile),
+                RuleSlice::Unsliced => planned
+                    .scopes
+                    .get(index)
+                    .copied()
+                    .unwrap_or(StepScope::PerFile),
+            },
+            BindingSlice::Ordinary => match cut {
+                RuleCut::ProjectOnly => StepScope::CrossFile,
+                RuleCut::FileLocal => planned
+                    .scopes
+                    .get(index)
+                    .copied()
+                    .unwrap_or(StepScope::PerFile),
+                RuleCut::Split(split) => split
+                    .steps
+                    .get(index)
+                    .or_else(|| planned.scopes.get(index))
+                    .copied()
+                    .unwrap_or(StepScope::PerFile),
+            },
+        };
+        match scope {
+            StepScope::PerFile => StepPhase::File,
+            StepScope::CrossFile => StepPhase::Closed,
+        }
     }
 }
 
@@ -115,7 +127,7 @@ fn resolve_emit_keys(
     if emit_info.key.is_empty() {
         return Ok(Box::new([]));
     }
-    let shape = ryo_operators::prepare::service::shape(prepared, emit_node);
+    let shape = PreparedNode::from((prepared, emit_node)).shape;
     if shape.as_ref().is_empty() {
         return Ok(Box::new([]));
     }
@@ -136,7 +148,7 @@ fn resolve_filled_reads(
     candidates: &[FilledCandidate],
     target_reach: Option<BindStepReach>,
 ) -> Box<[FilledRead]> {
-    let demands = ryo_operators::prepare::service::rule_demands(prepared, dense);
+    let demands = RuleDemands::from((prepared, dense)).0;
     candidates
         .iter()
         .filter(|candidate| target_reach.is_none_or(|reach| candidate.reach == reach))
@@ -178,39 +190,42 @@ fn publish_one_attempt(
                         .filled
                         .iter()
                         .any(|cand| cand.reach == BindStepReach::Tail);
-                    let tail_split =
-                        (has_tail_filled || attempt.tail_tree_split.is_some()).then(|| {
-                            let gate_filled = if has_tail_filled {
-                                resolve_filled_reads(
-                                    program,
-                                    dense_ordinal,
-                                    &attempt.filled,
-                                    Some(BindStepReach::Gate),
-                                )
-                            } else {
-                                filled.clone()
-                            };
-                            let tail_filled = if has_tail_filled {
-                                resolve_filled_reads(
-                                    program,
-                                    dense_ordinal,
-                                    &attempt.filled,
-                                    Some(BindStepReach::Tail),
-                                )
-                            } else {
-                                Box::new([])
-                            };
-                            let (gate_tree, tail_tree) = match attempt.tail_tree_split {
-                                Some(split) => (split.gate_tree, split.tail_tree),
-                                None => (attempt.tree.clone(), Box::<[TreeNeed]>::from([])),
-                            };
-                            PublishedTailSplit {
-                                gate_filled,
-                                tail_filled,
-                                gate_tree,
-                                tail_tree,
+                    let tail_split = (has_tail_filled
+                        || matches!(attempt.tail_tree_split, TreePartition::Split(_)))
+                    .then(|| {
+                        let gate_filled = if has_tail_filled {
+                            resolve_filled_reads(
+                                program,
+                                dense_ordinal,
+                                &attempt.filled,
+                                Some(BindStepReach::Gate),
+                            )
+                        } else {
+                            filled.clone()
+                        };
+                        let tail_filled = if has_tail_filled {
+                            resolve_filled_reads(
+                                program,
+                                dense_ordinal,
+                                &attempt.filled,
+                                Some(BindStepReach::Tail),
+                            )
+                        } else {
+                            Box::new([])
+                        };
+                        let (gate_tree, tail_tree) = match attempt.tail_tree_split {
+                            TreePartition::Split(split) => (split.gate_tree, split.tail_tree),
+                            TreePartition::GateOnly => {
+                                (attempt.tree.clone(), Box::<[TreeNeed]>::from([]))
                             }
-                        });
+                        };
+                        PublishedTailSplit {
+                            gate_filled,
+                            tail_filled,
+                            gate_tree,
+                            tail_tree,
+                        }
+                    });
                     (
                         BoundRule {
                             emit: BoundEmit {
@@ -240,7 +255,7 @@ fn publish_one_attempt(
                 binding: attempt.binding,
                 result: Ok(rule),
             },
-            tail_split,
+            tail_split: tail_split.map_or(PublishedReads::GateOnly, PublishedReads::Split),
         },
         Err(refusal) => PublishedEntry {
             entry: BindEntry {
@@ -248,7 +263,7 @@ fn publish_one_attempt(
                 binding: attempt.binding,
                 result: Err(refusal),
             },
-            tail_split: None,
+            tail_split: PublishedReads::GateOnly,
         },
     }
 }
@@ -276,10 +291,13 @@ impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
             .measure(super::constants::PUBLISH_ENTRIES.into(), || {
                 let merged = &build.prepared;
                 let nodes = &build.nodes;
-                let dense_ordinals = build.dense_ordinals.as_deref();
+                let dense_ordinals = match &build.reuse {
+                    GraphReuse::Fresh => None,
+                    GraphReuse::Loaded(ids) | GraphReuse::Slice(ids, _) => Some(ids.as_slice()),
+                };
                 let mut partial_faults: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
                 if let Ok(program) = merged {
-                    for fault in ryo_operators::prepare::service::refused(program) {
+                    for fault in PreparedOverview::from(program.as_ref()).refused {
                         let _entry = partial_faults
                             .entry(fault.rule)
                             .or_insert_with(|| fault.fault.clone());
@@ -318,7 +336,7 @@ impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
                                 binding,
                                 result: Err(refusal),
                             },
-                            tail_split: None,
+                            tail_split: PublishedReads::GateOnly,
                         },
                         BindingSlot::Attempted {
                             dense,
@@ -333,7 +351,7 @@ impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
                                     binding,
                                     result: Err(RuleRefusal::NoEngineSchema),
                                 },
-                                tail_split: None,
+                                tail_split: PublishedReads::GateOnly,
                             }),
                     };
                     published.push(item);
@@ -378,50 +396,48 @@ impl Hasher for FingerprintHasher {
 
 /// Computes a deterministic 128-bit content fingerprint over `programs` and `compact` for
 /// pointer-free `FileSlice` shared-plan cache lookup.
-pub(crate) fn slice_plan_fingerprint(
-    programs: &Programs,
-    compact: &CompactCatalog,
-    shared: &SharedLoadedPlan,
-) -> SlicePlanFingerprint {
-    let mut hasher = FingerprintHasher::initial();
-    let state = programs.as_ref();
-    u32::from(state.absent).hash(&mut hasher);
-    let sym_count = u64::from(TextCount::from(&state.symbols));
-    sym_count.hash(&mut hasher);
-    for raw in 0_u64..sym_count {
-        if let Ok(slot) = u32::try_from(raw) {
-            let bytes: &[u8] = &state.symbols[TextId::from(slot)];
-            bytes.hash(&mut hasher);
-        }
-    }
-    compact.relations.len().hash(&mut hasher);
-    for rel in &compact.relations {
-        rel.name.as_ref().hash(&mut hasher);
-        hash_relation_source(rel.source, &mut hasher);
-        hash_shape(&rel.shape, &mut hasher);
-    }
-    compact.step_pool.len().hash(&mut hasher);
-    for call in &compact.step_pool {
-        call.hash(&mut hasher);
-    }
-    for rule in &compact.rules {
-        if !shared.rule_bindings.contains_key(&rule.rule) {
-            continue;
-        }
-        rule.rule.hash(&mut hasher);
-        rule.step_indices.hash(&mut hasher);
-        rule.scopes.hash(&mut hasher);
-        hash_rule_emit(&rule.emit, &mut hasher);
-        hash_rule_cut(&rule.cut, &mut hasher);
-        match &rule.slice {
-            RuleSlice::Unsliced => 0_u8.hash(&mut hasher),
-            RuleSlice::Sliced(slice) => {
-                1_u8.hash(&mut hasher);
-                slice.steps.hash(&mut hasher);
+impl From<(&Programs, &CompactCatalog, &SharedLoadedPlan)> for SlicePlanFingerprint {
+    fn from((programs, compact, shared): (&Programs, &CompactCatalog, &SharedLoadedPlan)) -> Self {
+        let mut hasher = FingerprintHasher::initial();
+        let state = programs.as_ref();
+        u32::from(state.absent).hash(&mut hasher);
+        let sym_count = u64::from(TextCount::from(&state.symbols));
+        sym_count.hash(&mut hasher);
+        for raw in 0_u64..sym_count {
+            if let Ok(slot) = u32::try_from(raw) {
+                let bytes: &[u8] = &state.symbols[TextId::from(slot)];
+                bytes.hash(&mut hasher);
             }
         }
+        compact.relations.len().hash(&mut hasher);
+        for rel in &compact.relations {
+            rel.name.as_ref().hash(&mut hasher);
+            hash_relation_source(rel.source, &mut hasher);
+            hash_shape(&rel.shape, &mut hasher);
+        }
+        compact.step_pool.len().hash(&mut hasher);
+        for call in &compact.step_pool {
+            call.hash(&mut hasher);
+        }
+        for rule in &compact.rules {
+            if !shared.rule_bindings.contains_key(&rule.rule) {
+                continue;
+            }
+            rule.rule.hash(&mut hasher);
+            rule.step_indices.hash(&mut hasher);
+            rule.scopes.hash(&mut hasher);
+            hash_rule_emit(&rule.emit, &mut hasher);
+            hash_rule_cut(&rule.cut, &mut hasher);
+            match &rule.slice {
+                RuleSlice::Unsliced => 0_u8.hash(&mut hasher),
+                RuleSlice::Sliced(slice) => {
+                    1_u8.hash(&mut hasher);
+                    slice.steps.hash(&mut hasher);
+                }
+            }
+        }
+        hasher.finalize()
     }
-    hasher.finalize()
 }
 
 /// Hashes every column name and cell kind of `shape`.
@@ -493,252 +509,4 @@ fn hash_rule_cut(cut: &RuleCut, hasher: &mut FingerprintHasher) {
             }
         }
     }
-}
-
-/// Looks up `fingerprint` in `entries`, pruning expired weak entries in place.
-pub(crate) fn lookup_slice_cache(
-    entries: &mut Vec<WeakSlicePlan>,
-    fingerprint: SlicePlanFingerprint,
-) -> SliceCacheHit {
-    entries.retain(|entry| match &entry.outcome {
-        SliceCacheOutcome::Shared(weak) => weak.strong_count() > 0_usize,
-        SliceCacheOutcome::Failed => true,
-    });
-    for entry in entries.iter() {
-        if entry.fingerprint != fingerprint {
-            continue;
-        }
-        return match &entry.outcome {
-            SliceCacheOutcome::Shared(weak) => weak
-                .upgrade()
-                .map_or(SliceCacheHit::Miss, SliceCacheHit::Shared),
-            SliceCacheOutcome::Failed => SliceCacheHit::Failed,
-        };
-    }
-    SliceCacheHit::Miss
-}
-
-/// Stores `outcome` for `fingerprint` in `entries`, pruning expired weak entries and bounding
-/// cached failure sentinels.
-pub(crate) fn record_slice_cache(
-    entries: &mut Vec<WeakSlicePlan>,
-    fingerprint: SlicePlanFingerprint,
-    outcome: SliceCacheOutcome,
-) {
-    const MAX_FAILED_SLICE_ENTRIES: usize = 32_usize;
-    entries.retain(|entry| {
-        entry.fingerprint != fingerprint
-            && match &entry.outcome {
-                SliceCacheOutcome::Shared(weak) => weak.strong_count() > 0_usize,
-                SliceCacheOutcome::Failed => true,
-            }
-    });
-    if matches!(outcome, SliceCacheOutcome::Failed) {
-        let failed_count = entries
-            .iter()
-            .filter(|entry| matches!(entry.outcome, SliceCacheOutcome::Failed))
-            .count();
-        if failed_count >= MAX_FAILED_SLICE_ENTRIES
-            && let Some(pos) = entries
-                .iter()
-                .position(|entry| matches!(entry.outcome, SliceCacheOutcome::Failed))
-        {
-            let _removed = entries.remove(pos);
-        }
-    }
-    entries.push(WeakSlicePlan {
-        fingerprint,
-        outcome,
-    });
-}
-
-/// Checks in O(1) without mutating `words` whether `words` was seeded from `seed`.
-pub(crate) fn words_match_seed(seed: &FrozenDictionary, words: &Dictionary) -> SeedMatch {
-    let seed_count = u64::from(TextCount::from(seed));
-    if seed_count == 0_u64 {
-        return SeedMatch::Matches;
-    }
-    if u64::from(TextCount::from(words)) < seed_count {
-        return SeedMatch::Differs;
-    }
-    let Ok(last) = u32::try_from(seed_count - 1_u64) else {
-        return SeedMatch::Differs;
-    };
-    for raw in [0_u32, last] {
-        let id = TextId::from(raw);
-        if seed[id] != words[id] {
-            return SeedMatch::Differs;
-        }
-    }
-    SeedMatch::Matches
-}
-
-/// Reports whether `worker.given` overrides any base relation read by `worker.rule`.
-pub(crate) fn worker_touches_given(programs: &Programs, worker: &WorkerRule) -> GivenOverlap {
-    if worker.given.is_empty() {
-        return GivenOverlap::Disjoint;
-    }
-    let Some(entry) = load::planned_rule(programs, worker.rule) else {
-        return GivenOverlap::Overlaps;
-    };
-    let touches = entry.rule.step_indices.iter().any(|&pool_idx| {
-        matches!(
-            compact_step_call(entry.plan, pool_idx),
-            Some(OperatorCall::Base(rel))
-                if worker.given.iter().any(|given| given.relation == *rel)
-        )
-    });
-    if touches {
-        GivenOverlap::Overlaps
-    } else {
-        GivenOverlap::Disjoint
-    }
-}
-
-/// Checks whether every surviving binding is distinct, present in `shared`, slice-compatible with
-/// the load-wide `FileSlice` plan, and free of live `given` overrides.
-pub(crate) fn bindings_eligible_for_slice_plan(
-    programs: &Programs,
-    shared: &SharedLoadedPlan,
-    merge_rules: &[WorkerRule],
-) -> SlicePlanEligibility {
-    let mut seen_rules = HashSet::with_capacity(merge_rules.len());
-    for worker in merge_rules {
-        if !seen_rules.insert(worker.rule)
-            || !shared.rule_bindings.contains_key(&worker.rule)
-            || worker_touches_given(programs, worker) != GivenOverlap::Disjoint
-        {
-            return SlicePlanEligibility::Ineligible;
-        }
-        if worker.slice == BindingSlice::Ordinary {
-            let compatible = load::planned_rule(programs, worker.rule).is_some_and(|entry| {
-                match &entry.rule.slice {
-                    RuleSlice::Unsliced => true,
-                    RuleSlice::Sliced(slice) => slice.steps == entry.rule.scopes,
-                }
-            });
-            if !compatible {
-                return SlicePlanEligibility::Ineligible;
-            }
-        }
-    }
-    SlicePlanEligibility::Eligible
-}
-
-/// Remaps `merge_rules` onto a shared load-wide `FileSlice` [`SharedLoadedPlan`].
-pub(crate) fn remap_slice_plan(
-    slice_plan: Arc<SharedLoadedPlan>,
-    merge_rules: &[WorkerRule],
-) -> Option<MergedBuild> {
-    let mut remapped = BTreeMap::new();
-    let mut dense_ordinals = Vec::with_capacity(merge_rules.len());
-    for worker in merge_rules {
-        let loaded = slice_plan.rule_bindings.get(&worker.rule)?;
-        let BindingNodes::Present(steps) = BindingNodes::from((&slice_plan.nodes, loaded.binding))
-        else {
-            return None;
-        };
-        let _prev = remapped.insert(worker.binding, steps.to_vec());
-        dense_ordinals.push(loaded.dense);
-    }
-    Some(MergedBuild {
-        prepared: Ok(Arc::clone(&slice_plan.plan)),
-        nodes: StepNodes::from(remapped),
-        dense_ordinals: Some(dense_ordinals),
-        slice_plan: Some(slice_plan),
-    })
-}
-
-/// Builds the canonical load-wide `FileSlice` worker rules for every rule in `shared`.
-pub(crate) fn build_slice_workers(
-    compact: &CompactCatalog,
-    shared: &SharedLoadedPlan,
-) -> Option<SliceWorkers> {
-    let mut workers = Vec::with_capacity(shared.rule_bindings.len());
-    let mut rule_bindings = HashMap::with_capacity(shared.rule_bindings.len());
-    for compact_rule in &compact.rules {
-        if !shared.rule_bindings.contains_key(&compact_rule.rule) {
-            continue;
-        }
-        let dense_idx = workers.len();
-        let Ok(dense_raw) = u32::try_from(dense_idx) else {
-            return None;
-        };
-        let binding = BindingNumber(Count::from(dense_idx));
-        let slice = match compact_rule.slice {
-            RuleSlice::Sliced(_) => BindingSlice::FileSlice,
-            RuleSlice::Unsliced => BindingSlice::Ordinary,
-        };
-        workers.push(WorkerRule {
-            rule: compact_rule.rule,
-            given: Vec::new(),
-            binding,
-            slice,
-        });
-        let _prev = rule_bindings.insert(
-            compact_rule.rule,
-            LoadedRuleBinding {
-                binding,
-                dense: RuleOrdinal::from(dense_raw),
-            },
-        );
-    }
-    Some(SliceWorkers {
-        workers,
-        rule_bindings,
-    })
-}
-
-/// Reuses `LoadService`'s shared `PreparedProgram` via `Arc::clone` when every surviving binding
-/// uses an ordinary unparameterized slice over a distinct load-admitted rule and shares the load dictionary.
-pub(crate) fn try_reuse_shared_plan(
-    programs: &Programs,
-    merge_rules: &[WorkerRule],
-    words: &Dictionary,
-) -> Option<MergedBuild> {
-    if merge_rules.is_empty() {
-        return None;
-    }
-    let shared: &SharedLoadedPlan = programs.as_ref().shared_build.as_ref()?;
-    if usize::from(ryo_operators::prepare::service::node_count(&shared.plan)) == 0_usize {
-        return None;
-    }
-    if words_match_seed(&programs.as_ref().symbols, words) != SeedMatch::Matches {
-        return None;
-    }
-    let mut seen_rules = HashSet::with_capacity(merge_rules.len());
-    let mut remapped = BTreeMap::new();
-    let mut dense_ordinals = Vec::with_capacity(merge_rules.len());
-    for worker in merge_rules {
-        if !seen_rules.insert(worker.rule) {
-            return None;
-        }
-        let slice_matches = match worker.slice {
-            BindingSlice::Ordinary => true,
-            BindingSlice::FileSlice => {
-                load::planned_rule(programs, worker.rule).is_some_and(|entry| {
-                    match &entry.rule.slice {
-                        RuleSlice::Unsliced => true,
-                        RuleSlice::Sliced(slice) => slice.steps == entry.rule.scopes,
-                    }
-                })
-            }
-        };
-        if !slice_matches || worker_touches_given(programs, worker) != GivenOverlap::Disjoint {
-            return None;
-        }
-        let loaded = shared.rule_bindings.get(&worker.rule)?;
-        let BindingNodes::Present(steps) = BindingNodes::from((&shared.nodes, loaded.binding))
-        else {
-            return None;
-        };
-        let _prev = remapped.insert(worker.binding, steps.to_vec());
-        dense_ordinals.push(loaded.dense);
-    }
-    Some(MergedBuild {
-        prepared: Ok(Arc::clone(&shared.plan)),
-        nodes: StepNodes::from(remapped),
-        dense_ordinals: Some(dense_ordinals),
-        slice_plan: None,
-    })
 }

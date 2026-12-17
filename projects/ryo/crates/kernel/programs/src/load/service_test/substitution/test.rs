@@ -1,27 +1,41 @@
 //! The injected components see the same attempts and the same recorder as the caller.
-use crate::cases::{MockLower, MockPrepare, TestEnv, catalog_rel, simple_rule};
+use crate::cases;
+use crate::cases::MockLower;
+use crate::cases::MockPrepare;
+use crate::cases::catalog_rel;
+use crate::cases::simple_rule;
+use crate::composition::LoadParts;
+use crate::load::concepts::admission;
 use crate::load::concepts::admission::interface::AdmissionServicePort;
 use crate::load::concepts::admission::types::ClassifiedCandidates;
+use crate::load::concepts::assembly;
 use crate::load::concepts::assembly::interface::AssemblyServicePort;
+use crate::load::concepts::catalog_parse;
 use crate::load::concepts::catalog_parse::interface::CatalogParseServicePort;
-use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
-use crate::load::concepts::{admission, assembly, catalog_parse};
-use crate::load::types::{
-    Admission, CompactCatalog, CompactPlannedRule, LoadRequest, LoadedRules, RuleCoverage,
-    RuleRefusal,
-};
+use crate::load::concepts::catalog_parse::types::ParsedLoad;
+use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
+use crate::load::errors::RuleRefusal;
+use crate::load::types::Admission;
+use crate::load::types::CompactCatalog;
+use crate::load::types::CompactPlannedRule;
+use crate::load::types::LoadRequest;
+use crate::load::types::LoadedRules;
+use crate::load::types::RuleCoverage;
+use crate::lower_fixture;
 use crate::selection::interface::SelectionServicePort as _;
-use crate::selection::types::LoadParts;
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::{HostedNumber, OperatorFault, RuleOrdinal, StepScope};
-use ryo_plan::lower::types::{BindingNumber, Plan, PlanEmit};
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::Plan;
 use ryo_plan::partition::types::RuleCut;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::HostedRelation;
-use ryo_relations::{CatalogService, TermsService};
-use ryo_ryoql::RyoQlSyntaxService;
+
 use ryo_table::table::types::Count;
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -110,27 +124,25 @@ fn injected_components_receive_every_attempt() {
     let parse = Traced {
         events,
         inner: catalog_parse::factory::new(
-            ryo_ryoql::factory::new(
-                RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-                kit.clone(),
-            ),
+            ryo_ryoql::factory::new(crate::graph::reader(Off), kit.clone()),
             kit.clone(),
         ),
     };
     let admission = Traced {
         events,
-        inner: admission::factory::new(CatalogService, kit.clone()),
+        inner: admission::factory::new(crate::graph::relations(Off), kit.clone()),
     };
     let assembly = Traced {
         events,
         inner: assembly::factory::new(
             MockLower::with_plan(lower_fixture::real_lower(), plan),
+            ryo_operators::prepare::concepts::logical_program::factory::new(kit.clone()),
             lower_fixture::scripted_prepare(
                 MockPrepare::default(),
-                ryo_symbols::factory::new(kit.clone()),
+                crate::composition::symbols(kit.clone()),
             ),
-            TermsService,
-            ryo_symbols::factory::new(kit.clone()),
+            crate::graph::terms(Off),
+            crate::composition::symbols(kit.clone()),
             admission,
             kit.clone(),
         ),
@@ -183,18 +195,15 @@ fn repeated_loads_reuse_the_selected_lowerer_and_preparer() {
     cases::lock(&first.answers).push_back(Err(OperatorFault::LiteralRowWidth));
     let next = MockPrepare::default();
     cases::lock(&next.answers).push_back(Err(OperatorFault::SourceNotText));
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::composition::symbols(Off);
     let delegate = lower_fixture::scripted_prepare(next.clone(), dictionaries.clone());
     let prepare = first.clone().bind(dictionaries.clone(), delegate);
-    let loader = crate::factory::new(LoadParts {
-        parse: ryo_ryoql::factory::new(
-            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-            Off,
-        ),
+    let loader = crate::composition::load(LoadParts {
+        parse: ryo_ryoql::factory::new(crate::graph::reader(Off), Off),
         lower,
         prepare,
-        terms: TermsService,
-        catalog: CatalogService,
+        terms: crate::graph::terms(Off),
+        catalog: crate::graph::relations(Off),
         dictionaries,
         instruments: Off,
     })
@@ -230,17 +239,14 @@ fn repeated_loads_reuse_the_selected_lowerer_and_preparer() {
 #[test]
 fn the_selected_normalizer_records_each_successful_load() {
     let selected = Recorder::default();
-    let normalizer = ryo_plan::factory::new(&selected).canonical();
-    let dictionaries = ryo_symbols::factory::new(Off);
-    let service = crate::factory::new(LoadParts {
-        parse: ryo_ryoql::factory::new(
-            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-            Off,
-        ),
+    let normalizer = ryo_plan::lower::concepts::canonical::factory::new(selected.clone());
+    let dictionaries = crate::composition::symbols(Off);
+    let service = crate::composition::load(LoadParts {
+        parse: ryo_ryoql::factory::new(crate::graph::reader(Off), Off),
         lower: lower_fixture::lower_with(normalizer),
         prepare: lower_fixture::scripted_prepare(MockPrepare::default(), dictionaries.clone()),
-        terms: TermsService,
-        catalog: CatalogService,
+        terms: crate::graph::terms(Off),
+        catalog: crate::graph::relations(Off),
         dictionaries,
         instruments: Off,
     })

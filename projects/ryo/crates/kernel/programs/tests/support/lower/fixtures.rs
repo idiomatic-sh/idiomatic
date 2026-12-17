@@ -1,64 +1,40 @@
 //! Construct the lowering graph for the crate’s unit tests.
 use crate::bind::interface::BindServicePort as _;
-use crate::bind::types::{BindLanguage, BindRequest, BoundPrograms};
+use crate::bind::types::BindLanguage;
+use crate::bind::types::BindRequest;
+use crate::bind::types::BoundPrograms;
 use crate::cases;
-use crate::cases::{MockLower, MockPrepare, TestEnv};
-use crate::load::types::{LinkedLanguage, LoadedRules, Programs};
+use crate::cases::MockLower;
+use crate::cases::MockPrepare;
+use crate::composition::BindParts;
+use crate::composition::LoadParts;
+use crate::load::types::LinkedLanguage;
+use crate::load::types::LoadedRules;
+use crate::load::types::Programs;
 use crate::selection::interface::SelectionServicePort as _;
-use crate::selection::types::{BindParts, LoadParts};
 use instrumentation::Off;
-use ryo_operators::{
-    CompareService, FunctionItems, KernelsService, LogicalNode, OperatorCatalogService,
-    OperatorItems, PlanInput, PlanInputList, Prepare, PrepareService, PreparedProgram,
-    RelationInput, RuleOrdinal, StepScope,
-};
-use ryo_plan::KindCheckService;
-use ryo_plan::expansion::interface::ExpansionServicePort;
-use ryo_plan::lower::interface::{
-    CanonicalServicePort, LowerServicePort, MergeServicePort, MergeSessionsServicePort,
-};
-use ryo_plan::lower::types::{LowerParts, Plan, PlanRelation, PlannedRule, WorkerRule};
-use ryo_relations::{CatalogService, TermsService};
-use ryo_ryoql::RyoQlSyntaxService;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::interface::PrepareServicePort as Prepare;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::RelationInput;
+
+use ryo_plan::expansion::types::PlanRelation;
+use ryo_plan::lower::concepts::canonical::interface::CanonicalServicePort;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::PlannedRule;
+use ryo_plan::lower::types::WorkerRule;
+
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::ColumnNumber;
 
-/// Merge sessions borrowing the catalog, operators and selected normalization service.
-struct PlannerFixture<N> {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available to merge logical plans.
-    operators: OperatorCatalogService<Off>,
-    /// Recorder for merge operations.
-    instruments: Off,
-    /// Normalization selected before lowering starts.
-    normalization: N,
-}
-
-impl<N> MergeSessionsServicePort for PlannerFixture<N>
-where
-    N: CanonicalServicePort + Clone + Send + Sync,
-{
-    fn merge(&self) -> impl MergeServicePort {
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            self.normalization.clone(),
-        ))
-        .merge()
-    }
-}
-
-/// Bind expansion once for all tests that lower real programs.
-fn expansion(operators: OperatorCatalogService<Off>, kit: Off) -> impl ExpansionServicePort {
-    let arguments = ryo_plan::factory::new(kit).arguments();
-    let parsers = ryo_plan::factory::new((arguments.clone(), kit)).parsers();
-    let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), kit)).text_ops();
-    let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, kit)).operator_calls();
-    ryo_plan::factory::new((CatalogService, operators, arguments, calls, kit)).expansion()
-}
 /// Build a [`Programs`] admitting every rule in `rules` via [`LoadServicePort`].
 pub(crate) fn build_programs(relations: Vec<PlanRelation>, rules: Vec<PlannedRule>) -> Programs {
     let ords: Vec<RuleOrdinal> = rules.iter().map(|rule| rule.rule).collect();
@@ -67,37 +43,19 @@ pub(crate) fn build_programs(relations: Vec<PlanRelation>, rules: Vec<PlannedRul
 
 /// Bind a real planner for the duration of a test session.
 pub(crate) fn real_lower() -> impl LowerServicePort {
-    lower_with(ryo_plan::factory::new(&Off).canonical())
+    lower_with(ryo_plan::lower::concepts::canonical::factory::new(Off))
 }
 
 /// Bind the chosen normalizer to every merge session of the fixture.
 pub(crate) fn lower_with(
     normalization: impl CanonicalServicePort + Clone + Send + Sync,
 ) -> impl LowerServicePort {
-    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
-    ryo_plan::factory::new(LowerParts {
-        sessions: PlannerFixture {
-            catalog: CatalogService,
-            operators: operators.clone(),
-            instruments: Off,
-            normalization,
-        },
-        expand: expansion(operators, Off),
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), Off),
-            Off,
-        ),
-        typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(Off).catalog(),
-            ryo_plan::factory::new(Off).sessions(),
-        ))
-        .typing(),
-        passes: ryo_plan::factory::new(Off).passes(),
-        partition: ryo_plan::factory::new(Off).partition(),
-        instruments: Off,
-    })
-    .lower()
+    crate::graph::lower_with(
+        Off,
+        normalization,
+        crate::graph::passes(Off),
+        crate::graph::partition(Off),
+    )
 }
 /// Use the chosen word service to prepare a real graph when the test supplies no scripted result.
 pub(crate) fn scripted_prepare<D>(script: MockPrepare, dictionaries: D) -> impl Prepare + Send
@@ -113,26 +71,17 @@ fn real_prepare<D>(dictionaries: D) -> impl Prepare + Send
 where
     D: InternServicePort,
 {
-    PrepareService::new(
-        KernelsService::new(
-            &OperatorCatalogService::new(OperatorItems::all(), Off),
-            CompareService::new(FunctionItems::all(), Off),
-            dictionaries.clone(),
-            Off,
-        ),
-        dictionaries,
-        Off,
-    )
+    crate::prepare::preparation(dictionaries, Off)
 }
 
 /// Build a [`PreparedProgram`] containing refused faults for every dense ordinal in `rules`.
 pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProgram {
-    let mut graph = ryo_operators::prepare::service::logical_program();
+    let mut graph = LogicalProgram::default();
     let (bad, bad_in) = (
         cases::base(99),
         [PlanInput::Relation(RelationInput::from(99_u32))],
     );
-    let nid = ryo_operators::prepare::service::node(
+    let nid = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut graph,
         LogicalNode {
             call: &bad,
@@ -141,9 +90,14 @@ pub(crate) fn prepared_with_refused_rules(rules: &[RuleOrdinal]) -> PreparedProg
         },
     );
     for &rule in rules {
-        ryo_operators::prepare::service::emit(&mut graph, rule, nid, ColumnNumber::from(0_u32));
+        ryo_operators::prepare::concepts::logical_program::factory::new(Off).emit(
+            &mut graph,
+            rule,
+            nid,
+            ColumnNumber::from(0_u32),
+        );
     }
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::composition::symbols(Off);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
     let Ok(prepared) = real_prepare(dictionaries).prepare(&graph, &[], &mut words) else {
         panic!("prepared fault fixture");
@@ -158,16 +112,13 @@ pub(crate) fn prepared_with_refused_rule(rule: RuleOrdinal) -> PreparedProgram {
 
 /// Run a single-pack load with a fresh `LoadServicePort` returning `plan`.
 pub(crate) fn load_plan(plan: Plan, ords: &[RuleOrdinal], langs: &[LinkedLanguage]) -> LoadedRules {
-    let dictionaries = ryo_symbols::factory::new(Off);
-    let svc = crate::factory::new(LoadParts {
-        parse: ryo_ryoql::factory::new(
-            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-            Off,
-        ),
+    let dictionaries = crate::composition::symbols(Off);
+    let svc = crate::composition::load(LoadParts {
+        parse: ryo_ryoql::factory::new(crate::graph::reader(Off), Off),
         lower: MockLower::with_plan(real_lower(), plan),
         prepare: scripted_prepare(MockPrepare::default(), dictionaries.clone()),
-        terms: TermsService,
-        catalog: CatalogService,
+        terms: crate::graph::terms(Off),
+        catalog: crate::graph::relations(Off),
         dictionaries,
         instruments: Off,
     })
@@ -182,12 +133,12 @@ pub(crate) fn bind_with(
     bindings: &[WorkerRule],
     prepare: MockPrepare,
 ) -> BoundPrograms {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::composition::symbols(Off);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
-    crate::factory::new(BindParts {
+    crate::composition::bind(BindParts {
         lower: MockLower::empty(real_lower()),
         prepare: scripted_prepare(prepare, dictionaries.clone()),
-        catalog: CatalogService,
+        catalog: crate::graph::relations(Off),
         dictionaries,
         instruments: Off,
     })

@@ -1,7 +1,8 @@
 //! Isolated allocation cost of instruments.
 use crate::fixtures;
 use crate::recorder::Recorder;
-use dhat::{HeapStats, Profiler};
+use dhat::HeapStats;
+use dhat::Profiler;
 
 #[test]
 fn allocation_budget() {

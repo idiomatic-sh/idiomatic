@@ -233,6 +233,36 @@ counts = {}
 
 [[points]]
 operation = "programs.load"
+point = "programs.load.admission"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "programs.load"
+point = "programs.load.coverage"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "programs.load"
+point = "ryo_operators::prepare::concepts::logical_program::service::capture_logical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "programs.load"
+point = "ryo_operators::prepare::concepts::logical_program::service::borrow_owned_lists"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "programs.load"
+point = "ryo_operators::prepare::concepts::logical_program::service::build_borrowed_logical"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "programs.load"
 point = "symbols.intern"
 calls = 1239
 counts = {}

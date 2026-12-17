@@ -1,7 +1,10 @@
 //! Contract test verifying every `ProgramsPoint`, paired exit, count, and typed outcome.
 use crate::fixtures;
-use crate::recorder::{Event, Recorder};
-use instrumentation::{MeasurementCount, PointName, count_literal};
+use crate::recorder::Event;
+use crate::recorder::Recorder;
+use instrumentation::MeasurementCount;
+use instrumentation::PointName;
+use instrumentation::count_literal;
 use ryo_programs::load::types::ProgramsPoint;
 
 /// Assert every `ProgramsPoint` enter/leave count, load measurement count, and typed outcome.

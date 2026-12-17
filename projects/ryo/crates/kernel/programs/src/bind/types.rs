@@ -1,17 +1,23 @@
-//! Request, binding, read, crossing, and [`crate::BoundPrograms`] types.
+//! Request, binding, read, crossing, and [`crate::bind::types::BoundPrograms`] types.
 
-use crate::load::types::{LinkedLanguage, RuleRefusal, SharedLoadedPlan};
-use ryo_operators::{Demand, HostedNumber, PlanNodeId, PreparedProgram, RuleOrdinal};
-use ryo_plan::{
-    lower::types::{BindingNumber, StepNodes, WorkerRule},
-    partition::types::RuleCut,
-};
-use ryo_relations::{catalog::types::Relation, description::types::RelationName};
+use crate::load::errors::RuleRefusal;
+use crate::load::types::LinkedLanguage;
+use crate::load::types::SharedLoadedPlan;
+use ryo_operators::prepare::types::Demand;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::StepNodes;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_plan::partition::types::RuleCut;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::RelationName;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::table::{
-    schema::ColumnNumber,
-    types::{CellWord, Count},
-};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
 
@@ -164,10 +170,10 @@ pub struct BindEntry {
 
 /// The owner's immutable plan and records for one load and language.
 ///
-/// Only [`crate::bound_programs`] or [`crate::bind::interface::BindServicePort::bind`] can construct `BoundPrograms`.
+/// Construct from [`BoundParts`] or use [`crate::bind::interface::BindServicePort::bind`].
 ///
 /// ```compile_fail,E0423
-/// use ryo_programs::BoundPrograms;
+/// use ryo_programs::bind::types::BoundPrograms;
 /// fn forged() -> BoundPrograms {
 ///     BoundPrograms(todo!())
 /// }
@@ -239,3 +245,89 @@ impl AsRef<BoundState> for BoundPrograms {
         &self.0
     }
 }
+
+/// Owns the merged graph, binding step map, input classifications, and ordered binding outcomes.
+#[derive(Debug)]
+pub struct BoundParts {
+    /// Merged worker graph.
+    pub plan: PreparedProgram,
+    /// Per-binding step addresses.
+    pub nodes: StepNodes,
+    /// Ordinary relation providers.
+    pub inputs: Vec<InputSource>,
+    /// Binding results in caller order.
+    pub bindings: Vec<BindEntry>,
+}
+
+/// Lends the prepared merged graph shared by workers.
+#[must_use = "Inspect the bound plan returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct BoundPlanView<'a>(pub &'a PreparedProgram);
+
+/// Effective cut for this binding, used by screen to choose roots.
+///
+/// # Panics
+///
+/// Panics if `binding` is unknown or was refused.
+#[must_use = "Inspect the bound cut returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct BoundCutView<'a>(pub &'a RuleCut);
+
+/// Maps a step of the original rule through its actual binding.
+#[must_use = "Inspect the bound node returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct BoundNodeView(pub PlanNodeId);
+
+/// Lends a successful binding's output.
+///
+/// # Panics
+///
+/// Panics if `binding` is unknown or was refused.
+#[must_use = "Inspect the bound emit returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct BoundEmitView<'a>(pub &'a BoundEmit);
+
+/// Lends the binding's selected file reads or its retained refusal.
+///
+/// # Errors
+///
+/// Returns the retained [`RuleRefusal`] when this binding was refused at load or bind time.
+///
+/// # Panics
+///
+/// Panics if `binding` was not part of `bound_programs`.
+#[must_use = "Inspect the bound reads returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct BoundReadsView<'a>(pub Result<&'a RuleReads, &'a RuleRefusal>);
+
+/// Lends the binding's gate-required versus tail-only read partition or its retained refusal.
+///
+/// # Errors
+///
+/// Returns the retained [`RuleRefusal`] when this binding was refused at load or bind time.
+///
+/// # Panics
+///
+/// Panics if `binding` was not part of `bound_programs`.
+#[must_use = "Inspect the bound gate reads returned by this lookup."]
+#[derive(Debug)]
+pub struct BoundGateReadsView<'a>(pub Result<GateReads<'a>, &'a RuleRefusal>);
+
+/// Resolves an ordinary unaliased input.
+#[must_use = "Inspect the bound input returned by this lookup."]
+#[derive(Debug)]
+pub struct BoundInputView(pub InputSource);
+
+/// Lends the key filters for the binding's crossings.
+///
+/// # Panics
+///
+/// Panics if `binding` is unknown or was refused.
+#[must_use = "Inspect the bound crossings returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct BoundCrossingsView<'a>(pub &'a [BoundCrossing]);
+
+/// Lists successful bindings of this load ordinal in call order.
+#[must_use = "Inspect the bound bindings returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct BoundBindingsView<'a>(pub &'a [BindingNumber]);

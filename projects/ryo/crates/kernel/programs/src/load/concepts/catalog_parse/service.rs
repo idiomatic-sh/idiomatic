@@ -2,16 +2,30 @@
 use super::interface::CatalogParseServicePort;
 use super::types::{ParsedLoad, RuleOrderEntry};
 use crate::load::constants::MISSING_QUERY_MESSAGE;
-use crate::load::types::{LoadRequest, ProgramsCount, ProgramsPoint, RuleRefusal, RuleSource};
+use crate::load::errors::RuleRefusal;
+use crate::load::types::LoadRequest;
+use crate::load::types::ProgramsPoint;
+use crate::load::types::RowCounts;
+use crate::load::types::RuleSource;
 use instrumentation::Instruments;
-use ryo_operators::{ParameterName, PlanConstant, RuleOrdinal};
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{PackPrograms, PackRule, PlanLoweringError, RuleContext, WrittenText};
+use ryo_plan::lower::errors::PlanLoweringError;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::types::PackPrograms;
+use ryo_plan::lower::types::PackRule;
+use ryo_plan::lower::types::RuleContext;
 use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_ryoql::{
-    ParsedModules, QueryModuleCatalog, QuerySourceId, QueryView, RuleProgram, RuleText,
-    UnreadFragment, UnreadQuery,
-};
+use ryo_ryoql::parse::types::ParsedModules;
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::parse::types::UnreadFragment;
+use ryo_ryoql::parse::types::UnreadQuery;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -37,10 +51,7 @@ fn classify_rule_text(text: &RuleText) -> RuleTextState {
     match text {
         RuleText::Missing => RuleTextState::Blank,
         RuleText::Written(written) => {
-            if <&str>::from(ryo_ryoql::ryo_ql_syntax::service::query_text_text(written))
-                .trim()
-                .is_empty()
-            {
+            if written.as_ref().trim().is_empty() {
                 RuleTextState::Blank
             } else {
                 RuleTextState::Written
@@ -251,7 +262,7 @@ impl<P: ParseServicePort, I: Instruments> CatalogParseServicePort for CatalogPar
         packs.retain(|pack| !pack.rules.is_empty());
         self.instruments.leave(
             start,
-            &ProgramsCount::rows(Count::from(order.len()), Count::from(parsed_count)),
+            &RowCounts::from((Count::from(order.len()), Count::from(parsed_count))).0,
         );
         ParsedLoad {
             packs,

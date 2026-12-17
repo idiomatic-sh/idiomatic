@@ -1,11 +1,19 @@
-//! Intermediate assembly payload handed to [`crate::load::service::programs`].
+//! Intermediate assembly payload handed to [`crate::load::types::Programs`].
 
-use crate::load::types::{
-    AdmittedRecord, CompactCatalog, RefusedRule, RuleCoverage, RuleRefusal, SharedLoadedPlan,
-};
-use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
-use ryo_plan::lower::types::{BindingSlice, PlanEmit, StepNodes};
-use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use crate::load::errors::RuleRefusal;
+use crate::load::types::AdmittedRecord;
+use crate::load::types::CompactCatalog;
+use crate::load::types::RefusedRule;
+use crate::load::types::RuleCoverage;
+use crate::load::types::SharedLoadedPlan;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::StepNodes;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextId;
 use std::sync::Arc;
 
 /// Output of preparing the shared logical graph for all valid rules inside `Lower::logical`.

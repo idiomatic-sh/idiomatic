@@ -1,46 +1,102 @@
 //! Unit tests for `LoadServicePort` orchestration, `Programs` sharing, immutability, and points.
-use super::concepts::{admission, assembly, catalog_parse};
+use super::concepts::admission;
+use super::concepts::assembly;
+use super::concepts::catalog_parse;
 use super::interface::LoadServicePort;
-use super::service;
-use super::service::{coverage, hosted};
-use super::types::{LoadRequest, PackSource, Programs, ProgramsPoint, RuleRefusal, RuleSource};
+use crate::bind::types::BoundReadsView;
+use crate::load::types::ProgramAbsentWordView;
+use crate::load::types::ProgramAdmissionView;
+use crate::load::types::ProgramBasesView;
+use crate::load::types::ProgramCoverageView;
+use crate::load::types::ProgramCutView;
+use crate::load::types::ProgramEmitView;
+use crate::load::types::ProgramHostedView;
+use crate::load::types::ProgramParts;
+use crate::load::types::ProgramPlanView;
+use crate::load::types::ProgramSymbolsView;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleSource;
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
+
+use super::types::LoadRequest;
+use super::types::PackSource;
+use super::types::Programs;
+use super::types::ProgramsPoint;
+use super::types::RuleSource;
 use crate::bind::interface::BindServicePort as _;
-use crate::bind::types::{BindLanguage, BindRequest};
-use crate::cases::{
-    ExpectedLoad, MockLower, MockPrepare, SAMPLE_QUERY, TestEnv, base, catalog_rel,
-};
+use crate::bind::types::BindLanguage;
+use crate::bind::types::BindRequest;
+use crate::cases;
+use crate::cases::ExpectedLoad;
+use crate::cases::MockLower;
+use crate::cases::MockPrepare;
+use crate::cases::SAMPLE_QUERY;
+use crate::cases::base;
+use crate::cases::catalog_rel;
+use crate::composition::BindParts;
+use crate::composition::LoadParts;
+use crate::load::errors::RuleRefusal;
+use crate::lower_fixture;
 use crate::selection::interface::SelectionServicePort as _;
-use crate::selection::types::{BindParts, LoadParts};
-use crate::{cases, lower_fixture};
-use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_operators::{
-    AliasName, CompareService, CountMark, FunctionItems, HostedNumber, KernelsService,
-    OperatorCall, OperatorCatalogService, OperatorItems, PlanNodeId, PrepareService,
-    PreparedProgram, ProbeMark, RelationInput, RowCondition, RuleOrdinal, SelectArguments,
-    SelectSource, SelectedColumns, SourceAlias, StepNumber, StepScope,
-};
+use instrumentation::Instruments;
+use instrumentation::MeasurementCount;
+use instrumentation::Off;
+use instrumentation::OutcomeName;
+use instrumentation::PointName;
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::PlanRelation;
+use ryo_plan::expansion::types::RelationSource;
+use ryo_plan::expansion::types::RuleRole;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, ContextObservation, ObservationProducer, PlanRelation,
-    RelationSource, RuleId, RuleRole, UnplannedRule,
-};
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::ContextObservation;
+use ryo_plan::lower::types::ObservationProducer;
+use ryo_plan::lower::types::UnplannedRule;
 use ryo_plan::partition::types::RuleCut;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::description::types::{
-    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, RelationName,
-};
-use ryo_relations::{CatalogService, TermsService};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    ObservationName, QueryModuleCatalog, QueryText, QueryView, RuleText, RyoQlSyntaxService,
-};
+use ryo_relations::description::types::HostColumnName;
+use ryo_relations::description::types::HostKind;
+use ryo_relations::description::types::HostRelationName;
+use ryo_relations::description::types::HostedColumn;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::RelationName;
+
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::query_tokens::types::ObservationName;
+use ryo_ryoql::query_tokens::types::QueryText;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_symbols::intern::interface::InternServicePort;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextLookup};
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextCount;
+use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::ShapeColumn;
+use std::sync::Arc;
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex};
 
 mod substitution;
 
@@ -75,17 +131,14 @@ impl Instruments for EventKit {
 
 /// Construct a [`LoadServicePort`] wired to `TestEnv` with explicit `lower` and `prepare`.
 fn load_svc(lower: impl LowerServicePort, prepare: MockPrepare) -> impl LoadServicePort {
-    let parse = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-        Off,
-    );
-    crate::factory::new(LoadParts {
+    let parse = ryo_ryoql::factory::new(crate::graph::reader(Off), Off);
+    crate::composition::load(LoadParts {
         parse,
         lower,
-        prepare: lower_fixture::scripted_prepare(prepare, ryo_symbols::factory::new(Off)),
-        terms: TermsService,
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(Off),
+        prepare: lower_fixture::scripted_prepare(prepare, crate::composition::symbols(Off)),
+        terms: crate::graph::terms(Off),
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(Off),
         instruments: Off,
     })
     .loader()
@@ -93,16 +146,21 @@ fn load_svc(lower: impl LowerServicePort, prepare: MockPrepare) -> impl LoadServ
 
 #[test]
 fn programs_constructor_exposes_symbols_and_absent() {
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let empty = ryo_symbols::factory::new(Off).intern(&mut dict, TextBytes::from(&b""[..]));
-    let absent = ryo_symbols::factory::new(Off).reserve(&mut dict, TextBytes::from(&b""[..]));
-    let frozen = InternServicePort::freeze(&ryo_symbols::factory::new(Off), dict);
-    let loaded = service::programs(frozen, absent, Vec::new(), Vec::new());
-    assert_eq!(service::absent_word(&loaded), absent);
+    let mut dict = crate::composition::symbols(Off).layer(&FrozenDictionary::default());
+    let empty = crate::composition::symbols(Off).intern(&mut dict, TextBytes::from(&b""[..]));
+    let absent = crate::composition::symbols(Off).reserve(&mut dict, TextBytes::from(&b""[..]));
+    let frozen = InternServicePort::freeze(&crate::composition::symbols(Off), dict);
+    let loaded = Programs::from(ProgramParts {
+        symbols: frozen,
+        absent,
+        catalogs: Vec::new(),
+        rules: Vec::new(),
+    });
+    assert_eq!(ProgramAbsentWordView::from(&loaded).0, absent);
     assert_eq!(
         ryo_symbols::lookup::interface::LookupServicePort::find(
-            &ryo_symbols::factory::new(Off),
-            service::symbols(&loaded),
+            &crate::composition::symbols(Off),
+            ProgramSymbolsView::from(&loaded).0,
             TextBytes::from(&b""[..])
         ),
         TextLookup::Found(empty)
@@ -144,11 +202,11 @@ fn distinct_rules_compile() {
     );
     assert!(loaded.refused.is_empty());
     assert!(matches!(
-        service::cut(&loaded.programs, ords[0]),
+        ProgramCutView::from((&loaded.programs, ords[0])).0,
         RuleCut::FileLocal
     ));
     assert!(matches!(
-        service::cut(&loaded.programs, ords[1]),
+        ProgramCutView::from((&loaded.programs, ords[1])).0,
         RuleCut::FileLocal
     ));
 }
@@ -163,7 +221,11 @@ fn an_empty_request_is_prepared() {
         languages: &[],
     });
     assert!(loaded.refused.is_empty() && cases::lock(&lower.trace().packs).is_empty());
-    assert!(u64::from(TextCount::from(service::symbols(&loaded.programs))) >= 4);
+    assert!(
+        u64::from(TextCount::from(
+            ProgramSymbolsView::from(&loaded.programs).0
+        )) >= 4
+    );
 }
 
 #[test]
@@ -218,12 +280,12 @@ fn programs_is_send_sync_and_shares() {
     });
     let cloned = loaded.programs.clone();
     assert!(std::ptr::eq(
-        service::symbols(&loaded.programs),
-        service::symbols(&cloned)
+        ProgramSymbolsView::from(&loaded.programs).0,
+        ProgramSymbolsView::from(&cloned).0
     ));
     assert_eq!(
-        service::absent_word(&loaded.programs),
-        service::absent_word(&cloned)
+        ProgramAbsentWordView::from(&loaded.programs).0,
+        ProgramAbsentWordView::from(&cloned).0
     );
 }
 
@@ -239,19 +301,19 @@ fn nothing_changes_after_load() {
     let svc = load_svc(lower.clone(), MockPrepare::default());
     let loaded = cases::load_pack(&svc, &["immutable"], &[ord], &[]);
     let before = (
-        TextCount::from(service::symbols(&loaded.programs)),
-        service::absent_word(&loaded.programs),
-        *service::admission(&loaded.programs, ord),
-        service::bases(&loaded.programs, ord).to_vec(),
+        TextCount::from(ProgramSymbolsView::from(&loaded.programs).0),
+        ProgramAbsentWordView::from(&loaded.programs).0,
+        *ProgramAdmissionView::from((&loaded.programs, ord)).0,
+        ProgramBasesView::from((&loaded.programs, ord)).0.to_vec(),
     );
-    let binder = crate::factory::new(BindParts {
+    let binder = crate::composition::bind(BindParts {
         lower,
         prepare: lower_fixture::scripted_prepare(
             MockPrepare::default(),
-            ryo_symbols::factory::new(Off),
+            crate::composition::symbols(Off),
         ),
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(Off),
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(Off),
         instruments: Off,
     })
     .binder();
@@ -266,20 +328,26 @@ fn nothing_changes_after_load() {
             bindings: &worker,
             kind_words: &[],
         };
-        let mut dict = ryo_symbols::factory::new(Off).seeded(service::symbols(&loaded.programs));
+        let mut dict =
+            crate::composition::symbols(Off).seeded(ProgramSymbolsView::from(&loaded.programs).0);
         let _bound = binder.bind(&loaded.programs, req, &mut dict);
     }
     assert_eq!(
         (
-            TextCount::from(service::symbols(&loaded.programs)),
-            service::absent_word(&loaded.programs),
-            *service::admission(&loaded.programs, ord)
+            TextCount::from(ProgramSymbolsView::from(&loaded.programs).0),
+            ProgramAbsentWordView::from(&loaded.programs).0,
+            *ProgramAdmissionView::from((&loaded.programs, ord)).0
         ),
         (before.0, before.1, before.2)
     );
-    assert_eq!(service::bases(&loaded.programs, ord), before.3.as_slice());
     assert_eq!(
-        coverage(&loaded.programs, ord, BindingSlice::Ordinary).emit,
+        ProgramBasesView::from((&loaded.programs, ord)).0,
+        before.3.as_slice()
+    );
+    assert_eq!(
+        ProgramCoverageView::from((&loaded.programs, ord, BindingSlice::Ordinary))
+            .0
+            .emit,
         StepScope::PerFile
     );
 }
@@ -312,16 +380,13 @@ fn load_enters_its_points() {
             RuleOrdinal::from(1_u32),
         )),
     ]);
-    let dictionaries = ryo_symbols::factory::new(kit.clone());
-    let svc = crate::factory::new(LoadParts {
-        parse: ryo_ryoql::factory::new(
-            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-            Off,
-        ),
+    let dictionaries = crate::composition::symbols(kit.clone());
+    let svc = crate::composition::load(LoadParts {
+        parse: ryo_ryoql::factory::new(crate::graph::reader(Off), Off),
         lower: lower.clone(),
         prepare: lower_fixture::scripted_prepare(prepare.clone(), dictionaries.clone()),
-        terms: TermsService,
-        catalog: CatalogService,
+        terms: crate::graph::terms(Off),
+        catalog: crate::graph::relations(Off),
         dictionaries: dictionaries.clone(),
         instruments: kit.clone(),
     })
@@ -338,11 +403,11 @@ fn load_enters_its_points() {
         bindings: &workers,
         kind_words: &[],
     };
-    let mut dict = dictionaries.seeded(service::symbols(&loaded.programs));
-    let _bound = crate::factory::new(BindParts {
+    let mut dict = dictionaries.seeded(ProgramSymbolsView::from(&loaded.programs).0);
+    let _bound = crate::composition::bind(BindParts {
         lower,
         prepare: lower_fixture::scripted_prepare(prepare, dictionaries.clone()),
-        catalog: CatalogService,
+        catalog: crate::graph::relations(Off),
         dictionaries,
         instruments: kit.clone(),
     })
@@ -441,8 +506,8 @@ fn keyless_join_loads() {
     );
     let loaded = cases::load_pack(&svc, &["keyless-join"], &[ord], &[]);
     assert!(loaded.refused.is_empty());
-    assert_eq!(service::bases(&loaded.programs, ord).len(), 2);
-    let _p = service::plan(&loaded.programs, ord);
+    assert_eq!(ProgramBasesView::from((&loaded.programs, ord)).0.len(), 2);
+    let _p = ProgramPlanView::from((&loaded.programs, ord)).0;
 }
 
 #[test]
@@ -467,7 +532,9 @@ fn definition_of_65_columns_loads() {
     let loaded = lower_fixture::load_plan(plan_data, &[ord], &[]);
     assert!(loaded.refused.is_empty());
     assert_eq!(
-        service::bases(&loaded.programs, ord)[0].name.as_ref(),
+        ProgramBasesView::from((&loaded.programs, ord)).0[0]
+            .name
+            .as_ref(),
         "wide-def"
     );
 }
@@ -503,12 +570,12 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
     let loaded = lower_fixture::load_plan(plan_data, &[ord0, ord1], &[]);
     assert!(loaded.refused.is_empty());
 
-    let bases0 = service::bases(&loaded.programs, ord0);
+    let bases0 = ProgramBasesView::from((&loaded.programs, ord0)).0;
     assert_eq!(bases0.len(), 2);
     assert_eq!(bases0[0].input, RelationInput::from(0_u32));
     assert_eq!(bases0[1].input, RelationInput::from(1_u32));
 
-    let bases1 = service::bases(&loaded.programs, ord1);
+    let bases1 = ProgramBasesView::from((&loaded.programs, ord1)).0;
     assert_eq!(bases1.len(), 1);
     assert_eq!(bases1[0].name.as_ref(), "manifest-diagnostic");
     assert_eq!(
@@ -520,25 +587,13 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
 
 /// Build a real [`LoadServicePort`] whose `PrepareService` records events into `kit`.
 fn real_load_svc(kit: EventKit) -> impl LoadServicePort {
-    crate::factory::new(LoadParts {
-        parse: ryo_ryoql::factory::new(
-            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-            Off,
-        ),
+    crate::composition::load(LoadParts {
+        parse: ryo_ryoql::factory::new(crate::graph::reader(Off), Off),
         lower: lower_fixture::real_lower(),
-        prepare: PrepareService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(OperatorItems::all(), Off),
-                CompareService::new(FunctionItems::all(), Off),
-                ryo_symbols::factory::new(Off),
-                Off,
-            ),
-            ryo_symbols::factory::new(Off),
-            kit,
-        ),
-        terms: TermsService,
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(Off),
+        prepare: crate::prepare::preparation(crate::composition::symbols(Off), kit),
+        terms: crate::graph::terms(Off),
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(Off),
         instruments: Off,
     })
     .loader()
@@ -588,14 +643,14 @@ fn build_catalog(modules: &[(&str, &str)]) -> QueryModuleCatalog {
     let docs: Vec<_> = modules
         .iter()
         .map(|(name, text)| {
-            ryo_ql_syntax::query_module_source_try_new(
-                QueryView::from(*name),
-                QueryView::from(*text),
-            )
+            QueryModuleSource::try_from(QueryModuleText {
+                id: QueryView::from(*name),
+                text: QueryView::from(*text),
+            })
             .unwrap_or_else(|err| panic!("module source {name}: {err}"))
         })
         .collect();
-    ryo_ql_syntax::query_module_catalog_try_new(docs).unwrap_or_else(|err| panic!("catalog: {err}"))
+    QueryModuleCatalog::try_from(docs).unwrap_or_else(|err| panic!("catalog: {err}"))
 }
 
 #[test]
@@ -691,13 +746,16 @@ return projected;";
 
 /// Verify each rule's projection and subject independently of the compiler's step numbering.
 fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
-    let first_plan = service::plan(programs, ordinals[0]);
+    let first_plan = ProgramPlanView::from((programs, ordinals[0])).0;
     let mut emit_nodes = Vec::new();
     for (index, &ord) in ordinals.iter().enumerate() {
-        assert!(std::ptr::eq(first_plan, service::plan(programs, ord)));
-        let em = service::emit(programs, ord);
+        assert!(std::ptr::eq(
+            first_plan,
+            ProgramPlanView::from((programs, ord)).0
+        ));
+        let em = ProgramEmitView::from((programs, ord)).0;
         let emit_node = PlanNodeId::from(u32::try_from(usize::from(em.step)).unwrap_or(u32::MAX));
-        let shape = ryo_operators::prepare::service::shape(first_plan, emit_node);
+        let shape = PreparedNode::from((first_plan, emit_node)).shape;
         let columns = shape
             .as_ref()
             .iter()
@@ -725,20 +783,11 @@ fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
 
 /// Bind `ordinals` against [`sample_language`] using real lowering/preparation and verify every rule binds.
 fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
-    let binder = crate::factory::new(BindParts {
+    let binder = crate::composition::bind(BindParts {
         lower: lower_fixture::real_lower(),
-        prepare: PrepareService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(OperatorItems::all(), Off),
-                CompareService::new(FunctionItems::all(), Off),
-                ryo_symbols::factory::new(Off),
-                Off,
-            ),
-            ryo_symbols::factory::new(Off),
-            Off,
-        ),
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(Off),
+        prepare: crate::prepare::preparation(crate::composition::symbols(Off), Off),
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(Off),
         instruments: Off,
     })
     .binder();
@@ -748,7 +797,7 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
         .enumerate()
         .map(|(idx, &ord)| cases::ordinary_worker(ord, BindingNumber(Count::from(idx))))
         .collect();
-    let mut dict = ryo_symbols::factory::new(Off).seeded(service::symbols(loaded));
+    let mut dict = crate::composition::symbols(Off).seeded(ProgramSymbolsView::from(loaded).0);
     let bound = binder.bind(
         loaded,
         BindRequest {
@@ -760,7 +809,8 @@ fn assert_real_bind_succeeds(loaded: &Programs, ordinals: &[RuleOrdinal]) {
     );
     let mut bound_count = 0_usize;
     for worker in &workers {
-        let _read_inputs = crate::bind::service::reads(&bound, worker.binding)
+        let _read_inputs = BoundReadsView::from((&bound, worker.binding))
+            .0
             .unwrap_or_else(|err| panic!("binding {:?} should succeed: {err:?}", worker.binding));
         bound_count += 1_usize;
     }
@@ -793,13 +843,7 @@ fn simple_rule_source<'a>(
 #[test]
 fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule() {
     let catalog = build_catalog(&[]);
-    let hosted_decls = [HostedRelation {
-        name: HostRelationName::from("caller-allowlist".to_owned()),
-        columns: vec![HostedColumn {
-            name: HostColumnName::from("name".to_owned()),
-            kind: HostKind::Text,
-        }],
-    }];
+    let hosted_decls = caller_allowlist();
     let texts = [
         "let fns = select file, span, name from \"function\";\nlet allowed = select name from \"caller-allowlist\";\nlet hits = select f.file as file, f.span as span from fns as f join allowed as a on f.name = a.name;\nemit hits subject \"file\" key(\"span\");",
         "let diags = select file, span from \"manifest-diagnostic\";\nemit diags subject \"file\" key(\"span\");",
@@ -826,36 +870,37 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
     assert!(loaded.refused.is_empty(), "refused: {:?}", loaded.refused);
     assert_eq!(recorded_prepare_nodes(&kit).0, 1);
 
-    let shared_plan = service::plan(&loaded.programs, r_file);
-    let project_plan = service::plan(&loaded.programs, r_proj);
+    let shared_plan = ProgramPlanView::from((&loaded.programs, r_file)).0;
+    let project_plan = ProgramPlanView::from((&loaded.programs, r_proj)).0;
     assert!(std::ptr::eq(shared_plan, project_plan));
     assert!(std::ptr::eq(
         shared_plan,
-        service::plan(&loaded.programs, r_split)
+        ProgramPlanView::from((&loaded.programs, r_split)).0
     ));
 
     assert!(matches!(
-        service::cut(&loaded.programs, r_file),
+        ProgramCutView::from((&loaded.programs, r_file)).0,
         RuleCut::FileLocal
     ));
     assert!(matches!(
-        service::cut(&loaded.programs, r_proj),
+        ProgramCutView::from((&loaded.programs, r_proj)).0,
         RuleCut::ProjectOnly
     ));
-    let RuleCut::Split(split_cut) = service::cut(&loaded.programs, r_split) else {
+    let RuleCut::Split(split_cut) = ProgramCutView::from((&loaded.programs, r_split)).0 else {
         panic!("expected split rule to keep RuleCut::Split");
     };
     assert_ne!(split_cut.crossing.as_slice(), []);
     for crossing in &split_cut.crossing {
         let node = PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
         assert_eq!(
-            ryo_operators::prepare::service::shape(shared_plan, node),
+            PreparedNode::from((shared_plan, node)).shape,
             &crossing.shape
         );
     }
 
     let base_names = |ord| {
-        let mut names: Vec<&str> = service::bases(&loaded.programs, ord)
+        let mut names: Vec<&str> = ProgramBasesView::from((&loaded.programs, ord))
+            .0
             .iter()
             .map(|entry| entry.name.as_ref())
             .collect();
@@ -866,26 +911,29 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
     assert_eq!(base_names(r_proj), vec!["manifest-diagnostic"]);
     assert_eq!(base_names(r_split), vec!["function", "package-dependency"]);
     assert_eq!(
-        hosted(&loaded.programs, r_file),
+        ProgramHostedView::from((&loaded.programs, r_file)).0,
         &[HostedNumber::from(0_u32)]
     );
-    assert_eq!(hosted(&loaded.programs, r_proj), &[]);
-    assert_eq!(hosted(&loaded.programs, r_split), &[]);
+    assert_eq!(ProgramHostedView::from((&loaded.programs, r_proj)).0, &[]);
+    assert_eq!(ProgramHostedView::from((&loaded.programs, r_split)).0, &[]);
 
     assert_eq!(
-        coverage(&loaded.programs, r_file, BindingSlice::Ordinary)
+        ProgramCoverageView::from((&loaded.programs, r_file, BindingSlice::Ordinary))
+            .0
             .reads
             .as_ref(),
         &[RelationName::from("function".to_owned())]
     );
     assert_eq!(
-        coverage(&loaded.programs, r_proj, BindingSlice::Ordinary)
+        ProgramCoverageView::from((&loaded.programs, r_proj, BindingSlice::Ordinary))
+            .0
             .reads
             .as_ref(),
         &[RelationName::from("manifest-diagnostic".to_owned())]
     );
     assert_eq!(
-        coverage(&loaded.programs, r_split, BindingSlice::Ordinary)
+        ProgramCoverageView::from((&loaded.programs, r_split, BindingSlice::Ordinary))
+            .0
             .reads
             .as_ref(),
         &[
@@ -942,26 +990,27 @@ fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules(
     assert!(loaded.refused.is_empty(), "refused: {:?}", loaded.refused);
     assert_eq!(recorded_prepare_nodes(&kit).0, 1);
 
-    let shared_plan = service::plan(&loaded.programs, r_cons);
+    let shared_plan = ProgramPlanView::from((&loaded.programs, r_cons)).0;
     assert!(std::ptr::eq(
         shared_plan,
-        service::plan(&loaded.programs, r_split)
+        ProgramPlanView::from((&loaded.programs, r_split)).0
     ));
 
-    let cons_emit = service::emit(&loaded.programs, r_cons);
+    let cons_emit = ProgramEmitView::from((&loaded.programs, r_cons)).0;
     let cons_node =
         PlanNodeId::from(u32::try_from(usize::from(cons_emit.step)).unwrap_or(u32::MAX));
     assert_eq!(
-        ryo_operators::prepare::service::shape(shared_plan, cons_node)
+        PreparedNode::from((shared_plan, cons_node))
+            .shape
             .as_ref()
             .len(),
         2
     );
     assert!(matches!(
-        service::cut(&loaded.programs, r_cons),
+        ProgramCutView::from((&loaded.programs, r_cons)).0,
         RuleCut::FileLocal
     ));
-    let RuleCut::Split(split_cut) = service::cut(&loaded.programs, r_split) else {
+    let RuleCut::Split(split_cut) = ProgramCutView::from((&loaded.programs, r_split)).0 else {
         panic!("expected split peer to keep RuleCut::Split");
     };
     assert_ne!(split_cut.crossing.as_slice(), []);
@@ -971,17 +1020,15 @@ fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules(
 
 #[test]
 fn load_preserves_missing_emit_and_empty_results() {
-    let parser = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-        Off,
-    );
+    let parser = ryo_ryoql::factory::new(crate::graph::reader(Off), Off);
     let parse = catalog_parse::factory::new(parser, Off);
-    let admit = admission::factory::new(CatalogService, Off);
+    let admit = admission::factory::new(crate::graph::relations(Off), Off);
     let assemble = assembly::factory::new(
         MockLower::empty(lower_fixture::real_lower()),
-        lower_fixture::scripted_prepare(MockPrepare::default(), ryo_symbols::factory::new(Off)),
-        TermsService,
-        ryo_symbols::factory::new(Off),
+        ryo_operators::prepare::concepts::logical_program::factory::new(Off),
+        lower_fixture::scripted_prepare(MockPrepare::default(), crate::composition::symbols(Off)),
+        crate::graph::terms(Off),
+        crate::composition::symbols(Off),
         admit,
         Off,
     );
@@ -1034,4 +1081,15 @@ fn missing_emit_oracle_checks_the_ordinal_and_the_refusal_in_both_reports() {
     let empty = cases::load_pack(&subject, &[], &[], &[]);
     loaded.programs = empty.programs;
     assert_ne!(loaded, ExpectedLoad::MissingEmit(rule));
+}
+
+/// A caller-supplied text relation available only to rules which reference it.
+fn caller_allowlist() -> [HostedRelation; 1] {
+    [HostedRelation {
+        name: HostRelationName::from("caller-allowlist".to_owned()),
+        columns: vec![HostedColumn {
+            name: HostColumnName::from("name".to_owned()),
+            kind: HostKind::Text,
+        }],
+    }]
 }

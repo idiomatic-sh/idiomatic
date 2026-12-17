@@ -5,16 +5,20 @@ This crate prepares compatible rules together and binds them to each language. W
 ## Usage example
 
 ```rust
-use ryo_programs::{absent_word, programs, symbols};
-use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_symbols::lookup::types::FrozenDictionary;
+use instrumentation::Instruments;
+use ryo_programs::load::concepts::assembly::interface::AssemblyServicePort;
+use ryo_programs::load::concepts::catalog_parse::interface::CatalogParseServicePort;
+use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::selection::interface::SelectionServicePort;
 
-let dictionaries = ryo_symbols::factory::new(instrumentation::Off);
-let mut words = dictionaries.layer(&FrozenDictionary::default());
-let empty = b"".as_slice().into();
-let absent = dictionaries.reserve(&mut words, empty);
-let loaded = programs(dictionaries.freeze(words), absent, vec![], vec![]);
-
-let mut worker = dictionaries.seeded(symbols(&loaded));
-assert_ne!(dictionaries.intern(&mut worker, empty), absent_word(&loaded));
+fn loader(
+    parse: impl CatalogParseServicePort,
+    assembly: impl AssemblyServicePort,
+    kit: impl Instruments,
+) -> impl LoadServicePort {
+    ryo_programs::factory::new(kit.clone(), move || {
+        ryo_programs::load::factory::new(parse, assembly, kit)
+    })
+    .loader()
+}
 ```

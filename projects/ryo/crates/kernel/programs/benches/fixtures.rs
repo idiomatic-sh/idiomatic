@@ -1,34 +1,48 @@
 //! Shared corpus restoration, production service builders, and oracle checks for programs.
-use instrumentation::{Instruments, Off};
-use ryo_operators::{
-    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems, Prepare,
-    PrepareService, RuleOrdinal,
-};
-use ryo_plan::KindCheckService;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
-use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, DeclaredShape, LowerParts, RuleId, RuleRole, WorkerRule,
-    WrittenText,
-};
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::prepare::interface::PrepareServicePort as Prepare;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::terms::interface::TermsServicePort;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleSource;
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
+
+use crate::composition::LoadParts;
+use ryo_plan::expansion::types::RuleRole;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::DeclaredShape;
+use ryo_plan::lower::types::WorkerRule;
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::load::types::LinkedLanguage;
+use ryo_programs::load::types::LoadRequest;
+use ryo_programs::load::types::LoadedRules;
+use ryo_programs::load::types::PackSource;
+use ryo_programs::load::types::RuleSource;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_programs::selection::types::LoadParts;
-use ryo_programs::{LinkedLanguage, LoadRequest, LoadedRules, PackSource, RuleSource};
-use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName};
-use ryo_relations::{CatalogService, TermsService};
-use ryo_replay::{Capture, OracleChecks, ReplayError};
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+
+use ryo_replay::Capture;
+use ryo_replay::OracleChecks;
+use ryo_replay::ReplayError;
 use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    ProgramIdentityService, ProgramLineService, ProgramTextService, QueryModuleCatalog,
-    QuerySyntaxService, QueryText, QueryTokensService, RuleText, RyoQlSyntaxEnv,
-    RyoQlSyntaxService,
-};
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::query_tokens::types::QueryText;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, Count, ShapeColumn};
-use std::path::{Path, PathBuf};
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::ShapeColumn;
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Locate the multi-corpus replay subject directory.
 pub(crate) fn subject_dir() -> PathBuf {
@@ -40,83 +54,14 @@ pub(crate) fn text<'a>(capture: &'a Capture, name: &str) -> Result<&'a str, Repl
     str::from_utf8(capture.file(name)?).map_err(|error| ReplayError::new(error.to_string()))
 }
 
-/// Syntax environment with zero-cost instrumentation for benchmarks and replay.
-pub(crate) struct BenchSyntaxEnv;
-
-impl RyoQlSyntaxEnv for BenchSyntaxEnv {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = Off;
-}
-
-/// Production merge session with zero-cost instrumentation so replay records only program points.
-pub(crate) struct BenchLowerEnv {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<Off>,
-    /// Recorder for merge and normalization.
-    instruments: Off,
-}
-
-impl MergeSessionsServicePort for BenchLowerEnv {
-    fn merge(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
-/// Construct the production lowerer with zero-cost instrumentation.
+/// Select a production planner for the corpus.
 pub(crate) fn build_lower() -> impl LowerServicePort {
-    ryo_plan::factory::new(LowerParts {
-        sessions: BenchLowerEnv {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-            instruments: Off,
-        },
-        expand: {
-            let arguments = ryo_plan::factory::new(Off).arguments();
-            let parsers = ryo_plan::factory::new((arguments.clone(), Off)).parsers();
-            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), Off)).text_ops();
-            let calls =
-                ryo_plan::factory::new((arguments.clone(), parsers, text, Off)).operator_calls();
-            ryo_plan::factory::new((
-                CatalogService,
-                OperatorCatalogService::new(OperatorItems::all(), Off),
-                arguments,
-                calls,
-                Off,
-            ))
-            .expansion()
-        },
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), Off),
-            Off,
-        ),
-        typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(Off).catalog(),
-            ryo_plan::factory::new(Off).sessions(),
-        ))
-        .typing(),
-        passes: ryo_plan::factory::new(Off).passes(),
-        partition: ryo_plan::factory::new(Off).partition(),
-        instruments: Off,
-    })
-    .lower()
+    crate::graph::lower_with(
+        Off,
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        crate::graph::passes(Off),
+        crate::graph::partition(Off),
+    )
 }
 
 /// Construct the production [`LoadServicePort`] over measuring adapter `kit`.
@@ -124,7 +69,7 @@ pub(crate) fn build_loader<I>(kit: I) -> impl LoadServicePort
 where
     I: Instruments,
 {
-    ryo_programs::factory::new(loader_parts(kit)).loader()
+    crate::composition::load(loader_parts(kit)).loader()
 }
 
 /// Construct collaborators outside the selection measurement.
@@ -134,46 +79,23 @@ pub(crate) fn loader_parts<I>(
     impl ParseServicePort,
     impl LowerServicePort,
     impl Prepare + Send,
-    TermsService,
-    CatalogService,
+    impl TermsServicePort + Send + Sync,
+    impl CatalogServicePort + Send + Sync,
     impl InternServicePort<Instruments = I>,
     I,
 >
 where
     I: Instruments,
 {
-    let parse = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<BenchSyntaxEnv>::new(
-            ProgramTextService::new(
-                ProgramLineService::new(
-                    QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-                    QueryTokensService::new(Off),
-                    Off,
-                ),
-                ProgramIdentityService::new(Off),
-                Off,
-            ),
-            Off,
-        ),
-        Off,
-    );
-    let dictionaries = ryo_symbols::factory::new(kit.clone());
-    let prepare = PrepareService::new(
-        KernelsService::new(
-            &OperatorCatalogService::new(OperatorItems::all(), Off),
-            CompareService::new(FunctionItems::all(), Off),
-            dictionaries.clone(),
-            Off,
-        ),
-        dictionaries.clone(),
-        Off,
-    );
+    let parse = ryo_ryoql::factory::new(crate::graph::reader(Off), Off);
+    let dictionaries = crate::composition::symbols(kit.clone());
+    let prepare = crate::prepare::preparation(dictionaries.clone(), Off);
     LoadParts {
         parse,
         lower: build_lower(),
         prepare,
-        terms: TermsService,
-        catalog: CatalogService,
+        terms: crate::graph::terms(Off),
+        catalog: crate::graph::relations(Off),
         dictionaries,
         instruments: kit,
     }
@@ -200,7 +122,7 @@ pub(crate) struct CorpusInputs {
 /// Load a module catalog from a tab-separated inventory file, or `-` for empty.
 fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog, ReplayError> {
     if list_path == "-" {
-        return ryo_ql_syntax::query_module_catalog_try_new([])
+        return QueryModuleCatalog::try_from(Vec::new())
             .map_err(|error| ReplayError::new(error.to_string()));
     }
     let fragments = text(capture, list_path)?
@@ -210,12 +132,14 @@ fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog
             let (id, path) = row
                 .split_once('\t')
                 .ok_or_else(|| ReplayError::new("missing fragment identity or path"))?;
-            ryo_ql_syntax::query_module_source_try_new(id.into(), text(capture, path)?.into())
-                .map_err(|error| ReplayError::new(error.to_string()))
+            QueryModuleSource::try_from(QueryModuleText {
+                id: id.into(),
+                text: text(capture, path)?.into(),
+            })
+            .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    ryo_ql_syntax::query_module_catalog_try_new(fragments)
-        .map_err(|error| ReplayError::new(error.to_string()))
+    QueryModuleCatalog::try_from(fragments).map_err(|error| ReplayError::new(error.to_string()))
 }
 
 /// Load optional language-declared relation shapes from `named-schema.capture`.
@@ -343,7 +267,7 @@ pub(crate) fn generate_rules(size: u32) -> Result<CorpusInputs, ReplayError> {
             slice: BindingSlice::Ordinary,
         });
     }
-    let modules = ryo_ql_syntax::query_module_catalog_try_new(std::iter::empty())
+    let modules = QueryModuleCatalog::try_from(Vec::new())
         .map_err(|err| ReplayError::new(format!("invalid empty catalog: {err}")))?;
     Ok(CorpusInputs {
         modules,

@@ -1,33 +1,41 @@
 //! Exercise every selected component through its production service contract.
 use super::interface::SelectionServicePort;
-use super::types::{BindParts, LoadParts, SnapshotParts};
-use crate::bind::interface::BindServicePort as _;
-use crate::bind::types::{BindLanguage, BindRequest};
+use crate::bind::interface::BindServicePort;
+use crate::bind::types::BindLanguage;
+use crate::bind::types::BindRequest;
 use crate::cases;
-use crate::cases::{
-    ExpectedLoad, MissingBinding, MockLower, MockPrepare, TestEnv, base, catalog_rel,
-};
-use crate::load::interface::LoadServicePort as _;
-use crate::load::types::{LoadRequest, PackSource, RuleSource};
-use crate::program_snapshot::interface::ProgramSnapshotServicePort as _;
+use crate::cases::ExpectedLoad;
+use crate::cases::MissingBinding;
+use crate::cases::MockLower;
+use crate::cases::MockPrepare;
+use crate::cases::base;
+use crate::cases::catalog_rel;
+use crate::composition::BindParts;
+use crate::composition::LoadParts;
+use crate::composition::SnapshotParts;
+use crate::load::interface::LoadServicePort;
+use crate::load::types::LoadRequest;
+use crate::load::types::PackSource;
+use crate::load::types::ProgramCutView;
+use crate::load::types::ProgramEmitView;
+use crate::load::types::ProgramParts;
+use crate::load::types::Programs;
+use crate::load::types::RuleSource;
+use crate::program_snapshot::interface::ProgramSnapshotServicePort;
 use crate::program_snapshot::types::ProgramsSnapshotFault;
 use instrumentation::Off;
-use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_operators::{Prepare, SnapshotServicePort};
-use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::{BindingNumber, RuleRole};
-use ryo_relations::{CatalogService, TermsService};
-use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_ryoql::{RuleText, RyoQlSyntaxService};
-use ryo_symbols::intern::interface::InternServicePort;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
-use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort as _;
+use instrumentation::recording::Recorder;
+use ryo_plan::expansion::types::RuleRole;
+use ryo_plan::lower::types::BindingNumber;
+
+use ryo_ryoql::parse::types::RuleText;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextId;
 
 #[test]
 fn selected_components_handle_real_requests() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::composition::symbols(Off);
     let ordinal = 19_u32.into();
     let planned = cases::local_rule(ordinal, vec![base(0)], 0);
     let plan = cases::make_plan(
@@ -38,32 +46,33 @@ fn selected_components_handle_real_requests() {
         Vec::new(),
     );
     let load_parts = |configured| LoadParts {
-        parse: ryo_ryoql::factory::new(
-            RyoQlSyntaxService::<TestEnv>::new(cases::grammar(), Off),
-            Off,
-        ),
+        parse: ryo_ryoql::factory::new(crate::graph::reader(Off), Off),
         lower: MockLower::with_plan(crate::lower_fixture::real_lower(), configured),
         prepare: crate::lower_fixture::scripted_prepare(
             MockPrepare::default(),
             dictionaries.clone(),
         ),
-        terms: TermsService,
-        catalog: CatalogService,
+        terms: crate::graph::terms(Off),
+        catalog: crate::graph::relations(Off),
         dictionaries: dictionaries.clone(),
         instruments: Off,
     };
-    let selected = super::factory::new(load_parts(plan), Off).loader();
+    let selected = crate::composition::load(load_parts(plan)).loader();
     let accepted = cases::load_pack(&selected, &["selected"], &[ordinal], &[]);
     assert!(accepted.refused.is_empty(), "{:?}", accepted.refused);
     let index = &accepted.programs.as_ref().admitted_index;
     assert_eq!(index.len(), 1);
     assert_eq!(index.get(&ordinal), Some(&0_usize.into()));
     assert!(matches!(
-        crate::program_cut(&accepted.programs, ordinal),
+        ProgramCutView::from((&accepted.programs, ordinal)).0,
         ryo_plan::partition::types::RuleCut::FileLocal
     ));
     assert_eq!(
-        u32::from(crate::program_emit(&accepted.programs, ordinal).subject_column),
+        u32::from(
+            ProgramEmitView::from((&accepted.programs, ordinal))
+                .0
+                .subject_column
+        ),
         0
     );
 
@@ -74,14 +83,12 @@ fn selected_components_handle_real_requests() {
             MockPrepare::default(),
             dictionaries.clone(),
         ),
-        catalog: CatalogService,
+        catalog: crate::graph::relations(Off),
         dictionaries: dictionaries.clone(),
         instruments: Off,
     };
-    let tables = ryo_table::factory::new(Off, IndexSpare::default());
-    let trees = ryo_tree::factory::new(Off, tables.row_lookup());
     let snapshots = SnapshotParts {
-        plan_codec: ryo_operators::factory::new(Off, trees.lookup().clone()).snapshots(),
+        plan_codec: crate::composition::codec(Off),
         dictionaries,
         instruments: Off,
     };
@@ -92,24 +99,18 @@ fn selected_components_handle_real_requests() {
         instruments: Off,
     };
     check(
-        super::factory::new(loader, Off),
-        super::factory::new(binder, Off),
-        super::factory::new(snapshots, Off),
-        super::factory::new(second, Off),
+        crate::composition::load(loader),
+        crate::composition::bind(binder),
+        crate::composition::snapshot(snapshots),
+        crate::composition::snapshot(second),
     );
 }
-fn check<R, L, P, D, C>(
-    loading: impl SelectionServicePort<LoadParts<R, L, P, TermsService, CatalogService, D, Off>>,
-    binding_owner: impl SelectionServicePort<BindParts<L, P, CatalogService, D, Off>>,
-    codec: impl SelectionServicePort<SnapshotParts<C, D, Off>>,
-    second: impl SelectionServicePort<SnapshotParts<C, D, Off>>,
-) where
-    R: ParseServicePort,
-    L: LowerServicePort,
-    P: Prepare + Send,
-    D: InternServicePort<Instruments = Off>,
-    C: SnapshotServicePort + Clone + Send + Sync,
-{
+fn check(
+    loading: impl SelectionServicePort<Output: LoadServicePort>,
+    binding_owner: impl SelectionServicePort<Output: BindServicePort>,
+    codec: impl SelectionServicePort<Output: ProgramSnapshotServicePort>,
+    second: impl SelectionServicePort<Output: ProgramSnapshotServicePort>,
+) {
     let ordinal = 19_u32.into();
     let modules = cases::empty_catalog();
     let id = cases::rule_id("selected");
@@ -134,15 +135,15 @@ fn check<R, L, P, D, C>(
     };
     let missing = ExpectedLoad::MissingEmit(ordinal);
     assert_eq!(loading.loader().load(request), missing);
-    let empty = crate::programs(
-        FrozenDictionary::default(),
-        0_u32.into(),
-        Vec::new(),
-        Vec::new(),
-    );
+    let empty = Programs::from(ProgramParts {
+        symbols: FrozenDictionary::default(),
+        absent: 0_u32.into(),
+        catalogs: Vec::new(),
+        rules: Vec::new(),
+    });
     let binding = BindingNumber(5.into());
     let workers = [cases::ordinary_worker(73_u32.into(), binding)];
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = crate::composition::symbols(Off).layer(&FrozenDictionary::default());
     let bind_request = BindRequest {
         language: BindLanguage::Unclaimed,
         bindings: &workers,
@@ -176,4 +177,34 @@ fn check<R, L, P, D, C>(
             .map(|snapshot| snapshot.absent),
         Err(ProgramsSnapshotFault::HasRefusals)
     );
+}
+#[test]
+fn each_record_lends_the_original_recorder() {
+    let load = LoadParts {
+        parse: (),
+        lower: (),
+        prepare: (),
+        terms: (),
+        catalog: (),
+        dictionaries: (),
+        instruments: Recorder::default(),
+    };
+    assert!(std::ptr::eq(load.as_ref(), &raw const load.instruments));
+    let bind = BindParts {
+        lower: (),
+        prepare: (),
+        catalog: (),
+        dictionaries: (),
+        instruments: Recorder::default(),
+    };
+    assert!(std::ptr::eq(bind.as_ref(), &raw const bind.instruments));
+    let snapshot = SnapshotParts {
+        plan_codec: (),
+        dictionaries: (),
+        instruments: Recorder::default(),
+    };
+    assert!(std::ptr::eq(
+        snapshot.as_ref(),
+        &raw const snapshot.instruments
+    ));
 }

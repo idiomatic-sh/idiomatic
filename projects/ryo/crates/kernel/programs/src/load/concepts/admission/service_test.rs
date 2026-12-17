@@ -1,35 +1,69 @@
 //! Unit tests for load-time admission flags, reverse coverage, and lowering refusal propagation.
 use super::interface::AdmissionServicePort;
 use super::types::CandidateSlot;
-use crate::cases::{base, catalog_rel, file_span_shape, plan_rel};
+use crate::cases;
+use crate::cases::base;
+use crate::cases::catalog_rel;
+use crate::cases::file_span_shape;
+use crate::cases::plan_rel;
 use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
-use crate::load::types::{
-    Admission, CompactCatalog, HostFiles, HostSlicing, InventoryNeed, LayoutUse, RuleCoverage,
-    RuleRefusal,
-};
-use crate::{cases, lower_fixture};
+use crate::load::errors::RuleRefusal;
+use crate::load::types::Admission;
+use crate::load::types::CompactCatalog;
+use crate::load::types::HostFiles;
+use crate::load::types::HostSlicing;
+use crate::load::types::InventoryNeed;
+use crate::load::types::LayoutUse;
+use crate::load::types::RuleCoverage;
+use crate::lower_fixture;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::{
-    AntijoinArguments, ColumnSet, GroupCountArguments, HostedNumber, OperatorCall, OperatorFault,
-    RuleOrdinal, SelectArguments, SelectSource, SelectedColumns, SourceAlias, StepNumber,
-    StepScope,
-};
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::AntijoinArguments;
+use ryo_operators::operator_catalog::types::GroupCountArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::RelationSource;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::expansion::types::RuleRole;
 use ryo_plan::lower::errors::PlanError;
-use ryo_plan::lower::types::{
-    PlanLoweringError, PlannedRule, RelationSource, RuleEmit, RuleRole, UnknownKind, UnplannedRule,
-    WorkerRule, WrittenText,
-};
-use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, FileSlice, RuleCut, RuleSlice};
-use ryo_relations::CatalogService;
+use ryo_plan::lower::errors::PlanLoweringError;
+use ryo_plan::lower::errors::UnknownKind;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::types::PlannedRule;
+use ryo_plan::lower::types::UnplannedRule;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_plan::partition::types::Crossing;
+use ryo_plan::partition::types::CrossingBound;
+use ryo_plan::partition::types::Cut;
+use ryo_plan::partition::types::FileSlice;
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
+
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::description::types::{
-    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindWord,
-    LanguageName, RelationName,
-};
-use ryo_ryoql::{
-    Attribution, ByteOffset, QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryView,
-};
+use ryo_relations::description::types::HostColumnName;
+use ryo_relations::description::types::HostKind;
+use ryo_relations::description::types::HostRelationName;
+use ryo_relations::description::types::HostedColumn;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::description::types::RelationName;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::ByteOffset;
+use ryo_ryoql::query_tokens::types::QueryOrigin;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_ryoql::query_tokens::types::QueryTrace;
+use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_table::table::types::ColumnName;
 use std::collections::HashMap;
 
@@ -80,7 +114,7 @@ fn keyed_split_rule(rule: RuleOrdinal) -> PlannedRule {
                 from: StepNumber::from(1_usize),
                 keys: vec![ColumnName::from("file".to_owned())],
                 count: ColumnName::from("n".to_owned()),
-                distinct: ryo_operators::CountedRows::Every,
+                distinct: ryo_operators::operands::types::CountedRows::Every,
             }),
             OperatorCall::Select(SelectArguments {
                 sources: vec![
@@ -94,9 +128,9 @@ fn keyed_split_rule(rule: RuleOrdinal) -> PlannedRule {
                     },
                 ],
                 columns: SelectedColumns::All,
-                condition: ryo_operators::RowCondition::Every,
-                probe: ryo_operators::ProbeMark::Unmarked,
-                count: ryo_operators::CountMark::Unmarked,
+                condition: ryo_operators::operands::types::RowCondition::Every,
+                probe: ryo_operators::operands::types::ProbeMark::Unmarked,
+                count: ryo_operators::operands::types::CountMark::Unmarked,
             }),
         ],
         emit: RuleEmit::Written(emit5),
@@ -107,7 +141,7 @@ fn keyed_split_rule(rule: RuleOrdinal) -> PlannedRule {
                 columns: ColumnSet(Box::new([])),
                 keys: Vec::new(),
                 bound: CrossingBound::All,
-                subject: ryo_operators::SubjectScope::AllRows,
+                subject: ryo_operators::prepare::types::SubjectScope::AllRows,
                 shape: file_span_shape(),
             }],
             emit: StepScope::CrossFile,
@@ -189,7 +223,7 @@ fn assert_admission_matrix(
 
 #[test]
 fn admission_flags_as_build_139() {
-    check(&super::factory::new(CatalogService, Off));
+    check(&super::factory::new(crate::graph::relations(Off), Off));
 }
 fn check(service: &impl AdmissionServicePort) {
     let ordinal = RuleOrdinal::from(17_u32);
@@ -405,7 +439,7 @@ fn a_step_of_65536_columns_is_refused_naming_what_was_counted() {
 #[test]
 fn classify_load_candidates_preserves_early_refusals_and_dense_worker_order() {
     let kit = Recorder::default();
-    let service = super::factory::new(CatalogService, kit.clone());
+    let service = super::factory::new(crate::graph::relations(Off), kit.clone());
     let ids = [0_u32, 1, 2, 3, 4, 5].map(RuleOrdinal::from);
     let mut unwritten = cases::simple_rule(ids[2], 0, RuleCut::FileLocal);
     unwritten.emit = RuleEmit::Unwritten;

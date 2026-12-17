@@ -2,7 +2,8 @@
 #![cfg(test)]
 use dhat::Alloc;
 use std::io::Write;
-use std::process::{Command, Stdio};
+use std::process::Command;
+use std::process::Stdio;
 use std::sync::Mutex;
 
 #[global_allocator]
@@ -46,3 +47,12 @@ fn isolated(qualified: &str) -> bool {
     }
     false
 }
+
+#[path = "support/selection/builder.rs"]
+mod composition;
+
+#[path = "support/graph/builder.rs"]
+pub(crate) mod graph;
+
+#[path = "support/prepare/builder.rs"]
+mod prepare;

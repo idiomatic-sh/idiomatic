@@ -1,87 +1,106 @@
 //! Minimal contract fixture exercising `LoadServicePort` and `BindService` measuring points.
+use crate::composition::BindParts;
+use crate::composition::LoadParts;
+use crate::composition::SnapshotParts;
 use crate::recorder::Recorder;
-use instrumentation::{Instruments, Off};
-use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_operators::{
-    LogicalProgram, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber,
-};
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::{OperatorCall, RowsArguments, SharedRows};
+use ryo_operators::prepare::interface::PrepareServicePort as Prepare;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::EmitSubject;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::expansion::types::RuleRole;
 use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, ContextObservation, EmitSubject, JudgedQuery, LowerRequest,
-    ObservationProducer, Plan, PlanEmit, PlannedRule, RuleEmit, RuleId, RuleRole, StepNodes,
-    UnplannedRule, WorkerRule, WrittenText,
-};
-use ryo_plan::partition::types::{RuleCut, RuleSlice};
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::ContextObservation;
+use ryo_plan::lower::types::JudgedQuery;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::ObservationProducer;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::PlannedRule;
+use ryo_plan::lower::types::UnplannedRule;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_plan::lower::types::{LogicalInputs, PreparedLogical};
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
 use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::bind::types::BindLanguage;
+use ryo_programs::bind::types::BindRequest;
+use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::load::interface::LoadServicePort;
+use ryo_programs::load::types::LoadRequest;
+use ryo_programs::load::types::LoadedRules;
+use ryo_programs::load::types::PackSource;
+use ryo_programs::load::types::ProgramParts;
+use ryo_programs::load::types::ProgramSymbolsView;
+use ryo_programs::load::types::Programs;
+use ryo_programs::load::types::RuleSource;
 use ryo_programs::program_snapshot::interface::ProgramSnapshotServicePort;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_programs::selection::types::{BindParts, LoadParts, SnapshotParts};
-use ryo_programs::{
-    BindLanguage, BindRequest, BoundPrograms, LoadRequest, LoadedRules, PackSource, Programs,
-    RuleSource,
-};
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::description::types::KindVocabularies;
-use ryo_relations::{CatalogService, TermsService};
+use ryo_relations::terms::interface::TermsServicePort;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_table::table::types::ColumnName;
+use std::sync::{LazyLock, Mutex};
+
+use ryo_ryoql::check::types::CheckedQuery;
 use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_ryoql::{
-    CheckedQuery, ObservationName, ProgramIdentityService, ProgramLineService, ProgramTextService,
-    QuerySyntaxService, QueryText, QueryTokensService, RuleText, RyoQlSyntaxEnv,
-    RyoQlSyntaxService,
-};
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::query_tokens::types::ObservationName;
+use ryo_ryoql::query_tokens::types::QueryText;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellWord, Count};
-use ryo_tree::trees::interface::TreesServicePort as _;
-use std::collections::{BTreeMap, HashMap};
-
-/// Syntax environment for the contract fixture's real parser.
-struct ContractSyntaxEnv;
-
-impl RyoQlSyntaxEnv for ContractSyntaxEnv {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = Off;
-}
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
+use std::collections::HashMap;
 
 /// Minimal lowering double returning one planned rule (`ord0`) and one unplanned rule (`ord1`).
-#[derive(Clone)]
-struct ContractLower {
+struct ContractLower<L> {
+    /// Project the prepared nodes using the production graph policies.
+    delegate: L,
     /// Lowered plan returned by `LowerServicePort::lower`.
-    plan: Plan,
+    plan: Mutex<Option<Plan>>,
+    /// One prepared graph for the single accepted rule.
+    graph: Mutex<Option<PreparedLogical<'static>>>,
 }
 
-impl LowerServicePort for ContractLower {
+impl<L: LowerServicePort> LowerServicePort for ContractLower<L> {
     fn lower(&self, _request: LowerRequest<'_>) -> Plan {
-        self.plan.clone()
+        self.plan
+            .lock()
+            .expect("plan lock")
+            .take()
+            .expect("single load")
     }
 
-    fn logical<T>(
-        &self,
-        _plan: &Plan,
-        rules: &[WorkerRule],
-        then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
-    ) -> T {
-        let graph = ryo_operators::prepare::service::logical_program();
-        let mut mappings = BTreeMap::new();
-        for worker in rules {
-            let _prev = mappings.insert(worker.binding, vec![PlanNodeId::from(0_u32)]);
-        }
-        then(&graph, StepNodes::from(mappings))
+    fn logical<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
+        assert_eq!(plan.rules.len(), 1);
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0].binding, BindingNumber(Count::from(0_usize)));
+        assert_eq!(rules[0].rule, plan.rules[0].rule);
+        self.graph
+            .lock()
+            .expect("graph lock")
+            .take()
+            .expect("single merge")
     }
-
+    fn program<'a>(&self, inputs: &'a LogicalInputs<'a>) -> LogicalProgram<'a> {
+        self.delegate.program(inputs)
+    }
     fn judge(
         &self,
         _query: &CheckedQuery,
@@ -91,9 +110,8 @@ impl LowerServicePort for ContractLower {
     }
 }
 
-/// Minimal prepare double returning an empty `PreparedProgram`.
-#[derive(Clone, Default)]
-struct ContractPrepare;
+/// Script the single accepted rule's real prepared operator outside program measurements.
+struct ContractPrepare(Mutex<Option<PreparedProgram>>);
 
 impl Prepare for ContractPrepare {
     fn prepare(
@@ -102,7 +120,12 @@ impl Prepare for ContractPrepare {
         _kind_words: &[CellWord],
         _symbols: &mut Dictionary,
     ) -> Result<PreparedProgram, OperatorFault> {
-        Ok(PreparedProgram::default())
+        Ok(self
+            .0
+            .lock()
+            .expect("prepared lock")
+            .take()
+            .expect("single prepare"))
     }
 }
 
@@ -114,7 +137,10 @@ fn contract_plan(ord0: RuleOrdinal, ord1: RuleOrdinal) -> Plan {
         relations: Vec::new(),
         rules: vec![PlannedRule {
             rule: ord0,
-            steps: Vec::new(),
+            steps: vec![OperatorCall::Rows(SharedRows::from(RowsArguments {
+                rows: Vec::new(),
+                columns: vec![ColumnName::from("file".to_owned())],
+            }))],
             emit: RuleEmit::Written(PlanEmit {
                 step: StepNumber::from(0_usize),
                 subject: EmitSubject::from("file".to_owned()),
@@ -123,7 +149,7 @@ fn contract_plan(ord0: RuleOrdinal, ord1: RuleOrdinal) -> Plan {
             }),
             cut: RuleCut::FileLocal,
             slice: RuleSlice::Unsliced,
-            scopes: Vec::new(),
+            scopes: vec![StepScope::PerFile],
         }],
         unplanned: vec![UnplannedRule {
             rule: ord1,
@@ -135,21 +161,7 @@ fn contract_plan(ord0: RuleOrdinal, ord1: RuleOrdinal) -> Plan {
 
 /// Build the parser before the measured load.
 fn parser() -> impl ParseServicePort {
-    ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<ContractSyntaxEnv>::new(
-            ProgramTextService::new(
-                ProgramLineService::new(
-                    QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-                    QueryTokensService::new(Off),
-                    Off,
-                ),
-                ProgramIdentityService::new(Off),
-                Off,
-            ),
-            Off,
-        ),
-        Off,
-    )
+    ryo_ryoql::factory::new(crate::graph::reader(Off), Off)
 }
 /// The same two ordinals drive loading and binding.
 fn ordinals() -> [RuleOrdinal; 2] {
@@ -160,7 +172,7 @@ pub(crate) fn loader<I>(kit: I) -> impl LoadServicePort
 where
     I: Instruments,
 {
-    ryo_programs::factory::new(loader_parts(kit)).loader()
+    crate::composition::load(loader_parts(kit)).loader()
 }
 /// Provide selected collaborators separately to isolate assembly.
 pub(crate) fn loader_parts<I>(
@@ -169,37 +181,33 @@ pub(crate) fn loader_parts<I>(
     impl ParseServicePort,
     impl LowerServicePort,
     impl Prepare + Send,
-    TermsService,
-    CatalogService,
+    impl TermsServicePort + Send + Sync,
+    impl CatalogServicePort + Send + Sync,
     impl InternServicePort<Instruments = I>,
     I,
 >
 where
     I: Instruments,
 {
-    let [ord0, ord1] = ordinals();
+    let (lower, prepare) = scripted_graph();
     LoadParts {
         parse: parser(),
-        lower: ContractLower {
-            plan: contract_plan(ord0, ord1),
-        },
-        prepare: ContractPrepare,
-        terms: TermsService,
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        lower,
+        prepare,
+        terms: crate::graph::terms(Off),
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(kit.clone()),
         instruments: kit,
     }
 }
 /// Install the selected lowerer and preparation policy.
 pub(crate) fn binder(kit: impl Instruments) -> impl BindServicePort {
-    let [ord0, ord1] = ordinals();
-    ryo_programs::factory::new(BindParts {
-        lower: ContractLower {
-            plan: contract_plan(ord0, ord1),
-        },
-        prepare: ContractPrepare,
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
+    let (lower, prepare) = scripted_graph();
+    crate::composition::bind(BindParts {
+        lower,
+        prepare,
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(kit.clone()),
         instruments: kit,
     })
     .binder()
@@ -207,17 +215,13 @@ pub(crate) fn binder(kit: impl Instruments) -> impl BindServicePort {
 /// Submit one planned rule and one authored refusal.
 pub(crate) fn load(service: &impl LoadServicePort) -> LoadedRules {
     let [ord0, ord1] = ordinals();
-    let catalog =
-        ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new(std::iter::empty())
-            .unwrap_or_else(|err| panic!("empty catalog: {err}"));
+    let catalog = QueryModuleCatalog::try_from(Vec::new())
+        .unwrap_or_else(|err| panic!("empty catalog: {err}"));
     let id0 = RuleId::try_from(WrittenText::from("r0".to_owned()))
         .unwrap_or_else(|err| panic!("valid rule id: {err}"));
     let id1 = RuleId::try_from(WrittenText::from("r1".to_owned()))
         .unwrap_or_else(|err| panic!("valid rule id: {err}"));
-    let text = RuleText::Written(QueryText::from(
-        "let hits = select file, span from \"syntax-tree\";\nemit hits subject \"file\" key(\"span\");"
-            .to_owned(),
-    ));
+    let text = rule_text();
     let observes = [ContextObservation {
         name: ObservationName::from("obs".to_owned()),
         columns: Vec::new(),
@@ -281,7 +285,7 @@ pub(crate) fn prepare_bind<'a>(
             slice: BindingSlice::Ordinary,
         },
     ];
-    let mut dict = ryo_symbols::factory::new(Off).seeded(ryo_programs::symbols(programs));
+    let mut dict = crate::composition::symbols(Off).seeded(ProgramSymbolsView::from(programs).0);
     move || {
         binder.bind(
             programs,
@@ -302,21 +306,73 @@ pub(crate) fn run_contract_session(recorder: &Recorder) {
 }
 /// Assemble the real snapshot graph before measuring encoding.
 pub(crate) fn codec() -> impl ProgramSnapshotServicePort {
-    let tables = ryo_table::factory::new(Off, IndexSpare::default());
-    let trees = ryo_tree::factory::new(Off, tables.row_lookup());
-    let plan_codec = ryo_operators::factory::new(Off, trees.lookup().clone()).snapshots();
-    ryo_programs::factory::new(SnapshotParts {
+    let plan_codec = crate::composition::codec(Off);
+    crate::composition::snapshot(SnapshotParts {
         plan_codec,
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::composition::symbols(Off),
         instruments: Off,
     })
     .snapshots()
 }
 /// A non-empty dictionary with a distinct reserved spelling.
 pub(crate) fn seeded() -> Programs {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::composition::symbols(Off);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
     let _first = dictionaries.intern(&mut words, b"first".as_slice().into());
     let absent = dictionaries.reserve(&mut words, b"".as_slice().into());
-    ryo_programs::programs(dictionaries.freeze(words), absent, Vec::new(), Vec::new())
+    Programs::from(ProgramParts {
+        symbols: dictionaries.freeze(words),
+        absent,
+        catalogs: Vec::new(),
+        rules: Vec::new(),
+    })
+}
+
+/// Construct the scripted collaborator's answers before measuring the programs service.
+/// The reusable template supplies stable borrows for the plan's single literal operator.
+fn scripted_graph() -> (impl LowerServicePort, ContractPrepare) {
+    static TEMPLATE: LazyLock<Plan> = LazyLock::new(|| {
+        let [ord0, ord1] = ordinals();
+        contract_plan(ord0, ord1)
+    });
+    let delegate = crate::graph::lower_with(
+        Off,
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        crate::graph::passes(Off),
+        crate::graph::partition(Off),
+    );
+    let worker = WorkerRule {
+        rule: ordinals()[0],
+        given: Vec::new(),
+        binding: BindingNumber(Count::from(0_usize)),
+        slice: BindingSlice::Ordinary,
+    };
+    let graph = delegate.logical(&TEMPLATE, &[worker]);
+
+    let prepared = {
+        let dictionaries = crate::composition::symbols(Off);
+        let service = crate::prepare::preparation(dictionaries.clone(), Off);
+        let mut words = dictionaries.layer(&FrozenDictionary::default());
+        let lists = LogicalInputs::from(&graph);
+        let logical = delegate.program(&lists);
+        service
+            .prepare(&logical, &[], &mut words)
+            .expect("prepare literal source")
+    };
+    (
+        ContractLower {
+            plan: Mutex::new(Some(TEMPLATE.clone())),
+            graph: Mutex::new(Some(graph)),
+            delegate,
+        },
+        ContractPrepare(Mutex::new(Some(prepared))),
+    )
+}
+
+/// Query text shared by both ordinal positions of the load request.
+fn rule_text() -> RuleText {
+    RuleText::Written(QueryText::from(
+        "let hits = select file, span from \"syntax-tree\";\nemit hits subject \"file\" key(\"span\");"
+            .to_owned(),
+    ))
 }

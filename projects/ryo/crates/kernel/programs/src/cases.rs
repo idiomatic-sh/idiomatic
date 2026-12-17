@@ -1,60 +1,79 @@
 //! Shared unit-test helpers and local collaborator doubles for `ryo_programs`.
 use crate::bind::types::BoundPrograms;
+use crate::load::errors::RuleRefusal;
 use crate::load::interface::LoadServicePort;
-use crate::load::types::{
-    LinkedLanguage, LoadRequest, LoadedRules, PackSource, RelationSupply, RuleRefusal, RuleSource,
-    Supply,
-};
+use crate::load::types::LinkedLanguage;
+use crate::load::types::LoadRequest;
+use crate::load::types::LoadedRules;
+use crate::load::types::PackSource;
+use crate::load::types::RelationSupply;
+use crate::load::types::RuleSource;
+use crate::load::types::Supply;
 use instrumentation::Off;
-use ryo_operators::{
-    LogicalProgram, OperatorCall, OperatorFault, Prepare, PreparedProgram, RelationInput,
-    RuleOrdinal, StepNumber, StepScope,
-};
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::interface::PrepareServicePort as Prepare;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::EmitSubject;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::expansion::types::PlanRelation;
+use ryo_plan::expansion::types::RelationSource;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::expansion::types::RuleRole;
 use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, DeclaredShape, EmitSubject, JudgedQuery, LowerRequest,
-    PackPrograms, Plan, PlanEmit, PlanRelation, PlannedRule, RelationSource, RuleEmit, RuleId,
-    RuleRole, StepNodes, UnplannedRule, WorkerRule, WrittenText,
-};
-use ryo_plan::partition::types::{RuleCut, RuleSlice};
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::DeclaredShape;
+use ryo_plan::lower::types::JudgedQuery;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::PackPrograms;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::PlannedRule;
+use ryo_plan::lower::types::UnplannedRule;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_plan::lower::types::{LogicalInputs, PreparedLogical};
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
+
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::description::types::{
-    KindVocabularies, KindVocabulary, KindWord, LanguageName, RelationName,
-};
-use ryo_ryoql::{
-    CheckedQuery, ProgramIdentityService, ProgramLineService, ProgramTextService,
-    QueryModuleCatalog, QuerySyntaxService, QueryTokensService, RuleText, RyoQlSyntaxEnv,
-};
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::description::types::RelationName;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, ShapeColumn};
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::ShapeColumn;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::MutexGuard;
+use std::sync::PoisonError;
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 /// Valid single-rule RyoQL text accepted by [`ryo_ryoql::factory::new`].
 pub(crate) const SAMPLE_QUERY: &str =
     "let rows = select * from \"function\";\nemit rows subject \"file\" key(\"span\");";
-
-/// Syntax fixture using the test grammar.
-pub(crate) struct TestEnv;
-impl RyoQlSyntaxEnv for TestEnv {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = Off;
-}
 
 /// Lock a mutex recovering cleanly from poison.
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -68,7 +87,7 @@ pub(crate) fn assert_refused_ordinals(actual: &[RuleOrdinal], expected: &[RuleOr
 
 /// Build an empty [`QueryModuleCatalog`].
 pub(crate) fn empty_catalog() -> QueryModuleCatalog {
-    let Ok(cat) = ryo_ryoql::ryo_ql_syntax::service::query_module_catalog_try_new([]) else {
+    let Ok(cat) = QueryModuleCatalog::try_from(Vec::new()) else {
         panic!("empty catalog");
     };
     cat
@@ -121,7 +140,7 @@ pub(crate) fn plan_rel(name: &str, source: RelationSource) -> PlanRelation {
 /// Construct a [`PlanRelation`] backed by a built-in catalog relation.
 pub(crate) fn catalog_rel(rel: Relation) -> PlanRelation {
     plan_rel(
-        CatalogService.name(rel).into(),
+        crate::graph::relations(Off).name(rel).into(),
         RelationSource::Catalog(rel),
     )
 }
@@ -262,14 +281,12 @@ impl<L: LowerServicePort> LowerServicePort for MockLower<L> {
         lock(&self.trace.declaration_counts).push(request.declared.len());
         self.plan.clone()
     }
-    fn logical<T>(
-        &self,
-        plan: &Plan,
-        rules: &[WorkerRule],
-        then: impl FnOnce(&LogicalProgram<'_>, StepNodes) -> T,
-    ) -> T {
+    fn logical<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p> {
         lock(&self.trace.workers).push(rules.to_vec());
-        self.delegate.logical(plan, rules, then)
+        self.delegate.logical(plan, rules)
+    }
+    fn program<'a>(&self, inputs: &'a LogicalInputs<'a>) -> LogicalProgram<'a> {
+        self.delegate.program(inputs)
     }
     fn judge(
         &self,
@@ -365,19 +382,6 @@ pub(crate) fn load_pack(
         hosted: &[],
         languages: langs,
     })
-}
-
-/// Wire the grammar for this fixture.
-pub(crate) const fn grammar() -> <TestEnv as RyoQlSyntaxEnv>::Documents {
-    ProgramTextService::new(
-        ProgramLineService::new(
-            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-            QueryTokensService::new(Off),
-            Off,
-        ),
-        ProgramIdentityService::new(Off),
-        Off,
-    )
 }
 
 /// Expected outcomes of loads with no accepted plans, in original rule order.

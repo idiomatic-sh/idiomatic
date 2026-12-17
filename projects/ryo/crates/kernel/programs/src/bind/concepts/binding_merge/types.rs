@@ -1,8 +1,15 @@
 //! Merge slots, step-phase classification tags, and merged preparation results.
 use crate::bind::types::{BindEntry, FilledRead, TreeNeed};
-use crate::load::types::{LoadedRuleBinding, RuleRefusal, SharedLoadedPlan};
-use ryo_operators::{OperatorFault, PreparedProgram, RuleOrdinal};
-use ryo_plan::lower::types::{BindingNumber, StepNodes, WorkerRule};
+use crate::load::errors::RuleRefusal;
+use crate::load::types::LoadedRuleBinding;
+use crate::load::types::SharedLoadedPlan;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::StepNodes;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_plan::partition::types::RuleCut;
 use ryo_table::table::types::Count;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,7 +33,8 @@ pub(crate) enum StepPhase {
 }
 
 /// Outcome slot in original binding call order prior to merged preparation.
-pub(crate) enum BindingSlot {
+#[derive(Debug)]
+pub enum BindingSlot {
     /// Binding refused before merging; retains its exact load or classification refusal.
     Refused {
         /// Original load ordinal.
@@ -48,15 +56,34 @@ pub(crate) enum BindingSlot {
 }
 
 /// Output captured from `Lower::logical` + `Prepare::prepare` or shared-plan reuse over surviving bindings.
-pub(crate) struct MergedBuild {
+#[derive(Debug)]
+pub struct MergedBuild {
     /// Result of preparing (or reusing) the merged logical graph.
     pub prepared: Result<Arc<PreparedProgram>, OperatorFault>,
     /// Mapping from `(BindingNumber, StepNumber)` to merged `PlanNodeId`.
     pub nodes: StepNodes,
-    /// Optional load-time dense rule ordinals when reusing a shared prepared graph.
-    pub dense_ordinals: Option<Vec<RuleOrdinal>>,
-    /// Optional strong handle retaining a load-wide `FileSlice` [`SharedLoadedPlan`] while `BoundPrograms` lives.
-    pub slice_plan: Option<Arc<SharedLoadedPlan>>,
+    /// How the merged graph maps back to admitted rules.
+    pub reuse: GraphReuse,
+}
+
+/// Dense ordinal mapping and retained owner of a reused prepared graph.
+#[derive(Debug)]
+pub enum GraphReuse {
+    /// Newly merged graph in request order.
+    Fresh,
+    /// Load graph in load-time order.
+    Loaded(Vec<RuleOrdinal>),
+    /// Shared file-slice graph retained while the published bindings live.
+    Slice(Vec<RuleOrdinal>, Arc<SharedLoadedPlan>),
+}
+
+/// Published reads may all belong to the gate, or have a tail-only partition.
+#[derive(Debug)]
+pub enum PublishedReads {
+    /// The gate reads every input.
+    GateOnly,
+    /// Gate and tail require different inputs.
+    Split(PublishedTailSplit),
 }
 
 /// Deterministic 128-bit content hasher (two independent 64-bit mixing lanes) avoiding pointer
@@ -110,7 +137,7 @@ pub(crate) enum SliceCacheHit {
 
 /// Owned gate-vs-tail split emitted only when a binding actually defers tail reads.
 #[derive(Debug)]
-pub(crate) struct PublishedTailSplit {
+pub struct PublishedTailSplit {
     /// Filled catalog relations on gate-required paths.
     pub gate_filled: Box<[FilledRead]>,
     /// Filled catalog relations read only on deferred tail paths.
@@ -123,9 +150,12 @@ pub(crate) struct PublishedTailSplit {
 
 /// One published binding entry paired with its optional sparse gate-vs-tail split.
 #[derive(Debug)]
-pub(crate) struct PublishedEntry {
+pub struct PublishedEntry {
     /// Public bind entry (accepted `BoundRule` or retained refusal).
     pub entry: BindEntry,
     /// Present only when this binding has at least one deferred tail-only filled relation or tree need.
-    pub tail_split: Option<PublishedTailSplit>,
+    pub tail_split: PublishedReads,
 }
+
+/// Cut after selecting the complete or file-only slice.
+pub(crate) struct EffectiveCut(pub RuleCut);

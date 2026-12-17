@@ -1,73 +1,43 @@
-//! Choose the configured program component.
+//! Measure construction of the chosen graph.
 use super::interface::SelectionServicePort;
 use crate::bind::interface::BindServicePort;
 use crate::load::interface::LoadServicePort;
 use crate::program_snapshot::interface::ProgramSnapshotServicePort;
-use crate::selection::types::{BindParts, LoadParts, SnapshotParts};
 use instrumentation::Instruments;
-use ryo_operators::{Prepare, SnapshotServicePort};
-use ryo_plan::lower::interface::LowerServicePort;
-use ryo_relations::catalog::interface::Catalog;
-use ryo_relations::terms::interface::Terms;
-use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_symbols::intern::interface::InternServicePort;
-
-/// A single set of dependencies, consumed by the chosen operation.
-pub(super) struct SelectionService<T, K> {
-    /// Named inputs supplied at the composition root.
-    inputs: T,
-    /// Recorder shared with the selected role.
-    kit: K,
+/// A constructor consumed once by its matching operation.
+pub(super) struct SelectionService<I, F> {
+    /// Recorder for the chosen graph.
+    kit: I,
+    /// Constructor selected by the caller.
+    build: F,
 }
-impl<T, K: Instruments> SelectionService<T, K> {
-    /// Capture the selected graph without constructing any other services.
-    pub(super) const fn new(inputs: T, kit: K) -> Self {
-        Self { inputs, kit }
+impl<I: Instruments, F> SelectionService<I, F> {
+    /// Retain the constructor without creating a service yet.
+    pub(super) fn new(kit: I, build: F) -> Self {
+        Self { kit, build }
     }
 }
-impl<T, K: Instruments> SelectionServicePort<T> for SelectionService<T, K> {
-    /// Build the parser, admission and assembly pipeline.
-    fn loader<R, L, P, V, C, D, I>(self) -> impl LoadServicePort
+impl<I: Instruments, F: FnOnce() -> T, T> SelectionServicePort for SelectionService<I, F> {
+    type Output = T;
+    fn loader(self) -> T
     where
-        T: Into<LoadParts<R, L, P, V, C, D, I>>,
-        R: ParseServicePort,
-        L: LowerServicePort,
-        P: Prepare + Send,
-        V: Terms + Send + Sync,
-        C: Catalog + Send + Sync,
-        D: InternServicePort<Instruments = I>,
-        I: Instruments,
+        T: LoadServicePort,
     {
-        self.kit.measure(super::constants::LOADER.into(), || {
-            self.inputs.into().assemble()
-        })
+        self.kit
+            .measure(super::constants::LOADER.into(), self.build)
     }
-    /// Construct an owner for binding accepted rules to one language.
-    fn binder<L, P, C, D, I>(self) -> impl BindServicePort
+    fn binder(self) -> T
     where
-        T: Into<BindParts<L, P, C, D, I>>,
-        L: LowerServicePort,
-        P: Prepare + Send,
-        C: Catalog + Send + Sync,
-        D: InternServicePort<Instruments = I>,
-        I: Instruments,
+        T: BindServicePort,
     {
-        self.kit.measure(super::constants::BINDER.into(), || {
-            self.inputs.into().assemble()
-        })
+        self.kit
+            .measure(super::constants::BINDER.into(), self.build)
     }
-    /// Use the same plan codec when writing and restoring program snapshots.
-    fn snapshots<P, D, I>(
-        self,
-    ) -> impl ProgramSnapshotServicePort<Instruments = I> + Send + Sync + Clone
+    fn snapshots(self) -> T
     where
-        T: Into<SnapshotParts<P, D, I>>,
-        P: SnapshotServicePort + Clone + Send + Sync,
-        D: InternServicePort,
-        I: Instruments,
+        T: ProgramSnapshotServicePort,
     {
-        self.kit.measure(super::constants::SNAPSHOTS.into(), || {
-            self.inputs.into().assemble()
-        })
+        self.kit
+            .measure(super::constants::SNAPSHOTS.into(), self.build)
     }
 }

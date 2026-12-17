@@ -1,23 +1,40 @@
 //! Request, answer, admission, coverage, refusal, measuring-point, and `Programs` types.
 
-pub use crate::load::errors::RuleRefusal;
-use ryo_operators::{
-    HostedNumber, OperatorCall, ParameterName, PlanConstant, PlanNodeId, PreparedProgram,
-    RelationInput, RuleOrdinal, StepNumber, StepScope,
-};
-use ryo_plan::{
-    lower::types::{
-        BindingNumber, BindingSlice, ContextObservation, ContextTable, DeclaredShape, PlanEmit,
-        PlanRelation, RuleEmit, RuleId, RuleRole, StepNodes, UnplannedRule,
-    },
-    partition::types::{RuleCut, RuleSlice},
-};
-use ryo_relations::{
-    catalog::types::Relation,
-    description::types::{HostedRelation, KindVocabulary, RelationName},
-};
-use ryo_ryoql::{QueryModuleCatalog, RuleText};
-use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use crate::load::errors::RuleRefusal;
+use instrumentation::MeasurementCount;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::PlanEmit;
+use ryo_plan::expansion::types::PlanRelation;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::expansion::types::RuleRole;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::ContextObservation;
+use ryo_plan::lower::types::ContextTable;
+use ryo_plan::lower::types::DeclaredShape;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::StepNodes;
+use ryo_plan::lower::types::UnplannedRule;
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::RelationName;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -241,10 +258,34 @@ pub struct LoadEntry {
 
 /// Shared immutable load plans, refusals, host declarations, admission, coverage, and seed words.
 ///
-/// Only [`crate::programs`] or [`crate::load::interface::LoadServicePort::load`] can construct `Programs`.
+/// Seed worker dictionaries from the immutable load dictionary.
+///
+/// ```rust
+/// use ryo_programs::load::types::{Programs, ProgramParts, ProgramSymbolsView, ProgramAbsentWordView};
+/// use ryo_symbols::intern::interface::InternServicePort as _;
+/// use ryo_symbols::lookup::types::FrozenDictionary;
+///
+/// let history = ryo_symbols::history::factory::new(instrumentation::Off);
+/// let lookup = ryo_symbols::lookup::factory::new(instrumentation::Off, history);
+/// let dictionaries = ryo_symbols::factory::new(instrumentation::Off, lookup);
+/// let mut words = dictionaries.layer(&FrozenDictionary::default());
+/// let empty = b"".as_slice().into();
+/// let absent = dictionaries.reserve(&mut words, empty);
+/// let loaded = Programs::from(ProgramParts {
+///     symbols: dictionaries.freeze(words),
+///     absent,
+///     catalogs: vec![],
+///     rules: vec![],
+/// });
+///
+/// let mut worker = dictionaries.seeded(ProgramSymbolsView::from(&loaded).0);
+/// assert_ne!(dictionaries.intern(&mut worker, empty), ProgramAbsentWordView::from(&loaded).0);
+/// ```
+///
+/// Construct from [`ProgramParts`] or use [`crate::load::interface::LoadServicePort::load`].
 ///
 /// ```compile_fail,E0423
-/// use ryo_programs::Programs;
+/// use ryo_programs::load::types::Programs;
 /// fn forged() -> Programs {
 ///     Programs(todo!())
 /// }
@@ -258,7 +299,7 @@ pub(crate) struct SharedPrograms(pub Arc<ProgramsState>);
 
 /// Load-time merged binding and dense rule ordinal for one original rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LoadedRuleBinding {
+pub struct LoadedRuleBinding {
     /// Load-time dense binding number in the shared prepared graph.
     pub binding: BindingNumber,
     /// Load-time dense rule ordinal in the shared prepared graph.
@@ -267,7 +308,7 @@ pub(crate) struct LoadedRuleBinding {
 
 /// Reusable load-time merged prepared graph and rule-to-binding map for zero-copy `Bind::bind` reuse.
 #[derive(Debug)]
-pub(crate) struct SharedLoadedPlan {
+pub struct SharedLoadedPlan {
     /// Merged prepared operator graph built once during `LoadServicePort::load`.
     pub plan: Arc<PreparedProgram>,
     /// Step-to-node mapping indexed by load-time dense `BindingNumber`.
@@ -278,12 +319,12 @@ pub(crate) struct SharedLoadedPlan {
 
 /// Compact index into [`CompactCatalog::step_pool`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct PoolStepIndex(pub u32);
+pub struct PoolStepIndex(pub u32);
 
 /// Compact planned rule storing indices into [`CompactCatalog::step_pool`] instead of cloning
 /// every shared [`OperatorCall`] across rules.
 #[derive(Debug)]
-pub(crate) struct CompactPlannedRule {
+pub struct CompactPlannedRule {
     /// Original load rule ordinal.
     pub rule: RuleOrdinal,
     /// Indices into [`CompactCatalog::step_pool`] in local step order.
@@ -298,9 +339,9 @@ pub(crate) struct CompactPlannedRule {
     pub scopes: Vec<StepScope>,
 }
 
-/// Deduplicated lowered catalog plan stored inside [`ProgramsState`].
+/// Deduplicated lowered catalog plan retained by [`Programs`].
 #[derive(Debug)]
-pub(crate) struct CompactCatalog {
+pub struct CompactCatalog {
     /// Relation declarations indexed by `RelationInput`.
     pub relations: Vec<PlanRelation>,
     /// Deduplicated operator call pool shared across all rules in this catalog.
@@ -399,3 +440,105 @@ pub(crate) enum ProgramsOutcome {
     /// `refused`.
     Refused,
 }
+
+/// Borrowed catalog plan and planned rule resolved for an original load ordinal.
+pub(crate) struct PlannedEntry<'a> {
+    /// Owning compacted catalog plan.
+    pub plan: &'a CompactCatalog,
+    /// Compact planned rule inside `plan`.
+    pub rule: &'a CompactPlannedRule,
+}
+
+/// Temporary plan rebuilt for the selected workers.
+pub(crate) struct WorkerPlan(pub Plan);
+/// Measured input and output quantities in declaration order.
+pub(crate) struct RowCounts(pub [MeasurementCount; 2]);
+
+/// Owns the seed, its reserved absent word, lowered catalogs, and ordered rule outcomes.
+#[derive(Debug)]
+pub struct ProgramParts {
+    /// Frozen word seed.
+    pub symbols: FrozenDictionary,
+    /// Reserved absent identifier.
+    pub absent: TextId,
+    /// Lowered plans in catalog order.
+    pub catalogs: Vec<Plan>,
+    /// Original rule order and admission results.
+    pub rules: Vec<LoadEntry>,
+}
+
+/// Lends the frozen load dictionary that workers seed from.
+#[must_use = "Inspect the program symbols returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct ProgramSymbolsView<'a>(pub &'a FrozenDictionary);
+
+/// Returns the reserved absent word preserved in every worker seed.
+#[must_use = "Inspect the program absent word returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct ProgramAbsentWordView(pub TextId);
+
+/// Lends the rule's own prepared graph prepared against the load dictionary.
+///
+/// # Panics
+///
+/// Panics if `rule` was not admitted in `programs`.
+#[must_use = "Inspect the program plan returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct ProgramPlanView<'a>(pub &'a PreparedProgram);
+
+/// Lends the rule's lowered base occurrences for closed execution to select relations and seed inputs.
+///
+/// # Panics
+///
+/// Panics if `rule` was not admitted in `programs`.
+#[must_use = "Inspect the program bases returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct ProgramBasesView<'a>(pub &'a [ProgramBase]);
+
+/// Lends the rule's referenced host declaration indices.
+///
+/// # Panics
+///
+/// Panics if `rule` was not admitted in `programs`.
+#[must_use = "Inspect the program hosted returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct ProgramHostedView<'a>(pub &'a [HostedNumber]);
+
+/// Lends the rule's load-time admission flags.
+///
+/// # Panics
+///
+/// Panics if `rule` was not admitted in `programs`.
+#[must_use = "Inspect the program admission returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct ProgramAdmissionView<'a>(pub &'a Admission);
+
+/// Lends the rule's coverage for the selected binding slice.
+///
+/// # Panics
+///
+/// Panics if `rule` has no coverage recorded for `slice`.
+#[must_use = "Inspect the program coverage returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct ProgramCoverageView<'a>(pub &'a RuleCoverage);
+
+/// Lends the rule's emit descriptor from its lowered plan.
+///
+/// # Panics
+///
+/// Panics if `rule` has no written emit descriptor in `programs`.
+#[must_use = "Inspect the program emit returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct ProgramEmitView<'a>(pub &'a PlanEmit);
+
+/// Lends the rule's original lowered cut.
+///
+/// # Panics
+///
+/// Panics if `rule` is not present in `programs`.
+#[must_use = "Inspect the program cut returned by this lookup."]
+#[derive(Clone, Copy, Debug)]
+pub struct ProgramCutView<'a>(pub &'a RuleCut);
+
+/// A compacted plan lookup can miss an unplanned or refused rule.
+pub(crate) struct PlanLookup<'a>(pub Option<PlannedEntry<'a>>);

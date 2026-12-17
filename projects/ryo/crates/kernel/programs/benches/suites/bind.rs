@@ -1,28 +1,44 @@
 //! Replay and growth benchmarks for [`ryo_programs::bind::interface::BindServicePort`].
+use crate::composition::BindParts;
 use crate::fixtures;
 use crate::fixtures::format_cut;
 use divan::Bencher;
-use instrumentation::{Instruments, Off};
-use ryo_operators::{
-    CompareService, FunctionItems, KernelsService, OperatorCatalogService, OperatorItems,
-    PrepareService, RelationInput,
-};
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::steps::types::RelationInput;
 use ryo_plan::lower::types::WorkerRule;
 use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::bind::types::BindLanguage;
+use ryo_programs::bind::types::BindRequest;
+use ryo_programs::bind::types::BoundCrossingsView;
+use ryo_programs::bind::types::BoundCutView;
+use ryo_programs::bind::types::BoundEmitView;
+use ryo_programs::bind::types::BoundInputView;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::BoundReadsView;
+use ryo_programs::bind::types::InputSource;
+use ryo_programs::bind::types::TreeNeed;
+use ryo_programs::load::types::ProgramSymbolsView;
+
+use ryo_programs::load::types::LinkedLanguage;
+use ryo_programs::load::types::Programs;
+use ryo_programs::load::types::RelationSupply;
+use ryo_programs::load::types::Supply;
 use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_programs::selection::types::BindParts;
-use ryo_programs::{
-    BindLanguage, BindRequest, BoundPrograms, InputSource, LinkedLanguage, Programs,
-    RelationSupply, Supply, TreeNeed, bound_cut, crossings,
-};
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::description::types::{KindVocabulary, LanguageName};
-use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayCase, ReplayError,
-};
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::LanguageName;
+use ryo_replay::Capture;
+use ryo_replay::ComponentKit;
+use ryo_replay::Counterexample;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use std::marker::PhantomData;
@@ -32,21 +48,12 @@ pub(crate) fn build_binder<I>(kit: I) -> impl BindServicePort
 where
     I: Instruments,
 {
-    let prepare = PrepareService::new(
-        KernelsService::new(
-            &OperatorCatalogService::new(OperatorItems::all(), Off),
-            CompareService::new(FunctionItems::all(), Off),
-            ryo_symbols::factory::new(Off),
-            Off,
-        ),
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
-    ryo_programs::factory::new(BindParts {
+    let prepare = crate::prepare::preparation(crate::composition::symbols(Off), Off);
+    crate::composition::bind(BindParts {
         lower: fixtures::build_lower(),
         prepare,
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        catalog: crate::graph::relations(Off),
+        dictionaries: crate::composition::symbols(kit.clone()),
         instruments: kit,
     })
     .binder()
@@ -78,7 +85,7 @@ pub(crate) fn bind_rules(bencher: Bencher<'_, '_>, size: u32) -> Result<(), Repl
     let language = bench_language();
     bencher
         .with_inputs(|| {
-            ryo_symbols::factory::new(Off).seeded(ryo_programs::symbols(&loaded.programs))
+            crate::composition::symbols(Off).seeded(ProgramSymbolsView::from(&loaded.programs).0)
         })
         .bench_local_refs(|dict| {
             let bound = binder.bind(
@@ -108,7 +115,7 @@ const fn format_tree_need(need: TreeNeed) -> &'static str {
 fn format_input_source(source: &InputSource) -> String {
     match source {
         InputSource::Filled(relation) => {
-            let name: &str = CatalogService.name(*relation).into();
+            let name: &str = crate::graph::relations(Off).name(*relation).into();
             format!("filled:{name}")
         }
         InputSource::Named(name) => format!("named:{}", name.as_ref()),
@@ -210,8 +217,8 @@ impl<T: BindTarget, B: BindServicePort + 'static> ReplayCase<RecordingKit, B> fo
         Ok(Preparation {
             prepared: BindState {
                 binder: kit,
-                dictionary: ryo_symbols::factory::new(Off)
-                    .seeded(ryo_programs::symbols(&loaded.programs)),
+                dictionary: crate::composition::symbols(Off)
+                    .seeded(ProgramSymbolsView::from(&loaded.programs).0),
                 programs: loaded.programs,
                 language: inputs.language,
                 workers: inputs.workers,
@@ -244,14 +251,15 @@ impl<T: BindTarget, B: BindServicePort + 'static> ReplayCase<RecordingKit, B> fo
                 .rule_names
                 .get(index)
                 .map_or("unknown", String::as_str);
-            match ryo_programs::reads(&actual, worker.binding) {
+            match BoundReadsView::from((&actual, worker.binding)).0 {
                 Ok(rule_reads) => {
                     accepted += 1;
                     let filled = rule_reads
                         .filled
                         .iter()
                         .map(|entry| {
-                            let rel: &str = CatalogService.name(entry.relation).into();
+                            let rel: &str =
+                                crate::graph::relations(Off).name(entry.relation).into();
                             rel
                         })
                         .collect::<Vec<_>>()
@@ -268,12 +276,12 @@ impl<T: BindTarget, B: BindServicePort + 'static> ReplayCase<RecordingKit, B> fo
                         .map(|need| format_tree_need(*need))
                         .collect::<Vec<_>>()
                         .join(",");
-                    let rule_emit = ryo_programs::bound_emit(&actual, worker.binding);
+                    let rule_emit = BoundEmitView::from((&actual, worker.binding)).0;
                     rules_found.push(format!(
                         "BIND_RULE\t{index}\t{name}\tcut={}\tfilled={filled}\tdeclared={declared}\ttree={tree}\thosted={}\tcrossings={}\temit_col={}",
-                        format_cut(bound_cut(&actual, worker.binding)),
+                        format_cut(BoundCutView::from((&actual, worker.binding)).0),
                         rule_reads.hosted.len(),
-                        crossings(&actual, worker.binding).len(),
+                        BoundCrossingsView::from((&actual, worker.binding)).0.len(),
                         u32::from(rule_emit.subject),
                     ));
                 }
@@ -287,7 +295,7 @@ impl<T: BindTarget, B: BindServicePort + 'static> ReplayCase<RecordingKit, B> fo
         let mut inputs_found = Vec::with_capacity(expected.inputs.len());
         for idx in 0..expected.inputs.len() {
             let slot = RelationInput::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            let source = ryo_programs::input(&actual, slot);
+            let source = BoundInputView::from((&actual, slot)).0;
             inputs_found.push(format!(
                 "BIND_INPUT\t{idx}\t{}",
                 format_input_source(&source)
