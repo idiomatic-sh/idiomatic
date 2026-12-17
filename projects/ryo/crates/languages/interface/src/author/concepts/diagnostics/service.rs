@@ -14,6 +14,45 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::{ByteSpan, NameText};
 use ryo_tree::tree_read::types::{ChildOrdinal, Diagnostic, DiagnosticPhase, TreeImpact};
+use std::marker::PhantomData;
+
+/// A lazy batch closes on its final row, early drop or unwind on the opening thread.
+struct DiagnosticBatch<'a, I: Instruments> {
+    /// Recorder selected for the projection.
+    observer: &'a I,
+    /// Filled by the first pull, then consumed on close.
+    start: Option<I::Start>,
+    /// Rows already returned to the consumer.
+    emitted: CountAmount,
+    /// Always close the span on its opening thread.
+    thread_bound: PhantomData<*const ()>,
+}
+
+impl<'a, I: Instruments> DiagnosticBatch<'a, I> {
+    /// Prepare a thread-local measurement without timing an unpolled iterator.
+    pub(super) fn new(observer: &'a I) -> Self {
+        Self {
+            observer,
+            start: None,
+            emitted: CountAmount::from(0),
+            thread_bound: PhantomData,
+        }
+    }
+}
+
+impl<I: Instruments> Drop for DiagnosticBatch<'_, I> {
+    fn drop(&mut self) {
+        if let Some(mark) = self.start.take() {
+            self.observer.leave(
+                mark,
+                &[MeasurementCount {
+                    name: CountName::from(LanguageCount::Rows),
+                    value: self.emitted,
+                }],
+            );
+        }
+    }
+}
 
 /// Stable query vocabulary name for a diagnostic phase.
 #[must_use = "discarding the phase name drops the query vocabulary label"]
@@ -71,29 +110,28 @@ impl<I: Instruments, D: InternServicePort, C: CellsServicePort> DiagnosticsServi
         file: FileId,
         words: &'a mut Dictionary,
     ) -> impl Iterator<Item = SyntaxErrorRow> + 'a {
-        let count = diagnostics.len();
-        let mut start = if count == 0 {
-            None
-        } else {
-            Some(
-                self.instruments
-                    .enter(PointName::from(LanguagePoint::DiagnosticRows)),
-            )
-        };
-        let observer = &self.instruments;
+        let mut remaining = diagnostics.len();
         let mut rows = self.syntax_error_rows(diagnostics, file, words);
+        let mut batch = Some(DiagnosticBatch::new(&self.instruments));
         std::iter::from_fn(move || {
+            // A size hint can end measurement, but only the source can end the stream.
+            let Some(active) = batch.as_mut().filter(|_| remaining > 0) else {
+                return rows.next();
+            };
+            if active.start.is_none() {
+                active.start = Some(
+                    active
+                        .observer
+                        .enter(PointName::from(LanguagePoint::DiagnosticRows)),
+                );
+            }
             let row = rows.next();
-            if row.is_none() {
-                if let Some(mark) = start.take() {
-                    observer.leave(
-                        mark,
-                        &[MeasurementCount {
-                            name: CountName::from(LanguageCount::Rows),
-                            value: CountAmount::from(u64::try_from(count).unwrap_or(u64::MAX)),
-                        }],
-                    );
-                }
+            if row.is_some() {
+                active.emitted = CountAmount::from(u64::from(active.emitted) + 1);
+                remaining -= 1;
+            }
+            if row.is_none() || remaining == 0 {
+                drop(batch.take());
             }
             row
         })

@@ -6,6 +6,7 @@ use super::types::Diagnostics;
 use crate::author::concepts::builders::service_test as builders;
 use crate::author::concepts::element_reads::service_test as reads;
 use crate::author::types::SyntaxCompleteness;
+use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_relations::catalog::schema::SyntaxErrorRow;
 use ryo_relations::cells::types::FileId;
@@ -19,7 +20,9 @@ use ryo_table::table::types::{Count, Offset};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::DiagnosticRows as FileDiagnostics;
-use ryo_tree::tree_read::types::{DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact};
+use ryo_tree::tree_read::types::{
+    Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, TreeImpact,
+};
 use ryo_tree::tree_reports::interface::TreeReportsServicePort as TreeText;
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::sync::Arc;
@@ -246,9 +249,9 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
         dictionaries.clone(),
         ryo_relations::cells::factory::new(Off),
     );
-    check(&service, probe);
+    check(&service, &probe);
 }
-fn check(service: &impl DiagnosticsServicePort, probe: BatchProbe) {
+fn check(service: &impl DiagnosticsServicePort, probe: &BatchProbe) {
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let file = FileId::from(7);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
@@ -343,4 +346,42 @@ fn incomplete_lexical_stream(found: &Diagnostics) -> SyntaxCompleteness {
 #[must_use = "discarding the diagnostic count drops the recorded total"]
 fn count(found: &Diagnostics) -> Count {
     Count::from(found.from.len())
+}
+
+#[test]
+fn diagnostic_batch_counts_only_rows_consumed_before_drop() {
+    let kit = Recorder::default();
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
+    let mut words = dictionaries.layer(&FrozenDictionary::default());
+    let service = super::factory::new(
+        kit.clone(),
+        dictionaries,
+        ryo_relations::cells::factory::new(Off),
+    );
+    let file = FileId::from(7);
+    drop(service.write_diagnostics(diagnostic_input(), file, &mut words));
+    {
+        let mut rows = service.write_diagnostics(diagnostic_input(), file, &mut words);
+        assert!(rows.next().is_some());
+    }
+    let snapshot = kit.snapshot().expect("early drop closes the batch");
+    let point = &snapshot.threads[&std::thread::current().id()].points["language.diagnostics.rows"];
+    assert_eq!(point.calls, 1);
+    assert_eq!(point.counts["rows"], 1);
+}
+
+fn diagnostic_input<'a>() -> impl ExactSizeIterator<Item = Diagnostic<'a>> {
+    std::iter::repeat_n(
+        Diagnostic {
+            start: Offset::from(0),
+            end: Offset::from(1),
+            message: "diagnostic".into(),
+            metadata: DiagnosticMetadata {
+                phase: DiagnosticPhase::Parse,
+                impact: TreeImpact::Incomplete,
+                code: DiagnosticCode::from("bad.input"),
+            },
+        },
+        2,
+    )
 }
