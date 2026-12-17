@@ -42,7 +42,9 @@ let worker-fields = select f.owner as owner,f.field as field from tokens as f jo
 let objects = select w.owner as owner,c.id as id from worker-fields as w join children as c on w.field=c.parent where c.kind="path-expr";
 let object-paths = select o.owner as owner,c.id as id from objects as o join children as c on o.id=c.parent where c.kind="path";
 let selections = select p.owner as owner from object-paths as p join "reference" as r on p.id=r.occurrence where r.target="selection";
-let selectors = select l.owner as owner,r.occurrence as call from selections as l join "static-call" as r on l.owner=r.owner where r.target="ryo_language::project::interface::ProjectServicePort::into_worker";
+let qualified-extraction = select l.owner as owner,r.occurrence as call from selections as l join "static-call" as r on l.owner=r.owner where r.target="ryo_language::project::interface::ProjectServicePort::into_worker";
+let imported-extraction = select s.owner as owner,s.occurrence as call from "static-call" as s join "static-import" as i on s.file=i.file where i.target="ryo_language::project::interface::ProjectServicePort" and i.binding="ProjectServicePort" and s.target="ProjectServicePort::into_worker";
+let selectors = union(left=qualified-extraction, right=imported-extraction);
 let extracted = select s.owner as owner,a.expression as id from selectors as s join "call-argument" as a on s.call=a.call where a.position=0;
 let extracted-paths = select a.owner as owner,c.id as id from extracted as a join children as c on a.id=c.parent where c.kind="path";
 let extracted-inputs = select a.owner as owner,r.target as name from extracted-paths as a join "reference" as r on a.id=r.occurrence;

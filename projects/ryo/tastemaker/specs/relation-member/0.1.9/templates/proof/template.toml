@@ -46,7 +46,7 @@ fn succeeds() {
         crate::lib_test::wiring::dictionaries(point.storage()),
     );
     check(&reader);
-    // tastemaker-delete: For KeyedFillItem, use check_keys and KeySlot::new(position.ordinal, position.count). Call reader.keyed(source, key) through point.verify_keyed_once.
+    // tastemaker-delete: For KeyedFillItemServicePort, use check_keys and KeySlot::new(position.ordinal, position.count). Call reader.keyed(source, key) through point.verify_keyed_once.
     // tastemaker-delete: Check every declared column against independent expected hits and misses.
     run(CASES, Word::Succeeds, |source| {
         Ok(point.verify_once(|| reader.reading(source)).expect("one worker fill"))

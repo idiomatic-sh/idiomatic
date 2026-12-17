@@ -1,0 +1,57 @@
+description = "One error enum owned by the outbound port."
+why = "Represent failures in terms the caller can act on. Each adapter maps its own failures into this type."
+content = '''
+//! Failures of {{ part }}.
+{% if scaffold | default(false) %}
+#[derive(PartialEq)]
+{% endif %}
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum {{ part | pascal }}Error {
+{% if scaffold | default(false) %}
+    #[error("TM: describe the {{ part }} failure")]
+    Failure(compile_error!("TM: define the {{ part }} failure variants and their error messages")),
+{% endif %}
+}
+'''
+
+[params]
+part = { type = "identifier", from = "directory-name", description = "The outbound port name." }
+
+[given]
+file = 'src/outbound/ledger/errors.rs'
+params = { part = 'ledger' }
+
+[[scenarios]]
+id = 'ledger-errors'
+scenario = 'The ledger port supplies its errors.'
+given.files.'src/outbound/ledger/errors.rs' = '''
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum LedgerError {
+    #[error("account closed")]
+    Closed,
+}
+'''
+
+[[scenarios]]
+id = 'missing-errors'
+scenario = 'The required errors declaration is missing.'
+given.files.'src/outbound/ledger/errors.rs' = 'pub(crate) enum OtherError { Closed }'
+then.findings = [{ rule = 'errors#template', path = 'src/outbound/ledger/errors.rs' }]
+
+[[scenarios]]
+id = "public-error"
+scenario = "A port error cannot be exposed outside the crate."
+given.files.'src/outbound/ledger/errors.rs' = '''
+#[derive(Debug, thiserror::Error)]
+pub enum LedgerError { #[error("invalid input")] InvalidInput }
+'''
+then.findings = [{ rule = "errors#template", path = "src/outbound/ledger/errors.rs" }]
+
+[[scenarios]]
+id = "missing-error-derive"
+scenario = "The port enum still needs its error derive after the author supplies the variants."
+given.files.'src/outbound/ledger/errors.rs' = '''
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum LedgerError { InvalidInput }
+'''
+then.findings = [{ rule = "errors#template", path = "src/outbound/ledger/errors.rs" }]
