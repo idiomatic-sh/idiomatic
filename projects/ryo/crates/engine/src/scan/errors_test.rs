@@ -97,14 +97,14 @@ fn scan_error_covers_all_variants() {
     let errors = [
         ScanError::NotDelivered,
         ScanError::Walk(WalkError::Unsupported),
-        ScanError::ProjectTablesServicePort(FileRefusal::OverBudget),
+        ScanError::ProjectTables(FileRefusal::OverBudget),
     ];
     let mut labels = Vec::new();
     for err in errors {
         let label = match &err {
             ScanError::NotDelivered => "not-delivered",
             ScanError::Walk(_) => "walk",
-            ScanError::ProjectTablesServicePort(_) => "project-tables",
+            ScanError::ProjectTables(_) => "project-tables",
         };
         labels.push(label);
         assert_ne!(err.to_string(), "");

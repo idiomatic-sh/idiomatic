@@ -4,16 +4,18 @@ use super::types::{GroupKey, ScanScratch, ScanScratchCore};
 use crate::answers::interface::AnswersServicePort as _;
 use crate::answers::types::AnswerText;
 use crate::answers::types::AnswerWord;
-use crate::host_tables::interface::HostTablesServicePort;
-use crate::host_tables::types::HostValue;
 use crate::demand::interface::DemandServicePort as _;
+use crate::file_visit::interface::FilePreparationServicePort;
 use crate::file_visit::interface::FileVisitServicePort;
 use crate::file_visit::types::FilePreparation;
+use crate::host_tables::interface::HostTablesServicePort;
+use crate::host_tables::types::HostValue;
 use crate::scan::concepts::{
     catalog_snapshot, crossing_origins, file_inputs, file_relations, upfront_fill,
 };
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::service_test::prepare_visit;
 use crate::scan::service_test::{dictionaries, fake_store, graph, runner};
 use crate::scan::types::BindingPlace;
 use crate::scan::types::OpenCounters;
@@ -22,8 +24,6 @@ use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, FileLanguage, HostSource, JobRules, RequestPlace,
     ScanBinding, ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
-use crate::file_visit::interface::FilePreparationServicePort;
-use crate::scan::service_test::prepare_visit;
 use crate::screen::interface::{ScreenCleanupServicePort, ScreenSessionServicePort};
 use crate::screen::interface::{ScreenFileServicePort, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
@@ -32,15 +32,18 @@ use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::{ColumnSet, HostedNumber, StepScope, SubjectScope};
 use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::steps::types::{PlanNodeId, StepNumber};
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
+use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
 use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::bind::types::BindEntry;
 use ryo_programs::bind::types::BindRequest;
 use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::{BoundCrossing, BoundEmit, BoundParts, BoundRule, RuleReads};
 use ryo_programs::load::errors::RuleRefusal;
 use ryo_programs::load::types::Programs;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -870,4 +873,57 @@ fn visit_service<I: Instruments>(
         move |store| runner(store, recorder.clone()),
         kit,
     )
+}
+
+#[test]
+fn missing_crossing_step_refuses_the_binding_even_without_slot_reuse() {
+    let binding = BindingNumber(Count::from(0_usize));
+    let step = StepNumber::from(0_usize);
+    let subject = ColumnNumber::from(0_u32);
+    let crossing = Crossing {
+        step,
+        columns: ColumnSet(Box::new([subject])),
+        keys: vec![],
+        bound: CrossingBound::All,
+        subject: SubjectScope::AllRows,
+        shape: Shape::from(vec![ShapeColumn {
+            name: ColumnName::from("file".to_owned()),
+            kind: CellKind::File,
+        }]),
+    };
+    let rule = BoundRule {
+        cut: RuleCut::Split(Cut {
+            steps: vec![StepScope::PerFile],
+            crossing: vec![crossing],
+            emit: StepScope::CrossFile,
+        }),
+        emit: BoundEmit {
+            node: PlanNodeId::from(0_u32),
+            subject,
+            key: Box::new([]),
+        },
+        reads: RuleReads {
+            filled: Box::new([]),
+            declared: Box::new([]),
+            tree: Box::new([]),
+            hosted: Box::new([]),
+        },
+        crossings: Box::new([BoundCrossing { keys: Box::new([]) }]),
+    };
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![],
+        bindings: vec![BindEntry {
+            binding,
+            rule: RuleOrdinal::from(0_u32),
+            result: Ok(rule),
+        }],
+    });
+    let place = BindingPlace(Count::from(9_usize));
+    let mut refusals = FxHashMap::default();
+    let schedule = super::service::build_release_schedule(&bound, &[place], &mut refusals);
+    assert!(schedule.nodes.is_empty());
+    assert_eq!(refusals.len(), 1);
+    assert!(refusals.contains_key(&place));
 }

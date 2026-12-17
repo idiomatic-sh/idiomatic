@@ -1,17 +1,18 @@
 //! Unit tests for `EvaluationService`, `flush_carried_frontiers`, `populate_project_layouts`,
 //! and `apply_scoped_lazy_failures`.
-use super::interface::{EvaluationServicePort, EvaluationSessionServicePort as _};
+use super::interface::{EvaluationServicePort, EvaluationSessionServicePort};
 use super::service;
+use crate::file_visit::{interface::FilePreparationServicePort as _, types::GroupPreparation};
 use crate::project_tables::interface::{FileTablesServicePort, WitnessServicePort};
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort as _;
-use crate::file_visit::{
-    interface::FilePreparationServicePort as _, types::GroupPreparation,
-};
 use crate::scan::concepts::screening_pass::interface::ScreenedFileServicePort as _;
 use crate::scan::concepts::{
     catalog_snapshot, crossing_origins, file_inputs, file_relations, screening_pass, upfront_fill,
     word_projection,
+};
+use crate::scan::concepts::{
+    file_inputs::interface::FileInputsServicePort, screening_pass::types::ScreenedFile,
 };
 use crate::screen::interface::{ScreenCleanupServicePort, ScreenSessionServicePort};
 use ryo_language::connection::concepts::facts::interface::{
@@ -24,6 +25,11 @@ use ryo_programs::bind::types::BoundParts;
 use ryo_programs::load::types::ProgramParts;
 use ryo_symbols::lookup::types::TextCount;
 
+use crate::file_visit::interface::FileVisitServicePort;
+use crate::file_visit::types::{
+    FileDemand, FilePreparation, FrozenScan, GroupKey, PreparedGroup, ReleaseSchedule, ScanScratch,
+    UpfrontRelationIndex,
+};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
 use crate::project_tables::interface::ProjectTablesServicePort;
@@ -38,11 +44,6 @@ use crate::scan::concepts::crossing_origins::types::StageCarry;
 use crate::scan::concepts::fact_access::service_test::RefusingFile as NoFactSource;
 use crate::scan::concepts::file_inputs::types::{RelationSlot, WordSlice};
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
-use crate::file_visit::interface::FileVisitServicePort;
-use crate::file_visit::types::{
-    FileDemand, FilePreparation, FrozenScan, GroupKey, PreparedGroup, ReleaseSchedule, ScanScratch,
-    UpfrontRelationIndex,
-};
 use crate::scan::concepts::rule_dispatch::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind,
 };
@@ -489,7 +490,7 @@ fn visit_policy() -> impl FileVisitServicePort<Store> {
         Off,
     )
 }
-fn words() -> impl file_inputs::interface::FileInputsServicePort + Clone + Send + Sync {
+fn words() -> impl FileInputsServicePort + Clone + Send + Sync {
     file_inputs::factory::new(
         file_relations::factory::new(
             service_test::dictionaries(Off),
@@ -500,7 +501,7 @@ fn words() -> impl file_inputs::interface::FileInputsServicePort + Clone + Send 
         Off,
     )
 }
-fn check<'a, 's: 'a, H: 's, E: EvaluationServicePort<Store, Off>>(
+fn check<'a, 's, H, E>(
     service: &'a E,
     worker: &'a mut ScanScratch<
         's,
@@ -514,7 +515,12 @@ fn check<'a, 's: 'a, H: 's, E: EvaluationServicePort<Store, Off>>(
     sink: &'a mut RecordingSink,
     projects: &'a [EmptyProject],
     observe: &'a StubObserve,
-) -> impl super::interface::EvaluationSessionServicePort<Store, Off> + 'a {
+) -> impl EvaluationSessionServicePort<Store, Off> + 'a
+where
+    's: 'a,
+    H: 's,
+    E: EvaluationServicePort<Store, Off>,
+{
     E::Session::from((service, worker, sink, (projects, observe)))
 }
 fn translate_word(
@@ -660,10 +666,7 @@ fn evaluate_file_body_emits_manifest_and_resets_on_project_tables_error() {
         &observe,
     )
     .evaluate_file_body::<NoFactSource>(&file, &FileDemand::default(), None, &mut findings);
-    assert!(matches!(
-        err_res.status,
-        Err(ScanError::ProjectTablesServicePort(_))
-    ));
+    assert!(matches!(err_res.status, Err(ScanError::ProjectTables(_))));
 
     let (id_file2, fresh_word) = translate_word(&mut scratch, key, b"fresh_in_file2");
     assert_eq!(id_file1, id_file2);
@@ -1243,7 +1246,7 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
     };
     let pass = checks_screening_pass();
     let file_lend = FileLend::Lent(lent_opt.as_mut().expect("lent").as_walk());
-    fn screen<P: ScreeningPassServicePort<Off>, F: FactSource>(
+    fn screen<P, F>(
         pass: &P,
         file: &ScanFile<'_>,
         lend: FileLend<'_, '_, F>,
@@ -1257,7 +1260,11 @@ fn two_loads_on_one_language_fill_each_catalog_and_named_relation_only_once() {
             Off,
             impl RunServicePort<Store>,
         >,
-    ) -> screening_pass::types::ScreenedFile {
+    ) -> ScreenedFile
+    where
+        P: ScreeningPassServicePort<Off>,
+        F: FactSource,
+    {
         P::File::from((pass, file, projects, lend, scratch)).pass()
     }
     let screened = screen(&pass, &file, file_lend, &empty_projects, &mut scratch);

@@ -638,6 +638,7 @@ fn dispatch_group() -> PreparedGroup {
 }
 
 fn dispatch_turns(
+    group: PreparedGroup,
     calls: Arc<AtomicU32>,
     nodes: impl NodeFactoryServicePort<TestStore, Off>,
 ) -> (FileAnswers<TestStore>, ScanCounters, Vec<QueuedFrontier>) {
@@ -660,7 +661,7 @@ fn dispatch_turns(
         paths: &[SourcePath::from("a.src")],
         hosted: &[],
         catalog: crate::scan::concepts::catalog_snapshot::service_test::snapshot(),
-        groups: BTreeMap::from([(key, dispatch_group())]),
+        groups: BTreeMap::from([(key, group)]),
         target_languages: FxHashSet::default(),
         cut_bindings: [BindingPlace(Count::from(1_usize))].into_iter().collect(),
         open_counters: OpenCounters::default(),
@@ -748,7 +749,7 @@ fn run_turns(
 }
 
 fn check_dispatch(calls: Arc<AtomicU32>, nodes: impl NodeFactoryServicePort<TestStore, Off>) {
-    let (findings, counters, frontiers) = dispatch_turns(calls, nodes);
+    let (findings, counters, frontiers) = dispatch_turns(dispatch_group(), calls, nodes);
     assert_eq!(u64::from(counters.skipped), 1);
     assert_eq!(u64::from(counters.certified), 1);
     assert_eq!(u64::from(counters.evaluated), 3);
@@ -797,4 +798,35 @@ fn screened_rules_bypass_both_node_factories_and_each_outcome_is_counted_once() 
     );
     assert_eq!(recorded.into_inner(), ["local", "cut"]);
     assert_eq!(calls.load(Ordering::Relaxed), 2);
+}
+
+#[test]
+fn missing_split_binding_counts_the_refusal_and_preserves_its_frontier() {
+    let mut group = dispatch_group();
+    let split = BindingPlace(Count::from(1_usize));
+    let _old = group
+        .place_to_binding
+        .insert(split, BindingNumber(Count::from(99_usize)));
+    let (findings, counters, frontiers) =
+        dispatch_turns(group, Arc::new(AtomicU32::new(0)), real_nodes());
+    // The local execution is interrupted. Both split requests lack the same binding,
+    // including the one whose screening verdict alone cannot prove absence.
+    assert_eq!(u64::from(counters.refused), 3);
+    assert_eq!(findings.rules.len(), 5);
+    assert!(matches!(
+        findings.rules[2].answer,
+        RuleAnswer::Refused(FileRefusal::Operator(OperatorFault::Interrupted))
+    ));
+    assert_eq!(frontiers.len(), 2);
+    for (request, frontier) in [3_u32, 4].into_iter().zip(&frontiers) {
+        assert!(matches!(
+            findings.rules[usize::try_from(request).expect("fixture index")].answer,
+            RuleAnswer::Refused(FileRefusal::Unbound(_))
+        ));
+        assert_eq!(frontier.request, RequestPlace::from(request));
+        assert!(matches!(
+            frontier.kind,
+            QueuedFrontierKind::Refused(FileRefusal::Unbound(_))
+        ));
+    }
 }

@@ -59,8 +59,9 @@ use ryo_plan::partition::types::{CrossingBound, NodeDemand, RuleCut};
 use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::bind::types::BindLanguage;
 use ryo_programs::bind::types::BindRequest;
-use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::bind::types::InputSource;
+use ryo_programs::bind::types::{BoundCutView, BoundEmitView, BoundNodeView, BoundPrograms};
+use ryo_programs::load::errors::RuleRefusal;
 use ryo_relations::description::types::LanguageName;
 
 use ryo_relations::catalog::types::{Expansions, NameRef, RelationLookup};
@@ -534,7 +535,7 @@ where
         let upfront_index =
             self.upfront
                 .build(catalog, &vocab.walk, &bound, Count::from(places.len()));
-        let release_schedule = build_release_schedule(&bound, Count::from(places.len()));
+        let release_schedule = build_release_schedule(&bound, places, &mut refusals);
         let requirement_programs = ScreenPlan::from(&screens).requirement_programs;
         let reserved = self.build_reserved_words_from_parts(absent, &vocab.reserved_ids, &mut dict);
         let frozen_dict = self.dictionaries.freeze(dict);
@@ -878,101 +879,88 @@ fn collect_job_host_metadata<P, H>(
 }
 
 /// Recursively collects step ordinals referenced by a [`NodeDemand`] tree.
-fn collect_demand_nodes(
-    bound: &BoundPrograms,
+fn collect_demand_nodes<'a>(
+    bound: &'a BoundPrograms,
     binding: BindingNumber,
     demand: &NodeDemand,
     out: &mut Vec<PlanNodeId>,
-) {
+) -> Result<(), &'a RuleRefusal> {
     match demand {
         NodeDemand::Column { step, .. } => {
-            if let Ok(node) =
-                ryo_programs::bind::types::BoundNodeView::from((bound, binding, *step)).0
-            {
-                out.push(node);
-            }
+            out.push(BoundNodeView::from((bound, binding, *step)).0?)
         }
         NodeDemand::Children(inner, _)
         | NodeDemand::Below(inner, _)
-        | NodeDemand::Above(inner, _) => collect_demand_nodes(bound, binding, inner, out),
+        | NodeDemand::Above(inner, _) => collect_demand_nodes(bound, binding, inner, out)?,
         NodeDemand::Union(parts) => {
             for part in parts {
-                collect_demand_nodes(bound, binding, part, out);
+                collect_demand_nodes(bound, binding, part, out)?;
             }
         }
     }
+    Ok(())
+}
+
+/// Resolve all roots before marking a live range. A missing step invalidates
+/// this binding, including any already resolved siblings in the same cut.
+fn binding_roots<'a>(
+    bound: &'a BoundPrograms,
+    binding: BindingNumber,
+    stack: &mut Vec<PlanNodeId>,
+) -> Result<(), &'a RuleRefusal> {
+    match BoundCutView::from((bound, binding)).0? {
+        RuleCut::FileLocal => stack.push(BoundEmitView::from((bound, binding)).0?.node),
+        RuleCut::Split(cut) => {
+            for crossing in &cut.crossing {
+                stack.push(BoundNodeView::from((bound, binding, crossing.step)).0?);
+                match &crossing.bound {
+                    CrossingBound::All => {}
+                    CrossingBound::BelowAncestorDomain(step) => {
+                        stack.push(BoundNodeView::from((bound, binding, *step)).0?)
+                    }
+                    CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => {
+                        collect_demand_nodes(bound, binding, nodes, stack)?
+                    }
+                }
+            }
+        }
+        RuleCut::ProjectOnly => {}
+    }
+    Ok(())
 }
 
 /// Precomputes the static `[first_turn..=last_turn]` liveness intervals, CSR release schedule,
 /// and deterministic linear-scan [`ryo_operators::run::types::SlotColoring`] for every per-file plan node in
 /// `bound`.
-fn build_release_schedule(bound: &BoundPrograms, binding_count: Count) -> ReleaseSchedule {
-    let count = usize::from(binding_count);
+pub(super) fn build_release_schedule(
+    bound: &BoundPrograms,
+    places: &[BindingPlace],
+    refusals: &mut FxHashMap<BindingPlace, BindingRefusal>,
+) -> ReleaseSchedule {
+    let count = places.len();
+    let binding_count = Count::from(count);
     let plan = ryo_programs::bind::types::BoundPlanView::from((bound)).0;
     let total_nodes =
         usize::from(ryo_operators::prepare::types::PreparedOverview::from(plan).node_count);
-    if count <= 1_usize || total_nodes == 0_usize {
-        return ReleaseSchedule::default();
-    }
-
-    let mut first_turn: Vec<Option<ReleaseTurn>> = vec![None; total_nodes];
-    let mut last_turn: Vec<Option<ReleaseTurn>> = vec![None; total_nodes];
-    let mut visited_turn: Vec<usize> = vec![usize::MAX; total_nodes];
-    let mut stack: Vec<PlanNodeId> = Vec::new();
-
-    for turn in 0..count {
+    let scheduled = count > 1 && total_nodes > 0;
+    let capacity = if scheduled { total_nodes } else { 0 };
+    let mut first_turn: Vec<Option<ReleaseTurn>> = vec![None; capacity];
+    let mut last_turn: Vec<Option<ReleaseTurn>> = vec![None; capacity];
+    let mut visited_turn: Vec<usize> = vec![usize::MAX; capacity];
+    let mut stack = Vec::new();
+    for (turn, &place) in places.iter().enumerate() {
         let binding_num = BindingNumber(Count::from(turn));
-        if ryo_programs::bind::types::BoundReadsView::from((bound, binding_num))
-            .0
-            .is_err()
-        {
+        if refusals.contains_key(&place) {
             continue;
         }
         stack.clear();
-        let Ok(cut) = ryo_programs::bind::types::BoundCutView::from((bound, binding_num)).0 else {
+        if let Err(reason) = binding_roots(bound, binding_num, &mut stack) {
+            let _previous = refusals.insert(place, BindingRefusal::from(reason.to_string()));
             continue;
-        };
-        match cut {
-            RuleCut::FileLocal => {
-                if let Ok(emit) =
-                    ryo_programs::bind::types::BoundEmitView::from((bound, binding_num)).0
-                {
-                    stack.push(emit.node);
-                }
-            }
-            RuleCut::Split(cut) => {
-                for crossing in &cut.crossing {
-                    if let Ok(node) = ryo_programs::bind::types::BoundNodeView::from((
-                        bound,
-                        binding_num,
-                        crossing.step,
-                    ))
-                    .0
-                    {
-                        stack.push(node);
-                    }
-                    match &crossing.bound {
-                        CrossingBound::All => {}
-                        CrossingBound::BelowAncestorDomain(step) => {
-                            if let Ok(node) = ryo_programs::bind::types::BoundNodeView::from((
-                                bound,
-                                binding_num,
-                                *step,
-                            ))
-                            .0
-                            {
-                                stack.push(node);
-                            }
-                        }
-                        CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => {
-                            collect_demand_nodes(bound, binding_num, nodes, &mut stack);
-                        }
-                    }
-                }
-            }
-            RuleCut::ProjectOnly => continue,
         }
-
+        if !scheduled {
+            continue;
+        }
         while let Some(nid) = stack.pop() {
             let Ok(idx) = usize::try_from(u32::from(nid)) else {
                 continue;
@@ -1004,6 +992,9 @@ fn build_release_schedule(bound: &BoundPrograms, binding_count: Count) -> Releas
         }
     }
 
+    if !scheduled {
+        return ReleaseSchedule::default();
+    }
     let coloring = compute_slot_coloring(plan, &first_turn, &last_turn);
     pack_release_schedule(plan, &last_turn, binding_count, coloring)
 }

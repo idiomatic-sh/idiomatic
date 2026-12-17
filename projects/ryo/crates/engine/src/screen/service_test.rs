@@ -63,7 +63,8 @@ use ryo_operators::compare::types::WholeNumber;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_resources::types::OpenFileBytes;
-use ryo_operators::file_run::interface::FileRunServicePort as _;
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
+use ryo_operators::run::interface::RunServicePort as _;
 use ryo_operators::operands::types::CountMark;
 use ryo_operators::operands::types::ProbeMark;
 use ryo_operators::operands::types::RowCondition;
@@ -1367,7 +1368,7 @@ fn eval_spans_screen_off(
         absent: ProgramAbsentWordView::from(programs).0,
         dict: wiring::dictionaries(Off).layer(ProgramSymbolsView::from(programs).0),
     };
-    ryo_operators::file_run::factory::new(&mut runner, &mut inputs, &mut resources)
+    runner.file()(&mut inputs, &mut resources)
         .run(plan, emit.node)
         .expect("evaluate rule");
     let NodeRows::Materialized(reader) = runner.rows(emit.node) else {

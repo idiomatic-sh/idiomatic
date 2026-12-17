@@ -6,7 +6,7 @@ use super::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, ResolvedRuleGroup, RuleDispatchState,
     RuleLoopContext, RuleOutputs, RuleTarget,
 };
-use crate::answers::interface::{AnswersServicePort, LocationsServicePort as _};
+use crate::answers::interface::{AnswersServicePort, LocationsServicePort};
 use crate::answers::types::AnswerPlace;
 use crate::answers::types::CertifiedLocationContext;
 use crate::completeness::interface::CompletenessServicePort as _;
@@ -467,9 +467,7 @@ where
         ))
         .0
         {
-            Err(err) => {
-                RuleAnswer::Refused(FileRefusal::Unbound(BindingRefusal::from(err.to_string())))
-            }
+            Err(err) => active.refuse_binding(BindingRefusal::from(err.to_string())),
             Ok(RuleCut::Split(split_cut)) => active.evaluate_cut_rule(split_cut, partials),
             Ok(RuleCut::FileLocal) => active.evaluate_local_rule(partials),
             Ok(RuleCut::ProjectOnly) => {
@@ -565,12 +563,15 @@ where
                 tree: target.tree_ref,
             };
             let mut locate = |span| (self.locate)(span, source_bytes);
-            let res = <Nodes::Publisher as AnswersServicePort>::Locations::from((
-                self.dispatch.eval.publisher(),
-                buffers,
-                &mut locate,
-            ))
-            .publish_locations(answer_words, &ctx);
+            let res = LocationsServicePort::publish_locations(
+                &mut <Nodes::Publisher as AnswersServicePort>::Locations::from((
+                    self.dispatch.eval.publisher(),
+                    buffers,
+                    &mut locate,
+                )),
+                answer_words,
+                &ctx,
+            );
             return Ok(match res {
                 Ok(rows) if usize::from(rows.rows()) > 0_usize => {
                     outcomes::inc_rule(&mut counters.certified);
@@ -607,6 +608,26 @@ where
     Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
     I: Instruments,
 {
+    /// Keep lookup failures in the same accounting and frontier stream as dispatch refusals.
+    fn refuse_binding(&mut self, reason: BindingRefusal) -> RuleAnswer<S> {
+        let refusal = FileRefusal::Unbound(reason);
+        let target = self.rule.target;
+        outcomes::inc_rule(&mut self.rule.outputs.counters.refused);
+        self.rule
+            .dispatch
+            .instruments
+            .outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
+        if target.is_cut == Presence::Present {
+            self.rule.outputs.queued_frontiers.push(QueuedFrontier {
+                binding: target.enabled.binding,
+                request: target.enabled.request,
+                group: Some(target.key),
+                kind: QueuedFrontierKind::Refused(refusal.clone()),
+            });
+        }
+        RuleAnswer::Refused(refusal)
+    }
+
     /// Strict descendants of `seeds` strictly below `limit`, returned sorted and distinct.
     #[must_use = "Use the sorted descendant positions to restrict bounded crossings."]
     fn descendants_of(&self, seeds: &[Position], limit: Position) -> Vec<Position> {
@@ -734,9 +755,7 @@ where
         {
             Ok(crossings) => crossings,
             Err(err) => {
-                return RuleAnswer::Refused(FileRefusal::Unbound(BindingRefusal::from(
-                    err.to_string(),
-                )));
+                return self.refuse_binding(BindingRefusal::from(err.to_string()));
             }
         };
         let carry_start = instruments.enter(ScanPoint::RuleCarry.into());
@@ -1109,9 +1128,7 @@ where
             Ok(emit) => emit,
             Err(err) => {
                 instruments.leave(rule_eval_start, &[]);
-                return RuleAnswer::Refused(FileRefusal::Unbound(BindingRefusal::from(
-                    err.to_string(),
-                )));
+                return self.refuse_binding(BindingRefusal::from(err.to_string()));
             }
         };
         let local_req = LocalEmitRequest {

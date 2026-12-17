@@ -191,5 +191,5 @@ pub enum ScanError {
     Walk(#[from] WalkError),
     /// Populating a live project layout failed for this file.
     #[error("project tables failed for file: {0}")]
-    ProjectTablesServicePort(FileRefusal),
+    ProjectTables(FileRefusal),
 }

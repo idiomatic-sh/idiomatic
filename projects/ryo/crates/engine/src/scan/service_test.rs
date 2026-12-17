@@ -332,14 +332,14 @@ impl WholeFileOpenersServicePort for AbortOpeners {
     }
 }
 #[derive(Default)]
-pub(super) struct RecordingSink {
-    pub(super) manifests: Vec<(FileId, ManifestText)>,
-    pub(super) carry_calls: usize,
-    pub(super) carry_failure: Option<TableError>,
-    pub(super) states: Vec<(BindingPlace, bool, bool)>,
+pub(crate) struct RecordingSink {
+    pub(crate) manifests: Vec<(FileId, ManifestText)>,
+    pub(crate) carry_calls: usize,
+    pub(crate) carry_failure: Option<TableError>,
+    pub(crate) states: Vec<(BindingPlace, bool, bool)>,
 }
 
-pub(super) struct RecordingWriter<'a>(&'a mut RecordingSink);
+pub(crate) struct RecordingWriter<'a>(&'a mut RecordingSink);
 impl<'a, W> From<(&'a mut RecordingSink, W)> for RecordingWriter<'a> {
     fn from((sink, _): (&'a mut RecordingSink, W)) -> Self {
         Self(sink)
@@ -518,7 +518,7 @@ fn check<
         ))
         .scan(file, &mut findings)
         .status,
-        Err(ScanError::ProjectTablesServicePort(FileRefusal::OverBudget))
+        Err(ScanError::ProjectTables(FileRefusal::OverBudget))
     );
     scratch.close();
 }

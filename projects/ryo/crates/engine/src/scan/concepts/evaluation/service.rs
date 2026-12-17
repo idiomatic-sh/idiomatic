@@ -966,7 +966,7 @@ where
             Err(refusal) => {
                 self.instruments.leave(proj_start, &[]);
                 let _failed = self.reset_group_file_state(core, counters);
-                return Err(ScanError::ProjectTablesServicePort(refusal));
+                return Err(ScanError::ProjectTables(refusal));
             }
         };
         counters.visit_projects = populated.visit_projects;
