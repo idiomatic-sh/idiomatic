@@ -4,7 +4,7 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 8 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
-| [Asset bugs](#asset-bugs) | 134 | 23 |
+| [Asset bugs](#asset-bugs) | 135 | 23 |
 | [Asset updates](#asset-updates) | 4 | 11 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
@@ -44,6 +44,7 @@ Use the tool sections for behavior shared across projects. Use the asset section
 
 ## Asset bugs
 
+- [x] **Private service groups lost replay coverage.** Open PR. Moving an implementation from a service file into its declared private modules hid 21 call paths in Operators. [#1126](https://github.com/idiomatic-sh/idiomatic/commit/716882ed7) checks the groups and follows their service methods. A disconnected operation stays red in the rule scenario. Validated locally with TM 0.1.9.
 - [x] **A service rule tried to judge assertions.** Moving the same expected rows to a named constant added a finding. Changing 11 to 999 inline added none. [#1126](https://github.com/idiomatic-sh/idiomatic/commit/c895129a3) keeps unit ownership and checker wiring separate. TM validates the structure. Rust and replays compare answers. Earlier entries about matching specific assertion forms are historical.
 
 - [x] **A shadowed result constructor could certify a borrowed reader.** [#1126](https://github.com/idiomatic-sh/idiomatic/commit/216abbd06) · TM accepted a local substitute for `Ok` in the new shared-reader proof. Reproduced, then rejected. Negative scenarios also cover a substituted assertion and inequality.
