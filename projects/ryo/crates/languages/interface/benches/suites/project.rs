@@ -15,6 +15,8 @@ use ryo_language::connection::concepts::language_port::interface::LanguagePortSe
 use ryo_language::connection::concepts::language_port::types::{FileNote, ProjectAnswer};
 use ryo_language::connection::concepts::manifest::types::{ManifestInput, ManifestSink, Resolved};
 use ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort as _;
+use ryo_language::connection::concepts::project_rows;
+use ryo_language::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use ryo_language::connection::concepts::project_rows::types::Delivery;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::errors::ProjectError;
@@ -41,11 +43,9 @@ pub(crate) struct ProjectObserved {
     workspace_rows: u64,
     /// Total `package-dependency` rows emitted by `LinkedProject::project`.
     dep_rows: u64,
-    /// Total per-file project rows drained via `ProjectFileRows::drain_into`.
     file_rows: u64,
     /// Total refused manifests reported by `LinkedProject::project`.
     refused: u64,
-    /// Coverage checks passing on `LinkedProject`.
     coverage_ok: bool,
 }
 
@@ -116,7 +116,9 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
             ManifestSink::from(&mut rows),
         );
         let mut counter = ProjectRowCounter::default();
-        let _delivered = Delivery::from((&mut rows, &mut counter));
+        let mut validated = ProjectFileRows::default();
+        ProjectRowsServicePort::deliver(&project_rows::factory::new(Off), rows, &mut validated);
+        let _delivered = Delivery::from((&mut validated, &mut counter));
         if counter.workspace_rows != workspace_rows {
             return Err(ReplayError::new(
                 "workspace reader disagrees with captured member count",

@@ -8,9 +8,27 @@ use divan::{Bencher, Divan};
 use file_roles::{BindingReplay, FileRoleReplay};
 use instrumentation::{Instruments, Off};
 use kind_requests::KindReplay;
+use numbered_fake::BatchWalkFactory;
 use project_requests::{ReceiptReplay, StateReplay};
+use ryo_language::author::concepts::diagnostics;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
-use ryo_language::author::concepts::{diagnostics, token_words};
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::{LanguageConnection, RenderSupport};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::walk::concepts::parse_memory::errors::{
+    NamingContractError, ParseMemoryError, ScratchShrinkError,
+};
+use ryo_language::walk::concepts::parse_memory::factory as memory_factory;
+use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort;
+use ryo_language::walk::concepts::parse_memory::types::{
+    BrokenManifestProbe, ParseMemoryMultiplier, ParseMemoryReport, ScratchShrinkReport,
+};
+use ryo_language::walk::concepts::parse_memory::types::{
+    HeapBytes, ParseMemorySample, ScratchShrinkSample,
+};
+
 use ryo_language::author::types::{PrimaryFileRole, ProjectDependencies};
 use ryo_language::connection::concepts::fixed;
 use ryo_language::project::interface::ProjectServicePort;
@@ -34,7 +52,7 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
 use ryo_language::author::concepts::targets::types::WrittenTarget;
 use ryo_language::author::types::{ByteSlice, SourcePath};
-use ryo_language::walk::concepts::numbered::types::OrdinaryRegistration;
+
 use ryo_replay::{ReplayError, Suite};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_table::table::types::{NameText, Offset, Position};
@@ -131,7 +149,7 @@ fn symbols<I>(kit: I) -> (I, impl Dictionaries<Instruments = I>)
 where
     I: Instruments,
 {
-    let dictionaries = crate::fixture_symbols::new(kit.clone());
+    let dictionaries = fixture_symbols::new(kit.clone());
     (kit, dictionaries)
 }
 /// Replay all four language interface services across the standard four-corpus matrix.
@@ -172,7 +190,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_with::<Binary64Replay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/negative_zero/case.toml"),
         |kit| {
-            crate::fixture_inputs::decoded(kit.at_point(
+            fixture_inputs::decoded(kit.at_point(
                 "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
             ))
         },
@@ -232,15 +250,16 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
             kit.at_point("ryo_language::connection::concepts::fixed::service::FixedService.fixed"),
         )
     })?;
-    let registration = |kit| {
+    let registration = |kit: ComponentKit| {
         let (kit, dictionaries, trees) = bindings(kit);
         let project_kit = kit.clone();
+        let tree_kit = kit.clone();
+        let tree_symbols = dictionaries.clone();
+        let tree_storage = trees.clone();
         (
-            kit,
-            dictionaries,
-            trees,
-            token_words::factory::new(author_fixture::table(), Off),
-            connection_builder::cells(),
+            kit.clone(),
+            move || connection_fake::grammar_walk(tree_kit, tree_symbols, tree_storage),
+            move || connection_fake::fact_walk(kit, dictionaries, trees),
             move || ryo_language::link!(@project connection_fake::ConnProject,project_kit.clone()),
         )
     };
@@ -251,14 +270,14 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
     suite.run_with::<LinkedVocabularyReplay<true>, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/projection/case.toml"),
         |kit| {
-            registration(kit.at_point(
+            (registration(kit.at_point(
                 "ryo_language::connection::concepts::vocabulary::service::VocabularyExport.project",
-            ))
+            )),connection_requests::linked_port)
         },
     )?;
     suite.run_with::<LinkedVocabularyReplay<false>, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/vocabularies/case.toml"),
-        |kit| registration(kit.at_point("language.linked_vocabularies")),
+        |kit| (registration(kit.at_point("language.linked_vocabularies")),connection_requests::linked_port),
     )?;
     suite.run_corpus_matrix_with::<ConnectionReplay, _>(subject_dir, |kit| {
         let (kit, dictionaries, trees) = bindings(kit);
@@ -278,18 +297,12 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
         (kit, dictionaries, store_table::open_worker(Off))
     })?;
     suite.run_corpus_matrix_with::<WalkReplay, _>(subject_dir, |kit| {
-        let (kit, words, trees) = bindings(kit);
-        (
-            kit,
-            words,
-            OrdinaryRegistration(
-                ryo_language::author::concepts::token_words::factory::new(
-                    author_fixture::table(),
-                    Off,
-                ),
-                trees,
-            ),
-        )
+        (kit.clone(), move |workers| walk::bind(kit, workers))
+    })?;
+    suite.run_corpus_matrix_with::<VocabularyReplay<true>, _>(subject_dir, |kit| {
+        bindings(kit.at_point(
+            "ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table",
+        ))
     })?;
     suite.run_corpus_matrix_with::<VocabularyReplay, _>(subject_dir, |kit| {
         bindings(kit.at_point("language.vocabulary.freeze"))
@@ -297,20 +310,25 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
     suite.run::<WalkRequestsKeyReplay>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/walk/keyed_fill/case.toml"),
     )?;
-    suite.run::<ParseMemoryReplay>(
+    suite.run_with::<ParseMemoryReplay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/walk/parse_memory/case.toml"),
+        |kit| (kit, memory_language),
     )?;
-    suite.run::<ScratchReplay>(
+    suite.run_with::<ScratchReplay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/walk/scratch_shrink/case.toml"),
+        |kit| (kit, memory_language),
     )?;
     suite.run_corpus_matrix_with::<VisitReplay<false>, _>(subject_dir, |kit| {
-        bindings(kit.at_point("language.token_words"))
+        let kit = kit.at_point("language.token_words");
+        (kit.clone(), move |workers| walk::bind(kit, workers))
     })?;
     suite.run_corpus_matrix_with::<NumberedReplay, _>(subject_dir, |kit| {
-        bindings(kit.at_point("language.walk"))
+        let kit = kit.at_point("language.walk");
+        (kit.clone(), move |workers| walk::bind(kit, workers))
     })?;
     suite.run_corpus_matrix_with::<VisitReplay<true>, _>(subject_dir, |kit| {
-        bindings(kit.at_point("language.numbered_visit"))
+        let kit = kit.at_point("language.numbered_visit");
+        (kit.clone(), move |workers| walk::bind(kit, workers))
     })?;
     Ok(())
 }
@@ -345,7 +363,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
         }
         let (classed, distinct) = author::index_shapes_and_keys(&elements, &mut shapes, &mut keys);
         let target_svc = ryo_language::author::concepts::targets::factory::new(Off);
-        let decoded_svc = crate::fixture_inputs::decoded(Off);
+        let decoded_svc = fixture_inputs::decoded(Off);
         let mut float_buf = FloatBuffer::default();
         let mut resolved_len = 0_usize;
         for idx in 0_usize..spans.len() {
@@ -668,4 +686,99 @@ impl WalkRequestsKeyReplay {
     pub(crate) fn measure_key(kit: &ComponentKit, declared: &[Column], requested: Column) -> Count {
         ryo_language::walk::factory::new(kit).key_ordinal(declared, requested)
     }
+}
+
+#[path = "../tests/support/numbering/builder.rs"]
+mod numbering;
+
+#[path = "../tests/support/visit/builder.rs"]
+mod visit_fixture;
+
+impl ParseMemoryReplay {
+    /// This replay provider accepts every path, has no per-file project, and does not render.
+    pub(crate) fn check_contracts<W: WalkEngineServicePort, P: LinkedServicePort>(
+        linked: &LanguageConnection<W, P>,
+        bytes: &[u8],
+    ) -> Result<(), ReplayError> {
+        let mut service = memory_factory::new(Off, linked, || HeapBytes::default());
+        let path = SourcePath::from("contract.fixture");
+        let source = ByteSlice::from(bytes);
+        let naming = service.check_naming_routing(path, SourcePath::from("foreign.data"), source);
+        if naming != Err(NamingContractError::UnrecognizedPathAccepted) {
+            return Err(ReplayError::new(format!("unexpected routing {naming:?}")));
+        }
+        service
+            .check_project_wanted_gate(BrokenManifestProbe::None, PerFileSupport::Unsupported)
+            .map_err(|e| ReplayError::new(e.to_string()))?;
+        service
+            .check_render_capability(path, source, RenderSupport::Unsupported)
+            .map_err(|e| ReplayError::new(e.to_string()))
+    }
+
+    /// Measure one prepared sample through the production walk service.
+    pub(crate) fn measure<W: WalkEngineServicePort, P: LinkedServicePort>(
+        (linked, source, ceiling, peaks, kit): &mut (
+            LanguageConnection<W, P>,
+            Vec<u8>,
+            ParseMemoryMultiplier,
+            [usize; 2],
+            ComponentKit,
+        ),
+    ) -> (Result<ParseMemoryReport, ParseMemoryError>, usize) {
+        let mut calls = 0_usize;
+        let result = memory_factory::new(kit.clone(), linked, || {
+            let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
+            calls += 1;
+            HeapBytes::from(bytes)
+        })
+        .check_multiplier(ParseMemorySample {
+            path: SourcePath::from("contract.fixture"),
+            source: ByteSlice::from(source.as_slice()),
+            max_multiplier: *ceiling,
+        });
+        (result, calls)
+    }
+}
+
+impl ScratchReplay {
+    /// Measure one prepared sample through the production walk service.
+    pub(crate) fn measure<W: WalkEngineServicePort, P: LinkedServicePort>(
+        (linked, large, tiny, limit, live, kit): &mut (
+            LanguageConnection<W, P>,
+            Vec<u8>,
+            Vec<u8>,
+            HeapBytes,
+            [usize; 3],
+            ComponentKit,
+        ),
+    ) -> (Result<ScratchShrinkReport, ScratchShrinkError>, usize) {
+        let mut calls = 0_usize;
+        let result = memory_factory::new(kit.clone(), linked, || {
+            let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
+            calls += 1;
+            HeapBytes::from(bytes)
+        })
+        .check_scratch_high_water_shrink(ScratchShrinkSample {
+            path: SourcePath::from("contract.fixture"),
+            large_source: ByteSlice::from(large.as_slice()),
+            tiny_source: ByteSlice::from(tiny.as_slice()),
+            max_retained_bytes: *limit,
+        });
+        (result, calls)
+    }
+}
+
+fn memory_language(
+    kit: ComponentKit,
+    walk: BatchWalkFactory<ComponentKit>,
+) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, FixedNamesError>
+{
+    ryo_language::link!(
+        "bench-lang",
+        walk: walk,
+        project: connection_fake::ConnProject,
+        dictionaries: fixture_symbols::new(kit.clone()),
+        cells:ryo_relations::cells::factory::new(Off),catalog:fixture_terms::catalog(kit.clone()),description:numbering::description(kit.clone()),instruments: kit.clone(),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),fixture_trees::new(kit.clone()),kit.clone()),
+    )
 }

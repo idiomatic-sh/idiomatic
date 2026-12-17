@@ -8,7 +8,8 @@ use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
 use crate::connection::concepts::fill_item::interface::FillItemServicePort as FillItem;
 use crate::connection::concepts::filler_writer;
-use crate::connection::concepts::filler_writer::interface::FillerWriterServicePort as _;
+use crate::connection::concepts::filler_writer::interface::BatchServicePort as _;
+use crate::connection::concepts::filler_writer::interface::FillerWriterServicePort;
 use crate::connection::concepts::filler_writer::types::FillResult;
 use crate::connection::concepts::fillers::interface::SyntaxRenderer;
 use crate::connection::concepts::fillers::interface::{
@@ -31,7 +32,6 @@ use ryo_operators::prepare::types::Demand;
 use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
-use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::types::Dictionary;
@@ -48,15 +48,20 @@ impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
 
 /// Encoding and measurement policy shared by the worker sessions.
 pub(super) struct FactsService<E, I> {
-    cells: E,
+    writers: E,
     instruments: I,
 }
 impl<E, I: Instruments> FactsService<E, I> {
-    pub(super) fn new(cells: E, instruments: I) -> Self {
-        Self { cells, instruments }
+    pub(super) fn new(writers: E, instruments: I) -> Self {
+        Self {
+            writers,
+            instruments,
+        }
     }
 }
-impl<E: CellsServicePort + Send + Sync, I: Instruments> FactsServicePort<I> for FactsService<E, I> {
+impl<E: FillerWriterServicePort + Send + Sync, I: Instruments> FactsServicePort<I>
+    for FactsService<E, I>
+{
     fn spelling<'a>(
         &self,
         token: TokenText<'a>,
@@ -85,7 +90,7 @@ impl<'a, S, W> From<(&'a S, &'a W)> for FactsReader<'a, S, W> {
         Self::with(policy, worker)
     }
 }
-impl<W: Fillers<Instruments = I>, E: CellsServicePort + Send + Sync, I: Instruments>
+impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort + Send + Sync, I: Instruments>
     WorkerFactsServicePort for FactsReader<'_, FactsService<E, I>, W>
 {
     type Worker = W;
@@ -98,7 +103,7 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort + Send + Sync, I: Instrume
         Self::File::with(
             self.worker,
             file,
-            &self.policy.cells,
+            &self.policy.writers,
             &self.policy.instruments,
         )
     }
@@ -110,20 +115,20 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort + Send + Sync, I: Instrume
 pub(super) struct FileFactsReader<'a, 'f, W: Fillers, E, I> {
     worker: &'a W,
     file: &'a mut W::File<'f>,
-    cells: &'a E,
+    writers: &'a E,
     instruments: &'a I,
 }
 impl<'a, 'f, W: Fillers, E, I> FileFactsReader<'a, 'f, W, E, I> {
     pub(super) fn with(
         worker: &'a W,
         file: &'a mut W::File<'f>,
-        cells: &'a E,
+        writers: &'a E,
         instruments: &'a I,
     ) -> Self {
         Self {
             worker,
             file,
-            cells,
+            writers,
             instruments,
         }
     }
@@ -164,13 +169,13 @@ impl<'a, 'b, F, T> From<(&'a mut F, &'a mut [&'b mut T])> for NamedBatchWriter<'
 /// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.
 macro_rules! fill_arm {
     (
-        $module:ident, $walk:ident, $worker:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $cells:ident, $instruments:ident
+        $module:ident, $walk:ident, $worker:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $writers:ident
         item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
         class $class:ident, scope $scope:ident, notes $notes:ident, form NodeTable $nodes:tt,
         columns $columns:tt
     ) => {};
     (
-        $module:ident, $walk:ident, $worker:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $cells:ident, $instruments:ident
+        $module:ident, $walk:ident, $worker:ident, $file:ident, $relation:ident, $demand:ident, $words:ident, $out:ident, $writers:ident
         item $item:ident, row $row:tt, column $column:tt, expected $expected:tt,
         class $class:ident, scope $scope:ident, notes $notes:ident, form Filled $key:tt,
         size $size:ident, keys $keys:tt,
@@ -190,7 +195,7 @@ macro_rules! fill_arm {
                 }
             }
             let producer=Provider::<$walk>($worker,$file,$words,$demand);
-            return filler_writer::factory::new::<Item,WIDTH>($out,$cells,producer,$instruments).run();
+            return E::Batch::<'_,Item,_,_>::from(($writers,$out,producer)).run::<WIDTH>();
         }
     };
 }
@@ -198,7 +203,7 @@ macro_rules! fill_arm {
 /// Generates `FactSource` dispatch for every `Filled` catalog relation.
 macro_rules! file_source_answers {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
-        impl<W, E:CellsServicePort, I,T:TableFill> FactsWriter<'_, FileFactsReader<'_, '_, W,E,I>,T>
+        impl<W, E:FillerWriterServicePort, I,T:TableFill> FactsWriter<'_, FileFactsReader<'_, '_, W,E,I>,T>
         where
             W: Fillers<Instruments=I>,
             I: Instruments,
@@ -212,14 +217,11 @@ macro_rules! file_source_answers {
             ) -> FillResult {
                 let worker = self.facts.worker;
                 let file = &mut *self.facts.file;
-                let instruments = self.facts.instruments;
-                let cells=self.facts.cells;
+
+                let writers=self.facts.writers;
                 let out=&mut *self.output;
-                $( $( ::ryo_relations::$module!(fill_arm, $module, W, worker, file, relation, demand, words, out, cells, instruments); )* )*
-                FillResult {
-                    answer: FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
-                    rows: CountAmount::from(0_u64),
-                }
+                $( $( ::ryo_relations::$module!(fill_arm, $module, W, worker, file, relation, demand, words, out, writers); )* )*
+                writers.refused(AbsenceCause::NoSuchConstruct)
             }
         }
 
@@ -229,7 +231,7 @@ macro_rules! file_source_answers {
 
 ryo_relations::each_relation!(file_source_answers);
 
-impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments> FileFactsServicePort
+impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments> FileFactsServicePort
     for FileFactsReader<'_, '_, W, E, I>
 {
     type Fill<'a, T>
@@ -273,7 +275,7 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments> FileFacts
     }
 }
 
-impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments, T: TableFill>
+impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T: TableFill>
     CatalogFillServicePort for FactsWriter<'_, FileFactsReader<'_, '_, W, E, I>, T>
 {
     fn fill(mut self, relation: Relation, demand: &Demand, words: &mut Dictionary) -> FactAnswer {
@@ -297,7 +299,7 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments, T: TableF
         outcome.answer
     }
 }
-impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments, T: TableFill>
+impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments, T: TableFill>
     NamedFillServicePort for NamedBatchWriter<'_, '_, FileFactsReader<'_, '_, W, E, I>, T>
 {
     fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
@@ -306,6 +308,9 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments, T: TableF
         let expected = request.relations.len();
         let raw_replies = match self.facts.worker.named() {
             NamedFills::Unsupported => vec![Err(WalkError::Unsupported); expected],
+            NamedFills::Provider(_) if self.output.len() != expected => {
+                vec![Err(WalkError::Library); expected]
+            }
             NamedFills::Provider(fill) => {
                 fill(self.facts.worker, self.facts.file, request, self.output)
             }
@@ -349,9 +354,10 @@ macro_rules! link {
     ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, cells: $cells:expr, catalog: $catalog:expr, description: $description:expr, instruments: $instruments:expr, register: $registrar:expr $(, publish: $publish:expr)? $(,)?) => {{
         let dictionaries = $dictionaries;
         let instruments = $instruments;
-        let registrar = &mut *$registrar;
+        let registrar = &*$registrar;
         let author = $crate::author::factory::new(::core::clone::Clone::clone(&dictionaries),::core::clone::Clone::clone(&instruments));
-        let facts = $crate::connection::concepts::facts::factory::new($cells,::core::clone::Clone::clone(&instruments));
+        let writers=$crate::connection::concepts::filler_writer::factory::new($cells,::core::clone::Clone::clone(&instruments));
+        let facts = $crate::connection::concepts::facts::factory::new(writers,::core::clone::Clone::clone(&instruments));
         let visits = $crate::connection::concepts::file_visit::factory::new(facts,::core::clone::Clone::clone(&instruments));
         let workers=$walk;
         let worker=$crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort::worker(&workers);
@@ -365,7 +371,7 @@ macro_rules! link {
             );
             let project = $crate::link!(@project $project, ::core::clone::Clone::clone(&instruments) $(, $plan)?);
             let connection = $crate::connection::factory::new(walk,project,instruments);
-            let name=::ryo_relations::description::types::LanguageName::from(::std::string::ToString::to_string(&$name));
+            let name=::core::convert::From::from(::std::string::ToString::to_string(&$name));
             let build=$crate::connection::types::LanguageBuild::from(::std::string::ToString::to_string($crate::language_crate_version!()));
             $crate::link!(@publish connection, name, build $(, $publish)?)
         })

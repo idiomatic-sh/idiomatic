@@ -170,6 +170,13 @@ calls = 12
 counts = { rows = 53 }
 outcomes = { written = 12 }
 
+# Each whole or keyed token-link row is encoded once before submission.
+[[points]]
+operation = "language.connection.fill_and_read"
+point = "relations.cells.encode-row"
+calls = 53
+counts = {}
+
 [[points]]
 operation = "language.connection.fill_and_read"
 point = "language.columns.submit"

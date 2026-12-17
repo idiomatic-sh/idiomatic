@@ -3,6 +3,7 @@ use core::fmt::Debug;
 use instrumentation::Instruments;
 use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
 use ryo_language::author::errors::FixedNamesError;
+use ryo_language::connection::concepts::facts::interface::FactsServicePort;
 use ryo_language::connection::concepts::{facts, file_visit};
 use ryo_language::walk::concepts::numbered;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
@@ -31,7 +32,7 @@ where
     let author = ryo_language::author::factory::new(dictionaries.clone(), kit.clone());
     let worker = workers.worker();
     let checked = CheckedVocabulary::try_from((&worker, author, &kit))?;
-    let visits = file_visit::factory::new(facts::factory::new(cells, kit.clone()), kit.clone());
+    let visits = file_visit::factory::new(facts(cells, kit.clone()), kit.clone());
     let catalog = crate::fixture_terms::catalog(kit.clone());
     let description = description(kit.clone());
     Ok(numbered::factory::new(
@@ -51,4 +52,13 @@ pub(crate) fn description(
     kit: impl Instruments,
 ) -> impl DescriptionServicePort + Send + Sync + 'static {
     description::factory::new(kit)
+}
+
+pub(crate) fn facts<I: Instruments>(
+    cells: impl CellsServicePort + Send + Sync + 'static,
+    kit: I,
+) -> impl FactsServicePort<I> {
+    let writers =
+        ryo_language::connection::concepts::filler_writer::factory::new(cells, kit.clone());
+    facts::factory::new(writers, kit)
 }

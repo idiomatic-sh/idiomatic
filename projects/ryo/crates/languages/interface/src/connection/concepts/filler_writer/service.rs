@@ -1,12 +1,15 @@
 //! `Rows<R::Row>` implementation and column-buffered fill runner for `FillerWriter`.
 
-use super::interface::{EmitServicePort, FillerWriterServicePort, ProducerServicePort};
+use super::interface::{
+    BatchServicePort, EmitServicePort, FillerWriterServicePort, ProducerServicePort,
+};
 use super::types::FillResult;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
 use core::marker::PhantomData;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::cells::interface::CellsServicePort;
+use ryo_relations::terms::types::AbsenceCause;
 use ryo_relations::{
     catalog::types::CatalogMembership,
     cells::interface::RelationsItem,
@@ -16,37 +19,50 @@ use ryo_relations::{
 };
 use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};
 
-/// Buffer one relation directly into the column spares.
-pub(super) struct FillerWriterService<'o, R, F: ?Sized, E, I, P, const WIDTH: usize> {
-    cells: &'o E,
-    instruments: &'o I,
+pub(super) struct FillerWriterService<E, I> {
+    cells: E,
+    instruments: I,
+}
+impl<E, I: Instruments> FillerWriterService<E, I> {
+    pub(super) fn new(cells: E, instruments: I) -> Self {
+        Self { cells, instruments }
+    }
+}
+impl<E: CellsServicePort, I: Instruments> FillerWriterServicePort for FillerWriterService<E, I> {
+    type Batch<'a, R, F, P>
+        = ColumnWriter<'a, Self, R, F, P>
+    where
+        Self: 'a,
+        R: RelationsItem + 'a,
+        F: TableFill + ?Sized + 'a,
+        P: ProducerServicePort<R> + 'a,
+        CatalogMembership: From<[R; 0]>;
+    fn refused(&self, cause: AbsenceCause) -> FillResult {
+        FillResult {
+            answer: FactAnswer::Refused(cause),
+            rows: CountAmount::from(0_u64),
+        }
+    }
+}
+pub(super) struct ColumnWriter<'o, S, R, F: ?Sized, P> {
+    owner: &'o S,
     out: &'o mut F,
     producer: P,
     relation: PhantomData<fn() -> R>,
 }
-
-impl<
-    'o,
-    R: RelationsItem,
-    F: TableFill + ?Sized,
-    E: CellsServicePort,
-    I: Instruments,
-    P: ProducerServicePort<R>,
-    const WIDTH: usize,
-> FillerWriterService<'o, R, F, E, I, P, WIDTH>
+impl<'o, S, R: RelationsItem, F: TableFill + ?Sized, P: ProducerServicePort<R>>
+    From<(&'o S, &'o mut F, P)> for ColumnWriter<'o, S, R, F, P>
 where
     CatalogMembership: From<[R; 0]>,
 {
-    pub(super) fn new(out: &'o mut F, cells: &'o E, producer: P, instruments: &'o I) -> Self {
-        const {
-            assert!(
-                WIDTH == size_of::<R::Words>() / size_of::<CellWord>(),
-                "relation width must match the column count"
-            );
-        }
+    fn from((owner, out, producer): (&'o S, &'o mut F, P)) -> Self {
+        Self::with(owner, out, producer)
+    }
+}
+impl<'o, S, R, F: ?Sized, P> ColumnWriter<'o, S, R, F, P> {
+    pub(super) fn with(owner: &'o S, out: &'o mut F, producer: P) -> Self {
         Self {
-            cells,
-            instruments,
+            owner,
             out,
             producer,
             relation: PhantomData,
@@ -60,26 +76,31 @@ impl<
     E: CellsServicePort,
     I: Instruments,
     P: ProducerServicePort<R>,
-    const WIDTH: usize,
-> FillerWriterServicePort for FillerWriterService<'_, R, F, E, I, P, WIDTH>
+> BatchServicePort for ColumnWriter<'_, FillerWriterService<E, I>, R, F, P>
 where
     CatalogMembership: From<[R; 0]>,
 {
     type Relation = R;
     type Producer = P;
-    fn run(self) -> FillResult {
+    fn run<const WIDTH: usize>(self) -> FillResult {
+        const {
+            assert!(
+                WIDTH == size_of::<R::Words>() / size_of::<CellWord>(),
+                "relation width must match the column count"
+            );
+        }
         let Self {
             out,
             producer,
-            instruments,
-            cells,
+            owner,
             ..
         } = self;
+        let instruments = &owner.instruments;
         let mut taken = None;
         let mut partial = None;
         let outcome = {
             let push = |row: R::Row| {
-                let words = cells.encode_row::<R>(row);
+                let words = owner.cells.encode_row::<R>(row);
                 if taken.is_none() {
                     let mut spares = [const { Vec::new() }; WIDTH];
                     for column in &mut spares {
@@ -94,9 +115,8 @@ where
                     }
                 }
             };
-            let mut writer = FillerWriterService::<R, _, _, _, _, WIDTH> {
-                cells,
-                instruments,
+            let mut writer = ColumnWriter::<_, R, _, _> {
+                owner,
                 out: &mut partial,
                 producer: push,
                 relation: PhantomData,
@@ -104,22 +124,9 @@ where
             P::Session::from((producer, &mut writer)).emit()
         };
         match outcome {
-            Fill::Absent(cause) => {
-                debug_assert!(
-                    taken.is_none(),
-                    "a filler returning Fill::Absent must not write rows before refusing",
-                );
-                if let Some(columns) = taken {
-                    for mut cells in columns {
-                        cells.clear();
-                        out.column(cells);
-                    }
-                }
-                FillResult {
-                    answer: FactAnswer::Refused(cause),
-                    rows: CountAmount::from(0_u64),
-                }
-            }
+            // Spares are owned by this batch. A late refusal discards them:
+            // column() publishes data, even when passed an empty vector.
+            Fill::Absent(cause) => owner.refused(cause),
             Fill::Written(extent) => {
                 let start = instruments.enter(PointName::from(LanguagePoint::SubmitColumns));
                 let row_count = if let Some(columns) = taken {
@@ -158,8 +165,8 @@ where
 
 /// While emitting, the service writes through the scoped column callback.
 /// Its output slot retains only the first partial report.
-impl<R: RelationsItem, E, I, const WIDTH: usize, Push: FnMut(R::Row)> Rows<R::Row>
-    for FillerWriterService<'_, R, Option<PartialRows>, E, I, Push, WIDTH>
+impl<R: RelationsItem, S, Push: FnMut(R::Row)> Rows<R::Row>
+    for ColumnWriter<'_, S, R, Option<PartialRows>, Push>
 where
     CatalogMembership: From<[R; 0]>,
 {

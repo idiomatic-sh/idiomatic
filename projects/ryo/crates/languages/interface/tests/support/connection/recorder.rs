@@ -3,8 +3,6 @@
 use crate::connection_builder::Choice;
 use crate::connection_fake::{ConnFileState, ConnWalk, Registration, STATIC_FIXED_NAMES};
 
-use instrumentation::Off;
-use ryo_language::connection::concepts::facts;
 use ryo_language::connection::concepts::facts::interface::WorkerFactsServicePort;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use ryo_language::connection::concepts::languages::types::Languages;
@@ -27,7 +25,7 @@ use std::sync::Arc;
 use crate::{connection_fake, language_capture};
 use ryo_language::author::types::{FixedNames, FixedWord};
 use ryo_language::connection::concepts::fixed::interface::FixedServicePort;
-use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as _;
+use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort;
 use ryo_language::connection::concepts::{language_port, languages, project_rows, vocabulary};
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
@@ -39,6 +37,18 @@ use ryo_replay::{
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_table::table::types::NameText;
 type Registry<T, W, P> = Languages<Choice<Arc<T>, Arc<W>>, P>;
+/// Assemble the complete registry before timing its projection.
+pub(crate) fn linked_port<
+    T: WalkEngine + 'static,
+    W: WalkEngine + 'static,
+    P: LinkedServicePort + 'static,
+>(
+    (registry, kit): (Registry<T, W, P>, ComponentKit),
+) -> impl LanguagePortServicePort {
+    let registrations =
+        languages::factory::new(registry, vocabulary::factory::new(kit.clone()), kit.clone());
+    language_port::factory::new(registrations, project_rows::factory::new(kit.clone()), kit)
+}
 /// Export the linked grammars once for a pinned registration, independent of file contents.
 pub(crate) struct LinkedVocabularyReplay<const SINGLE: bool>;
 impl<
@@ -49,40 +59,36 @@ impl<
     B: FnOnce() -> Result<W, ReplayError>,
     P: LinkedServicePort + 'static,
     F: Fn() -> P,
-> ReplayCase<RecordingKit, (ComponentKit, A, B, F)> for LinkedVocabularyReplay<SINGLE>
+    S: LanguagePortServicePort + 'static,
+    G: FnOnce((Registry<T, W, P>, ComponentKit)) -> S,
+> ReplayCase<RecordingKit, ((ComponentKit, A, B, F), G)> for LinkedVocabularyReplay<SINGLE>
 {
     const OPERATION: OperationId = OperationId::new(if SINGLE {
         "language.vocabulary.project"
     } else {
         "language.linked_vocabularies"
     });
-    type Prepared = (Registry<T, W, P>, ComponentKit);
+    type Prepared = S;
     type Expected = String;
     type Output<'a> = KindVocabularies;
     fn prepare(
         capture: &Capture,
-        inputs: (ComponentKit, A, B, F),
+        (inputs, assemble): ((ComponentKit, A, B, F), G),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         language_capture::check_operation_count(
             capture,
-            <Self as ReplayCase<RecordingKit, (ComponentKit, A, B, F)>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, ((ComponentKit, A, B, F), G)>>::OPERATION,
             1,
         )?;
-        connection_fake::linked_grammars::<SINGLE, _, _, _>(capture, inputs)
+        let Preparation { prepared, expected } =
+            connection_fake::linked_grammars::<SINGLE, _, _, _>(capture, inputs)?;
+        Ok(Preparation {
+            prepared: assemble(prepared),
+            expected,
+        })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let (registry, kit) = state;
-        let registrations = languages::factory::new(
-            registry.clone(),
-            vocabulary::factory::new(kit.clone()),
-            kit.clone(),
-        );
-        language_port::factory::new(
-            registrations,
-            project_rows::factory::new(kit.clone()),
-            kit.clone(),
-        )
-        .kind_vocabularies()
+        state.kind_vocabularies()
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -238,8 +244,8 @@ impl<D: Dictionaries, T: WorkerTablesServicePort + 'static>
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let FillInput(file, words, demand, selected, store, shape) = state;
         let mut sink = store.write_filled(shape);
-        let encoder = cells::factory::new(Off);
-        let policy = facts::factory::new(encoder, selected.instruments().clone());
+        let encoder = cells::factory::new(selected.instruments().clone());
+        let policy = crate::numbering::facts(encoder, selected.instruments().clone());
         let provider = connection_fake::bind_facts(&policy, &*selected);
         let mut source = provider.open(file);
         let answer = crate::suites::connection::fill(

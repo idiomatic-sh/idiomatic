@@ -39,20 +39,16 @@ use ryo_language::connection::concepts::manifest::interface::ManifestServicePort
 use ryo_language::connection::concepts::manifest::types::{
     ManifestFile, ManifestText, PerFileSupport,
 };
-use ryo_language::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
-use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use ryo_language::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, WalkVocabulary,
 };
-use ryo_language::connection::concepts::walk_engine::interface::{
-    NumberedReaderServicePort, WalkEngineServicePort,
-};
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::concepts::{
-    facts, fixed, language_port, languages, manifest, project_rows, vocabulary,
+    fixed, language_port, languages, manifest, project_rows, vocabulary,
 };
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::interface::ConnectionServicePort;
@@ -64,7 +60,6 @@ use ryo_language::connection::types::{
 };
 use ryo_language::link;
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
-use ryo_language::walk::concepts::numbered::interface::NumberedServicePort as _;
 use ryo_operators::operator_catalog::errors::RenderContext;
 use ryo_operators::prepare::types::{ColumnSet, Demand};
 use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
@@ -127,7 +122,7 @@ impl<I: Instruments, D: Dictionaries> Fillers for ConnWalk<I, D> {
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
         KeyedFillDispatch::filled_keyed(
-            &mut ryo_language::fills!(@bind &self.0,rows),
+            &mut ryo_language::fills!(@bind &self.0,rows,ryo_language::walk::factory::new(self.instruments())),
             file,
             words,
             demand,
@@ -357,7 +352,7 @@ impl<
 
 /// Verifies `ConnectionService::fixed` across the first `count` static fixed names.
 fn check_fixed_names(count: usize) -> u64 {
-    let facts = facts::factory::new(cells::factory::new(Off), Off);
+    let facts = crate::numbering::facts(cells::factory::new(Off), Off);
     let fixed_len = count.min(STATIC_FIXED_NAMES.len());
     let fixed_refs: Vec<NameText<'static>> = STATIC_FIXED_NAMES
         .iter()
@@ -408,8 +403,11 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
         let mut symbols = Symbols::default();
         let mut diag_counter = SyntaxErrorCounter::default();
         let delivery =
-            file_visit::factory::new(facts::factory::new(cells::factory::new(Off), Off), Off);
+            file_visit::factory::new(crate::numbering::facts(cells::factory::new(Off), Off), Off);
 
+        let encoder = cells::factory::new(self.kit.clone());
+        let policy = crate::numbering::facts(encoder.clone(), self.worker.instruments().clone());
+        let provider = connection_fake::bind_facts(&policy, &self.worker);
         for (idx, file) in fixture.files.iter().enumerate() {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
             let tree = connection_fake::build_diagnostic_tree(
@@ -431,9 +429,6 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
                 named_rows: file.links.len(),
             };
 
-            let encoder = cells::factory::new(Off);
-            let policy = facts::factory::new(encoder.clone(), self.worker.instruments().clone());
-            let provider = connection_fake::bind_facts(&policy, &self.worker);
             let mut source = provider.open(&mut state);
             let syntax = FileFactsServicePort::completeness(&source).syntax;
             assert_eq!(syntax, SyntaxCompleteness::Complete);
@@ -554,7 +549,7 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
             cells: cells::factory::new(kit.clone()),
             catalog:crate::fixture_terms::catalog(kit.clone()),description:crate::numbering::description(kit.clone()),
             instruments: kit.clone(),
-            register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),Off),self.trees.clone(),kit.clone()),
+            register: &mut ryo_language::walk::concepts::registrar::factory::new(token_words::factory::new(crate::author_fixture::table(),kit.clone()),self.trees.clone(),kit.clone()),
         ) else {
             return (0_u64, false);
         };
@@ -581,8 +576,6 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
         let selection =
             ManifestServicePort::select(&manifest::factory::new(Off), requested.into_iter());
         assert_eq!(selection, WantedMatch::Matched);
-        NumberedReaderServicePort::release_tree(&mut connection.walk.open());
-        TypedReaderServicePort::release_tree(&mut connection.walk.open_typed());
         let registry = languages::factory::new(
             Languages(vec![connection]),
             vocabulary::factory::new(kit.clone()),
@@ -662,9 +655,7 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
         };
         let entries = port.project_entries(&to_read);
         assert_eq!(entries.0.len(), manifests.len(), "entries match manifests");
-        let mut resolved_rows = ProjectFileRows::default();
-        let answer = port.project(&to_read, symbols, &mut resolved_rows);
-        ProjectRowsServicePort::deliver(&project_rows::factory::new(Off), resolved_rows, row_sink);
+        let answer = port.project(&to_read, symbols, row_sink);
         assert!(
             matches!(answer, Ok(resolved) if resolved.refused.is_empty()),
             "linked port project resolves cleanly"
@@ -699,7 +690,7 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
         dictionaries.clear(&mut named_words);
 
         let encoder = cells::factory::new(Off);
-        let policy = facts::factory::new(encoder, selected.instruments().clone());
+        let policy = crate::numbering::facts(encoder, selected.instruments().clone());
         let provider = connection_fake::bind_facts(&policy, &selected);
         let mut source = provider.open(&mut state);
 

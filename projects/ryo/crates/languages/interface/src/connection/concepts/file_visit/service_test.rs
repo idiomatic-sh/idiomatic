@@ -157,12 +157,20 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
         notes: &mut Bytes::from(b"previous".to_vec()),
         symbols: &mut Symbols::default(),
         elements: CountAmount::from(0_u64),
-        visits: Count::from(0_usize),
     };
     let probe = Cell::new(0_usize);
     check(
         &mut session(
-            &super::factory::new(facts::factory::new(cells::factory::new(Off), Off), Off),
+            &super::factory::new(
+                facts::factory::new(
+                    crate::connection::concepts::filler_writer::factory::new(
+                        cells::factory::new(Off),
+                        Off,
+                    ),
+                    Off,
+                ),
+                Off,
+            ),
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[None, Some("one")]),
@@ -172,15 +180,22 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
         &probe,
         finished,
     );
-    assert_eq!(state.visits, Count::from(2_usize));
     assert_eq!(state.elements, CountAmount::from(2_u64));
     assert_eq!(state.words.len(), 2);
     state.words_request = WordRequest::Unwanted;
-    state.visits = Count::from(0_usize);
     probe.set(0);
     check(
         &mut session(
-            &super::factory::new(facts::factory::new(cells::factory::new(Off), Off), Off),
+            &super::factory::new(
+                facts::factory::new(
+                    crate::connection::concepts::filler_writer::factory::new(
+                        cells::factory::new(Off),
+                        Off,
+                    ),
+                    Off,
+                ),
+                Off,
+            ),
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[]),
@@ -244,12 +259,20 @@ fn only_text_bearing_leaves_publish_spellings() {
         notes: &mut Bytes::from(b"previous".to_vec()),
         symbols: &mut Symbols::default(),
         elements: CountAmount::from(0_u64),
-        visits: Count::from(0_usize),
     };
     let probe = Cell::new(0_usize);
     check(
         &mut session(
-            &super::factory::new(facts::factory::new(cells::factory::new(Off), Off), Off),
+            &super::factory::new(
+                facts::factory::new(
+                    crate::connection::concepts::filler_writer::factory::new(
+                        cells::factory::new(Off),
+                        Off,
+                    ),
+                    Off,
+                ),
+                Off,
+            ),
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             // Nodes precede tokens. The empty group carries text, the omitted token does not.
@@ -260,7 +283,6 @@ fn only_text_bearing_leaves_publish_spellings() {
         &probe,
         finished,
     );
-    assert_eq!(state.visits, Count::from(2_usize));
     assert_eq!(state.elements, CountAmount::from(5_u64));
 }
 

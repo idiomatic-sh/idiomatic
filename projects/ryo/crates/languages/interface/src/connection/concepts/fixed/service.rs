@@ -25,7 +25,7 @@ impl<I: Instruments> FixedServicePort for FixedService<I> {
             )),
             || {
                 let place = u32::from(word);
-                debug_assert!(
+                assert!(
                     usize::try_from(place).is_ok_and(|index| index < names.0.len()),
                     "the handle {word:?} is past the {} fixed names the base words were made with",
                     names.0.len(),

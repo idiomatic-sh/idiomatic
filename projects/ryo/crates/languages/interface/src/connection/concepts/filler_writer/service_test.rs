@@ -1,6 +1,6 @@
 //! Unit tests for `FillerWriter` and `run_fill` backed by the local pooled table mock.
 use super::factory;
-use super::interface::FillerWriterServicePort;
+use super::interface::{BatchServicePort, FillerWriterServicePort};
 use super::interface::{EmitServicePort, ProducerServicePort};
 use super::types::FillResult;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
@@ -19,6 +19,7 @@ use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{ByteSpan, CellKind, CellWord, Offset, RowNumber, ShapeColumn};
+use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_read::types::ChildOrdinal;
 use std::sync::Arc;
@@ -132,6 +133,7 @@ enum FillCase {
     TwoRowsPartialFirst,
     PartialAtFirst,
     Absent,
+    LateRefusal,
     RepeatedPartials,
 }
 
@@ -165,6 +167,10 @@ impl<T: Rows<SyntaxErrorRow>> EmitServicePort for (FillCase, &mut T) {
                 rows.partial(ReportText::from("later"), Missing::Any);
                 Fill::Written(FillExtent::Asked)
             }
+            FillCase::LateRefusal => {
+                rows.write(sample_row(1, 0, 100));
+                Fill::Absent(AbsenceCause::NotYetRead)
+            }
             FillCase::Absent => Fill::Absent(AbsenceCause::NotYetRead),
             FillCase::RepeatedPartials => {
                 rows.partial(ReportText::from("initial partial"), Missing::Any);
@@ -192,12 +198,11 @@ fn filler_writer_preserves_columns_and_partials() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let finished = check(factory::new::<SyntaxError, 7>(
+    let finished = check(
+        &factory::new(cells::factory::new(Off), probe.clone()),
         &mut sink,
-        &cells::factory::new(Off),
         FillCase::TwoRowsPartialFirst,
-        &probe,
-    ));
+    );
 
     assert_eq!(probe.submissions.load(Ordering::SeqCst), 1);
     assert_eq!(probe.rows.load(Ordering::SeqCst), 2);
@@ -240,12 +245,11 @@ fn filler_writer_preserves_columns_and_partials() {
     );
 
     let mut reverse_sink = store.write_filled(&prepared);
-    let reverse = check(factory::new::<SyntaxError, 7>(
+    let reverse = check(
+        &factory::new(cells::factory::new(Off), probe.clone()),
         &mut reverse_sink,
-        &cells::factory::new(Off),
         FillCase::PartialAtFirst,
-        &probe,
-    ));
+    );
     assert_eq!(
         probe.submissions.load(Ordering::SeqCst),
         2,
@@ -269,12 +273,11 @@ fn absent_fill_leaves_table_fill_untouched() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = check(factory::new::<SyntaxError, 7>(
+    let result = check(
+        &factory::new(cells::factory::new(Off), probe.clone()),
         &mut sink,
-        &cells::factory::new(Off),
         FillCase::Absent,
-        &probe,
-    ));
+    );
     assert_eq!(
         result.answer,
         FactAnswer::Refused(AbsenceCause::NotYetRead),
@@ -296,12 +299,11 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = check(factory::new::<SyntaxError, 7>(
+    let result = check(
+        &factory::new(cells::factory::new(Off), probe.clone()),
         &mut sink,
-        &cells::factory::new(Off),
         FillCase::RepeatedPartials,
-        &probe,
-    ));
+    );
 
     assert_eq!(
         result.answer,
@@ -313,6 +315,28 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     );
 }
 
-fn check(service: impl FillerWriterServicePort<Relation = SyntaxError>) -> FillResult {
-    service.run()
+#[test]
+fn refused_rows_are_never_published() {
+    let probe = FillProbe::default();
+    let mut store = test_tables::open_worker(probe.clone());
+    let prepared = store.prepare(&syntax_error_shape());
+    let mut sink = store.write_filled(&prepared);
+    let result = check(
+        &factory::new(cells::factory::new(Off), probe.clone()),
+        &mut sink,
+        FillCase::LateRefusal,
+    );
+    assert_eq!(result.answer, FactAnswer::Refused(AbsenceCause::NotYetRead));
+    assert_eq!(u64::from(result.rows), 0);
+    assert_eq!(probe.takes(), 7);
+    assert_eq!(probe.columns(), 0);
+    assert_eq!(probe.submissions.load(Ordering::SeqCst), 0);
+}
+
+fn check<W: FillerWriterServicePort, T: TableFillServicePort>(
+    writer: &W,
+    sink: &mut T,
+    case: FillCase,
+) -> FillResult {
+    W::Batch::<'_, SyntaxError, T, FillCase>::from((writer, sink, case)).run::<7>()
 }

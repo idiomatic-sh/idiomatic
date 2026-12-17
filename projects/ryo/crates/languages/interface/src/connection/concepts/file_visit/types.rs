@@ -6,7 +6,6 @@ use crate::connection::types::{NoteRequest, WalkRequest, WordRequest};
 use instrumentation::CountAmount;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::FileColumns;
 
 /// Parsed syntax with an owned model or a short borrow for the visitor.
@@ -37,6 +36,4 @@ pub struct NumberedVisitState<'a> {
     pub symbols: &'a mut Symbols,
     /// Element count recorded for the first model.
     pub elements: CountAmount,
-    /// Every callback counts, including duplicate deliveries.
-    pub visits: Count,
 }

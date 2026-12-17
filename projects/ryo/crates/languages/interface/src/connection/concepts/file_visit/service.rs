@@ -54,6 +54,7 @@ impl<F: FactsServicePort<I>, I: Instruments> FileVisitServicePort<I> for FileVis
 }
 /// Borrow one parser's storage only for the duration of the request.
 pub(super) struct FileVisitReader<'a, 'b, S, W, L, T, C> {
+    delivered: Option<()>,
     owner: &'a S,
     worker: &'a W,
     fields: &'a FieldNames,
@@ -73,6 +74,7 @@ impl<'a, 'b, S, W, L, T, C> FileVisitReader<'a, 'b, S, W, L, T, C> {
         tokens: &'a T,
     ) -> Self {
         Self {
+            delivered: None,
             owner,
             worker,
             fields,
@@ -124,9 +126,7 @@ where
         let instruments = &self.owner.instruments;
         let provider = F::Session::from((&self.owner.facts, self.worker));
         let visit_start = instruments.enter(PointName::from(LanguagePoint::NumberedVisit));
-        self.state.visits = Count::from(usize::from(self.state.visits).saturating_add(1_usize));
-        // Reject the walk after the callback returns. Never publish a second model.
-        if usize::from(self.state.visits) > 1_usize {
+        if self.delivered.replace(()).is_some() {
             instruments.leave(visit_start, &[]);
             return;
         }
@@ -213,7 +213,6 @@ impl<M> Debug for ParsedFile<'_, M> {
 impl Debug for NumberedVisitState<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(NumberedVisitState))
-            .field(stringify!(visits), &self.visits)
             .field(stringify!(elements), &self.elements)
             .finish_non_exhaustive()
     }
