@@ -3,7 +3,9 @@
 
 // Provider vocabulary is limited to contracts and data. Implementation selection stays at the edge.
 pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
+pub use ryo_operators::operator_catalog::errors::{RenderContext, RenderReason};
 pub use ryo_operators::prepare::types::{ColumnSet, Demand};
+pub use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 pub use ryo_operators::run::types::TextCarriage;
 pub use ryo_relations::catalog::interface::CatalogServicePort;
 pub use ryo_relations::catalog::schema::{
@@ -74,7 +76,8 @@ pub use ryo_relations::terms::types::{
 };
 pub use ryo_symbols::intern::interface::InternServicePort;
 pub use ryo_symbols::intern::types::Dictionary;
-pub use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+pub use ryo_symbols::lookup::interface::LookupServicePort;
+pub use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId, TextLookup};
 pub use ryo_table::table::schema::ColumnNumber;
 pub use ryo_table::table::types::{
     ByteSpan, CellKind, CellWord, Count, NameText, Offset, Position,
@@ -84,8 +87,10 @@ pub use ryo_tree::tree_events::interface::TreeEventsServicePort;
 pub use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 pub use ryo_tree::tree_read::interface::TreeReadServicePort;
 pub use ryo_tree::tree_read::types::{
-    ChildOrdinal, DiagnosticRows, Element, ElementForm, FieldCode, FileColumns, FileSummary,
-    KindBits, PropertyId, PropertyText, SyntaxAcceptance, TokenText,
+    ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, DiagnosticRows,
+    Element, ElementForm, EmbeddedMapping, EmbeddedRoot, EmbeddedSpans, EmbeddedText, ExpansionId,
+    FieldCode, FileColumns, FileSummary, Flags, KindBits, PropertyId, PropertyText,
+    SyntaxAcceptance, TokenText, TreeImpact,
 };
 pub use ryo_tree::tree_reports::interface::TreeReportsServicePort;
 pub use ryo_tree::trees::interface::TreesServicePort;

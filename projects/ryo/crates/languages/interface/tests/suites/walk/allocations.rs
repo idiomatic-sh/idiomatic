@@ -11,7 +11,7 @@ ryo_replay::allocation_cases! {
 /// Measure allocations while exercising the walk.
 fn measure() {
     let _profiler = Profiler::builder().testing().build();
-    let selector = factory::new(&Off);
+    let selector = factory::new(Off);
     let keys = crate::fill_fixture::link_keys();
     let [source, target] = keys;
     let before = crate::blocks();

@@ -3,6 +3,6 @@ use super::interface::WalkServicePort;
 use super::service::WalkService;
 use instrumentation::Instruments;
 /// Bind the selector before examining a row request.
-pub fn new(instruments: &impl Instruments) -> impl WalkServicePort + '_ {
+pub fn new(instruments: impl Instruments) -> impl WalkServicePort + Clone + Send + Sync + 'static {
     WalkService::new(instruments)
 }

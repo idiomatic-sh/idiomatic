@@ -4,7 +4,7 @@ use super::types::{PlaceLookup, SymbolText, Symbols};
 use crate::author::types::ByteSlice;
 use ryo_relations::{
     cells::types::{Name, NamePlace},
-    terms::types::Symbol,
+    terms::types::{Symbol, UnknownReason},
 };
 use ryo_table::table::types::{Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
@@ -44,6 +44,9 @@ pub trait SymbolTableServicePort {
         source: ByteSlice<'a>,
         symbol: Symbol,
     ) -> SymbolText<'a>;
+
+    /// Resolve an absent spelling with the worker's selected term vocabulary.
+    fn unknown_symbol(&self, reason: UnknownReason) -> Symbol;
 
     /// Interns and caches a language vocabulary spelling by its numeric `number`.
     fn vocabulary_symbol(
