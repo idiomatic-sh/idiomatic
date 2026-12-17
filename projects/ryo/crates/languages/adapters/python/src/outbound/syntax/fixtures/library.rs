@@ -21,7 +21,6 @@ use crate::outbound::syntax::adapters::ruff_python_parser::schemas_test as model
 
 use crate::settings::Settings;
 use std::io::Result as IoResult;
-use std::path::{Path, PathBuf};
 
 use ruff_python_ast::{AnyNodeRef, Mod};
 use ruff_python_parser::Parsed;
@@ -212,29 +211,5 @@ pub(crate) fn oracle() -> fn(&str, &[Vec<Cell>]) -> Vec<String> {
 ///
 /// When a fixture folder or file cannot be read.
 pub(crate) fn fixture_sources() -> IoResult<Vec<(String, Vec<u8>)>> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let mut folders: Vec<PathBuf> = vec![root.clone()];
-    let mut found = Vec::new();
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder)? {
-            let path = entry?.path();
-            if path.is_dir() {
-                folders.push(path);
-            } else if path
-                .extension()
-                .is_some_and(|extension| extension == "py" || extension == "pyi")
-            {
-                let shown = path
-                    .strip_prefix(&root)
-                    .unwrap_or(&path)
-                    .to_string_lossy()
-                    .into_owned();
-                found.push((shown, std::fs::read(&path)?));
-            } else {
-                // Any other file is no Python source: an expected-rows file, a notice, a manifest.
-            }
-        }
-    }
-    found.sort();
-    Ok(found)
+    model_walk::fixture_sources()
 }

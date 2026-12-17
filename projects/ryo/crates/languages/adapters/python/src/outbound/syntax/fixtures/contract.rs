@@ -111,6 +111,7 @@ pub(crate) fn request<'a>(path: &'a str, source: &'a [u8]) -> WalkRequest<'a> {
 
 /// Runs the shared `SyntaxOutboundPort` contract rows on `adapter`.
 pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit>) {
+    let configured = adapter.settings();
     cases::run(CASES, Word::Succeeds, |source| {
         let elements = elements_of(adapter, source);
         let ok = if source.is_empty() {
@@ -121,6 +122,11 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit>) {
         Ok(ok)
     });
     check_reuse(adapter);
+    assert_eq!(
+        adapter.settings(),
+        configured,
+        "file visits must retain the selected Python settings"
+    );
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }
 

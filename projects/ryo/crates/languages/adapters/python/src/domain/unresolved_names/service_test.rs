@@ -75,7 +75,7 @@ fn qualified_origin() {
     const POINT: &str = "ryo_python::domain::unresolved_names::service::OriginSymbols.unknown_path";
     let point = PointProbe::new(POINT);
     let service = super::factory::new(
-        ryo_provider_fixtures::terms(QuietKit),
+        ryo_provider_fixtures::terms(point.worker().at_point(POINT)),
         point.worker().at_point(POINT),
     );
     point

@@ -49,7 +49,7 @@ impl<I: Instruments> ModelServicePort for ModelService<I> {
             module_path!(),
             stringify!(::),
             // Captures retain the original public point name after the policy moved.
-            "KeyTablePreparer.prepare_key_table"
+            stringify!(KeyTablePreparer.prepare_key_table)
         )));
         self.clear_key_table(table);
         #[cfg(test)]
