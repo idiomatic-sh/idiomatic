@@ -1,0 +1,53 @@
+description = "Exercise the provider factory with a recording kit."
+why = "Every provider owns its measurement names and demonstrates that the injected instrument reaches the linked provider."
+content = '''
+{% if scaffold | default(false) -%}
+//! Exercise the linked provider with an injected recording kit.
+
+use crate::cases::{Case, CaseName, Expect, Word, run};
+
+type Input = ryo_language::WalkRequest<'static>;
+type Value = compile_error!("TM: define the observable walk result and recorded point counts");
+type Failure = ryo_language::author::errors::FixedNamesError;
+
+const CASES: &[Case<Input, Value, Failure>] = &[Case {
+    name: CaseName("the_linked_provider_reports_the_walk_to_the_supplied_kit"),
+    word: Word::Succeeds,
+    input: compile_error!("TM: build a representative walk request"),
+    expect: Expect::Value(compile_error!("TM: state the expected walk result and independent point counts")),
+}];
+
+fn subject(request: Input) -> Result<Value, Failure> {
+    let kit = compile_error!("TM: create a recording kit with shared observations");
+    let dependencies = compile_error!("TM: configure worker dependencies for the recording kit");
+    let mut registrar = compile_error!("TM: supply the test registrar");
+    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
+    let linked = crate::factory::new(kit.clone(), dependencies, dictionaries, &mut registrar)?;
+    compile_error!("TM: exercise linked with request and return its result and the kit's observations")
+}
+
+{% endif -%}
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[given]
+file = "src/lib_test.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "The provider declares this role."
+given.files.'src/lib_test.rs' = '#[test] fn succeeds() { check(); }'
+
+[[scenarios]]
+id = "absent"
+scenario = "A missing role fails placement."
+then.findings = [{ rule = "provider-proof#count", path = "." }]
+
+[[scenarios]]
+id = "unrelated-type"
+scenario = "A type cannot stand in for the linked provider test."
+given.files.'src/lib_test.rs' = "pub struct Unrelated;"
+then.findings = [{ rule = "#template", path = "src/lib_test.rs" }]

@@ -1,0 +1,373 @@
+description = "The provider composition root exposes direct linking and registration."
+why = "The caller supplies worker dependencies, instruments, dictionaries and a registrar. The registrar selects the result of the single `ryo_language::link!` invocation. The edge binds the parser, language, syntax and fill factories plus the relation reader builder once. Additional domain constructors must be distinct private factories. It may replace any component and supplies each parser with a writer and each fill dispatcher with the selected syntax service. Bind any additional private domain or outbound adapter factories alongside the parser. Group multiple implementations of a single non-syntax port in one tuple slot. The worker owns the parser, recognition service and fill dispatcher. The engine reader owns the scratch and binds the scoped visitor."
+content = '''
+{%- set library = captures.library | default([]) | first | default("") -%}
+//! Link or register this provider with caller-supplied dependencies.
+
+{% if captures.relation | default([]) -%}
+use crate::domain::relations::collections::relations;
+use crate::inbound::use_cases::walk::readers::fills::interface::Readers;
+{% endif -%}
+use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::interface::ProjectServicePort;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+use ryo_language::{Instruments, InternServicePort, CatalogServicePort, CellsServicePort, DescriptionServicePort};
+
+/// Bind this provider's selected relation readers before constructing fills.
+pub(crate) fn build_readers<I>(
+    instruments: I,
+{% for relation in captures.relation | default([]) %}
+    {{ relation }}_dependencies: compile_error!("TM: supply the selected {{ relation }} inputs or omit this parameter"),
+{% endfor %}
+) -> impl RelationReadersServicePort<I>
+where
+    I: Instruments,
+{
+{% if captures.relation | default([]) %}
+    Readers {
+{% for relation in captures.relation %}
+        {{ relation }}: relations::{{ relation }}::factory::new(
+            instruments.clone(),
+            {{ relation }}_dependencies,
+        ),
+{% endfor %}
+    }
+{% else %}
+    compile_error!("TM: bind the selected reader dependencies for this provider")
+{% endif %}
+}
+
+/// Bind the selected inputs once and construct a walk for each reader.
+fn build_walk<I, D, Roles>(
+    instruments: I,
+    dependencies: D,
+) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
+where
+    I: Instruments,
+    D: ProjectServicePort<I>,
+    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+{
+    let selection = dependencies.into_worker();
+    let selected = ryo_language::walk::concepts::bound_walk::factory::new(
+        selection.instruments,
+        selection.worker,
+        (
+{% if scaffold | default(false) and not library %}            compile_error!("TM: supply the selected private parser factory"),
+{% else %}            crate::outbound::syntax::adapters::{{ library | default("library", true) }}::factory::new,
+{% endif %}            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    );
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+
+/// Bind the project use case once per registration.
+fn build_project<I, F, C>(
+    instruments: I,
+    dependencies: ProjectDependencies<F, C>,
+) -> impl ProjectUseCase
+where
+    I: Instruments,
+    F: FilesServicePort + Send + Sync,
+    C: ProjectContextServicePort + Send + Sync,
+{
+    crate::inbound::use_cases::project::factory::new(instruments, dependencies)
+}
+
+/// Registers {{ lang }}'s concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if {{ lang }}'s fixed vocabulary contains an empty or duplicate entry.
+pub fn new<I, D, R, F, C, Roles>(
+    instruments: I,
+    dependencies: D,
+    manifest_symbols: impl SymbolTableServicePort + Send + Sync + 'static,
+    dictionaries: impl InternServicePort<Instruments = I>,
+    cells: impl CellsServicePort + Send + Sync + 'static,
+    catalog: impl CatalogServicePort + Send + Sync + 'static,
+    description: impl DescriptionServicePort + Send + Sync + 'static,
+    registrar: R,
+) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
+where
+    I: Instruments,
+    D: ProjectServicePort<I>,
+    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+    D::Project: Fn() -> ProjectDependencies<F, C>,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
+    R: RegistrarServicePort,
+{
+    let project_inputs = dependencies.project();
+    let walk = build_walk(instruments.clone(), dependencies);
+    let project = build_project(instruments.clone(), project_inputs);
+    ryo_language::link!(
+        crate::domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        manifest_symbols: manifest_symbols,
+        dictionaries: dictionaries,
+        cells: cells,
+        catalog: catalog,
+        description: description,
+        instruments: instruments,
+        register: &registrar,
+    )
+}
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The language, its directory's name." }
+
+[given]
+file = 'src/factory.rs'
+params = { lang = 'demo' }
+
+[[scenarios]]
+id = 'rendered-template-passes'
+scenario = 'The rendered template passes.'
+given.files.'src/factory.rs' = '''
+//! Link or register this provider with caller-supplied dependencies.
+
+use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::interface::ProjectServicePort;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+use ryo_language::{Instruments, InternServicePort, CatalogServicePort, CellsServicePort, DescriptionServicePort};
+
+/// Bind this provider's selected relation readers before constructing fills.
+pub(crate) fn build_readers<I>(
+    instruments: I,
+) -> impl RelationReadersServicePort<I>
+where
+    I: Instruments,
+{
+    compile_error!("TM: bind the selected reader dependencies for this provider")
+}
+
+/// Bind the selected inputs once and construct a walk for each reader.
+fn build_walk<I, D, Roles>(
+    instruments: I,
+    dependencies: D,
+) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
+where
+    I: Instruments,
+    D: ProjectServicePort<I>,
+    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+{
+    let selection = dependencies.into_worker();
+    let selected = ryo_language::walk::concepts::bound_walk::factory::new(
+        selection.instruments,
+        selection.worker,
+        (
+            crate::outbound::syntax::adapters::demo_parser::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    );
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+
+/// Bind the project use case once per registration.
+fn build_project<I, F, C>(
+    instruments: I,
+    dependencies: ProjectDependencies<F, C>,
+) -> impl ProjectUseCase
+where
+    I: Instruments,
+    F: FilesServicePort + Send + Sync,
+    C: ProjectContextServicePort + Send + Sync,
+{
+    crate::inbound::use_cases::project::factory::new(instruments, dependencies)
+}
+
+/// Registers demo's concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
+pub fn new<I, D, R, F, C, Roles>(
+    instruments: I,
+    dependencies: D,
+    manifest_symbols: impl SymbolTableServicePort + Send + Sync + 'static,
+    dictionaries: impl InternServicePort<Instruments = I>,
+    cells: impl CellsServicePort + Send + Sync + 'static,
+    catalog: impl CatalogServicePort + Send + Sync + 'static,
+    description: impl DescriptionServicePort + Send + Sync + 'static,
+    registrar: R,
+) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
+where
+    I: Instruments,
+    D: ProjectServicePort<I>,
+    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+    D::Project: Fn() -> ProjectDependencies<F, C>,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
+    R: RegistrarServicePort,
+{
+    let project_inputs = dependencies.project();
+    let walk = build_walk(instruments.clone(), dependencies);
+    let project = build_project(instruments.clone(), project_inputs);
+    ryo_language::link!(
+        crate::domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        manifest_symbols: manifest_symbols,
+        dictionaries: dictionaries,
+        cells: cells,
+        catalog: catalog,
+        description: description,
+        instruments: instruments,
+        register: &registrar,
+    )
+}
+'''
+
+[[scenarios]]
+id = 'extra-content'
+scenario = 'A file may carry more than its template, including top-level imports.'
+given.files.'src/factory.rs' = '''
+//! Link or register this provider with caller-supplied dependencies.
+
+use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::interface::ProjectServicePort;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+use ryo_language::{Instruments, InternServicePort, CatalogServicePort, CellsServicePort, DescriptionServicePort};
+
+/// Bind this provider's selected relation readers before constructing fills.
+pub(crate) fn build_readers<I>(
+    instruments: I,
+) -> impl RelationReadersServicePort<I>
+where
+    I: Instruments,
+{
+    compile_error!("TM: bind the selected reader dependencies for this provider")
+}
+
+/// Bind the selected inputs once and construct a walk for each reader.
+fn build_walk<I, D, Roles>(
+    instruments: I,
+    dependencies: D,
+) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
+where
+    I: Instruments,
+    D: ProjectServicePort<I>,
+    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+{
+    let selection = dependencies.into_worker();
+    let selected = ryo_language::walk::concepts::bound_walk::factory::new(
+        selection.instruments,
+        selection.worker,
+        (
+            crate::outbound::syntax::adapters::demo_parser::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    );
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+
+/// Bind the project use case once per registration.
+fn build_project<I, F, C>(
+    instruments: I,
+    dependencies: ProjectDependencies<F, C>,
+) -> impl ProjectUseCase
+where
+    I: Instruments,
+    F: FilesServicePort + Send + Sync,
+    C: ProjectContextServicePort + Send + Sync,
+{
+    crate::inbound::use_cases::project::factory::new(instruments, dependencies)
+}
+
+/// Registers demo's concrete walk and project reader with `registrar`.
+///
+/// # Errors
+///
+/// Returns `FixedNamesError` if demo's fixed vocabulary contains an empty or duplicate entry.
+pub fn new<I, D, R, F, C, Roles>(
+    instruments: I,
+    dependencies: D,
+    manifest_symbols: impl SymbolTableServicePort + Send + Sync + 'static,
+    dictionaries: impl InternServicePort<Instruments = I>,
+    cells: impl CellsServicePort + Send + Sync + 'static,
+    catalog: impl CatalogServicePort + Send + Sync + 'static,
+    description: impl DescriptionServicePort + Send + Sync + 'static,
+    registrar: R,
+) -> Result<LanguageConnection<impl NumberedServicePort, impl LinkedServicePort>, FixedNamesError>
+where
+    I: Instruments,
+    D: ProjectServicePort<I>,
+    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+    D::Project: Fn() -> ProjectDependencies<F, C>,
+    F: FilesServicePort + Send + Sync + 'static,
+    C: ProjectContextServicePort + Send + Sync + 'static,
+    R: RegistrarServicePort,
+{
+    let project_inputs = dependencies.project();
+    let walk = build_walk(instruments.clone(), dependencies);
+    let project = build_project(instruments.clone(), project_inputs);
+    ryo_language::link!(
+        crate::domain::language::constants::NAME,
+        walk: walk,
+        project: project,
+        manifest_symbols: manifest_symbols,
+        dictionaries: dictionaries,
+        cells: cells,
+        catalog: catalog,
+        description: description,
+        instruments: instruments,
+        register: &registrar,
+    )
+}
+
+// More.
+'''
+
+[[scenarios]]
+id = 'file-missing'
+scenario = 'The file is missing.'
+then.findings = [
+  { rule = 'language-factory#count', path = '.' },
+]
