@@ -29,6 +29,7 @@ where
     Word: Clone + Eq + Hash,
     B: FnMut(Position, &mut RetainedKeyIndex<Position, Word>, &[StructuralKeySlot]) -> KeyStep,
 {
+    /// Bind key classification to the selected worker policies.
     pub(super) fn new(
         instruments: I,
         keys: K,

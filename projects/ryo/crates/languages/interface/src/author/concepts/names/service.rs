@@ -19,6 +19,7 @@ pub(super) struct NamesService<S, I> {
     instruments: I,
 }
 impl<S: SymbolTableServicePort, I: Instruments> NamesService<S, I> {
+    /// Use the selected symbol table for composite names.
     pub(super) const fn new(table: S, instruments: I) -> Self {
         Self { table, instruments }
     }

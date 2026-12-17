@@ -45,12 +45,11 @@ fn author_components_share_tree_symbols_and_names() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let source = ByteSlice::from(&b"ab"[..]);
     {
-        let mut builder =
-            author_fixture::writer(Off).table_builder(&mut elements, &mut symbols, source);
+        let writer = author_fixture::writer(Off);
+        let mut builder = writer.table_builder(&mut elements, &mut symbols, source);
 
         let gap = |_builder: &mut TableBuilder<'_>, _start: Offset, _end: Offset| {};
-        let mut worker =
-            crate::author::concepts::trees::factory::new(Off, author_fixture::writer(Off), gap);
+        let mut worker = crate::author::concepts::trees::factory::new(Off, writer, gap);
         let mut tree = worker.lossless(&mut builder, Offset::from(0_u32));
         worker.lossless_enter(&mut tree, KindBits::from(1_u16), Offset::from(0_u32));
         worker.lossless_token(
@@ -133,8 +132,7 @@ fn author_components_share_tree_symbols_and_names() {
         "shapes prepares complete tree"
     );
     drop(prepared);
-    crate::author::types_test::fixture_inputs::shapes(Off)
-        .clear_shapes(&mut shapes);
+    crate::author::types_test::fixture_inputs::shapes(Off).clear_shapes(&mut shapes);
     assert_eq!(shapes, ShapeIndex::default());
 
     let batch = ObservedEntries::from(Vec::new());

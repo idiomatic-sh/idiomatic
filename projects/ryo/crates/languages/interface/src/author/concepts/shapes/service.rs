@@ -14,6 +14,7 @@ pub(super) struct ShapesService<I, K> {
     keys: K,
 }
 impl<I: Instruments, K: KeysServicePort> ShapesService<I, K> {
+    /// Use the selected key operations on active shapes.
     pub(super) fn new(instruments: I, keys: K) -> Self {
         instruments.clone().measure_leaf(
             PointName::from(concat!(

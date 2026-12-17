@@ -19,6 +19,7 @@ pub(super) struct KeysService<I: Instruments> {
     instruments: I,
 }
 impl<I: Instruments> KeysService<I> {
+    /// Bind the recorder for structural key interning.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
@@ -179,11 +180,14 @@ impl<Class, Word> Default for RetainedKeyIndex<Class, Word> {
 
 /// Exercise an oversized reservation without allocating an impossible scratch vector.
 #[cfg(test)]
-pub(super) fn reserve_for_test<Word: Clone>(
+pub(super) fn reserve_for_test<Word>(
     index: &mut RetainedKeyIndex<Position, Word>,
     at: Position,
     digest: KeyDigest,
     words: Count,
-) -> InternedKey {
+) -> InternedKey
+where
+    Word: Clone,
+{
     retain_distinct(index, at, digest, words)
 }

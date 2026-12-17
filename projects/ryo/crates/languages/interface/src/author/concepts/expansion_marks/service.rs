@@ -7,11 +7,11 @@ use instrumentation::{Instruments, PointName};
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::{ChildOrdinal, Expanded, ExpansionId};
 
-/// Worker-bound expansion_marks operations.
+/// Resolve expansion origins with the selected reader.
 pub(super) struct ExpansionMarksService<I, R> {
     /// Caller-selected worker instruments.
     instruments: I,
-    /// Selected ElementReads policy.
+    /// Selected element reader.
     reads: R,
 }
 impl<I, R> ExpansionMarksService<I, R>
@@ -19,6 +19,7 @@ where
     I: Instruments,
     R: ElementReadsServicePort,
 {
+    /// Use the selected reader to project expansion origins.
     pub(super) const fn new(instruments: I, reads: R) -> Self {
         Self { instruments, reads }
     }

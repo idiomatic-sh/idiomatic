@@ -17,6 +17,7 @@ pub(super) struct TokenWordsService<S, I> {
     instruments: I,
 }
 impl<S: SymbolTableServicePort, I: Instruments> TokenWordsService<S, I> {
+    /// Use the selected table for ordered token interning.
     pub(super) const fn new(table: S, instruments: I) -> Self {
         Self { table, instruments }
     }

@@ -144,6 +144,11 @@ fn check(subject: &impl BuildersServicePort) {
         Offset::from(8_u32),
     );
     subject.leave_node(&mut builder, Offset::from(8_u32));
+    assert_eq!(
+        elements.as_ref().size.values,
+        [3_u32, 0, 0, 0].map(Extent::from),
+        "the root covers the implied child and both physical tokens",
+    );
     fixtures::intern_decoded(&mut elements, &mut symbols, source);
 
     assert_eq!(
@@ -203,12 +208,9 @@ fn check(subject: &impl BuildersServicePort) {
 #[test]
 fn diagnostics_retain_metadata_and_reset_between_sources() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let mut builder = author_fixture::writer(Off).table_builder(
-        &mut elements,
-        &mut symbols,
-        ByteSlice::from(&b"x"[..]),
-    );
-    author_fixture::writer(Off).diagnose(
+    let writer = author_fixture::writer(Off);
+    let mut builder = writer.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"x"[..]));
+    writer.diagnose(
         &mut builder,
         ReportText::from("old provider"),
         Offset::from(0_u32),
@@ -390,15 +392,15 @@ fn a_cleared_graph_writes_no_row() {
     let mut elements = Elements::default();
     elements.as_mut().engine.flow = graph;
     author_fixture::writer(Off).clear_elements(&mut elements);
-    let graph = &elements.as_ref().engine.flow;
+    let cleared = &elements.as_ref().engine.flow;
     assert_eq!(
-        graph.blocks.len() + graph.edges.len() + graph.steps.len() + graph.members.len(),
+        cleared.blocks.len() + cleared.edges.len() + cleared.steps.len() + cleared.members.len(),
         0_usize,
         "clearing empties every flow vector"
     );
 }
 pub(crate) fn set_number<T>(column: &mut Numbers<T>, at: Position, value: T) {
-    service::write_fixture(column, at, value)
+    service::write_fixture(column, at, value);
 }
 
 /// Opens a discarding builder that ignores all writes for parser-cost tests.
@@ -474,7 +476,7 @@ fn a_foreign_position_read_returns_default_and_write_is_ignored() {
 }
 
 pub(crate) fn clear_reports(found: &mut Diagnostics) {
-    service::clear_reports(found)
+    service::clear_reports(found);
 }
 pub(crate) fn record_report(
     found: &mut Diagnostics,
@@ -483,5 +485,5 @@ pub(crate) fn record_report(
     start: Offset,
     end: Offset,
 ) {
-    service::record_report(found, metadata, message, start, end)
+    service::record_report(found, metadata, message, start, end);
 }

@@ -40,9 +40,9 @@ impl Write for DecodedBuffer<'_> {
 pub(super) struct BuildersService<I, R, S> {
     /// Caller-selected worker instruments.
     instruments: I,
-    /// Selected ElementReads policy.
+    /// Selected element reader.
     reads: R,
-    /// Selected SymbolTable policy.
+    /// Selected symbol table.
     table: S,
 }
 impl<I, R, S> BuildersService<I, R, S>
@@ -51,6 +51,7 @@ where
     R: ElementReadsServicePort,
     S: SymbolTableServicePort,
 {
+    /// Bind the worker’s element reader, symbol table and recorder.
     pub(super) const fn new(instruments: I, reads: R, table: S) -> Self {
         Self {
             instruments,
@@ -78,7 +79,7 @@ where
             return;
         }
         let text = self.token_name(engine, start, end);
-        let element = pushed(engine.elements, kind, Flags::TOKEN, start, end, text);
+        let element = push(engine.elements, kind, Flags::TOKEN, start, end, text);
         if engine.keep_decoded != DecodedRetention::Keep {
             return;
         }
@@ -120,7 +121,7 @@ where
         if engine.writing != TableWriting::Writes {
             return;
         }
-        let position = pushed(
+        let position = push(
             engine.elements,
             kind,
             Flags::from(0_u16),
@@ -141,7 +142,7 @@ where
         }
         let elements = &mut *engine.elements;
         if let Some(open) = elements.as_mut().engine.open.pop() {
-            let current_end = u32::from(self.reads.end_of(elements));
+            let current_end = u32::from(next_position(elements));
             let open_pos = u32::from(open.position);
             let below = Extent::from(current_end.saturating_sub(open_pos).saturating_sub(1_u32));
             set_number(&mut elements.as_mut().size, open.position, below);
@@ -256,7 +257,7 @@ where
             return;
         }
         let text = self.token_name(engine, start, end);
-        push(engine.elements, kind, Flags::TOKEN, start, end, text);
+        let _position = push(engine.elements, kind, Flags::TOKEN, start, end, text);
     }
 }
 
@@ -278,22 +279,12 @@ fn place(elements: &mut Elements) -> ElementPlacement {
     }
 }
 
-/// Appends one element and returns its assigned position.
-fn pushed(
-    elements: &mut Elements,
-    kind: KindBits,
-    flags: Flags,
-    start: Offset,
-    end: Offset,
-    text: Symbol,
-) -> Position {
-    let position =
-        Position::from(u32::try_from(elements.as_ref().kind.values.len()).unwrap_or(u32::MAX));
-    push(elements, kind, flags, start, end, text);
-    position
+/// Storage assigns row positions. Opening and closing a subtree use the same physical extent.
+fn next_position(elements: &Elements) -> Position {
+    Position::from(u32::try_from(elements.as_ref().kind.values.len()).unwrap_or(u32::MAX))
 }
 
-/// Appends one element row across all element columns.
+/// Append all columns together and return the actual row index.
 fn push(
     elements: &mut Elements,
     kind: KindBits,
@@ -301,9 +292,8 @@ fn push(
     start: Offset,
     end: Offset,
     text: Symbol,
-) {
-    let position =
-        Position::from(u32::try_from(elements.as_ref().kind.values.len()).unwrap_or(u32::MAX));
+) -> Position {
+    let position = next_position(elements);
     let placement = place(elements);
     let inner = elements.as_mut();
     inner.kind.values.push(kind);
@@ -327,6 +317,7 @@ fn push(
     inner.parent.values.push(parent);
     inner.ordinal.values.push(placement.ordinal);
     inner.text.values.push(text);
+    position
 }
 
 impl<I, R, S: SymbolTableServicePort> BuildersService<I, R, S> {
@@ -375,7 +366,7 @@ pub(crate) fn enter_implied_node(builder: &mut TableBuilder<'_>, kind: KindBits)
     if engine.writing != TableWriting::Writes {
         return;
     }
-    let position = pushed(
+    let position = push(
         engine.elements,
         kind,
         Flags::IMPLIED,
@@ -553,7 +544,7 @@ fn record(
 
 #[cfg(test)]
 pub(super) fn write_fixture<T>(column: &mut Numbers<T>, at: Position, value: T) {
-    set_number(column, at, value)
+    set_number(column, at, value);
 }
 #[cfg(test)]
 pub(super) fn diagnose_with_metadata(
@@ -563,11 +554,11 @@ pub(super) fn diagnose_with_metadata(
     start: Offset,
     end: Offset,
 ) {
-    append_diagnostic(builder, metadata, message, start, end)
+    append_diagnostic(builder, metadata, message, start, end);
 }
 #[cfg(test)]
 pub(super) fn clear_reports(found: &mut Diagnostics) {
-    clear(found)
+    clear(found);
 }
 #[cfg(test)]
 pub(super) fn record_report(
@@ -577,5 +568,5 @@ pub(super) fn record_report(
     start: Offset,
     end: Offset,
 ) {
-    record(found, metadata, message, start, end)
+    record(found, metadata, message, start, end);
 }

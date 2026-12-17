@@ -46,6 +46,7 @@ pub(super) struct FlowService<I: Instruments> {
     instruments: I,
 }
 impl<I: Instruments> FlowService<I> {
+    /// Bind the recorder for flow vocabulary and graph operations.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }

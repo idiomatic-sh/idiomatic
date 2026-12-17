@@ -22,6 +22,7 @@ pub(super) struct TreesService<I, B, G> {
 impl<I: Instruments, B: BuildersServicePort, G: FnMut(&mut TableBuilder<'_>, Offset, Offset)>
     TreesService<I, B, G>
 {
+    /// Bind the event builder and gap policy for lossless writes.
     pub(super) const fn new(instruments: I, builders: B, gap: G) -> Self {
         Self {
             instruments,

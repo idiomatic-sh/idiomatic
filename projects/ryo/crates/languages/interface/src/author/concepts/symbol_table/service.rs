@@ -30,6 +30,7 @@ pub(super) struct SymbolTableService<T, I> {
     instruments: I,
 }
 impl<T: TermsServicePort, I: Instruments> SymbolTableService<T, I> {
+    /// Bind the worker’s term vocabulary and recorder.
     pub(super) const fn new(terms: T, instruments: I) -> Self {
         Self { terms, instruments }
     }
