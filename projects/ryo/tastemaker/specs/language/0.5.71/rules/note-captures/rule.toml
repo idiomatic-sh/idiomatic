@@ -15,8 +15,12 @@ let roles = select owner, entry from properties where key = "roles" and kind = "
 let answers = select r.owner as owner from roles as r join elements as e on r.entry = e.owner where e.kind = "string" and e.decoded = "expected";
 let pinned = select p.file as file, p.owner as owner, p.value as value from paths as p join hashes as h on p.owner = h.owner;
 let expected = select p.file as file, p.value as value from pinned as p join answers as a on p.owner = a.owner;
-let manifests = capture(from=expected, path="file", pattern="{*dir}/case.toml", captures=["dir"]);
-let targets = select path as file from "filesystem.file" where glob_any(path,"{**/note.bin,**/analyzed.txt}");
+let inputs = select r.owner as owner from roles as r join elements as e on r.entry = e.owner where e.kind = "string" and e.decoded = "input";
+let sources = select p.file as file, p.value as value from pinned as p join inputs as i on p.owner = i.owner where glob_any(p.value,"{truncated.bin,manifest.txt}");
+let comparisons = select file,value from expected where glob_any(value,"{note.bin,analyzed.txt}");
+let accepted = union(left=sources,right=comparisons);
+let manifests = capture(from=accepted, path="file", pattern="{*dir}/case.toml", captures=["dir"]);
+let targets = select path as file from "filesystem.file" where glob_any(path,"{**/note.bin,**/analyzed.txt,**/truncated.bin,**/manifest.txt}");
 let files = capture(from=targets, path="file", pattern="{*dir}/{name}", captures=["dir","name"]);
 let absent = antijoin(left=files, right=manifests, left-on=["dir","name"], right-on=["dir","value"]);
 emit absent subject file key(file);
@@ -24,8 +28,8 @@ emit absent subject file key(file);
 
 [diagnostic]
 primary = "file"
-message = "This note replay artifact has no pinned expected entry in the same directory."
-help = "Give the artifact a files entry with its path, expected role and SHA-256 in case.toml."
+message = "This note replay artifact has no pinned entry with the correct role in the same directory."
+help = "Give the artifact a files entry with its path, input or expected role and SHA-256 in case.toml."
 
 [given]
 include = ["**/*"]
@@ -62,3 +66,36 @@ roles = ["input"]
 sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 '''
 then.findings = [{ path = "case/note.bin" }]
+
+
+[[scenarios]]
+id = "malformed-input"
+scenario = "Malformed bytes must be pinned as input evidence."
+given.files."case/truncated.bin" = "bad"
+given.files."case/case.toml" = '''
+[[files]]
+path = "note.bin"
+roles = ["expected"]
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+[[files]]
+path = "truncated.bin"
+roles = ["input"]
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+'''
+
+
+[[scenarios]]
+id = "malformed-expected"
+scenario = "Malformed bytes must be pinned as input evidence."
+given.files."case/truncated.bin" = "bad"
+given.files."case/case.toml" = '''
+[[files]]
+path = "note.bin"
+roles = ["expected"]
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+[[files]]
+path = "truncated.bin"
+roles = ["expected"]
+sha256 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+'''
+then.findings = [{ path = "case/truncated.bin" }]

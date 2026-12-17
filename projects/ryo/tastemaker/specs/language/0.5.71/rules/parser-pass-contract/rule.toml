@@ -2,8 +2,22 @@ description = "A private parser pass implements a trait declared in its own modu
 why = "External parser traversals may share one adapter and its retained state. A file of free functions is not a traversal contract."
 query = '''
 let files = select path from "filesystem.file" where glob_any(path,"**/passes/*.rs");
-let contracts = select name, file from "defines" where kind="trait";
-let implemented = select l.file as path from contracts as l join "inherits" as r on l.file=r.file and l.name=r.target;
+let tree = select id,kind,file from "syntax-tree";
+let top = select id,file,kind from tree where kind="impl";
+let contracts = select id,name,file from "defines" where kind="trait";
+let functions = select id from tree where kind="fn";
+let members = axis(from=contracts, relation="syntax-child", direction=descendant, domain=functions);
+let behaviors = select l.name as name,l.file as file from contracts as l join members as r on l.id=r.id;
+let parts = select l.id as id, l.file as file, l.kind as parent, r.child as child, r.ordinal as ord from top as l join "syntax-child" as r on l.id = r.parent;
+let headers = select l.id as id, l.file as file, l.parent as parent, l.ord as ord, r.id as child, r.kind as kind from parts as l join tree as r on l.child = r.id;
+let fors = select id, ord from headers where parent = "impl" and kind = "for-kw";
+let types = select l.id as id, l.file as file, l.child as child, l.ord as ord, r.ord as separator from headers as l join fors as r on l.id = r.id where l.kind = "path-type";
+let type-parts = select l.id as id, l.file as file, l.ord as ord, l.separator as separator, r.child as child from types as l join "syntax-child" as r on l.child = r.parent;
+let refs = select occurrence, target from "reference";
+let written = select l.id as id, l.file as file, l.ord as ord, l.separator as separator, r.target as target from type-parts as l join refs as r on l.child = r.occurrence;
+let owners = select id from written where ord > separator and ends_with(target,"Adapter");
+let selected = select l.file as file,l.target as target from written as l join owners as r on l.id=r.id where l.ord < l.separator;
+let implemented = select l.file as path from behaviors as l join selected as r on l.file=r.file and l.name=r.target;
 let missing = antijoin(left=files, right=implemented, left-on=["path"], right-on=["path"]);
 emit missing subject "path" key("path");
 '''
@@ -15,7 +29,7 @@ message = "The parser pass must implement its local trait."
 [[scenarios]]
 id = "private-traversal"
 scenario = "A parser-specific traversal runs on a shared worker."
-given.files.'passes/scan.rs' = 'pub(super) trait Scan { fn scan(&self); } impl Scan for Worker { fn scan(&self) {} }'
+given.files.'passes/scan.rs' = 'pub(super) trait Scan { fn scan(&self); } impl Scan for SampleAdapter { fn scan(&self) {} }'
 
 [[scenarios]]
 id = "helper"
@@ -26,5 +40,17 @@ then.findings = [{ path = "passes/scan.rs" }]
 [[scenarios]]
 id = "unrelated"
 scenario = "A different trait implementation cannot discharge this pass."
-given.files.'passes/scan.rs' = 'trait Scan { fn scan(&self); } impl Different for Worker {}'
+given.files.'passes/scan.rs' = 'trait Scan { fn scan(&self); } impl Different for SampleAdapter {}'
 then.findings = [{ path = "passes/scan.rs" }]
+
+[[scenarios]]
+id = "empty"
+scenario = "A marker alone supplies no traversal behavior."
+given.files.'passes/read.rs' = 'trait Read {} impl Read for SampleAdapter {}'
+then.findings = [{ path = "passes/read.rs" }]
+
+[[scenarios]]
+id = "other-owner"
+scenario = "A local helper does not implement a parser traversal on the adapter."
+given.files.'passes/read.rs' = 'trait Read { fn run(&self); } impl Read for State { fn run(&self) {} }'
+then.findings = [{ path = "passes/read.rs" }]

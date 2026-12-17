@@ -1,0 +1,47 @@
+description = "Private parser pass modules correspond to the files in their collection."
+why = "The adapter is the sole external entry to all its parser traversals."
+query = '''
+let files = select path from "filesystem.file" where glob_any(path,"**/passes/*.rs");
+let roots = select path from "filesystem.file" where glob_any(path,"**/passes.rs");
+let bases = replace(from=files,text="path",pattern="/[^/]+[.]rs$",replacement="",output="index");
+let names = replace(from=bases,text="path",pattern="^.*/|[.]rs$",replacement="",output="leaf");
+let declarations = select id,file from "syntax-tree" where kind="module";
+let modules = select l.file as file,r.name as name from declarations as l join "defines" as r on l.id=r.id;
+let lists = replace(from=modules,text="file",pattern="[.]rs$",replacement="",output="base");
+let bound = select l.path as path,r.file as root from names as l join lists as r on l.index=r.base and l.leaf=r.name;
+let missing = antijoin(left=files,right=bound,left-on=["path"],right-on=["path"]);
+let empty = antijoin(left=roots,right=bound,left-on=["path"],right-on=["root"]);
+let exposed = select file as path from "visibility" where glob_any(text,"{pub,pub(crate)}");
+let incomplete = union(left=missing,right=empty);
+let denied = union(left=incomplete,right=exposed);
+emit denied subject "path" key("path");
+'''
+[diagnostic]
+primary = "path"
+message = "The parser pass collection must stay private and declare its traversal modules."
+help = "Declare each traversal in passes.rs and limit access to the adapter."
+
+[[scenarios]]
+id = "paired"
+scenario = "A private module declares its traversal."
+given.files.'parser/passes.rs' = 'pub(super) mod scan;'
+given.files.'parser/passes/scan.rs' = 'pub(in super::super) trait Scan {}'
+
+[[scenarios]]
+id = "orphan"
+scenario = "A traversal needs a module declaration."
+given.files.'parser/passes/scan.rs' = 'trait Scan {}'
+then.findings = [{ path = "parser/passes/scan.rs" }]
+
+[[scenarios]]
+id = "empty"
+scenario = "An empty collection has no traversal."
+given.files.'parser/passes.rs' = ''
+then.findings = [{ path = "parser/passes.rs" }]
+
+[[scenarios]]
+id = "public"
+scenario = "A parser traversal stays inside its owning adapter."
+given.files.'parser/passes.rs' = 'pub mod scan;'
+given.files.'parser/passes/scan.rs' = 'pub trait Scan {}'
+then.findings = [{ path = "parser/passes.rs" }, { path = "parser/passes/scan.rs" }]

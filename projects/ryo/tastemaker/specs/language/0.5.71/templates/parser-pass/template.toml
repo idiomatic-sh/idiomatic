@@ -5,7 +5,7 @@ content = '''
 compile_error!("TM: supply the parser traversal");
 // tastemaker-delete: Wire the private traversal into the parser and remove this reminder.
 pub(in super::super) trait Traversal { fn visit(&mut self); }
-impl Traversal for super::super::types::Parser { fn visit(&mut self) {} }
+impl Traversal for super::super::adapter::ParserAdapter { fn visit(&mut self) {} }
 {% endif -%}
 '''
 
@@ -16,12 +16,12 @@ file = 'src/outbound/syntax/adapters/sample/passes/{pass}.rs'
 id = "present"
 scenario = "The parser declares a traversal."
 given.files.'src/outbound/syntax/adapters/sample/passes/traversal.rs' = '''pub(in super::super) trait Traversal { fn visit(&mut self); }
-impl Traversal for super::super::types::Parser { fn visit(&mut self) {} }'''
+impl Traversal for super::super::adapter::ParserAdapter { fn visit(&mut self) {} }'''
 
 [[scenarios]]
 id = "additional-declarations"
 scenario = "The traversal may hold pass-local helper types."
-given.files.'src/outbound/syntax/adapters/sample/passes/traversal.rs' = "trait Traverse {} impl Traverse for Worker {} struct Local;"
+given.files.'src/outbound/syntax/adapters/sample/passes/traversal.rs' = "trait Traverse { fn run(&self); } impl Traverse for ParserAdapter { fn run(&self) {} } struct Local;"
 
 [[scenarios]]
 id = "absent"
