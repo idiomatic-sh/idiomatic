@@ -208,3 +208,11 @@ pub struct FileResources<'a, 'f, F> {
 /// The catalog relations with a hard failure in the current file.
 #[derive(Debug)]
 pub(crate) struct FailedRelations(pub Vec<Relation>);
+
+/// An unfilled slot whose declared inputs permit a worker fill.
+pub(super) struct FillTarget<'a, T> {
+    /// Catalog relation used to resolve demand.
+    pub relation: Relation,
+    /// Slot reserved for this file’s table or refusal.
+    pub slot: &'a OnceCell<RelationSlot<T>>,
+}

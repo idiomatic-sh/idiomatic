@@ -1,7 +1,7 @@
 //! Unit tests for `ScreenedFile` and `ScreenedRule`.
 
 use super::types::{ScreenedFile, ScreenedRule};
-use crate::scan::concepts::outcomes::types::BindingPlace;
+use crate::scan::types::BindingPlace;
 use crate::screen::types::Verdict;
 use ryo_table::table::types::Count;
 

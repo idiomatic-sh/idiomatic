@@ -1,44 +1,30 @@
-//! Construct the component behind its contract.
-use super::interface::{ScreeningPassServicePort, ScreeningViews};
+//! Bind screening phases at the scan edge.
+use super::interface::ScreeningPassServicePort;
 use super::service::ScreeningPassService;
-use crate::scan::concepts::file_inputs::service::{CatalogWords, FactCacheReset};
-use crate::scan::concepts::upfront_fill::service::UpfrontWords;
-use crate::scan::concepts::word_projection::service::{FieldWords, FileEntryGrouper};
-use crate::screen::interface::ScreenServicePort;
-use crate::selection::types::ScreeningPassInputs;
+use crate::scan::concepts::upfront_fill::interface::UpfrontFillServicePort;
+use crate::scan::concepts::word_projection::interface::{
+    FieldWordsServicePort, FileEntryGrouperServicePort,
+};
+use crate::screen::interface::ScreenServicePort as Screen;
 use instrumentation::Instruments;
-use ryo_language::SymbolTable;
-use ryo_symbols::intern::interface::InternServicePort;
-use ryo_table::table::interface::TableServicePort;
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 
-/// Bind the projections and group lifecycle to the caller-selected screening policy.
-pub(crate) fn new<Sc, Sym, D, Tab, Lookup, Kit>(
-    inputs: ScreeningPassInputs<Sc, Sym, D, Tab, Lookup, Kit>,
-) -> impl ScreeningPassServicePort<Kit> + ScreeningViews<CatalogWords<D, Tab, Lookup>>
+/// Supply all policies before screening a file.
+pub fn new<Sc, Sym, Fields, U, G, Kit>(
+    screen: Sc,
+    symbols: Sym,
+    fields: Fields,
+    upfront: U,
+    grouper: G,
+    instruments: Kit,
+) -> impl ScreeningPassServicePort<Kit>
 where
-    Sc: ScreenServicePort,
+    Sc: Screen,
     Sym: SymbolTable + Send + Sync,
-    D: InternServicePort<Instruments = Kit>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
+    Fields: FieldWordsServicePort + Send + Sync,
+    U: UpfrontFillServicePort<Instruments = Kit> + Send + Sync,
+    G: FileEntryGrouperServicePort + Send + Sync,
     Kit: Instruments,
 {
-    let ScreeningPassInputs {
-        screen,
-        symbols,
-        dictionaries,
-        table,
-        lookup,
-        instruments,
-    } = inputs;
-    ScreeningPassService::new(
-        screen,
-        symbols,
-        FieldWords::new(dictionaries.clone()),
-        UpfrontWords::new(dictionaries, table, lookup),
-        FactCacheReset::new(instruments.clone()),
-        FileEntryGrouper::new(instruments.clone()),
-        instruments,
-    )
+    ScreeningPassService::new(screen, symbols, fields, upfront, grouper, instruments)
 }

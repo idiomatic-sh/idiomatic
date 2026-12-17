@@ -1,11 +1,22 @@
 //! Up-front relation collection and filling executed between `Screen::contents` and `Screen::checks`.
-use super::types::{GroupRuleEntry, UpfrontFillContext};
-use crate::scan::concepts::answers::types::AbsentWord;
-use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::types::WitnessAvailability;
+use super::interface::{GroupFillServicePort, GroupSyncServicePort, UpfrontFillServicePort};
+use super::types::{FillStage, UpfrontFillContext};
+use crate::project_tables::interface::WitnessServicePort as _;
+use crate::scan::concepts::catalog_snapshot::types::CapturedName;
+use crate::scan::concepts::catalog_snapshot::types::CatalogView;
+use crate::scan::concepts::file_inputs::interface::{
+    CatalogFillServicePort as _, FileInputsServicePort,
+};
+use crate::scan::concepts::file_inputs::types::FailedRelations;
+use crate::scan::concepts::file_relations::interface::{
+    FileRelationsServicePort, GroupCopyServicePort as _, RelationWriteServicePort as _,
+};
+use ryo_operators::run::interface::RunServicePort;
+use ryo_programs::bind::types::BoundGateReadsView;
+
+use crate::project_tables::interface::ProjectTablesServicePort;
+use crate::project_tables::types::WitnessAvailability;
 use crate::scan::concepts::demand::service as demand;
-use crate::scan::concepts::fact_access::interface::FactAccess;
-use crate::scan::concepts::file_inputs::service::CatalogWords;
 use crate::scan::concepts::file_inputs::types::{
     CatalogFillRequest, FillTiming, LentProvider, RelationCoverage, RelationSlot,
 };
@@ -17,25 +28,24 @@ use crate::scan::concepts::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, UpfrontIndexState, UpfrontMaskWord,
     UpfrontRelationIndex,
 };
-use crate::scan::concepts::screening_pass::types::LentWalk;
+use crate::scan::concepts::screening_pass::types::FileLend;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{BindingLayout, ScanFile, ScanPoint};
+use crate::scan::types::AbsentWord;
+use crate::scan::types::{BindingLayout, ScanPoint};
 use crate::screen::types::Verdict;
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_programs::BoundPrograms;
+use ryo_programs::bind::types::BoundPrograms;
 use ryo_relations::catalog::types::{FactForm, Relation, RowScope};
 use ryo_relations::description::types::RelationName;
-use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{Count, RowCount};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::{FileSummary, Presence};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
@@ -54,10 +64,12 @@ fn is_upfront_relation(
     walk: &LanguageWalkSnapshot,
     rel: Relation,
 ) -> Presence {
-    let eligible = matches!(catalog.fact_form(rel), Some(FactForm::NodeTable(_)))
-        || walk.absent_coverage.contains(&rel)
-        || catalog.engine_kind(rel).is_some()
-        || catalog.scope_of(rel) == RowScope::Project;
+    let eligible = matches!(
+        CatalogView::from((catalog, rel)).fact_form,
+        Some(FactForm::NodeTable(_))
+    ) || walk.absent_coverage.contains(&rel)
+        || CatalogView::from((catalog, rel)).engine_kind.is_some()
+        || CatalogView::from((catalog, rel)).scope == RowScope::Project;
     if eligible {
         Presence::Present
     } else {
@@ -67,7 +79,7 @@ fn is_upfront_relation(
 
 /// Precomputes the per-binding bitmask over upfront-eligible non-semantic relations once per group during `share`.
 #[must_use = "Store the built UpfrontRelationIndex on PreparedGroup for zero-allocation upfront relation collection."]
-pub(crate) fn build_upfront_relation_index(
+fn build_upfront_relation_index(
     catalog: &CatalogSnapshot,
     walk: &LanguageWalkSnapshot,
     bound: &BoundPrograms,
@@ -77,7 +89,7 @@ pub(crate) fn build_upfront_relation_index(
     let mut eligible_set = BTreeSet::new();
     for dense_idx in 0_usize..count {
         let binding_num = BindingNumber(Count::from(dense_idx));
-        let Ok(gate) = ryo_programs::gate_reads(bound, binding_num) else {
+        let Ok(gate) = BoundGateReadsView::from((bound, binding_num)).0 else {
             continue;
         };
         for filled in gate.gate_filled {
@@ -99,7 +111,7 @@ pub(crate) fn build_upfront_relation_index(
     let mut bits = vec![UpfrontMaskWord(0_u64); count.saturating_mul(words_per_binding)];
     for dense_idx in 0_usize..count {
         let binding_num = BindingNumber(Count::from(dense_idx));
-        let Ok(gate) = ryo_programs::gate_reads(bound, binding_num) else {
+        let Ok(gate) = BoundGateReadsView::from((bound, binding_num)).0 else {
             continue;
         };
         let base = dense_idx.saturating_mul(words_per_binding);
@@ -164,7 +176,7 @@ fn union_upfront_masks(
 /// Covered language-provided file-scoped semantic relations are never collected here; they fill
 /// lazily on first demand inside `Screen::checks` or operator evaluation after syntax witnesses run.
 #[must_use = "Fill every returned catalog relation before invoking Screen::checks."]
-pub(crate) fn collect_upfront_relations(
+fn collect_upfront_relations(
     catalog: &CatalogSnapshot,
     group: &PreparedGroup,
     binding_nums: &[BindingNumber],
@@ -195,7 +207,7 @@ pub(crate) fn collect_upfront_relations(
         if verdict == Verdict::Skip {
             continue;
         }
-        let Ok(gate) = ryo_programs::gate_reads(&group.bound, binding_num) else {
+        let Ok(gate) = BoundGateReadsView::from((&group.bound, binding_num)).0 else {
             continue;
         };
         for filled in gate.gate_filled {
@@ -209,66 +221,6 @@ pub(crate) fn collect_upfront_relations(
     }
     upfront
 }
-
-/// Populates one project-scope witness relation into `worker_group.fact_cache` if `Known`.
-fn fill_project_witness<S, P, O, I>(
-    catalog: &CatalogSnapshot,
-    rel: Relation,
-    entries: &[GroupRuleEntry],
-    file: &ScanFile<'_, P, O>,
-    worker_group: &mut GroupWorkerState<S>,
-) where
-    I: Instruments,
-    S: Tables,
-    P: ProjectTables<I>,
-{
-    let mut selected_idx: Option<Count> = None;
-    for entry in entries {
-        if let BindingLayout::Selected(idx) = entry.layout {
-            match selected_idx {
-                None => selected_idx = Some(idx),
-                Some(prev) if prev == idx => {}
-                Some(_) => return,
-            }
-        }
-    }
-    let Some(project_tables) =
-        selected_idx.and_then(|idx| file.project_tables.get(usize::from(idx)))
-    else {
-        return;
-    };
-    let empty_shape = Shape::from(Vec::new());
-    let shape = catalog.shape(rel).unwrap_or(&empty_shape);
-    let prepared = worker_group.buffers.writes().prepare(shape);
-    let mut filler = worker_group.buffers.writes().write_filled(&prepared);
-    let availability = project_tables.witness(
-        rel,
-        file.path,
-        file.file,
-        &mut worker_group.dictionary,
-        &mut filler,
-    );
-    if availability != WitnessAvailability::Known {
-        return;
-    }
-    let ord = catalog.number_of(rel);
-    let slot_value = match FillWriterServicePort::filled(filler) {
-        Ok(validated) => {
-            let table = worker_group.buffers.as_ref().bound(&validated);
-            RelationSlot::Table(table)
-        }
-        Err(error) => {
-            let relation = catalog
-                .name(rel)
-                .unwrap_or_else(|| RelationName::from(String::new()));
-            RelationSlot::Refused(FileRefusal::Fill { relation, error })
-        }
-    };
-    if let Some(cell) = worker_group.fact_cache.slot(ord) {
-        let _set = cell.set(slot_value);
-    }
-}
-
 /// Returns `Presence::Present` iff `peer_slot` can safely be copied into `target_key`'s group
 /// without under-filling any column required by `target_key`.
 fn peer_slot_covers_target<H, T>(
@@ -293,24 +245,54 @@ fn peer_slot_covers_target<H, T>(
     demand::demand_covers(&filled, &needed)
 }
 
-/// Index the relations needed before group screening.
-#[derive(Debug)]
-pub(crate) struct UpfrontIndexer<I> {
-    /// Measuring adapter supplied at construction.
+/// File inputs bound to the recorder used when building group indices.
+#[derive(Clone, Debug)]
+pub(super) struct UpfrontFillService<W, I> {
+    catalog: W,
     instruments: I,
 }
-
-impl<I> UpfrontIndexer<I>
-where
-    I: Instruments,
-{
-    /// Bind the recorder when the scan service is built.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<W, I: Instruments> UpfrontFillService<W, I> {
+    pub(super) const fn new(words: W, instruments: I) -> Self {
+        Self {
+            catalog: words,
+            instruments,
+        }
     }
-
-    /// Index the relations needed before group screening.
-    pub(crate) fn build(
+}
+impl<W: FileInputsServicePort, I: Instruments> UpfrontFillServicePort for UpfrontFillService<W, I> {
+    type Words = W;
+    type Instruments = I;
+    fn words(&self) -> &Self::Words {
+        &self.catalog
+    }
+    fn collect_upfront_relations(
+        &self,
+        catalog: &CatalogSnapshot,
+        group: &PreparedGroup,
+        binding_nums: &[BindingNumber],
+        verdicts: &[Verdict],
+    ) -> Vec<Relation> {
+        collect_upfront_relations(catalog, group, binding_nums, verdicts)
+    }
+    type Sync<'a, 's, S, H, R>
+        = GroupSyncWriter<'a, 's, Self, S, H, R>
+    where
+        Self: 'a,
+        's: 'a,
+        S: Tables + 'a,
+        H: 's,
+        R: RunServicePort<S> + 'a;
+    type Fill<'a, 'l, 'f, S, R, P, F>
+        = GroupFillWriter<'a, 'l, 'f, Self, S, R, P, F>
+    where
+        Self: 'a,
+        'l: 'a,
+        'f: 'l,
+        S: Tables + 'a,
+        R: RunServicePort<S> + 'a,
+        P: ProjectTablesServicePort<Self::Instruments> + 'a,
+        F: FactAccess + 'l;
+    fn build(
         &self,
         catalog: &CatalogSnapshot,
         walk: &LanguageWalkSnapshot,
@@ -324,32 +306,125 @@ where
     }
 }
 
-/// Bind spelling translation for this worker's file relations.
-#[derive(Debug)]
-pub(crate) struct UpfrontWords<D, Tab, Lookup> {
-    /// Fill operator inputs.
-    pub(crate) catalog: CatalogWords<D, Tab, Lookup>,
-}
-impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
-    UpfrontWords<D, Tab, Lookup>
+/// Exclusive borrow of this group's worker state.
+pub(super) struct GroupSyncWriter<'a, 's, Policy, S, H, R>
+where
+    S: Tables,
+    R: RunServicePort<S>,
 {
-    /// Install the selected dictionary operations once.
-    pub(crate) fn new(dictionaries: D, table: Tab, lookup: Lookup) -> Self {
+    policy: &'a Policy,
+    shared: &'a FrozenScan<'s, H>,
+    reader_store: &'a S,
+    groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, R>>,
+}
+impl<'a, 's, Policy, S, H, R> GroupSyncWriter<'a, 's, Policy, S, H, R>
+where
+    S: Tables,
+    R: RunServicePort<S>,
+{
+    pub(super) fn with(
+        policy: &'a Policy,
+        shared: &'a FrozenScan<'s, H>,
+        reader_store: &'a S,
+        groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, R>>,
+    ) -> Self {
         Self {
-            catalog: CatalogWords::new(dictionaries, table, lookup),
+            policy,
+            shared,
+            reader_store,
+            groups,
         }
     }
-    /// Copies any already-filled catalog or engine relations from peer groups sharing the same
-    /// `(file, language)` into `target_key`'s fact cache so no relation is filled twice per file.
-    pub(crate) fn sync_group_fact_cache<S, H>(
-        &self,
-        target_key: GroupKey,
-        shared: &FrozenScan<'_, H>,
-        reader_store: &S,
-        groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
-    ) where
-        S: Tables,
-    {
+}
+impl<'a, 's, Policy, S, H, R>
+    From<(
+        &'a Policy,
+        &'a FrozenScan<'s, H>,
+        &'a S,
+        &'a mut BTreeMap<GroupKey, GroupWorkerState<S, R>>,
+    )> for GroupSyncWriter<'a, 's, Policy, S, H, R>
+where
+    S: Tables,
+    R: RunServicePort<S>,
+{
+    fn from(
+        (policy, shared, reader_store, groups): (
+            &'a Policy,
+            &'a FrozenScan<'s, H>,
+            &'a S,
+            &'a mut BTreeMap<GroupKey, GroupWorkerState<S, R>>,
+        ),
+    ) -> Self {
+        Self::with(policy, shared, reader_store, groups)
+    }
+}
+/// Exclusive borrow of this group's worker state.
+pub(super) struct GroupFillWriter<'a, 'l, 'f, Policy, S, R, P, F>
+where
+    S: Tables,
+    R: RunServicePort<S>,
+{
+    policy: &'a Policy,
+    ctx: &'a UpfrontFillContext<'a>,
+    projects: &'a [P],
+    worker_group: &'a mut GroupWorkerState<S, R>,
+    lend: &'a mut FileLend<'l, 'f, F>,
+}
+impl<'a, 'l, 'f, Policy, S, R, P, F> GroupFillWriter<'a, 'l, 'f, Policy, S, R, P, F>
+where
+    S: Tables,
+    R: RunServicePort<S>,
+{
+    pub(super) fn with(
+        policy: &'a Policy,
+        ctx: &'a UpfrontFillContext<'a>,
+        projects: &'a [P],
+        worker_group: &'a mut GroupWorkerState<S, R>,
+        lend: &'a mut FileLend<'l, 'f, F>,
+    ) -> Self {
+        Self {
+            policy,
+            ctx,
+            projects,
+            worker_group,
+            lend,
+        }
+    }
+}
+impl<'a, 'l, 'f, Policy, S, R, P, F>
+    From<(
+        &'a Policy,
+        &'a UpfrontFillContext<'a>,
+        &'a [P],
+        &'a mut GroupWorkerState<S, R>,
+        &'a mut FileLend<'l, 'f, F>,
+    )> for GroupFillWriter<'a, 'l, 'f, Policy, S, R, P, F>
+where
+    S: Tables,
+    R: RunServicePort<S>,
+{
+    fn from(
+        (policy, ctx, projects, worker_group, lend): (
+            &'a Policy,
+            &'a UpfrontFillContext<'a>,
+            &'a [P],
+            &'a mut GroupWorkerState<S, R>,
+            &'a mut FileLend<'l, 'f, F>,
+        ),
+    ) -> Self {
+        Self::with(policy, ctx, projects, worker_group, lend)
+    }
+}
+impl<W: FileInputsServicePort, I: Instruments, S: Tables, H, R: RunServicePort<S>>
+    GroupSyncServicePort for GroupSyncWriter<'_, '_, UpfrontFillService<W, I>, S, H, R>
+{
+    fn sync_group_fact_cache(self, target_key: GroupKey) {
+        let Self {
+            policy,
+            shared,
+            reader_store,
+            groups,
+        } = self;
         let peer_keys: Vec<GroupKey> = groups
             .keys()
             .copied()
@@ -370,10 +445,11 @@ impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
         let empty_shape = Shape::from(Vec::new());
 
         for &rel in catalog.all {
-            let ord = catalog.number_of(rel);
+            let ord = CatalogView::from((catalog, rel)).number;
             if target
                 .fact_cache
-                .slot(ord)
+                .as_ref()
+                .get(usize::from(ord))
                 .and_then(OnceCell::get)
                 .is_some()
             {
@@ -383,7 +459,12 @@ impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
                 let Some(peer) = groups.get(&peer_key) else {
                     continue;
                 };
-                let Some(peer_slot) = peer.fact_cache.slot(ord).and_then(OnceCell::get) else {
+                let Some(peer_slot) = peer
+                    .fact_cache
+                    .as_ref()
+                    .get(usize::from(ord))
+                    .and_then(OnceCell::get)
+                else {
                     continue;
                 };
                 if peer_slot_covers_target(shared, target_key, peer_key, rel, peer_slot)
@@ -391,35 +472,45 @@ impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
                 {
                     continue;
                 }
-                let shape = catalog.shape(rel).unwrap_or(&empty_shape);
+                let shape = CatalogView::from((catalog, rel))
+                    .shape
+                    .unwrap_or(&empty_shape);
                 let src_absent = shared
                     .state()
                     .groups
                     .get(&peer_key)
                     .map_or(AbsentWord::Missing, |group| group.absent);
-                if peer.fact_cache.coverage(rel) == RelationCoverage::Partial {
+                if RelationCoverage::from((&peer.fact_cache, rel)) == RelationCoverage::Partial {
                     let mut rel_partials = Vec::new();
-                    let _added = peer.fact_cache.extend_partials_for(rel, &mut rel_partials);
+                    let _added = policy.catalog.extend_partials_for(
+                        &peer.fact_cache,
+                        rel,
+                        &mut rel_partials,
+                    );
                     for partial in rel_partials {
-                        target.fact_cache.record_partial(rel, partial);
+                        policy
+                            .catalog
+                            .record_partial(&target.fact_cache, rel, partial);
                     }
                 }
                 let copied = match peer_slot {
                     RelationSlot::Table(src_tbl) => {
                         let copy = GroupTableCopy {
-                            reader_store,
                             src_table: src_tbl,
                             shape,
                             src_dict: &peer.dictionary,
                             src_absent,
                             dst_absent,
                         };
-                        let tbl = self.catalog.relations.copy_table_across_groups(
-                            &copy,
-                            &mut target.buffers,
-                            &mut target.dictionary,
-                        );
-                        if catalog.engine_kind(rel) == Some(EngineRelationKind::Line) {
+                        let tbl = <W::Relations as FileRelationsServicePort>::Copy::from((
+                            policy.catalog.relations(),
+                            &mut target.buffers.writes(),
+                            reader_store,
+                        ))
+                        .copy_table_across_groups(&copy, &mut target.dictionary);
+                        if CatalogView::from((catalog, rel)).engine_kind
+                            == Some(EngineRelationKind::Line)
+                        {
                             target.lines_interned = Presence::Present;
                         }
                         RelationSlot::Table(tbl)
@@ -434,13 +525,13 @@ impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
                         RelationSlot::Absent(empty)
                     }
                     RelationSlot::Refused(err) => {
-                        if peer.fact_cache.lazy_failed_snapshot().contains(&rel) {
-                            target.fact_cache.record_lazy_failure(rel);
+                        if FailedRelations::from(&peer.fact_cache).0.contains(&rel) {
+                            policy.catalog.record_lazy_failure(&target.fact_cache, rel);
                         }
                         RelationSlot::Refused(err.clone())
                     }
                 };
-                if let Some(cell) = target.fact_cache.slot(ord) {
+                if let Some(cell) = target.fact_cache.as_ref().get(usize::from(ord)) {
                     let _set = cell.set(copied);
                 }
                 break;
@@ -448,117 +539,163 @@ impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
         }
         let _old = groups.insert(target_key, target);
     }
-    /// Populates one engine filesystem relation into `worker_group.fact_cache` if not already filled.
-    fn fill_engine_if_absent<S, P, O>(
-        &self,
-        ctx: &UpfrontFillContext<'_, P, O>,
-        rel: Relation,
-        engine_kind: EngineRelationKind,
-        worker_group: &mut GroupWorkerState<S>,
-    ) where
-        S: Tables,
-    {
-        let ord = ctx.catalog.number_of(rel);
-        if worker_group
-            .fact_cache
-            .slot(ord)
-            .and_then(OnceCell::get)
-            .is_some()
-        {
-            return;
-        }
-        let res = self.catalog.relations.fill_engine_relation(
-            ctx.catalog,
-            EngineFillRequest {
-                kind: engine_kind,
-                relation: rel,
-                file_id: ctx.file.file,
-                read: ctx.file.read,
-                executable: ctx.file.executable,
-            },
-            &mut worker_group.buffers,
-            &mut worker_group.dictionary,
-        );
-        if engine_kind == EngineRelationKind::Line {
-            worker_group.lines_interned = Presence::Present;
-        }
-        if let Some(part) = res.partial {
-            worker_group.fact_cache.record_partial(rel, part);
-        }
-        if let Some(cell) = worker_group.fact_cache.slot(ord) {
-            let _set = cell.set(RelationSlot::Table(res.table));
-        }
-    }
-    /// Fills deferred tail-only engine or project-witness relations after `Screen::checks` ONLY for
-    /// bindings that survived with `Verdict::Run` or `Verdict::Absent`.
-    ///
-    /// Language-provided catalog relations remain lazy inside `PlanInputs::fill` and are never
-    /// filled here.
-    pub(crate) fn fill_surviving_tail_engine_and_project<S, P, O, I>(
-        &self,
-        ctx: &UpfrontFillContext<'_, P, O>,
-        worker_group: &mut GroupWorkerState<S>,
-    ) where
-        I: Instruments,
-        S: Tables,
-        P: ProjectTables<I>,
-    {
-        let mut seen: FxHashSet<Relation> = FxHashSet::default();
-        for (&verdict, &binding_num) in ctx.verdicts.iter().zip(ctx.binding_nums.iter()) {
-            if !matches!(verdict, Verdict::Run | Verdict::Absent) {
-                continue;
+}
+impl<
+    W: FileInputsServicePort,
+    I: Instruments,
+    S: Tables,
+    R: RunServicePort<S>,
+    P: ProjectTablesServicePort<I>,
+    F: FactAccess,
+> GroupFillServicePort for GroupFillWriter<'_, '_, '_, UpfrontFillService<W, I>, S, R, P, F>
+{
+    fn fill(self, stage: FillStage) {
+        let Self {
+            policy,
+            ctx,
+            projects,
+            worker_group,
+            lend,
+        } = self;
+        let fill_project = |rel: Relation, worker_group: &mut GroupWorkerState<S, R>| {
+            let (entries, file, catalog) = (ctx.entries, ctx.file, ctx.catalog);
+            let mut selected_idx: Option<Count> = None;
+            for entry in entries {
+                if let BindingLayout::Selected(idx) = entry.layout {
+                    match selected_idx {
+                        None => selected_idx = Some(idx),
+                        Some(prev) if prev == idx => {}
+                        Some(_) => return,
+                    }
+                }
             }
-            let Ok(gate) = ryo_programs::gate_reads(&ctx.group.bound, binding_num) else {
-                continue;
+            let Some(project_tables) = selected_idx.and_then(|idx| projects.get(usize::from(idx)))
+            else {
+                return;
             };
-            for filled in gate.tail_filled {
-                let rel = filled.relation;
-                if !seen.insert(rel) {
+            let empty_shape = Shape::from(Vec::new());
+            let shape = CatalogView::from((catalog, rel))
+                .shape
+                .unwrap_or(&empty_shape);
+            let prepared = worker_group.buffers.writes().prepare(shape);
+            let mut filler = worker_group.buffers.writes().write_filled(&prepared);
+            let availability = P::Witness::from((project_tables, &mut filler)).witness(
+                rel,
+                file.path,
+                file.file,
+                &mut worker_group.dictionary,
+            );
+            if availability != WitnessAvailability::Known {
+                return;
+            }
+            let ord = CatalogView::from((catalog, rel)).number;
+            let slot_value = match FillWriterServicePort::filled(filler) {
+                Ok(validated) => {
+                    let table = worker_group.buffers.writes().bound(&validated);
+                    RelationSlot::Table(table)
+                }
+                Err(error) => {
+                    let relation = CapturedName::from((catalog, rel))
+                        .0
+                        .unwrap_or_else(|| RelationName::from(String::new()));
+                    RelationSlot::Refused(FileRefusal::Fill { relation, error })
+                }
+            };
+            if let Some(cell) = worker_group.fact_cache.as_ref().get(usize::from(ord)) {
+                let _set = cell.set(slot_value);
+            }
+        };
+        let fill_engine = |rel: Relation,
+                           engine_kind: EngineRelationKind,
+                           worker_group: &mut GroupWorkerState<S, R>| {
+            let ord = CatalogView::from((ctx.catalog, rel)).number;
+            if worker_group
+                .fact_cache
+                .as_ref()
+                .get(usize::from(ord))
+                .and_then(OnceCell::get)
+                .is_some()
+            {
+                return;
+            }
+            let res = <W::Relations as FileRelationsServicePort>::Write::from((
+                policy.catalog.relations(),
+                &mut worker_group.buffers.writes(),
+            ))
+            .fill_engine_relation(
+                ctx.catalog,
+                EngineFillRequest {
+                    kind: engine_kind,
+                    relation: rel,
+                    file_id: ctx.file.file,
+                    read: ctx.file.read,
+                    executable: ctx.file.executable,
+                },
+                &mut worker_group.dictionary,
+            );
+            if engine_kind == EngineRelationKind::Line {
+                worker_group.lines_interned = Presence::Present;
+            }
+            if let Some(part) = res.partial {
+                policy
+                    .catalog
+                    .record_partial(&worker_group.fact_cache, rel, part);
+            }
+            if let Some(cell) = worker_group.fact_cache.as_ref().get(usize::from(ord)) {
+                let _set = cell.set(RelationSlot::Table(res.table));
+            }
+        };
+        if stage == FillStage::Tail {
+            let mut seen: FxHashSet<Relation> = FxHashSet::default();
+            for (&verdict, &binding_num) in ctx.verdicts.iter().zip(ctx.binding_nums.iter()) {
+                if !matches!(verdict, Verdict::Run | Verdict::Absent) {
                     continue;
                 }
-                if let Some(engine_kind) = ctx.catalog.engine_kind(rel) {
-                    self.fill_engine_if_absent(ctx, rel, engine_kind, worker_group);
-                } else if ctx.catalog.scope_of(rel) == RowScope::Project {
-                    let ord = ctx.catalog.number_of(rel);
-                    if worker_group
-                        .fact_cache
-                        .slot(ord)
-                        .and_then(OnceCell::get)
-                        .is_none()
-                    {
-                        fill_project_witness(ctx.catalog, rel, ctx.entries, ctx.file, worker_group);
+                let Ok(gate) = BoundGateReadsView::from((&ctx.group.bound, binding_num)).0 else {
+                    continue;
+                };
+                for filled in gate.tail_filled {
+                    let rel = filled.relation;
+                    if !seen.insert(rel) {
+                        continue;
                     }
-                } else {
-                    // Provider-filled tail relations fill lazily on first operator demand.
+                    if let Some(engine_kind) = CatalogView::from((ctx.catalog, rel)).engine_kind {
+                        fill_engine(rel, engine_kind, worker_group);
+                    } else if CatalogView::from((ctx.catalog, rel)).scope == RowScope::Project {
+                        let ord = CatalogView::from((ctx.catalog, rel)).number;
+                        if worker_group
+                            .fact_cache
+                            .as_ref()
+                            .get(usize::from(ord))
+                            .and_then(OnceCell::get)
+                            .is_none()
+                        {
+                            fill_project(rel, worker_group);
+                        }
+                    } else {
+                        // Provider-filled tail relations fill lazily on first operator demand.
+                    }
                 }
             }
+            return;
         }
-    }
-    /// Fills all up-front engine, project witness, and language-provided catalog relations for one group.
-    pub(crate) fn fill_group_upfront<S, P, O, F, I>(
-        &self,
-        ctx: &UpfrontFillContext<'_, P, O>,
-        lent_file: Option<&mut LentWalk<'_, '_, F>>,
-        worker_group: &mut GroupWorkerState<S>,
-    ) where
-        I: Instruments,
-        S: Tables,
-        P: ProjectTables<I>,
-        F: FactAccess,
-    {
-        let upfront =
-            collect_upfront_relations(ctx.catalog, ctx.group, ctx.binding_nums, ctx.verdicts);
+        let upfront = policy.collect_upfront_relations(
+            ctx.catalog,
+            ctx.group,
+            ctx.binding_nums,
+            ctx.verdicts,
+        );
         let mut provider_fills = Vec::new();
         for rel in upfront {
-            if let Some(engine_kind) = ctx.catalog.engine_kind(rel) {
-                self.fill_engine_if_absent(ctx, rel, engine_kind, worker_group);
-            } else if ctx.catalog.scope_of(rel) == RowScope::Project {
-                fill_project_witness(ctx.catalog, rel, ctx.entries, ctx.file, worker_group);
+            if let Some(engine_kind) = CatalogView::from((ctx.catalog, rel)).engine_kind {
+                fill_engine(rel, engine_kind, worker_group);
+            } else if CatalogView::from((ctx.catalog, rel)).scope == RowScope::Project {
+                fill_project(rel, worker_group);
             } else {
                 provider_fills.push(rel);
             }
         }
-        if let Some(num_file) = lent_file
+        if let FileLend::Lent(num_file) = lend
             && !provider_fills.is_empty()
         {
             let bounds = ExtentBounds {
@@ -583,15 +720,16 @@ impl<D: InternServicePort, Tab: TableServicePort, Lookup: TreeLookupServicePort>
                     catalog: ctx.catalog,
                     relation: rel,
                     demand: &demand,
-                    provider: &provider,
+
                     facts: &worker_group.fact_cache,
                     timing: FillTiming::Eager,
                 };
-                let _res = self.catalog.fill_catalog_relation::<S, F>(
-                    &fill_req,
-                    &mut worker_group.buffers,
-                    &mut worker_group.dictionary,
-                );
+                let _res = W::Fill::from((
+                    &policy.catalog,
+                    &mut worker_group.buffers.writes(),
+                    &provider,
+                ))
+                .fill_catalog_relation(&fill_req, &mut worker_group.dictionary);
             }
             worker_group.file_word_cache = word_cache_cell.into_inner();
         }

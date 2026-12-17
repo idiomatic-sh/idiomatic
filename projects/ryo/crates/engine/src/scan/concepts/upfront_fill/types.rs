@@ -10,7 +10,7 @@ use ryo_table::table::types::Count;
 
 /// One enabled rule entry grouped under its target `(load, language)` group.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct GroupRuleEntry {
+pub struct GroupRuleEntry {
     /// Position in `ScanFile.rules.rules`.
     pub rule_index: Count,
     /// Per-group binding ordinal.
@@ -20,7 +20,7 @@ pub(crate) struct GroupRuleEntry {
 }
 
 /// Bundled read-only inputs for `fill_group_upfront`.
-pub(crate) struct UpfrontFillContext<'a, P, O> {
+pub struct UpfrontFillContext<'a> {
     /// Captured catalog metadata snapshot.
     pub catalog: &'a CatalogSnapshot,
     /// Prepared immutable group.
@@ -36,5 +36,14 @@ pub(crate) struct UpfrontFillContext<'a, P, O> {
     /// Source file byte length.
     pub source_bytes: Count,
     /// File request being scanned.
-    pub file: &'a ScanFile<'a, P, O>,
+    pub file: &'a ScanFile<'a>,
+}
+
+/// Which groups of relations are ready to fill.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FillStage {
+    /// Populate witnesses before evaluating checks.
+    Upfront,
+    /// Populate surviving deferred relations.
+    Tail,
 }

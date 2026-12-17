@@ -4,6 +4,8 @@ use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
 
 /// One worker's catalog access policy, shared across its file visits.
 pub trait FactAccessServicePort {
+    /// An unclaimed file provides no borrowed language model.
+    type Empty: FileFactsServicePort;
     /// Recorder selected when the worker was built.
     type Kit: Instruments;
     /// One visit with its own typed source. No model can outlive the visit.

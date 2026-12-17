@@ -1,15 +1,16 @@
 //! Public `ScreenedFile`, `ScreenedRule`, `FileLend`, and internal screening-pass state types.
-use crate::scan::concepts::file_inputs::types::{LentProvider, WordSlice};
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::PreparedGroup;
-use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::errors::FileRefusal;
+use crate::scan::types::BindingPlace;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource, ScanFile};
 use crate::screen::types::{Completeness, ParseRecovery, Verdict};
-use core::fmt::{Debug, Formatter, Result as FmtResult};
-use ryo_language::{Bytes, FieldNames, FileCompleteness, SourcePath, Symbols};
-use ryo_operators::FileBuffers;
-use ryo_plan::lower::types::BindingNumber;
+
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::types::FileCompleteness;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::terms::types::Symbol;
@@ -18,7 +19,6 @@ use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::FileColumns;
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 /// Screening verdict assigned to one enabled binding of a visited file.
@@ -68,15 +68,6 @@ pub struct LentWalk<'l, 'a, F> {
     pub symbols: &'l mut Symbols,
 }
 
-impl<F> Debug for LentWalk<'_, '_, F> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(LentWalk))
-            .field(stringify!(fields), &self.fields)
-            .field(stringify!(completeness), &self.completeness)
-            .finish_non_exhaustive()
-    }
-}
-
 /// Language lend passed into [`super::interface::ScreeningPassServicePort::pass`].
 pub enum FileLend<'l, 'a, F> {
     /// Language's walked file and symbol arena borrowed inside `TypedReader::visit`.
@@ -85,18 +76,9 @@ pub enum FileLend<'l, 'a, F> {
     NotLent,
 }
 
-impl<F> Debug for FileLend<'_, '_, F> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        match self {
-            Self::Lent(walk) => f.debug_tuple(stringify!(Lent)).field(walk).finish(),
-            Self::NotLent => f.write_str(stringify!(NotLent)),
-        }
-    }
-}
-
 /// Whether per-position word projection looks up existing dictionary entries only or interns unseen tokens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WordProjectionMode {
+pub enum WordProjectionMode {
     /// Lookup-only (`dict.find`): maps unseen tokens to `TextId(0)` without growing `Dictionary`.
     FindOnly,
     /// Interns unseen tokens into `Dictionary` for pattern predicates (`TextMatching`/`SyntaxMatches`).
@@ -116,7 +98,7 @@ pub(crate) enum WordProjectionState {
 
 /// Whether the active language uses static fixed field words or per-file field words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum FieldVocabulary {
+pub enum FieldVocabulary {
     /// Field codes are fixed across every file of the language.
     Fixed,
     /// Field codes vary per file and must be interned per visit.
@@ -132,21 +114,10 @@ pub(crate) struct LendState {
     pub completeness: Completeness,
 }
 
-/// Optional lazy fill handles wired into `FileInputs` during the post-fill checks pass.
-pub(crate) struct LazyScreenHandles<'a, 'f, S, F>
-where
-    S: Tables,
-{
-    /// Lent language provider for first-use catalog fills.
-    pub provider: LentProvider<'a, 'f, F>,
-    /// Mutable group buffers handle for first-use catalog fills.
-    pub buffers: &'a RefCell<&'a mut FileBuffers<S>>,
-}
-
 /// Read-only per-file parameters shared across groups screened by `ScreeningPassService`.
-pub(crate) struct GroupScreenContext<'a, P, O> {
+pub(crate) struct GroupScreenContext<'a> {
     /// File request being scanned.
-    pub file: &'a ScanFile<'a, P, O>,
+    pub file: &'a ScanFile<'a>,
     /// Raw file source bytes (or empty when unreadable/missing).
     pub source_bytes: FileBytes<'a>,
     /// Completeness and recovery classification of the lend.
@@ -188,14 +159,6 @@ where
     pub file_language: FileLanguage,
 }
 
-/// Reusable scratch slices updated per group during field and position word projection.
-pub(crate) struct GroupProjectionBuffers<'a> {
-    /// Per-file field word projection buffer.
-    pub file_field_words: &'a mut WordSlice,
-    /// Per-file token position word projection buffer.
-    pub position_words: &'a mut Vec<TextId>,
-}
-
 /// Source bytes and projection mode requested for pre-fill position word projection.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct WordProjectionRequest<'a> {
@@ -212,13 +175,4 @@ pub(crate) struct GroupProjectionState {
     pub vocab: FieldVocabulary,
     /// Current projection state of per-position token words.
     pub word_state: WordProjectionState,
-}
-
-/// Prepared binding list and projection state returned by the pre-fill contents phase.
-#[derive(Debug)]
-pub(crate) struct ContentsPhaseState {
-    /// Active binding numbers screened in this group.
-    pub binding_nums: Vec<BindingNumber>,
-    /// Vocabulary and word projection state prepared for the group.
-    pub projection: GroupProjectionState,
 }

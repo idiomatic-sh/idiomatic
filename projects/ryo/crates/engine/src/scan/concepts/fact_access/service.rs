@@ -1,6 +1,6 @@
 //! Measure catalog requests and enforce the absence of language facts for unclaimed files.
 use super::interface::FactAccessServicePort;
-use super::types::NoFactReader;
+
 use crate::scan::types::ScanPoint;
 use instrumentation::Instruments;
 use ryo_language::author::types::ByteSlice;
@@ -39,31 +39,32 @@ impl<I: Instruments> FactAccessService<I> {
 
 impl<I: Instruments> FactAccessServicePort for FactAccessService<I> {
     type Kit = I;
+    type Empty = NoFactReader;
     type File<'a, F>
         = MeasuredFileReader<'a, Self, F>
     where
         Self: 'a,
         F: FileFactsServicePort + 'a;
-    fn instruments(&self) -> &Self::Kit {
+    fn instruments(&self) -> &I {
         &self.instruments
     }
 }
 
 /// Worker and the particular model it borrows for this visit.
-pub(super) struct MeasuredFileReader<'a, A, F> {
-    access: &'a A,
+pub(super) struct MeasuredFileReader<'a, A: FactAccessServicePort, F> {
+    recorder: &'a A::Kit,
     source: &'a mut F,
 }
 
-impl<'a, A, F> MeasuredFileReader<'a, A, F> {
+impl<'a, A: FactAccessServicePort, F> MeasuredFileReader<'a, A, F> {
     /// Keep the provider inside the current worker visit.
-    pub(super) fn with(access: &'a A, source: &'a mut F) -> Self {
-        Self { access, source }
+    pub(super) fn with(recorder: &'a A::Kit, source: &'a mut F) -> Self {
+        Self { recorder, source }
     }
 }
-impl<'a, A, F> From<(&'a A, &'a mut F)> for MeasuredFileReader<'a, A, F> {
+impl<'a, A: FactAccessServicePort, F> From<(&'a A, &'a mut F)> for MeasuredFileReader<'a, A, F> {
     fn from((access, source): (&'a A, &'a mut F)) -> Self {
-        Self::with(access, source)
+        Self::with(access.instruments(), source)
     }
 }
 
@@ -101,13 +102,11 @@ impl<A: FactAccessServicePort, F: FileFactsServicePort, T: TableFill> CatalogFil
     for FactWriter<'_, MeasuredFileReader<'_, A, F>, T>
 {
     fn fill(self, relation: Relation, demand: &Demand, words: &mut Dictionary) -> FactAnswer {
-        let access = self.facts.access;
+        let recorder = self.facts.recorder;
         let fill = F::Fill::from((&mut *self.facts.source, self.output));
-        access
-            .instruments()
-            .measure(ScanPoint::FactFill.into(), || {
-                fill.fill(relation, demand, words)
-            })
+        recorder.measure(ScanPoint::FactFill.into(), || {
+            fill.fill(relation, demand, words)
+        })
     }
 }
 
@@ -119,8 +118,8 @@ impl<A: FactAccessServicePort, F: FileFactsServicePort, T: TableFill> NamedFillS
     }
 }
 
-impl<I: Instruments, F: FileFactsServicePort> FileFactsServicePort
-    for MeasuredFileReader<'_, FactAccessService<I>, F>
+impl<A: FactAccessServicePort, F: FileFactsServicePort> FileFactsServicePort
+    for MeasuredFileReader<'_, A, F>
 {
     type Fill<'a, T>
         = FactWriter<'a, Self, T>
@@ -151,36 +150,29 @@ impl<I: Instruments, F: FileFactsServicePort> FileFactsServicePort
     }
 }
 
+/// A file without a registered provider cannot lend language rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum NoFactReader {}
 // No writer is manufactured for an unclaimed file. The only way to enter
 // these operations would be to borrow an inhabitant of the empty model.
-impl<T: TableFill> From<(&mut NoFactReader, &mut T)> for NoFactReader {
-    fn from((file, sink): (&mut Self, &mut T)) -> Self {
-        match (sink, *file) {}
-    }
-}
-impl<T: TableFill> From<(&mut NoFactReader, &mut [&mut T])> for NoFactReader {
-    fn from((file, sinks): (&mut Self, &mut [&mut T])) -> Self {
-        match (sinks, *file) {}
-    }
-}
-impl CatalogFillServicePort for NoFactReader {
+impl<T: TableFill> CatalogFillServicePort for FactWriter<'_, NoFactReader, T> {
     fn fill(self, relation: Relation, demand: &Demand, words: &mut Dictionary) -> FactAnswer {
-        match (relation, demand, words, self) {}
+        match (relation, demand, words, *self.facts) {}
     }
 }
-impl NamedFillServicePort for NoFactReader {
+impl<T: TableFill> NamedFillServicePort for NamedFactWriter<'_, '_, NoFactReader, T> {
     fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
-        match (request, self) {}
+        match (request, *self.facts) {}
     }
 }
 impl FileFactsServicePort for NoFactReader {
     type Fill<'a, T>
-        = Self
+        = FactWriter<'a, Self, T>
     where
         Self: 'a,
         T: TableFill + 'a;
     type Named<'a, 'b, T>
-        = Self
+        = NamedFactWriter<'a, 'b, Self, T>
     where
         Self: 'a,
         'b: 'a,

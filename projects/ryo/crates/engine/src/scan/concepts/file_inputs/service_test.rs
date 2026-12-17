@@ -1,7 +1,8 @@
 //! Unit tests for `FileInputs` (`ScreenFileServicePort` + `PlanInputs`, native tree extent regression,
 //! refused/partial/malformed fills) and `FileResources` (`Resources` + `RenderRows`).
 use super::interface::{
-    CacheResetServicePort as _, CatalogFillServicePort as _, FileInputsServicePort,
+    CacheResetServicePort as _, CatalogFillServicePort as _, FileCacheServicePort as _,
+    FileInputsServicePort,
 };
 
 use super::types::{
@@ -9,7 +10,7 @@ use super::types::{
     LentProvider, RelationCoverage, RunWordsView,
 };
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
-use crate::scan::concepts::fact_access::types::NoFactReader;
+use crate::scan::concepts::fact_access::service_test::RefusingFile;
 use crate::scan::concepts::file_inputs::types::FailedRelations;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
@@ -409,7 +410,7 @@ fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
     let policy = catalog_fixture();
     let mut resources = rendering(
         &policy,
-        FileResources::<NoFactReader> {
+        FileResources::<RefusingFile> {
             symbols: &mut dict,
             paths: &paths,
             absent: TextId::from(0_u32),
@@ -607,7 +608,7 @@ fn prepare_supply_tree_plan(
             scope: StepScope::PerFile,
         },
     );
-    let prepare = crate::scan::service_test::test_prepare();
+    let prepare = service_test::test_prepare();
     let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
     // `ryo_programs::bind` sets `inputs[0] = InputSource::Absent` for `SyntaxTree` with `Supply::Tree`.
     let bound = BoundPrograms::from(BoundParts {
@@ -652,7 +653,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let policy = catalog_fixture();
     let mut file_inputs = planning(
         &policy,
-        FileInputs::<_, NoFactReader> {
+        FileInputs::<_, RefusingFile> {
             file: FileId::from(0_u32),
             path: SourcePath::from("src/tree.src"),
             source: FileBytes::from(&b"foo"[..]),
@@ -694,7 +695,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let policy = catalog_fixture();
     let mut resources = rendering(
         &policy,
-        FileResources::<NoFactReader> {
+        FileResources::<RefusingFile> {
             symbols: &mut dict,
             paths: &paths,
             absent,
@@ -768,7 +769,7 @@ fn build_embedded_expansion_tree_and_bound(
             scope: StepScope::PerFile,
         },
     );
-    let prepare = crate::scan::service_test::test_prepare();
+    let prepare = service_test::test_prepare();
     let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
     let bound = BoundPrograms::from(BoundParts {
         plan,
@@ -811,7 +812,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     let policy = catalog_fixture();
     let mut file_inputs = planning(
         &policy,
-        FileInputs::<_, NoFactReader> {
+        FileInputs::<_, RefusingFile> {
             file: FileId::from(0_u32),
             path: SourcePath::from("src/macro.src"),
             source: FileBytes::from(&b"foo"[..]),
@@ -856,7 +857,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     let policy = catalog_fixture();
     let mut resources = rendering(
         &policy,
-        FileResources::<NoFactReader> {
+        FileResources::<RefusingFile> {
             symbols: &mut dict,
             paths: &paths,
             absent,
@@ -1064,7 +1065,7 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     let policy = catalog_fixture();
     let mut missing_inputs = planning(
         &policy,
-        FileInputs::<_, NoFactReader> {
+        FileInputs::<_, RefusingFile> {
             file: FileId::from(0_u32),
             path: SourcePath::from("missing.src"),
             source: FileBytes::from(&b""[..]),
@@ -1251,7 +1252,7 @@ fn build_two_rule_column_bound(
         );
     }
     let mut prep_dict = fresh_words();
-    let prepare = crate::scan::service_test::test_prepare();
+    let prepare = service_test::test_prepare();
     let plan = prepare
         .prepare(&logical, &[], &mut prep_dict)
         .expect("prepare");

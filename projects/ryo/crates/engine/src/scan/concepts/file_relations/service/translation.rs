@@ -1,15 +1,15 @@
 //! Translate symbols in shared host columns and file-owned tables.
-use super::super::types::{GroupTableCopy, WordTranslationCache};
+use super::super::types::{GroupTableCopy, LineCells, WordTranslationCache};
 use super::FileRelationsService;
 use crate::host_tables::types::HostValue;
 use crate::scan::constants::NULL_WORD;
-use crate::scan::types::AbsentWord;
+use crate::scan::types::{AbsentWord, FileBytes};
 use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount, TextId};
 use ryo_table::table::interface::TableServicePort;
-use ryo_table::table::types::{CellWord, Half, ReservedWords, WordMap, WordRenumbering};
+use ryo_table::table::types::{CellWord, Count, Half, ReservedWords, WordMap, WordRenumbering};
 impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsService<D, Tab, I> {
     /// Translates one `Symbol` cell word from `copy.src_dict` into `dst_dict`, remapping the absent sentinel.
     pub(super) fn translate_symbol_cell<T>(
@@ -94,22 +94,45 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
         map
     }
 
-    /// Preserve a supplier's column allocation while translating its text.
-    pub(super) fn translate_host<'a>(
+    /// Encode one borrowed value directly into a host writer's column.
+    pub(super) fn translate_host(&self, value: HostValue<'_>, words: &mut Dictionary) -> CellWord {
+        match value {
+            HostValue::Word(word) => word,
+            HostValue::Text(text) => {
+                CellWord::from(u64::from(u32::from(self.dictionaries.intern(words, text))))
+            }
+        }
+    }
+    /// Encode one line without retaining its text outside the dictionary.
+    pub(super) fn line_cells(
         &self,
-        column: impl ExactSizeIterator<Item = HostValue<'a>>,
-        words: &mut Dictionary,
-        cells: &mut Vec<CellWord>,
-    ) {
-        cells.clear();
-        cells.reserve(column.len());
-        for value in column {
-            cells.push(match value {
-                HostValue::Word(word) => word,
-                HostValue::Text(text) => {
-                    CellWord::from(u64::from(u32::from(self.dictionaries.intern(words, text))))
-                }
-            });
+        bytes: FileBytes<'_>,
+
+        line_num: Count,
+        start: Count,
+        end: Count,
+        run_words: &mut Dictionary,
+    ) -> LineCells {
+        let start_idx = usize::from(start);
+        let end_idx = usize::from(end);
+        let raw: &[u8] = bytes.into();
+        let line_slice = raw.get(start_idx..end_idx).unwrap_or(&[]);
+        let sym = if core::str::from_utf8(line_slice).is_ok() {
+            self.dictionaries
+                .intern(run_words, TextBytes::from(line_slice))
+        } else {
+            let normalized = String::from_utf8_lossy(line_slice);
+            self.dictionaries
+                .intern(run_words, TextBytes::from(normalized.as_bytes()))
+        };
+        let span_start = u32::try_from(start_idx).unwrap_or(u32::MAX);
+        let span_end = u32::try_from(end_idx).unwrap_or(u32::MAX);
+        let span_word = (u64::from(span_start) << 32_u32) | u64::from(span_end);
+        let line_word = u64::try_from(usize::from(line_num)).unwrap_or(u64::MAX);
+        LineCells {
+            number: CellWord::from(line_word),
+            span: CellWord::from(span_word),
+            symbol: CellWord::from(u64::from(u32::from(sym))),
         }
     }
 }

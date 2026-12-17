@@ -10,7 +10,9 @@ use super::types::{
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
-use crate::scan::constants::WRONG_NAMED_TABLE_COUNT;
+use crate::scan::constants::{
+    SOFT_CAP_BASE_WORD_CACHE, SOFT_CAP_OWN_WORD_CACHE, WRONG_NAMED_TABLE_COUNT,
+};
 use crate::scan::errors::ProviderFault;
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::FileBytes;
@@ -108,20 +110,16 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
     }
     fn clear_file(&self, cache: &mut WordTranslationCache) {
         cache.own_words.clear();
-        if cache.own_words.capacity() > crate::scan::constants::SOFT_CAP_OWN_WORD_CACHE {
-            cache
-                .own_words
-                .shrink_to(crate::scan::constants::SOFT_CAP_OWN_WORD_CACHE);
+        if cache.own_words.capacity() > SOFT_CAP_OWN_WORD_CACHE {
+            cache.own_words.shrink_to(SOFT_CAP_OWN_WORD_CACHE);
         }
     }
 
     fn clear_all(&self, cache: &mut WordTranslationCache) {
         cache.base_snapshot = None;
         cache.base_words.clear();
-        if cache.base_words.capacity() > crate::scan::constants::SOFT_CAP_BASE_WORD_CACHE {
-            cache
-                .base_words
-                .shrink_to(crate::scan::constants::SOFT_CAP_BASE_WORD_CACHE);
+        if cache.base_words.capacity() > SOFT_CAP_BASE_WORD_CACHE {
+            cache.base_words.shrink_to(SOFT_CAP_BASE_WORD_CACHE);
         }
         self.clear_file(cache);
     }
@@ -213,7 +211,8 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments, T: TableFillSe
     ) -> Result<(), FileRefusal> {
         for column in columns? {
             let mut cells = self.fill.take();
-            self.policy.translate_host(column, words, &mut cells);
+            cells.clear();
+            cells.extend(column.map(|value| self.policy.translate_host(value, words)));
             self.fill.column(cells);
         }
         Ok(())
@@ -266,13 +265,17 @@ impl<
                     Some(shape) => {
                         let prepared = store.prepare(shape);
                         let mut filler = store.write_filled(&prepared);
-                        match host.columns(source.table).map(|columns| {
+                        let result = host.columns(source.table).map(|columns| {
                             for column in columns {
                                 let mut cells = filler.take();
-                                self.policy.translate_host(column, words, &mut cells);
+                                cells.clear();
+                                cells.extend(
+                                    column.map(|value| self.policy.translate_host(value, words)),
+                                );
                                 filler.column(cells);
                             }
-                        }) {
+                        });
+                        match result {
                             Ok(()) => match FillWriterServicePort::filled(filler) {
                                 Ok(validated) => {
                                     let table = store.bound(&validated);
@@ -351,9 +354,9 @@ impl<
                     Some(shape) => {
                         let prepared = buffers.prepare(shape);
                         let mut filler = buffers.write_filled(&prepared);
-                        match P::Host::from((self.policy, &mut filler))
-                            .fill_host(host.columns(source.table), words)
-                        {
+                        let result = P::Host::from((self.policy, &mut filler))
+                            .fill_host(host.columns(source.table), words);
+                        match result {
                             Ok(()) => match FillWriterServicePort::filled(filler) {
                                 Ok(validated) => Ok(buffers.bound(&validated)),
                                 Err(table_err) => Err(FileRefusal::Table(table_err)),
@@ -559,57 +562,23 @@ impl<
                         let raw: &[u8] = bytes.into();
                         let line_count = usize::from(self.policy.count_lines(bytes));
                         let mut writer = self.buffers.write(&prepared, RowCount::from(line_count));
-                        let mut push_line = |line_num: Count, start: Count, end: Count| {
-                            let start_idx = usize::from(start);
-                            let end_idx = usize::from(end);
-                            let line_slice = raw.get(start_idx..end_idx).unwrap_or(&[]);
-                            let sym = if core::str::from_utf8(line_slice).is_ok() {
-                                self.policy
-                                    .dictionaries
-                                    .intern(run_words, TextBytes::from(line_slice))
-                            } else {
-                                let normalized = String::from_utf8_lossy(line_slice);
-                                self.policy
-                                    .dictionaries
-                                    .intern(run_words, TextBytes::from(normalized.as_bytes()))
+                        let mut start = 0_usize;
+                        for (index, line) in raw.split_inclusive(|byte| *byte == b'\n').enumerate()
+                        {
+                            let content = match line.strip_suffix(&[b'\n']) {
+                                Some(text) => text.strip_suffix(&[b'\r']).unwrap_or(text),
+                                None => line,
                             };
-                            let span_start = u32::try_from(start_idx).unwrap_or(u32::MAX);
-                            let span_end = u32::try_from(end_idx).unwrap_or(u32::MAX);
-                            let span_word = (u64::from(span_start) << 32_u32) | u64::from(span_end);
-                            let line_word =
-                                u64::try_from(usize::from(line_num)).unwrap_or(u64::MAX);
-                            writer.row(&[
-                                file_word,
-                                CellWord::from(line_word),
-                                CellWord::from(span_word),
-                                CellWord::from(u64::from(u32::from(sym))),
-                            ]);
-                        };
-                        let mut line_start = 0_usize;
-                        let mut line_num = 1_usize;
-                        for (idx, &byte) in raw.iter().enumerate() {
-                            if byte == b'\n' {
-                                let line_end =
-                                    if idx > line_start && raw.get(idx - 1_usize) == Some(&b'\r') {
-                                        idx - 1_usize
-                                    } else {
-                                        idx
-                                    };
-                                push_line(
-                                    Count::from(line_num),
-                                    Count::from(line_start),
-                                    Count::from(line_end),
-                                );
-                                line_num = line_num.saturating_add(1_usize);
-                                line_start = idx + 1_usize;
-                            }
-                        }
-                        if line_start < raw.len() {
-                            push_line(
-                                Count::from(line_num),
-                                Count::from(line_start),
-                                Count::from(raw.len()),
+                            let end = start + content.len();
+                            let encoded = self.policy.line_cells(
+                                bytes,
+                                Count::from(index + 1_usize),
+                                Count::from(start),
+                                Count::from(end),
+                                run_words,
                             );
+                            writer.row(&[file_word, encoded.number, encoded.span, encoded.symbol]);
+                            start += line.len();
                         }
                         writer.finish()
                     },

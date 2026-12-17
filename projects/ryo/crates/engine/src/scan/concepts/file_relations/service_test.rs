@@ -486,8 +486,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     );
 
     let mut named_dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
-    let reserved =
-        crate::scan::service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
+    let reserved = service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let mut cache = WordTranslationCache::default();
     let lang = LanguageName::from("mock-lang".to_owned());
     let ctx = NamedReadContext {
@@ -534,7 +533,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
 fn relations() -> impl FileRelationsServicePort {
     super::factory::new(
         service_test::dictionaries(Off),
-        crate::scan::service_test::fake_store::table(Off),
+        service_test::fake_store::table(Off),
         Off,
     )
 }

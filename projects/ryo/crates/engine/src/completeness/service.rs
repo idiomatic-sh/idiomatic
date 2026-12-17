@@ -1,6 +1,6 @@
 //! Propagates uncertainty from incomplete inputs, withholds uncertain negative/group outputs,
 //! excludes affected right partitions before `as-of` ranking, and detects covered-empty emits.
-use super::interface::{CompletenessServicePort, RestrictionServicePort, SessionServicePort as _};
+use super::interface::{CompletenessServicePort, RestrictionServicePort, SessionServicePort};
 use super::types::NamedPartial;
 use super::types::{CompletenessPoint, IncompleteRead, IncompleteScope};
 use crate::scan::constants::NULL_WORD;
@@ -10,7 +10,7 @@ use instrumentation::{Instruments, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::completeness::interface::CompletenessServicePort as Classifier;
 use ryo_operators::completeness::types::AbsenceSensitivity;
-use ryo_operators::file_run::interface::FileRunServicePort as _;
+use ryo_operators::file_run::interface::FileRunServicePort;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
@@ -153,11 +153,11 @@ impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
 
 /// Exclusive worker frame used during a single restricted evaluation.
 pub(super) struct RestrictionReader<'a, P, R, Op, Input, Context> {
-    pub(super) runner: &'a mut R,
+    runner: &'a mut R,
     operators: &'a Op,
     classifier: &'a P,
-    pub(super) inputs: &'a mut Input,
-    pub(super) resources: &'a mut Context,
+    inputs: &'a mut Input,
+    resources: &'a mut Context,
 }
 
 impl<'a, R, P, Op, Input, Context> RestrictionReader<'a, P, R, Op, Input, Context> {
@@ -422,7 +422,7 @@ fn prove_empty_nodes(
         if node_inputs.is_empty() {
             continue;
         }
-        let proved = match PreparedNode::from((plan, node)).summary.gate {
+        let proved = match &PreparedNode::from((plan, node)).summary.gate {
             Gate::Always => false,
             Gate::AllOf(req) => {
                 !req.0.is_empty()
@@ -492,5 +492,16 @@ impl From<CompletenessPoint> for PointName {
                 const { instrumentation::point_literal(super::constants::POINT_SENSITIVITY) }
             }
         }
+    }
+}
+
+impl<S: Tables, P, R: Run<S>, Op, Input: PlanInputs<S>, Context: Resources> SessionServicePort<S>
+    for RestrictionReader<'_, P, R, Op, Input, Context>
+{
+    fn session<'a>(&'a mut self) -> impl FileRunServicePort<Table = S::Table> + 'a
+    where
+        S: 'a,
+    {
+        self.runner.file()(self.inputs, self.resources).into_session()
     }
 }

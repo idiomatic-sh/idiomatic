@@ -1,6 +1,6 @@
 //! Unit tests for `WordSlice` and `FileFactCache`.
 use super::interface::CacheResetServicePort as _;
-use super::interface::FileInputsServicePort as _;
+use super::interface::FileCacheServicePort as _;
 use super::types::{FileFactCache, LazyFillState, RelationSlot, WordSlice};
 use crate::scan::service_test;
 use crate::scan::service_test::fake_store::Store;

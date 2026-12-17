@@ -19,13 +19,12 @@ fn word_translation_cache_retains_base_and_clears_file_suffix() {
     let mut file_dict = file_dict_service.layer(&frozen_base);
     let _own0 = file_dict_service.intern(&mut file_dict, TextBytes::from(&b"own0"[..]));
     let mut run_dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
-    let reserved =
-        crate::scan::service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
+    let reserved = service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
 
     let mut cache = WordTranslationCache::default();
     let relations = super::factory::new(
         service_test::dictionaries(Off),
-        crate::scan::service_test::fake_store::table(Off),
+        service_test::fake_store::table(Off),
         Off,
     );
     let _map1 = relations.snapshot(&mut cache, &file_dict, &mut run_dict, &reserved);

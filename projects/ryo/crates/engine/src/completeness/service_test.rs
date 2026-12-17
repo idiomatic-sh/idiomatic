@@ -303,7 +303,7 @@ fn antijoin_program() -> (PreparedProgram, PlanNodeId, PlanNodeId, PlanNodeId) {
 #[test]
 fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() {
     let (plan, left, right, anti) = antijoin_program();
-    let trees = crate::scan::service_test::fake_store::trees(Off);
+    let trees = service_test::fake_store::trees(Off);
     let runner = service_test::runner(
         Store::default().worker(WorkerShare(Count::from(1_usize))),
         Off,
@@ -414,7 +414,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
     });
     let (plan, _left, right, as_of_node) = two_input_program(&as_of_call, StepScope::CrossFile);
     let dict = service_test::dictionaries(Off).layer(&FrozenDictionary::default());
-    let trees = crate::scan::service_test::fake_store::trees(Off);
+    let trees = service_test::fake_store::trees(Off);
     let mut runner = service_test::runner(
         Store::default().worker(WorkerShare(Count::from(1_usize))),
         Off,
@@ -463,7 +463,7 @@ fn restrict_uncertain_excludes_files_on_as_of() {
 
 #[test]
 fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
-    let trees = crate::scan::service_test::fake_store::trees(Off);
+    let trees = service_test::fake_store::trees(Off);
     let runner = service_test::runner(
         Store::default().worker(WorkerShare(Count::from(1_usize))),
         Off,

@@ -1,5 +1,6 @@
 //! Unit tests for `RefusingFile` implementing `FactAccess`.
 use super::interface::FactAccessServicePort;
+use super::service::NoFactReader;
 use super::service::{FactWriter, NamedFactWriter};
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
@@ -33,12 +34,12 @@ use ryo_tree::trees::interface::TreesServicePort;
 
 #[test]
 fn absent_file_can_only_be_expressed_as_none() {
-    let file: Option<super::types::NoFactReader> = None;
-    assert!(file.is_none());
+    let size = size_of::<Option<NoFactReader>>();
+    assert_eq!(size, 0_usize);
 }
 
 /// Check both plain and instrumented providers against the no-language contract.
-fn check<F: FileFactsServicePort>(source: &mut F) {
+fn check_file<F: FileFactsServicePort>(source: &mut F) {
     let comp = source.completeness();
     assert_eq!(comp.syntax, SyntaxCompleteness::Complete);
     assert_eq!(comp.lexical, SyntaxCompleteness::Complete);
@@ -87,12 +88,12 @@ fn check<F: FileFactsServicePort>(source: &mut F) {
 
 #[test]
 fn bound_facts_preserves_provider_refusal() {
-    fn run<A: FactAccessServicePort>(worker: &A) {
-        let mut source = RefusingFile;
-        let mut bound = A::File::from((worker, &mut source));
-        check(&mut bound);
-    }
-    run(&super::factory::new(Off));
+    check(&super::factory::new(Off));
+}
+fn check<A: FactAccessServicePort>(worker: &A) {
+    let mut source = RefusingFile;
+    let mut bound = A::File::from((worker, &mut source));
+    check_file(&mut bound);
 }
 
 /// A claimed file that has no facts of the requested kind.

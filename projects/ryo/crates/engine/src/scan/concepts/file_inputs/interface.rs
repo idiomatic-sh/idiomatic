@@ -16,7 +16,7 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::Presence;
 
 /// The worker's syntax lookup and file fill operations.
-pub trait FileInputsServicePort {
+pub trait FileInputsServicePort: FileCacheServicePort {
     /// Read a worker's retained plan inputs.
     type Plan<'a, 'f, S, F>: From<(&'a Self, FileInputs<'a, 'f, S, F>)>
         + PlanInputsServicePort<S>
@@ -43,27 +43,6 @@ pub trait FileInputsServicePort {
         F: FactAccess + 'f,
         'f: 'a;
 
-    /// Records a catalog partial read for this file.
-    fn record_partial<S: Tables>(
-        &self,
-        cache: &FileFactCache<S>,
-        relation: Relation,
-        partial: PartialRead,
-    );
-
-    /// Records a hard lazy fill failure for `relation`.
-    fn record_lazy_failure<S: Tables>(&self, cache: &FileFactCache<S>, relation: Relation);
-
-    /// Records an unavailable-capability catalog partial read for `relation`.
-    fn record_unavailable<S: Tables>(&self, cache: &FileFactCache<S>, relation: Relation);
-
-    /// Appends every recorded partial read for `relation` into `out` (deduplicated).
-    fn extend_partials_for<S: Tables>(
-        &self,
-        cache: &FileFactCache<S>,
-        relation: Relation,
-        out: &mut Vec<PartialRead>,
-    ) -> Presence;
     /// Validate cell extents and translate worker words.
     type Relations: FileRelationsServicePort;
     /// Query syntax for the active file.
@@ -109,4 +88,29 @@ pub trait CacheResetServicePort<S: Tables> {
 pub trait FilePlanServicePort {
     /// Drain demands before checking for newly partial reads.
     fn take_demanded_catalog(&self) -> Vec<Relation>;
+}
+
+/// Track unavailable and partially observed catalog relations.
+pub trait FileCacheServicePort {
+    /// Records a catalog partial read for this file.
+    fn record_partial<S: Tables>(
+        &self,
+        cache: &FileFactCache<S>,
+        relation: Relation,
+        partial: PartialRead,
+    );
+
+    /// Records a hard lazy fill failure for `relation`.
+    fn record_lazy_failure<S: Tables>(&self, cache: &FileFactCache<S>, relation: Relation);
+
+    /// Records an unavailable-capability catalog partial read for `relation`.
+    fn record_unavailable<S: Tables>(&self, cache: &FileFactCache<S>, relation: Relation);
+
+    /// Appends every recorded partial read for `relation` into `out` (deduplicated).
+    fn extend_partials_for<S: Tables>(
+        &self,
+        cache: &FileFactCache<S>,
+        relation: Relation,
+        out: &mut Vec<PartialRead>,
+    ) -> Presence;
 }

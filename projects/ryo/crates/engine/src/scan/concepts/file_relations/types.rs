@@ -15,6 +15,7 @@ use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellWord;
 use ryo_table::table::types::{CellKind, Count, Half, ReservedWords};
 
 /// Classification of the five built-in engine filesystem relations without naming enum variants.
@@ -220,4 +221,14 @@ pub struct FillWordState<'a> {
 pub(super) enum TranslationPoint {
     /// Construct the map for one table.
     Snapshot,
+}
+
+/// Encoded line payload accompanying the file identifier.
+pub(super) struct LineCells {
+    /// One-based source line number.
+    pub number: CellWord,
+    /// Encoded byte interval.
+    pub span: CellWord,
+    /// Interned line contents.
+    pub symbol: CellWord,
 }
