@@ -9,7 +9,11 @@ fn allocation_budget() {
     if !crate::isolated(concat!(module_path!(), "::allocation_budget")) {
         return;
     }
-    let service = ryo_symbols::factory::new(Off);
+    let service = {
+        let history = ryo_symbols::history::factory::new(Off);
+        let lookup = ryo_symbols::lookup::factory::new(Off, history);
+        ryo_symbols::factory::new(Off, lookup)
+    };
     let mut words = service.layer(&FrozenDictionary::default());
     for slot in 0_u32..1024 {
         let _id = service.intern(&mut words, slot.to_le_bytes().as_slice().into());

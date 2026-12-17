@@ -89,7 +89,11 @@ pub(crate) fn assert_rows(read: &impl StoredReadServicePort, expected: &[&[u64]]
 }
 /// Simple run dictionary containing base, own, reserved and absent ids.
 pub(crate) fn dictionary() -> WordMap {
-    let service = ryo_table::factory::new(Off, IndexSpare::default());
+    let service = ryo_table::factory::new(
+        Off,
+        ryo_table::row_key::factory::new(Off),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+    );
     let mut reserved = service.reserved_words(999.into());
     service.reserve(&mut reserved, 0xffff_0017.into(), 88.into());
     let mut map = service.word_map(WordRenumbering(&[11, 22, 33].map(Half::from)), reserved);

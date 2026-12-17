@@ -15,6 +15,6 @@ fn check(service: &impl LookupServicePort) {
 fn dictionary_reads() {
     let kit = Off;
     let history = crate::history::factory::new(kit);
-    let lookup = crate::lookup::factory::new(kit, history.clone());
-    check(&super::super::super::factory::new(kit, history, lookup));
+    let lookup = crate::lookup::factory::new(kit, history);
+    check(&super::super::super::factory::new(kit, lookup));
 }

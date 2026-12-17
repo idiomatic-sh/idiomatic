@@ -53,10 +53,12 @@ pub trait TreeReadServicePort:
     #[must_use = "the borrowed kind codes describe the tree's elements"]
     ///
     /// ```
-    /// use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(4.into());
+    /// use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(4.into());
     /// sink.enter_node(3.into(),0.into(),0.into()); sink.leave_node(0.into());
     /// assert_eq!(sink.finished().kind_codes(), &[3.into()]);
     /// ```
@@ -65,10 +67,12 @@ pub trait TreeReadServicePort:
     #[must_use = "Check presence before slicing tree positions to own_end."]
     ///
     /// ```
-    /// use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(4.into());
+    /// use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(4.into());
     /// sink.enter_node(3.into(),0.into(),0.into()); sink.leave_node(0.into());
     /// assert_eq!(sink.finished().has_embedded_segments(), Presence::Absent);
     /// ```
@@ -77,10 +81,12 @@ pub trait TreeReadServicePort:
     /// The element's kind.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.kind_of(0.into()), 3.into());
@@ -89,10 +95,12 @@ pub trait TreeReadServicePort:
     /// The element's parent.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.parent_of(1.into()), 0.into());
@@ -101,10 +109,12 @@ pub trait TreeReadServicePort:
     /// The element's byte span in the file.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// let span = tree.span_of(1.into());
@@ -114,10 +124,12 @@ pub trait TreeReadServicePort:
     /// The field the element fills in its parent, or `NO_FIELD`.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.field_of(1.into()), 2.into());
@@ -126,10 +138,12 @@ pub trait TreeReadServicePort:
     /// The element's place among its parent's children; operators read `NodeColumn::Ordinal` through it.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.ordinal_of(1.into()), 0.into());
@@ -138,10 +152,12 @@ pub trait TreeReadServicePort:
     /// Node or token at this segment’s first-token boundary.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.form_of(1.into()), ryo_tree::tree_read::types::ElementForm::Token);
@@ -150,10 +166,12 @@ pub trait TreeReadServicePort:
     /// Whether the element is a node the grammar implies with no text.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.implied_of(0.into()), ryo_tree::tree_read::types::Implied::No);
@@ -163,10 +181,12 @@ pub trait TreeReadServicePort:
     /// the nodes of their segment, so a node's subtree end counts its descendant nodes only.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.subtree_end_of(0.into()), 1.into());
@@ -175,10 +195,12 @@ pub trait TreeReadServicePort:
     /// The element's children, nodes and tokens merged in source order; an embedded root is not among its host's.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.children_of(0.into()), &[1.into()]);
@@ -188,10 +210,12 @@ pub trait TreeReadServicePort:
     /// attached list is built on the first ask, once per file. Operators' Child reads call it.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert!(tree.child_rows(0.into()).eq([1.into()]));
@@ -200,10 +224,12 @@ pub trait TreeReadServicePort:
     /// Nonzero self-parented positions with their fields, in position order. Built on first finished request.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.attached_roots(), &[]);
@@ -212,10 +238,12 @@ pub trait TreeReadServicePort:
     /// Every element of one kind, in pre-order.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.ids_of_kind(5.into()), &[1.into()]);
@@ -224,10 +252,12 @@ pub trait TreeReadServicePort:
     /// Every element filling one field, in pre-order.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.ids_of_field(2.into()), &[1.into()]);
@@ -237,10 +267,12 @@ pub trait TreeReadServicePort:
     /// offsets, built on the first ask, once per file); none where no element starts. The inverse of `span_of`.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert!(tree.starting_at(1.into()).eq([1.into()]));
@@ -249,10 +281,12 @@ pub trait TreeReadServicePort:
     /// The elements that end at an offset, from the end probe, as `starting_at`.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert!(tree.ending_at(3.into()).eq([0.into(),1.into()]));
@@ -261,10 +295,12 @@ pub trait TreeReadServicePort:
     /// The set of kinds the tree holds; a screen skips a file whose kinds a rule cannot match.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.kinds().count(), 2);
@@ -273,10 +309,12 @@ pub trait TreeReadServicePort:
     /// How many nodes the file segment holds, excluding embedded nodes.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(usize::from(tree.node_count()), 1);
@@ -285,10 +323,12 @@ pub trait TreeReadServicePort:
     /// How many elements (nodes and tokens) the tree holds.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(usize::from(tree.element_count()), 2);
@@ -297,10 +337,12 @@ pub trait TreeReadServicePort:
     /// The id after the last element of the file's own tree: the first embedded segment's root, or the element count.
     ///
     /// ```
-    /// # use ryo_tree::{trees::interface::TreesServicePort as _,tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
-    /// # use ryo_table::table::interface::TableServicePort as _;
-    /// # let lookup=ryo_table::factory::new(instrumentation::Off,ryo_table::row_lookup::types::IndexSpare::default()).row_lookup();
-    /// # let mut tree=ryo_tree::factory::new(instrumentation::Off, lookup).empty(); let sink=tree.writer(8.into());
+    /// # use ryo_tree::{tree_read::{interface::TreeReadServicePort as _,types::*},tree_reports::interface::TreeReportsServicePort as _,tree_events::interface::TreeEventsServicePort as _};
+    /// # use instrumentation::Off;
+    /// # use ryo_tree::{numbering, tree_lookup, tree_read, tree_text, tree_write};
+    /// # let indexes = ryo_table::row_lookup::factory::new(Off, ryo_table::row_lookup::types::IndexSpare::default());
+    /// # let lookup = tree_lookup::factory::new(Off, indexes, numbering::factory::new(Off), tree_text::factory::new(Off));
+    /// # let mut tree = tree_read::factory::new(Off, numbering::factory::new(Off), lookup, tree_write::factory::new(Off)); let sink=tree.writer(8.into());
     /// # sink.enter_node(3.into(),0.into(),0.into()); sink.token(5.into(),2.into(),1.into(),3.into()); sink.leave_node(3.into());
     /// # let tree=sink.finished();
     /// assert_eq!(tree.own_end(), 2.into());

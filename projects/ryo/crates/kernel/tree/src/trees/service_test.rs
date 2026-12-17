@@ -7,7 +7,6 @@ use crate::tree_read::interface::TreeReadServicePort as _;
 use crate::tree_read::types::{FileColumns, KindBits, Presence};
 use instrumentation::Off;
 use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort as _;
 fn check(service: &impl TreesServicePort) {
     let columns = FileColumns {
         present: [KindBits::from(2)].into_iter().collect(),
@@ -33,10 +32,10 @@ fn check(service: &impl TreesServicePort) {
 }
 #[test]
 fn empty_workers_start_before_any_input() {
-    let lookup = ryo_table::factory::new(Off, IndexSpare::default()).row_lookup();
+    let lookup = ryo_table::row_lookup::factory::new(Off, IndexSpare::default());
     let queries = crate::tree_lookup::factory::new(
         Off,
-        lookup.clone(),
+        lookup,
         crate::numbering::factory::new(Off),
         crate::tree_text::factory::new(Off),
     );
@@ -46,7 +45,6 @@ fn empty_workers_start_before_any_input() {
         move || {
             crate::tree_read::factory::new(
                 Off,
-                lookup.clone(),
                 crate::numbering::factory::new(Off),
                 queries.clone(),
                 crate::tree_write::factory::new(Off),

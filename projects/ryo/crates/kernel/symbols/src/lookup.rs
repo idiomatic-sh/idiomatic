@@ -1,6 +1,6 @@
 //! Read dictionary entries by spelling or by ID.
 
-pub(crate) mod factory;
+pub mod factory;
 pub mod interface;
 mod service;
 pub mod types;

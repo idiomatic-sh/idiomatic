@@ -12,7 +12,11 @@ use std::fmt::Debug;
 use std::hash::Hash;
 /// packet.rs:103-119. A layer exposes its base identity and lends spellings for interning in a seeded dictionary.
 fn layered_lookup_and_seeded_intern(words: &mut Dictionary, text: TextBytes<'_>) {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = {
+        let history = ryo_symbols::history::factory::new(Off);
+        let lookup = ryo_symbols::lookup::factory::new(Off, history);
+        ryo_symbols::factory::new(Off, lookup)
+    };
     let id = symbols.intern(words, text);
     let frozen = symbols.share(words);
     let mut layer = symbols.layer(&frozen);
@@ -49,7 +53,11 @@ fn root_contract(raw: u32, bytes: &[u8]) {
     {
         value
     }
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = {
+        let history = ryo_symbols::history::factory::new(Off);
+        let lookup = ryo_symbols::lookup::factory::new(Off, history);
+        ryo_symbols::factory::new(Off, lookup)
+    };
     let frozen = FrozenDictionary::default();
     let mut words = symbols.layer(&frozen);
     let id = ordered(copied(TextId::from(raw)));
@@ -111,7 +119,11 @@ fn auto_traits() {
 /// Exercise the coordinator's snapshot and worker's seeded layer as a downstream application.
 #[test]
 fn caller_uses_the_public_data_and_service_contracts() {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = {
+        let history = ryo_symbols::history::factory::new(Off);
+        let lookup = ryo_symbols::lookup::factory::new(Off, history);
+        ryo_symbols::factory::new(Off, lookup)
+    };
     auto_traits();
     root_contract(7, b"entry");
     let mut words = symbols.layer(&FrozenDictionary::default());

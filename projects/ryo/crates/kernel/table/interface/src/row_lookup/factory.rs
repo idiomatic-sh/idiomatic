@@ -4,9 +4,6 @@ use super::service::RowLookupService;
 use super::types::IndexSpare;
 use instrumentation::Instruments;
 /// Bind the worker's inputs once.
-pub(crate) fn new(
-    instruments: impl Instruments,
-    spare: IndexSpare,
-) -> impl RowLookupServicePort + AsRef<IndexSpare> {
+pub fn new(instruments: impl Instruments, spare: IndexSpare) -> impl RowLookupServicePort {
     RowLookupService::new(instruments, spare)
 }

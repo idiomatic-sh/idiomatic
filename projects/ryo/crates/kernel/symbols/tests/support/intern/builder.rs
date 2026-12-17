@@ -1,9 +1,9 @@
 // Decode a pinned reference dictionary and restore its state outside the measured calls.
 
 use core::array::TryFromSliceError;
-use instrumentation::Off;
+use instrumentation::{Instruments, Off};
 use ryo_replay::{Capture, OperationId, ReplayError};
-use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 
@@ -38,7 +38,7 @@ pub(crate) struct CapturedWords {
 
 /// Restore the base (shared) and initial writable slots from the reference binary.
 pub(crate) fn restore(capture: &Capture) -> Result<CapturedWords, ReplayError> {
-    let symbols = ryo_symbols::factory::new(Off);
+    let symbols = symbols(Off);
     let mut reader = capture.file("words.bin")?;
     if take(&mut reader, 4)? != b"RYS1" {
         return Err(ReplayError::new("unknown symbol capture version"));
@@ -120,4 +120,14 @@ fn spelling<'a>(reader: &mut &'a [u8]) -> Result<&'a [u8], ReplayError> {
     let count =
         usize::try_from(number(reader)?).map_err(|error| ReplayError::new(error.to_string()))?;
     take(reader, count)
+}
+
+/// Share the selected history policy across publication and lookup in this fixture.
+pub(crate) fn symbols<I>(kit: I) -> impl InternServicePort<Instruments = I>
+where
+    I: Instruments,
+{
+    let history = ryo_symbols::history::factory::new(kit.clone());
+    let lookup = ryo_symbols::lookup::factory::new(kit.clone(), history);
+    ryo_symbols::factory::new(kit, lookup)
 }
