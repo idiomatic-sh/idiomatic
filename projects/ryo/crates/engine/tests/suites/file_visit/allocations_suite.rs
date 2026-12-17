@@ -1,2 +1,2 @@
-//! Native file_visit allocations tests.
+//! Native file visit allocations tests.
 mod allocations;

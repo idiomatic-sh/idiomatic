@@ -94,10 +94,7 @@ impl<
                 bytes: FileBytes::from(bytes),
                 executable,
             },
-            EnabledRules {
-                selection: selection,
-                rules: rules,
-            },
+            EnabledRules { selection, rules },
             notes,
             Ok(executable),
         )

@@ -747,9 +747,7 @@ fn scan_crossings_equal_the_cells_read() {
     );
 }
 
-#[test]
-fn scan_filesystem_line_on_demand_end_to_end() {
-    let log = PointLog::default();
+fn filesystem_line_programs() -> Programs {
     let relations = [plan::catalog_plan_relation(Relation::FilesystemLine)];
     let rules = [
         // Rule 0: emit all lines of filesystem.line
@@ -767,7 +765,13 @@ fn scan_filesystem_line_on_demand_end_to_end() {
             &["span"],
         ),
     ];
-    let programs = plan::build_programs(&relations, &rules, &KIND_NAMES);
+    plan::build_programs(&relations, &rules, &KIND_NAMES)
+}
+
+#[test]
+fn scan_filesystem_line_on_demand_end_to_end() {
+    let log = PointLog::default();
+    let programs = filesystem_line_programs();
     let paths = [
         SourcePath::from("src/lines.txt"),
         SourcePath::from("src/empty.txt"),
@@ -860,9 +864,7 @@ fn scan_filesystem_line_on_demand_end_to_end() {
     log.assert_all_balanced();
 }
 
-#[test]
-fn scan_unclaimed_file_with_language_filled_and_antijoin_rules_has_zero_missing_input() {
-    let log = PointLog::default();
+fn unclaimed_antijoin_programs() -> Programs {
     let relations = [
         plan::catalog_plan_relation(Relation::FilesystemLine),
         plan::catalog_plan_relation(Relation::Function),
@@ -881,7 +883,13 @@ fn scan_unclaimed_file_with_language_filled_and_antijoin_rules_has_zero_missing_
         0_u32,
         &["span"],
     );
-    let programs = plan::build_programs(&relations, &[rule_func, rule_antijoin], &KIND_NAMES);
+    plan::build_programs(&relations, &[rule_func, rule_antijoin], &KIND_NAMES)
+}
+
+#[test]
+fn scan_unclaimed_file_with_language_filled_and_antijoin_rules_has_zero_missing_input() {
+    let log = PointLog::default();
+    let programs = unclaimed_antijoin_programs();
     let paths = [
         SourcePath::from("README.md"),
         SourcePath::from("src/lib.ext"),

@@ -1,2 +1,2 @@
-//! Native file_lend allocations tests.
+//! Native file lend allocations tests.
 mod allocations;

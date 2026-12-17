@@ -132,9 +132,7 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
         bindings: &places,
     }];
     let (base_files, quad_files) = (16_usize, 64_usize);
-    let owned_paths: Vec<String> = (0_usize..=quad_files)
-        .map(|idx| format!("src/lines_{idx:03}.txt"))
-        .collect();
+    let owned_paths = line_paths(quad_files);
     let paths: Vec<SourcePath<'_>> = owned_paths
         .iter()
         .map(|path| SourcePath::from(path.as_str()))
@@ -248,4 +246,10 @@ fn assert_bounded_retained_growth(
         "closing worker scratch must release retained scan state: before_open={before_open_live} before_close={} after_close={after_close_live}",
         quad_stats.curr_bytes,
     );
+}
+
+fn line_paths(last: usize) -> Vec<String> {
+    (0_usize..=last)
+        .map(|idx| format!("src/lines_{idx:03}.txt"))
+        .collect()
 }

@@ -347,15 +347,23 @@ where
 
 /// Check routing to both consumers while preparing the real split-rule handover.
 struct CheckedSink<X, I> {
+    /// Destination receiving every validated call.
     sink: X,
+    /// Source identity shared by frontiers and carried tables.
     file: FileId,
+    /// Frontier deliveries by requested rule.
     frontiers: [usize; 2],
+    /// Unexpected request identifiers.
     extra_requests: usize,
+    /// Note deliveries for this source.
     notes: usize,
+    /// Manifest deliveries for this source.
     manifests: usize,
+    /// Recorder selected by the scan fixture.
     kit: PhantomData<I>,
 }
 impl<X, I> CheckedSink<X, I> {
+    /// Expect handover records from this file only.
     fn new(sink: X, file: FileId) -> Self {
         Self {
             sink,
@@ -383,7 +391,7 @@ impl<X: CrossFileSinkServicePort<BenchStore, I>, I: Instruments>
         request: RequestPlace,
         part: CutFrontier<'_>,
     ) {
-        assert_eq!(file, self.file);
+        assert_eq!(file, self.file, "frontier must belong to the scanned file");
         if let Some(count) = usize::try_from(u32::from(request))
             .ok()
             .and_then(|n| self.frontiers.get_mut(n))
@@ -395,17 +403,22 @@ impl<X: CrossFileSinkServicePort<BenchStore, I>, I: Instruments>
         CrossFileSinkServicePort::frontier(&mut self.sink, file, binding, request, part);
     }
     fn notes(&mut self, file: FileId, language: LanguageNumber, notes: Bytes) {
-        assert_eq!(file, self.file);
-        assert_eq!(language, LanguageNumber::from(0));
+        assert_eq!(file, self.file, "notes must belong to the scanned file");
+        assert_eq!(
+            language,
+            LanguageNumber::from(0),
+            "expected the fixture language"
+        );
         self.notes += 1;
         CrossFileSinkServicePort::notes(&mut self.sink, file, language, notes);
     }
     fn manifest(&mut self, file: FileId, text: ManifestText) {
-        assert_eq!(file, self.file);
+        assert_eq!(file, self.file, "manifest must belong to the scanned file");
         self.manifests += 1;
         CrossFileSinkServicePort::manifest(&mut self.sink, file, text);
     }
 }
+/// The admitted source identity and bound writer for one handover.
 struct CheckedBlocks<W>(FileId, W);
 impl<
     'a,
@@ -430,7 +443,10 @@ impl<W: CarryWriterServicePort<BenchStore>> CarryWriterServicePort<BenchStore>
     where
         TestTable: 't,
     {
-        assert_eq!(file, self.0);
+        assert_eq!(
+            file, self.0,
+            "carried tables must belong to the scanned file"
+        );
         self.1.carry(source, file, tables)
     }
 }
@@ -504,6 +520,7 @@ where
     })
 }
 
+/// Bind a worker to the sink and scratch for the current file.
 fn session<'a, 's, S, X>(
     worker: &'a S,
     observer: &'a EmptyHost,
@@ -547,7 +564,11 @@ where
                 findings.rules.clear();
                 let file = walk::mk_scan_file(idx, path, bytes, &enabled, &root);
                 let scanned = session(svc, &obs_host, &mut sink, scratch).scan(file, &mut findings);
-                scanned.status.expect("scan fixture delivered successfully");
+                assert!(
+                    scanned.status.is_ok(),
+                    "scan fixture failed on file {idx}: {:?}",
+                    scanned.status
+                );
                 obs[0] = obs[0].saturating_add(1);
                 obs[2] = obs[2].saturating_add(u64::from(scanned.counters.certified));
                 obs[3] = obs[3].saturating_add(u64::from(scanned.counters.productive));

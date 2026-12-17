@@ -1,2 +1,2 @@
-//! Native file_lend contracts tests.
+//! Native file lend contracts tests.
 mod contract;

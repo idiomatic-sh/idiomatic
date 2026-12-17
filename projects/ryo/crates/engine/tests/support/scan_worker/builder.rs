@@ -31,11 +31,17 @@ pub(crate) struct Resources<D, A, T> {
     /// Tree lookups and locator for per-file scans.
     pub(crate) trees: T,
 }
+/// One provider family with its reader factory and associated worker types.
 struct Family<O, H, P, C, L> {
+    /// Open readers on the worker thread.
     openers: O,
+    /// Host sources selected for this job.
     host: PhantomData<fn() -> H>,
+    /// Project tables consumed by screening.
     project: PhantomData<fn() -> P>,
+    /// Crossing observations on the selected table store.
     counter: PhantomData<C>,
+    /// Location policy used to decode reported spans.
     locate: PhantomData<L>,
 }
 impl<O, H, P, C, L> ScanFamilyServicePort for Family<O, H, P, C, L>

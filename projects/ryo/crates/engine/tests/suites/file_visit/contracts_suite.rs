@@ -1,2 +1,2 @@
-//! Native file_visit contracts tests.
+//! Native file visit contracts tests.
 mod contract;

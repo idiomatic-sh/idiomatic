@@ -1,4 +1,4 @@
-//! Public file_visit behavior in an admitted job.
+//! Public file visit behavior in an admitted job.
 use crate::scan_harness;
 #[test]
 fn one_open_prepares_multiple_files_and_closes_once() {

@@ -1,4 +1,4 @@
-//! Public file_lend behavior in an admitted job.
+//! Public file lend behavior in an admitted job.
 use crate::scan_harness;
 #[test]
 fn each_delivery_uses_only_its_own_tree() {

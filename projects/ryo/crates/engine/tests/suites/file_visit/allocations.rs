@@ -1,4 +1,4 @@
-//! Steady-state file_visit memory checks.
+//! Steady-state file visit memory checks.
 use crate::scan_measure::{self, Paths};
 #[test]
 fn one_worker_releases_its_storage_on_close() {
@@ -19,13 +19,13 @@ fn one_worker_releases_its_storage_on_close() {
     ));
     let base = crate::blocks() - base_start;
     let quad_start = crate::blocks();
-    let s = scan_measure::measure(Paths::Same, &[(src.as_slice(), 0); 16]);
+    let samples = scan_measure::measure(Paths::Same, &[(src.as_slice(), 0); 16]);
     assert!(
         crate::blocks() - quad_start < 4 * base,
         "one worker amortizes the cost of opening each job"
     );
-    assert_eq!(s[3].live, s[15].live, "worker slots are reused");
-    drop(s);
+    assert_eq!(samples[3].live, samples[15].live, "worker slots are reused");
+    drop(samples);
     assert_eq!(
         crate::live_bytes(),
         before,

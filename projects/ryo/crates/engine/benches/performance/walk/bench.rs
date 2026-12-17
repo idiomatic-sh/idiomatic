@@ -253,8 +253,11 @@ macro_rules! fill_only_bench_relations {
 pub(crate) struct WalkFile<'f>(FileId, &'f [(u32, u32)], Option<&'f FileColumns>, &'f [u8]);
 /// Function filler for [`ScanWalk`] emitting one [`FunctionRow`] per token in the corpus tree.
 struct FunctionFill<I, D, C> {
+    /// Record function fills.
     instruments: I,
+    /// Intern decoded function names.
     dictionaries: D,
+    /// Encode typed function columns.
     cells: C,
 }
 ryo_language::fills! {FunctionFill<I,D:Words,C:CellsServicePort> => Function,file<'f>(WalkFile<'f>) |file,words,rows,_kit,owner| {
@@ -284,7 +287,9 @@ ryo_language::fills! {FunctionFill<I,D:Words,C:CellsServicePort> => Function,fil
 
 /// Token-link filler for [`ScanWalk`].
 struct TokenLinkFill<I, C> {
+    /// Record token link fills.
     instruments: I,
+    /// Encode token edge endpoints.
     cells: C,
 }
 ryo_language::fills! {TokenLinkFill<I,C:CellsServicePort> => TokenLink,file<'f>(WalkFile<'f>) |file,_words,rows,_kit,owner| {
@@ -721,6 +726,7 @@ where
 
 /// Reject a recovered walk in the complete-file corpus before accepting certified rows.
 struct CompleteFile<'a, C>(&'a mut C);
+/// The borrowed consumer and facts for one checked delivery.
 struct CompleteDelivery<'a, C, F>(&'a mut C, &'a mut F);
 impl<'a, C, F> From<(&'a mut C, &'a mut F)> for CompleteDelivery<'a, C, F> {
     fn from((receiver, facts): (&'a mut C, &'a mut F)) -> Self {
@@ -739,8 +745,16 @@ impl<C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
 {
     fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
         let Self(delivery, facts) = self;
-        assert_eq!(file.completeness.syntax, SyntaxCompleteness::Complete);
-        assert_eq!(file.completeness.lexical, SyntaxCompleteness::Complete);
+        assert_eq!(
+            file.completeness.syntax,
+            SyntaxCompleteness::Complete,
+            "captured file requires complete syntax data"
+        );
+        assert_eq!(
+            file.completeness.lexical,
+            SyntaxCompleteness::Complete,
+            "captured file requires complete lexical data"
+        );
         C::Session::from((&mut *delivery.0, facts)).consume(file, symbols);
     }
 }
@@ -755,14 +769,13 @@ impl<'a, N, C> From<(&'a mut FreshReaderPerFile<'_, N>, &'a mut C)> for FreshVis
     }
 }
 impl<N: NumberedServicePort, C: NumberedConsumer> VisitServicePort for FreshVisit<'_, N, C> {
-    fn visit(&mut self, request: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
+    fn visit(&mut self, visit: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
         let mut reader = self.0.open_typed();
         let mut complete = CompleteFile(&mut *self.1);
-        let mut visit = <<N::Typed<'_> as TypedReader>::Session<'_, CompleteFile<'_, C>>>::from((
-            &mut reader,
-            &mut complete,
-        ));
-        visit.visit(request, symbols)
+        let mut session = <<N::Typed<'_> as TypedReader>::Session<'_, CompleteFile<'_, C>>>::from(
+            (&mut reader, &mut complete),
+        );
+        session.visit(visit, symbols)
     }
 }
 impl<N: NumberedServicePort> TypedReader for FreshReaderPerFile<'_, N> {

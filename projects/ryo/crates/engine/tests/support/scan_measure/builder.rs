@@ -106,6 +106,7 @@ pub(crate) struct Sample {
 }
 
 /// Choose whether scans repeat the same file or add distinct path symbols.
+#[derive(Clone, Copy)]
 pub(crate) enum Paths {
     /// Exercise new path symbols on every call.
     Distinct,
