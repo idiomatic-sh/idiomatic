@@ -1,6 +1,6 @@
 //! Runtime data for module expansion.
-use crate::binding::types::BoundArguments;
 use crate::checking::types::ImportIndex;
+use crate::fragment_binding::types::BoundArguments;
 use crate::program::types::FragmentContract;
 use crate::program::types::FragmentProgram;
 use crate::program::types::ParameterDeclaration;

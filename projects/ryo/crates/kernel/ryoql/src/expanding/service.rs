@@ -1,11 +1,11 @@
 //! Pure fragment-expansion helpers: hygienic identity allocation and contract recording.
 use super::interface::ExpandingServicePort;
 use super::types::PreparedRootLink;
-use crate::binding::types::Bindings;
-use crate::checking::types::CheckedImports;
+use crate::checking::types::ImportIndexes;
+use crate::fragment_binding::types::Bindings;
 use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
-use crate::linking::types::Refusal;
+use crate::linking::types::LinkRefusal;
 use crate::program::types::FragmentContract;
 use crate::program::types::FragmentContractInput;
 use crate::program::types::FragmentProgram;
@@ -40,19 +40,19 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
         &self,
         bundle: &RyoQlQuery,
         root: &WrittenProgram,
-        checks: Result<CheckedImports, LinkingError>,
+        checks: Result<ImportIndexes, LinkingError>,
     ) -> Result<PreparedRootLink, LinkingError> {
         let point = concat!(module_path!(), stringify!(::prepare_root_link)).into();
         self.instruments.measure(point, || {
             let source = &bundle.root.id;
-            let CheckedImports {
+            let ImportIndexes {
                 root: root_imports,
                 fragments: fragment_imports,
             } = checks?;
             let mut next = 1;
             for step in &root.steps {
                 let Some(identity) = Option::<StepIdentity>::from(step.name.1) else {
-                    return Err(LinkingError::from(Refusal {
+                    return Err(LinkingError::from(LinkRefusal {
                         source_id: source,
                         span: step.span,
                         trace: &[],
@@ -60,7 +60,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
                     }));
                 };
                 let successor = u64::from(identity).checked_add(1).ok_or_else(|| {
-                    LinkingError::from(Refusal {
+                    LinkingError::from(LinkRefusal {
                         source_id: source,
                         span: step.span,
                         trace: &[],
@@ -90,7 +90,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
     ) -> Result<BTreeMap<StepIdentity, StepIdentity>, LinkingError> {
         let result_identity =
             Option::<StepIdentity>::from(fragment.result.step.1).ok_or_else(|| {
-                LinkingError::from(Refusal {
+                LinkingError::from(LinkRefusal {
                     source_id: source,
                     span: fragment.result.span,
                     trace,
@@ -101,7 +101,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
         let mut available = *next;
         for step in &fragment.steps {
             let identity = Option::<StepIdentity>::from(step.name.1).ok_or_else(|| {
-                LinkingError::from(Refusal {
+                LinkingError::from(LinkRefusal {
                     source_id: source,
                     span: step.span,
                     trace,
@@ -110,7 +110,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
             })?;
             let replacement = if identity == result_identity {
                 Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
-                    LinkingError::from(Refusal {
+                    LinkingError::from(LinkRefusal {
                         source_id: source,
                         span: call_span,
                         trace,
@@ -121,7 +121,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
                 let fresh = available;
                 available =
                     StepIdentity::from(u64::from(fresh).checked_add(1).ok_or_else(|| {
-                        LinkingError::from(Refusal {
+                        LinkingError::from(LinkRefusal {
                             source_id: source,
                             span: step.span,
                             trace,
@@ -151,7 +151,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
             .first()
             .and_then(|step| Option::<StepIdentity>::from(step.name.1))
             .ok_or_else(|| {
-                LinkingError::from(Refusal {
+                LinkingError::from(LinkRefusal {
                     source_id: source,
                     span: fragment.output_span,
                     trace: trace.as_ref(),
@@ -159,7 +159,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
                 })
             })?;
         let result = Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
-            LinkingError::from(Refusal {
+            LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: fragment.result.span,
                 trace: trace.as_ref(),
@@ -171,7 +171,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
             .iter()
             .map(|input| {
                 let value = inputs.0.get(input.name.as_ref()).cloned().ok_or_else(|| {
-                    LinkingError::from(Refusal {
+                    LinkingError::from(LinkRefusal {
                         source_id: source,
                         span: input.span,
                         trace: trace.as_ref(),

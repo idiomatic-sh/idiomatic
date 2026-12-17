@@ -1,11 +1,11 @@
 //! Bind caller-selected dependencies behind the component contract.
 use super::interface::CheckServicePort;
 use super::service::CheckService;
-use crate::binding::interface::BindingServicePort;
 use crate::check::types::{CallBinding, CheckCatalogs, InputChecks, ModuleChecks};
 use crate::checking::interface::CheckingServicePort;
-use crate::conditions::interface::ConditionsServicePort;
 use crate::expanding::interface::ExpandingServicePort;
+use crate::fragment_binding::interface::FragmentBindingServicePort;
+use crate::kind_conditions::interface::KindConditionsServicePort;
 use crate::linking::interface::LinkingServicePort;
 use crate::observation_inputs::interface::ObservationInputsServicePort;
 use crate::operation_shapes::interface::OperationShapesServicePort;
@@ -26,7 +26,7 @@ pub fn new(
         impl OperationShapesServicePort,
     >,
     checks: InputChecks<
-        impl ConditionsServicePort,
+        impl KindConditionsServicePort,
         impl ObservationInputsServicePort,
         impl ValidationServicePort,
     >,
@@ -36,7 +36,7 @@ pub fn new(
         impl LinkingServicePort,
         impl RootingServicePort,
     >,
-    calls: CallBinding<impl BindingServicePort, impl RemappingServicePort>,
+    calls: CallBinding<impl FragmentBindingServicePort, impl RemappingServicePort>,
     instruments: impl Instruments,
 ) -> impl CheckServicePort {
     CheckService::new(syntax, catalogs, checks, modules, calls, instruments)

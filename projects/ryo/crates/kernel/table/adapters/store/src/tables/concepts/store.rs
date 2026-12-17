@@ -1,7 +1,7 @@
 //! Worker-local store (`Store<P, I>`).
 
-pub(crate) mod factory;
-pub(crate) mod interface;
+pub mod factory;
+pub mod interface;
 mod service;
 
 #[cfg(test)]

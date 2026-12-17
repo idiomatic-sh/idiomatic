@@ -7,6 +7,7 @@ use crate::tables::types_test;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::row_lookup::interface::FilePostingsServicePort;
 use ryo_table::row_lookup::interface::RowLookupServicePort;
 use ryo_table::row_lookup::types::{ColumnIndex, IndexKey, IndexSpare};
 use ryo_table::table::interface::TableServicePort as _;
@@ -21,7 +22,6 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
-use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -128,7 +128,7 @@ fn an_index_is_built_once_per_column_and_kept() {
         Err(error) => panic!("filled failed: {error:?}"),
     };
     let bound = store.bound(&validated);
-    if let Some(inner) = bound.inner.as_deref()
+    if let Some(inner) = bound.inner_rc()
         && let TableStorage::Filled(filled) = &inner.storage
     {
         assert!(filled.cache.cells[0].get().is_none());
@@ -165,7 +165,7 @@ fn an_index_is_built_once_per_column_and_kept() {
 #[test]
 fn cached_postings_are_released_for_reuse() {
     let lookup = types_test::table().row_lookup();
-    check(&super::factory::new(RefCell::new(lookup), Off));
+    check(&super::factory::new(lookup, Off));
 }
 
 fn check(service: &impl KeptIndexesServicePort) {
@@ -177,12 +177,12 @@ fn check(service: &impl KeptIndexesServicePort) {
     let keys = [5_u64, 7, 5].map(IndexKey::from);
     assert_eq!(
         service.get_or_build(&kept, 2.into(), keys.into_iter()),
-        None
+        Err(2.into())
     );
     let expected = types_test::table().row_lookup().build(keys.into_iter());
     assert_eq!(
         service.get_or_build(&kept, 1.into(), keys.into_iter()),
-        Some(&expected)
+        Ok(&expected)
     );
     let index = service
         .get_or_build(&kept, 1.into(), keys.into_iter())
@@ -201,24 +201,21 @@ fn check(service: &impl KeptIndexesServicePort) {
 struct ObservedLookup<L> {
     /// Selected worker's posting service.
     lookup: L,
+    /// Number of indexes built by this particular worker.
+    builds: Arc<Mutex<usize>>,
     /// Budgets after each call on the worker.
     returns: Arc<Mutex<Vec<Count>>>,
 }
 
 impl<L: RowLookupServicePort> RowLookupServicePort for ObservedLookup<L> {
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
+        *self.builds.lock().expect("build count") += 1;
         self.lookup.build(keys)
     }
-    fn build_in(
-        &self,
-        buffers: &mut IndexSpare,
-        keys: impl ExactSizeIterator<Item = IndexKey>,
-    ) -> ColumnIndex {
-        self.lookup.build_in(buffers, keys)
-    }
-    fn recycle_in(&self, buffers: &mut IndexSpare, index: ColumnIndex) -> Count {
-        self.lookup.recycle_in(buffers, index)
-    }
+    type File<'a>
+        = ObservedFile<'a, L>
+    where
+        Self: 'a;
     fn get<'a>(&self, index: &'a ColumnIndex, key: IndexKey) -> MatchedRows<'a> {
         self.lookup.get(index, key)
     }
@@ -234,20 +231,28 @@ impl<L: RowLookupServicePort> RowLookupServicePort for ObservedLookup<L> {
 
 #[test]
 fn each_storage_owner_returns_its_postings_once_on_final_release() {
-    let services = types_test::table();
-    let returns = Arc::new(Mutex::new(Vec::new()));
-    let lookup = ObservedLookup {
-        lookup: services.clone().row_lookup(),
-        returns: Arc::clone(&returns),
+    let open = |returns, builds| {
+        let services = types_test::table();
+        let lookup = ObservedLookup {
+            lookup: services.clone().row_lookup(),
+            builds,
+            returns,
+        };
+        types_test::graph::bind(
+            types_test::pool::new(Off),
+            services.clone().row_key(),
+            lookup,
+            services,
+            Off,
+        )
+        .worker(WorkerShare(1.into()))
     };
-    let factory = crate::factory::new(
-        types_test::pool::new(Off),
-        services.clone().row_key(),
-        lookup,
-        services,
-        Off,
-    );
-    let mut worker = factory.worker(WorkerShare(1.into()));
+    let returns = Arc::new(Mutex::new(Vec::new()));
+    let other_returns = Arc::new(Mutex::new(Vec::new()));
+    let builds = Arc::new(Mutex::new(0));
+    let other_builds = Arc::new(Mutex::new(0));
+    let mut worker = open(Arc::clone(&returns), Arc::clone(&builds));
+    let other = open(Arc::clone(&other_returns), Arc::clone(&other_builds));
     let shape = worker.prepare(&types_test::test_shape(&[("k", CellKind::Number)]));
     let keys = [1_u64, 2, 1, 3].map(CellWord::from);
     let expected = [RowNumber::from(0), RowNumber::from(2)];
@@ -282,8 +287,12 @@ fn each_storage_owner_returns_its_postings_once_on_final_release() {
         let mut filler = worker.write_filled(&shape);
         filler.column(keys.to_vec());
         let slot = filler.filled().expect("valid fill");
-        let bound = worker.bound(&slot);
-        assert_eq!(worker.read(&bound).rows_of(0.into(), 1.into()).0, expected);
+        // Publication through a different store still belongs to the filling worker.
+        let before = *builds.lock().expect("build count");
+        let bound = other.bound(&slot);
+        assert_eq!(other.read(&bound).rows_of(0.into(), 1.into()).0, expected);
+        assert_eq!(*builds.lock().expect("build count"), before + 1);
+        assert_eq!(*other_builds.lock().expect("other build count"), 0);
         let prior = history();
         if slot_last {
             drop(bound);
@@ -295,5 +304,24 @@ fn each_storage_owner_returns_its_postings_once_on_final_release() {
             drop(bound);
         }
         assert_eq!(history(), vec![retained; prior.len() + 1]);
+        assert_eq!(*other_returns.lock().expect("other return history"), []);
+    }
+}
+
+/// Delegate each file session to the selected lookup.
+struct ObservedFile<'a, L: RowLookupServicePort + 'a>(L::File<'a>);
+impl<'a, L: RowLookupServicePort> From<(&'a ObservedLookup<L>, &'a mut IndexSpare)>
+    for ObservedFile<'a, L>
+{
+    fn from((lookup, spare): (&'a ObservedLookup<L>, &'a mut IndexSpare)) -> Self {
+        Self(L::File::from((&lookup.lookup, spare)))
+    }
+}
+impl<L: RowLookupServicePort> FilePostingsServicePort for ObservedFile<'_, L> {
+    fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
+        self.0.build(keys)
+    }
+    fn give_back(&mut self, index: ColumnIndex) -> Count {
+        self.0.give_back(index)
     }
 }

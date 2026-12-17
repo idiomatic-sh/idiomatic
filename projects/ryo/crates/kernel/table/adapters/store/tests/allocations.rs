@@ -1,8 +1,10 @@
 //! Run each DHAT observation in a fresh process without a libtest controller.
 #![cfg(test)]
+
 use dhat::{Alloc, HeapStats};
-use ryo_store as subject;
 use std::io::Result;
+#[path = "support/store/builder.rs"]
+mod graph;
 
 #[path = "support/shape/builder.rs"]
 mod shape_builder;

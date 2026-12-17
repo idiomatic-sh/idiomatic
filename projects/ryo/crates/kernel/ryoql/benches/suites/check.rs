@@ -542,7 +542,7 @@ where
             ),
         },
         InputChecks {
-            conditions: ryo_ryoql::conditions::factory::new(kit.clone()),
+            conditions: ryo_ryoql::kind_conditions::factory::new(kit.clone()),
             inputs: ryo_ryoql::observation_inputs::factory::new(kit.clone()),
             validation: ryo_ryoql::validation::factory::new(
                 relations(kit.clone()),
@@ -557,7 +557,7 @@ where
             rooting: ryo_ryoql::rooting::factory::new(operators(kit.clone()), kit.clone()),
         },
         CallBinding {
-            binding: ryo_ryoql::binding::factory::new(kit.clone()),
+            binding: ryo_ryoql::fragment_binding::factory::new(kit.clone()),
             remapping: ryo_ryoql::remapping::factory::new(kit.clone()),
         },
         kit,

@@ -11,14 +11,14 @@ use crate::ryo_ql_syntax::schema::QueryBundle;
 use crate::ryo_ql_syntax::schema::QueryModuleCatalog;
 use crate::ryo_ql_syntax::schema::QueryModuleSource;
 use crate::ryo_ql_syntax::schema::RyoQlQuery;
-use crate::ryo_ql_syntax::types::ModuleText;
+use crate::ryo_ql_syntax::types::QueryModuleText;
 use std::collections::HashMap;
 
 #[test]
 fn source_and_module_catalog_preserve_bytes_order_and_identity() {
     let make = |text: &str| {
         QueryModuleCatalog::try_from(Vec::from(["beta", "alpha"].map(|name| {
-            QueryModuleSource::try_from(ModuleText {
+            QueryModuleSource::try_from(QueryModuleText {
                 id: name.into(),
                 text: text.into(),
             })
@@ -73,7 +73,7 @@ fn source_and_module_catalog_preserve_bytes_order_and_identity() {
         "root"
     );
     let doc = || {
-        QueryModuleSource::try_from(ModuleText {
+        QueryModuleSource::try_from(QueryModuleText {
             id: "alpha".into(),
             text: "".into(),
         })

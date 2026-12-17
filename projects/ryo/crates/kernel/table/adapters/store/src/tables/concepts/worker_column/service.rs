@@ -1,5 +1,6 @@
 //! `ColumnReadServicePort` implementation and `ColumnService` lent-column translation.
 use super::interface::WorkerColumnServicePort;
+use super::types::WordTranslation;
 use super::types::{ColumnCache, ColumnCursor, NodeWord, ReadAsks};
 use crate::tables::concepts::packed_words::types::{PackedCell, PackedPrefix};
 use crate::tables::concepts::worker_room::types::PieceBlock;
@@ -10,9 +11,7 @@ use crate::tables::types::{StoreCount, StorePoint};
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::column_read::interface::ColumnReadServicePort;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{
-    CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber, WordMap,
-};
+use ryo_table::table::types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber};
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
@@ -205,7 +204,7 @@ where
         row: RowNumber,
         slice: &[CellWord],
         kind: CellKind,
-        words: Option<&WordMap>,
+        words: WordTranslation<'_>,
     ) -> CellWord {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         let row_idx = usize::try_from(u32::from(row)).unwrap_or(usize::MAX);
@@ -238,7 +237,7 @@ where
         column: ColumnNumber,
         slice: &'c [CellWord],
         kind: CellKind,
-        words: Option<&'c WordMap>,
+        words: WordTranslation<'c>,
     ) -> Self::Cursor<'c> {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
         if let Some(slot) = cache.cells.get(col_idx)
@@ -268,13 +267,13 @@ where
 fn lent_cursor<'c>(
     slice: &'c [CellWord],
     kind: CellKind,
-    words: Option<&'c WordMap>,
+    words: WordTranslation<'c>,
 ) -> ColumnCursor<'c> {
     match kind {
         CellKind::Node => ColumnCursor::Nodes(slice),
         CellKind::Symbol => match words {
-            Some(map) => ColumnCursor::Words(slice, map),
-            None => ColumnCursor::Numbers(slice),
+            WordTranslation::Mapped(map) => ColumnCursor::Words(slice, map),
+            WordTranslation::Original => ColumnCursor::Numbers(slice),
         },
         CellKind::File | CellKind::Span | CellKind::Number | CellKind::Flag => {
             ColumnCursor::Numbers(slice)

@@ -1,7 +1,7 @@
 //! Unit tests for `WorkerReader`, `ColumnReader` `Copy`, namespace parity, reserved words, bind order, and borrow proof.
 use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
 use super::super::worker_column::types::ColumnCache;
-use super::super::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use super::super::worker_table::interface::WorkerTableServicePort;
 use super::super::worker_table::types::FilledInner;
 use super::interface::WorkerReaderServicePort;
 use super::service::WorkerReader;
@@ -302,7 +302,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
             assert_eq!(col.at(row), expected);
         }
 
-        let inner = table.inner.as_deref().expect("filled table attached");
+        let inner = table.inner_rc().expect("filled table attached");
         match &inner.storage {
             TableStorage::Filled(lent) => {
                 assert_eq!(lent.columns[0].as_ptr(), submitted_ptr);
@@ -322,7 +322,7 @@ fn real_fact_access_borrows_the_submitted_buffer() {
     let owned = writer.finish();
     let reader = store.read(&owned);
     let col = reader.column(ColumnNumber::from(0));
-    let owned_inner = owned.inner.as_deref().expect("owned table attached");
+    let owned_inner = owned.inner_rc().expect("owned table attached");
     let owned_ptr = match &owned_inner.storage {
         TableStorage::Owned(data) => data.columns[0].as_ptr(),
         other @ (TableStorage::Filled(_) | TableStorage::Population(_)) => {
@@ -355,7 +355,7 @@ where
     PhantomData::<WorkerReader<'_, C>>.require_local();
 }
 
-fn check<C>(service: &impl WorkerReaderServicePort<C, Table = WorkerTable<C>>, context: &Rc<C>)
+fn check<C>(service: &impl WorkerReaderServicePort<C, Table = C::Table>, context: &Rc<C>)
 where
     C: WorkerTableServicePort<Kit = Off>,
 {

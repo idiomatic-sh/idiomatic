@@ -6,9 +6,7 @@ use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::types::{CellKind, CellWord, Count, PackedColumn, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort as _;
@@ -23,14 +21,7 @@ fn stores(
     pool: impl ColumnPoolServicePort,
     kit: impl Instruments,
 ) -> impl TablesServicePort + Clone + Send {
-    let table = ryo_table::factory::new(kit.clone(), IndexSpare::default());
-    crate::subject::factory::new(
-        pool,
-        table.clone().row_key(),
-        table.clone().row_lookup(),
-        table,
-        kit,
-    )
+    crate::graph::stores(pool, kit)
 }
 
 /// Iterate all columns without materializing an intermediate table.

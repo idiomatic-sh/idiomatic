@@ -13,6 +13,7 @@ use ryo_table::table::types::PackedColumn::Original;
 use ryo_table::table::types::{CellKind, CellWord, Count, RowCount};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::tables::types::WorkerShare;
+use std::ops::Deref;
 use std::rc::Rc;
 
 #[test]
@@ -40,13 +41,12 @@ fn checks_the_source_and_encoded_column_against_the_same_fixture() {
     );
 }
 /// Exercise both a directly wrapped column and the output of the worker writer.
-pub(in super::super) fn check<C>(
-    service: &mut (
-             impl StoreServicePort + PackTablesServicePort<Table = WorkerTable<C>, Packed = PackedTable>
-         ),
-    table: &WorkerTable<C>,
+pub(in super::super) fn check<C, T>(
+    service: &mut (impl StoreServicePort + PackTablesServicePort<Table = T, Packed = PackedTable>),
+    table: &T,
 ) where
     C: WorkerTableServicePort,
+    T: Clone + Deref<Target = WorkerTable<C>>,
 {
     let declaration = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
     let width = Count::from(1);
@@ -59,7 +59,7 @@ pub(in super::super) fn check<C>(
         CellWord::from(3_u64)
     );
     assert_eq!(service.columns(table).column(0.into()).at(1.into()), middle);
-    let storage = &table.inner.as_ref().expect("source").storage;
+    let storage = &table.inner_rc().expect("source").storage;
     let wrong = TableError::WrongColumnCount {
         filled: 0.into(),
         shape: width,

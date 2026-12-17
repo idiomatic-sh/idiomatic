@@ -1,5 +1,5 @@
 //! Worker-local stores and table measurement names.
-pub(crate) mod concepts;
+pub mod concepts;
 pub(crate) mod constants;
 pub(crate) mod factory;
 mod service;

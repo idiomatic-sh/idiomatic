@@ -1,6 +1,6 @@
 //! Read a compact block without materializing it.
-pub(crate) mod factory;
-pub(crate) mod interface;
+pub mod factory;
+pub mod interface;
 mod service;
 #[cfg(test)]
 mod service_test;

@@ -45,8 +45,9 @@ type PreparedShape<F> = <Worker<F> as WorkerTablesServicePort>::Prepared;
 /// Replay `Store` write, pack, population assembly, keyed lookup, and distinct keys on corpus captures.
 pub(crate) struct TablesReplay;
 
-impl<F> ReplayCase<RecordingKit, F> for TablesReplay
+impl<F, G> ReplayCase<RecordingKit, (F, G)> for TablesReplay
 where
+    G: FnOnce(&Shape, &[CellWord], &[CellWord], &TablesExpected) -> Result<(), ReplayError>,
     F: TablesServicePort + Clone + Send + 'static,
     F::Store: 'static,
 {
@@ -57,13 +58,16 @@ where
 
     fn prepare(
         capture: &Capture,
-        kit: F,
+        (kit, check): (F, G),
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        builder::prepare_tables(
+        let result = builder::prepare_tables(
             capture,
-            <Self as ReplayCase<RecordingKit, F>>::OPERATION,
+            <Self as ReplayCase<RecordingKit, (F, G)>>::OPERATION,
             kit,
-        )
+        )?;
+        let state = &result.prepared;
+        check(&state.shape, &state.keys, &state.probes, &result.expected)?;
+        Ok(result)
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
@@ -480,7 +484,11 @@ where
         if store.words_bound(&slot) != WordBinding::Unbound {
             return Err(ReplayError::new("unexpected provider dictionary"));
         }
-        let dictionary = ryo_table::factory::new(Off, IndexSpare::default());
+        let dictionary = ryo_table::factory::new(
+            Off,
+            ryo_table::row_key::factory::new(Off),
+            ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+        );
         store.bind_words(
             &slot,
             dictionary.word_map(

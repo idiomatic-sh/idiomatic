@@ -1,6 +1,6 @@
 //! Checked source documents for query submission.
 use super::errors::QueryBundleError;
-use super::types::ModuleText;
+use super::types::QueryModuleText;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryText;
 use crate::query_tokens::types::QueryView;
@@ -124,9 +124,9 @@ impl TryFrom<QueryText> for RyoQlQuery {
     }
 }
 
-impl TryFrom<ModuleText<'_>> for QueryModuleSource {
+impl TryFrom<QueryModuleText<'_>> for QueryModuleSource {
     type Error = QueryBundleError;
-    fn try_from(ModuleText { id, text }: ModuleText<'_>) -> Result<Self, Self::Error> {
+    fn try_from(QueryModuleText { id, text }: QueryModuleText<'_>) -> Result<Self, Self::Error> {
         Ok(Self {
             id: QuerySourceId::from(*CheckedSourceId::try_from(id)?.as_ref()),
             text: SourceBytes(<&str>::from(text).into()),
@@ -154,7 +154,7 @@ impl TryFrom<QueryBundle<'_>> for RyoQlQuery {
         if <&str>::from(text).trim().is_empty() {
             return Err(QueryBundleError::BlankRootText);
         }
-        let root = QueryModuleSource::try_from(ModuleText { id, text })?;
+        let root = QueryModuleSource::try_from(QueryModuleText { id, text })?;
         if catalog.index.modules.contains_key(&root.id) {
             return Err(QueryBundleError::DuplicateSourceId { id: root.id });
         }

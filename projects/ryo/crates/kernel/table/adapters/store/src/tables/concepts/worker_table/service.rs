@@ -1,6 +1,6 @@
 //! `TableService` constructors, indexed row lookups, and metadata accessors for `WorkerTable`.
 use super::interface::{WorkerTable, WorkerTableServicePort};
-use super::types::{FilledInner, OwnedInner, TableId, TableStorage, WorkerTableInner};
+use super::types::{FilledInner, OwnedInner, TableId, TableStorage, TableView, WorkerTableInner};
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort;
 use crate::tables::concepts::packed_population::interface::PackedPopulationServicePort;
 use crate::tables::concepts::packed_population::types::Population;
@@ -13,6 +13,7 @@ use ryo_table::column_pool::interface::ColumnPoolServicePort;
 use ryo_table::column_pool::types::PoolColumns;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellWord, Count, RowCount};
+use std::ops::Deref;
 use std::rc::Rc;
 
 /// Manage table lifetimes and their worker-local resources.
@@ -75,6 +76,7 @@ where
     L: WorkerColumnServicePort,
     A: PackedPopulationServicePort,
 {
+    type Table = TableLease<Self>;
     type Pool = P;
     type Kit = I;
     type Rooms = R;
@@ -109,7 +111,7 @@ where
         shape: Shape,
         rows: RowCount,
         columns: Vec<Vec<CellWord>>,
-    ) -> WorkerTable<Self> {
+    ) -> Self::Table {
         self.wrap_owned_with_retained(shape, rows, columns, Count::from(0))
     }
 
@@ -120,12 +122,12 @@ where
         rows: RowCount,
         columns: Vec<Vec<CellWord>>,
         retained_cells: Count,
-    ) -> WorkerTable<Self> {
+    ) -> Self::Table {
         self.instruments.measure(StorePoint::TableOwned.into(), || {
             let width = Count::from(shape.as_ref().len());
             let indexes = self.indexes.new_kept(width);
             let id = TableId(self.rooms.next_stamp());
-            WorkerTable::from_inner(Rc::new(WorkerTableInner {
+            TableLease::from_inner(Rc::new(WorkerTableInner {
                 id,
                 storage: TableStorage::Owned(OwnedInner {
                     shape,
@@ -140,9 +142,9 @@ where
     }
 
     /// Wraps a shared `FilledInner` in a `WorkerTable`.
-    fn wrap_filled(self: &Rc<Self>, filled: Rc<FilledInner>) -> WorkerTable<Self> {
+    fn wrap_filled(self: &Rc<Self>, filled: Rc<FilledInner>) -> Self::Table {
         let id = TableId(self.rooms.next_stamp());
-        WorkerTable::from_inner(Rc::new(WorkerTableInner {
+        TableLease::from_inner(Rc::new(WorkerTableInner {
             id,
             storage: TableStorage::Filled(filled),
             context: Rc::clone(self),
@@ -150,9 +152,9 @@ where
     }
 
     /// Wraps a `Population` in a `WorkerTable`.
-    fn wrap_population(self: &Rc<Self>, population: Population) -> WorkerTable<Self> {
+    fn wrap_population(self: &Rc<Self>, population: Population) -> Self::Table {
         let id = TableId(self.rooms.next_stamp());
-        WorkerTable::from_inner(Rc::new(WorkerTableInner {
+        TableLease::from_inner(Rc::new(WorkerTableInner {
             id,
             storage: TableStorage::Population(population),
             context: Rc::clone(self),
@@ -177,22 +179,41 @@ where
         &self.population
     }
 }
-impl<C: WorkerTableServicePort> WorkerTable<C> {
+/// Returns the backing storage to its originating worker on final release.
+#[derive(Debug)]
+pub(super) struct TableLease<C: WorkerTableServicePort>(WorkerTable<C>);
+
+impl<C: WorkerTableServicePort> Deref for TableLease<C> {
+    type Target = WorkerTable<C>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<C: WorkerTableServicePort> TableLease<C> {
     /// Wraps a shared `WorkerTableInner` in a `WorkerTable`.
     #[must_use = "discarding the table handle drops its backing storage"]
-    pub(crate) fn from_inner(inner: Rc<WorkerTableInner<C>>) -> Self {
-        Self { inner: Some(inner) }
+    fn from_inner(inner: Rc<WorkerTableInner<C>>) -> Self {
+        Self(WorkerTable { inner: Some(inner) })
     }
-
+}
+impl<'a, C: WorkerTableServicePort> From<&'a WorkerTable<C>> for TableView<'a, C> {
+    fn from(table: &'a WorkerTable<C>) -> Self {
+        table
+            .inner
+            .as_deref()
+            .map_or(Self::Released, Self::Attached)
+    }
+}
+#[cfg(test)]
+impl<C: WorkerTableServicePort> WorkerTable<C> {
     /// Borrows the shared `Rc` inner handle in tests asserting zero-copy sharing.
-    #[cfg(test)]
     #[must_use = "discarding the Rc reference drops the sharing assertion"]
     pub(crate) fn inner_rc(&self) -> Option<&Rc<WorkerTableInner<C>>> {
         self.inner.as_ref()
     }
 
     /// Returns a reference to the `Shape` of this `WorkerTable`.
-    #[cfg(test)]
     #[must_use = "discarding the shape ignores table metadata"]
     pub(crate) fn shape(&self) -> Option<&Shape> {
         Some(self.inner.as_deref()?.as_ref())
@@ -220,17 +241,17 @@ impl<C: WorkerTableServicePort> AsRef<Shape> for WorkerTableInner<C> {
     }
 }
 
-impl<C: WorkerTableServicePort> Clone for WorkerTable<C> {
-    fn clone(&self) -> WorkerTable<C> {
-        Self {
+impl<C: WorkerTableServicePort> Clone for TableLease<C> {
+    fn clone(&self) -> Self {
+        Self(WorkerTable {
             inner: self.inner.as_ref().map(Rc::clone),
-        }
+        })
     }
 }
 
-impl<C: WorkerTableServicePort> Drop for WorkerTable<C> {
+impl<C: WorkerTableServicePort> Drop for TableLease<C> {
     fn drop(&mut self) {
-        let Some(rc) = self.inner.take() else {
+        let Some(rc) = self.0.inner.take() else {
             return;
         };
         if let Ok(inner) = Rc::try_unwrap(rc) {

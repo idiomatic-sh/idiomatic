@@ -10,8 +10,11 @@ use ryo_table::table::types::CellWord;
 use ryo_table::table::types::RowCount;
 
 /// Pack selected columns of a worker table.
-pub(crate) trait StoreServicePort {
+pub trait StoreServicePort {
     /// Validate the descriptor count and encode each requested column.
+    ///
+    /// # Errors
+    /// Returns a width or length error when descriptors disagree with the table.
     fn pack_columns(
         &self,
         storage: &TableStorage,
@@ -24,7 +27,8 @@ pub(crate) trait StoreServicePort {
 }
 
 /// Worker-local operations chosen together when wiring the store.
-pub(crate) struct Operations<D, S, R, W, A> {
+#[derive(Debug)]
+pub struct Operations<D, S, R, W, A> {
     /// Group rows and keys.
     pub distinct: D,
     /// Prepare shapes.
@@ -37,7 +41,8 @@ pub(crate) struct Operations<D, S, R, W, A> {
     pub answers: A,
 }
 /// Worker-owned packed storage operations and the pool reservation.
-pub(crate) struct ColumnStorage<E, B, T, H> {
+#[derive(Debug)]
+pub struct ColumnStorage<E, B, T, H> {
     /// Encode a compact column.
     pub encoder: E,
     /// Receive and inspect packed blocks.

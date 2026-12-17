@@ -1,6 +1,5 @@
 //! Unit tests for `WorkerTablesServicePort` population routing, `same_rows`, `each_key`, empty pack caching, and compact access.
 use super::concepts::packed_table::types::PackedTable;
-use super::concepts::prepared_shape::types::PreparedShape as PreparedShapePreparedShape;
 use super::constants::NULL_WORD;
 use super::types::StorePoint;
 use super::types_test;
@@ -96,7 +95,7 @@ impl Instruments for LocalCounter {
 /// Packs one piece of `(file: File, node: Node, sym: Symbol, num: Number)` rows.
 fn pack_piece(
     store: &mut impl WorkerTablesServicePort<Packed = PackedTable, Prepared = PreparedShape>,
-    prepared: &PreparedShapePreparedShape,
+    prepared: &PreparedShape,
     home: u64,
     rows: &[(u64, CellWord, u64, u64)],
 ) -> PackedTable {
@@ -181,7 +180,7 @@ fn word(value: u64) -> CellWord {
 /// Checks `same_rows`, `each_key`, and lying-descriptor count rejection on `store`.
 fn assert_population_equality_and_descriptor_checks<S>(
     store: &mut S,
-    prepared: &PreparedShapePreparedShape,
+    prepared: &PreparedShape,
     pieces: (&PackedTable, &PackedTable, &PackedTable),
     pop: &S::Table,
     pop_again: &S::Table,
@@ -240,7 +239,7 @@ fn assert_population_equality_and_descriptor_checks<S>(
 /// Checks `reach` and `pieces` pruning on local-file and foreign-file populations.
 fn assert_reach_and_pruning<S>(
     store: &mut S,
-    prepared: &PreparedShapePreparedShape,
+    prepared: &PreparedShape,
     p1: &PackedTable,
     pop: &S::Table,
 ) where
@@ -433,7 +432,7 @@ fn factory_and_published_forms_cross_threads() {
     {
     }
     let table = types_test::table();
-    let stores = crate::factory::new(
+    let stores = types_test::graph::bind(
         types_test::pool::new(Off),
         table.clone().row_key(),
         table.clone().row_lookup(),
@@ -511,9 +510,7 @@ fn worker_opens_independent_storage_for_a_shape() {
 }
 
 fn check(
-    service: &impl TablesServicePort<
-        Store: WorkerTablesServicePort<Prepared = PreparedShapePreparedShape>,
-    >,
+    service: &impl TablesServicePort<Store: WorkerTablesServicePort<Prepared = PreparedShape>>,
 ) {
     let shape = types_test::test_shape(&[("v", CellKind::Number)]);
     assert_eq!(
@@ -540,4 +537,42 @@ fn check(
         CellWord::from(42_u64)
     );
     assert_eq!(second.read(&empty).rows(), RowCount::from(0));
+}
+
+/// The outer factory must preserve both the share and the caller's choice of reader.
+#[test]
+fn cloned_factory_forwards_shares_and_opens_the_selected_reader_without_a_worker() {
+    let workers = types_test::stores(types_test::pool::new(Off), Off);
+    let opened = AtomicUsize::new(0);
+    let inspected = AtomicUsize::new(0);
+    let stores = crate::factory::new(
+        |share| {
+            let _previous = opened.fetch_add(usize::from(share.0), Ordering::Relaxed);
+            workers.worker(share)
+        },
+        |block| {
+            let _previous = inspected.fetch_add(1, Ordering::Relaxed);
+            super::concepts::packed_reader::factory::new(block, &Off)
+        },
+        Off,
+    );
+    let cloned = stores.clone();
+    let mut worker = cloned.worker(WorkerShare(3.into()));
+    let shape = types_test::test_shape(&[("value", CellKind::Number)]);
+    let prepared = worker.prepare(&shape);
+    let mut writer = worker.write(&prepared, 1.into());
+    writer.row(&[17_u64.into()]);
+    let table = writer.finish();
+    let packed = worker
+        .pack(&table, 1_u64.into(), [PackedColumn::Original])
+        .expect("one column");
+    assert_eq!(inspected.load(Ordering::Relaxed), 0);
+    assert_eq!(opened.load(Ordering::Relaxed), 3);
+    let reader = stores.packed(&packed);
+    assert_eq!(reader.cell(0.into(), 0.into()), CellWord::from(17_u64));
+    assert_eq!(inspected.load(Ordering::Relaxed), 1);
+    assert_eq!(opened.load(Ordering::Relaxed), 3);
+    let _other = stores.worker(WorkerShare(7.into()));
+    assert_eq!(opened.load(Ordering::Relaxed), 10);
+    assert_eq!(inspected.load(Ordering::Relaxed), 1);
 }

@@ -8,7 +8,7 @@ use ryo_table::stored_read::interface::StoredReadServicePort;
 use instrumentation::Instruments;
 use std::rc::Rc;
 /// Bind dependencies to remap carried tables into a worker’s file and symbol namespaces.
-pub(crate) fn new<I, R, F, V>(room: Rc<R>, read: F, instruments: I) -> impl PackedTableServicePort
+pub fn new<I, R, F, V>(room: Rc<R>, read: F, instruments: I) -> impl PackedTableServicePort
 where
     I: Instruments,
     R: WorkerRoomServicePort,

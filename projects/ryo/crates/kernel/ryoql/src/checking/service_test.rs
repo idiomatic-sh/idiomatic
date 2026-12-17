@@ -15,13 +15,13 @@ use crate::query_syntax::types::Joining;
 use crate::query_syntax::types::QuerySource;
 use crate::query_syntax::types::Select;
 use crate::query_syntax::types::SourceReference;
-use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::StepName;
 use crate::query_tokens::types::StepSpelling;
 use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::WrittenName;
 use crate::query_tokens::types::WrittenRelation;
+use crate::query_tokens::types::{QuerySourceId, QuerySpan, QueryView};
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -148,13 +148,14 @@ fn fragment_checks_skip_empty_catalogs_and_identify_the_duplicate_declaration() 
 }
 
 #[test]
-fn a_resolution_without_a_declaring_fragment_is_refused_at_its_span() {
+fn an_orphan_resolution_cannot_supply_a_diagnostic_location() {
     let bundle = cases::request(cases::ROOT, &cases::catalog(&[])).text;
     let program = cases::parser().read(cases::ROOT.into()).expect("root");
     let extra = crate::linking::factory::new(Off).resolve_import(&bundle.root.id, &import("ghost"));
+    let unknown = QuerySourceId::from(QueryView::from("unknown"));
     let graph = ImportGraph {
         root: Vec::new(),
-        fragments: BTreeMap::from([(bundle.root.id.clone(), vec![extra])]),
+        fragments: BTreeMap::from([(unknown, vec![extra])]),
     };
     let error = crate::checking::factory::new(Off)
         .fragments_checked(&bundle, &program, &BTreeMap::default(), graph)
@@ -162,7 +163,7 @@ fn a_resolution_without_a_declaring_fragment_is_refused_at_its_span() {
     assert_eq!(error.to_string(), "unexpected import resolution");
     let LinkingError::Located { origin, .. } = error;
     assert_eq!(origin.source_id, bundle.root.id);
-    assert_eq!(origin.span, fixture_span());
+    assert_eq!(origin.span, crate::cases::span(0, 0));
 }
 
 #[test]

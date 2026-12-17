@@ -8,7 +8,8 @@ use crate::tables::concepts::packed_words::types::PackedCell;
 use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_column::types::{ColumnCursor, NodeWord};
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
+use crate::tables::concepts::worker_table::types::TableView;
 use crate::tables::concepts::worker_table::types::{
     FilledInner, OwnedInner, TableStorage, WorkerTableInner,
 };
@@ -72,10 +73,10 @@ impl<'t, C: WorkerTableServicePort> WorkerReader<'t, C> {
     /// Opens a `Copy` `WorkerReader` borrowing `table`.
     #[inline]
     #[must_use = "discarding the reader drops the borrowed table view"]
-    fn of_table(table: &'t WorkerTable<C>) -> Self {
-        match table.inner.as_deref() {
-            Some(inner) => Self::from(ReaderSource::Table(inner)),
-            None => Self::from(ReaderSource::Empty),
+    fn of_table(table: &'t C::Table) -> Self {
+        match TableView::from(&**table) {
+            TableView::Attached(inner) => Self::from(ReaderSource::Table(inner)),
+            TableView::Released => Self::from(ReaderSource::Empty),
         }
     }
 
@@ -96,8 +97,8 @@ impl<'t, C: WorkerTableServicePort, R> WorkerPieces<'t, C, R> {
 
     /// Opens a `WorkerPieces` iterator for `table` on `(column, key)`.
     #[must_use = "discarding the piece iterator skips matching pieces"]
-    fn for_table(table: &'t WorkerTable<C>, column: ColumnNumber, key: CellWord) -> Self {
-        let Some(inner) = table.inner.as_deref() else {
+    fn for_table(table: &'t C::Table, column: ColumnNumber, key: CellWord) -> Self {
+        let TableView::Attached(inner) = TableView::from(&**table) else {
             return Self::from_cursor(PiecesCursor::Single(None));
         };
         match &inner.storage {
@@ -385,7 +386,7 @@ where
     I: Instruments,
     C: WorkerTableServicePort<Kit = I>,
 {
-    type Table = WorkerTable<C>;
+    type Table = C::Table;
     type Reader<'t>
         = WorkerReader<'t, C>
     where
@@ -453,7 +454,7 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
                     row,
                     col,
                     kind,
-                    filled.word_map.get(),
+                    filled.word_map.get().into(),
                 )
             }
             TableStorage::Population(pop) => {
@@ -520,7 +521,7 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
                     column,
                     col,
                     kind,
-                    filled.word_map.get(),
+                    filled.word_map.get().into(),
                 )
             }
             TableStorage::Population(pop) => {
@@ -575,7 +576,7 @@ impl<C: WorkerTableServicePort> WorkerTableInner<C> {
             return MatchedRows(&[]);
         };
         let rows = usize::from(owned.rows);
-        let Some(index) = self
+        let Ok(index) = self
             .context
             .indexes()
             .get_or_build(&owned.indexes, column, {
