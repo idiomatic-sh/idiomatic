@@ -85,7 +85,7 @@ rules = [
   { rule = "idiomatic.arch/item-fixtures@0.1.0", include = ["crates/kernel/operators/**", "crates/languages/adapters/**"], description = "Collection items declare their fixtures consistently." },
   { rule = "idiomatic.arch/no-cell-copies@0.1.7", include = ["crates/kernel/operators/src/**/*.rs", "crates/kernel/operators/tests/**/*.rs", "crates/kernel/operators/benches/**/*.rs", "crates/kernel/ryoql/src/**/*.rs", "crates/kernel/plan/src/**/*.rs", "crates/kernel/programs/src/**/*.rs", "crates/languages/interface/src/**/*.rs", "crates/languages/interface/tests/**/*.rs", "crates/languages/interface/benches/**/*.rs", "crates/languages/adapters/**/src/**/*.rs", "crates/languages/adapters/**/tests/**/*.rs", "crates/engine/src/**/*.rs", "crates/engine/tests/**/*.rs", "crates/engine/benches/**/*.rs", "crates/workflows/**/src/**/*.rs", "crates/workflows/**/tests/**/*.rs", "crates/workflows/**/benches/**/*.rs", "crates/edges/**/src/**/*.rs"], params = { test-table-stores = ["**/kernel/operators", "crates/kernel/operators", "**/languages/interface", "crates/languages/interface", "**/languages/adapters/*", "crates/languages/adapters/*", "**/engine", "crates/engine", "**/workflows/query", "crates/workflows/query"], cell-types = ["CellWord", "*::CellWord"], lent-methods = ["read", "column", "cell", "at", "facts", "frontier", "hosted", "observation", "rows"], lent-types = ["AdmittedSubjects", "*::AdmittedSubjects"], sink-methods = ["column", "row"], fill-methods = ["take"] }, description = "Cell values stay lent through tables without unnecessary copies." },
   { alias = "instruments-composed-at-edge", rule = "idiomatic.ryo/instruments-composed-at-edge@0.3.1", include = ["crates/**/*.rs"], exclude = [], params = { plain = ["crates/edges/cli/src/main.rs", "crates/edges/sdk/src/resources/query/run/entry.rs", "crates/edges/sdk/src/resources/query/validate/entry.rs", "crates/edges/sdk/src/resources/query/cache/entry.rs", "crates/edges/sdk/src/resources/query/report/entry.rs"], metered = [], real-tools = ["ryo_profile::*", "idiomatic-sh-ryo-profile", "profile_tools::*", "idiomatic-sh-profile-tools", "InstrumentsRunCountersAdapter", "InstrumentsOnAdapter"] }, description = "Instrumentation is composed only at edges." },
-  { alias = "crate-layers", rule = "idiomatic.arch/layer-order@0.4.1", include = ["**/Cargo.toml"], exclude = ["**/tests/fixtures/**"], params = { layers = [["crates/edges/cli"], ["crates/edges/sdk", "crates/languages/adapters"], ["crates/workflows"], ["crates/engine"], ["crates/languages/interface"], ["crates/kernel/programs"], ["crates/kernel/plan"], ["crates/kernel/ryoql"], ["crates/kernel/operators"], ["crates/kernel/relations"], ["crates/kernel/symbols", "crates/kernel/tree", "crates/kernel/table/adapters"], ["crates/kernel/table/interface", "crates/kernel"]], internal-packages = { variable = "internal-packages" }, allowed-external-internals = ["idiomatic-instrumentation"], allowed-dev-internals = ["idiomatic-sh-ryo-replay", "idiomatic-instrumentation"] }, description = "Workspace crate dependencies flow strictly downward across architectural rings with closed internal-package membership across normal, build, and dev dependencies." },
+  { alias = "crate-layers", rule = "idiomatic.arch/layer-order@0.4.1", include = ["**/Cargo.toml"], exclude = ["**/tests/fixtures/**"], params = { layers = [["tools/provider-fixtures"], ["crates/edges/cli"], ["crates/edges/sdk", "crates/languages/adapters"], ["crates/workflows"], ["crates/engine"], ["crates/languages/interface"], ["crates/kernel/programs"], ["crates/kernel/plan"], ["crates/kernel/ryoql"], ["crates/kernel/operators"], ["crates/kernel/relations"], ["crates/kernel/symbols", "crates/kernel/tree", "crates/kernel/table/adapters"], ["crates/kernel/table/interface", "crates/kernel"]], internal-packages = { variable = "internal-packages" }, allowed-external-internals = ["idiomatic-instrumentation"], allowed-dev-internals = ["idiomatic-sh-ryo-provider-fixtures", "idiomatic-sh-ryo-replay", "idiomatic-instrumentation"] }, description = "Workspace crate dependencies flow strictly downward across architectural rings with closed internal-package membership across normal, build, and dev dependencies." },
   { alias = "edges-apart", rule = "idiomatic.arch/layer-order@0.3.0", include = ["crates/edges/cli/Cargo.toml"], params = { layers = [["crates/edges/sdk"], ["crates/edges/cli"]] }, description = "The CLI and SDK remain independent edges." },
   { rule = "idiomatic.ryo/fact-reads-through-lookup@0.1.0", include = ["crates/kernel/plan/src/**", "crates/engine/src/**"], exclude = ["**/*_test.rs", "**/*_test/**", "**/fixtures.rs", "**/fixtures/**"], params = { forbidden = ["*Relation::*"] }, description = "Plan and engine read facts through lookup interfaces, never concrete relation types." },
   { rule = "idiomatic.arch/entry-traits-witnessed@0.1.0", include = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs", "crates/workflows/query/tests/points/main.rs", "crates/edges/sdk/src/resources/query/run/composition.rs"], params = { interfaces = ["crates/workflows/query/src/inbound/use_cases/query/interface.rs"], witness = ["crates/workflows/query/tests/points/main.rs", "crates/edges/sdk/src/resources/query/run/composition.rs"], implementer = ["Measured"], non-entries = [] }, description = "Every entry trait is witnessed by its measured composition and points test." },
@@ -125,10 +125,18 @@ members = [
   "crates/workflows/query",
   "crates/engine",
   "crates/languages/adapters/rust",
+  "tools/provider-fixtures",
   "crates/kernel/table/adapters/store",
   "crates/kernel/table/interface",
 ]
 '''
+files.'tools/provider-fixtures/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-provider-fixtures"
+version = "0.2.0"
+edition = "2024"
+'''
+files.'tools/provider-fixtures/src/lib.rs' = ''
 files.'crates/edges/sdk/Cargo.toml' = '''
 [package]
 name = "idiomatic-sh-ryo-sdk"
@@ -1043,4 +1051,47 @@ then.only = ["idiomatic.arch/behavior-implementation-name", "idiomatic.arch/exec
 then.findings = [
   { rule = "idiomatic.arch/behavior-implementation-name", path = "crates/languages/adapters/other/src/inbound/use_cases/project/use_case.rs", line = 1 },
   { rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/other/src/inbound/use_cases/project/use_case.rs" },
+]
+
+[[scenarios]]
+id = "provider-development-fixtures"
+scenario = "An adapter may exercise a kernel-backed fixture through a development dependency."
+given.files.'tools/provider-fixtures/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-provider-fixtures"
+edition = "2024"
+version = "0.2.0"
+[dependencies]
+idiomatic-sh-ryo-table = { path = "../../crates/kernel/table/interface" }
+'''
+given.files.'crates/languages/adapters/rust/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-rust"
+version = "0.2.0"
+[dev-dependencies]
+ryo_provider_fixtures = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
+'''
+then.only = ["idiomatic.arch/layer-order"]
+
+[[scenarios]]
+id = "no-fixtures-in-runtime-or-build"
+scenario = "Neither a binary nor a build script can rely on the development fixture crate."
+given.files.'crates/edges/cli/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-cli"
+version = "0.2.0"
+[dependencies]
+helpers = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../tools/provider-fixtures" }
+'''
+given.files.'crates/languages/adapters/rust/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-rust"
+version = "0.2.0"
+[build-dependencies]
+helpers = { package = "idiomatic-sh-ryo-provider-fixtures", path = "../../../../tools/provider-fixtures" }
+'''
+then.only = ["idiomatic.arch/layer-order"]
+then.findings = [
+  { rule = "idiomatic.arch/layer-order", path = "crates/edges/cli/Cargo.toml", line = 1 },
+  { rule = "idiomatic.arch/layer-order", path = "crates/languages/adapters/rust/Cargo.toml", line = 1 },
 ]

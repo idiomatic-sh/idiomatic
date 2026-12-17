@@ -1,0 +1,37 @@
+description = "The provider fixture proof contains a Rust test."
+why = "A helper function without a test attribute is never run by Cargo."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let functions = select id, file from "syntax-tree" where kind = "fn" and text = "";
+let disabled = select declaration as id from "decorates" where glob_any(target, "{ignore,cfg,cfg_attr}");
+let active = antijoin(left=functions, right=disabled, left-on=["id"], right-on=["id"]);
+let tests = select declaration from "decorates" where target = "test";
+let proofs = select l.file as path from active as l join tests as r on l.id = r.declaration;
+let absent = antijoin(left=files, right=proofs, left-on=["path"], right-on=["path"]);
+emit absent subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "The provider fixture proof has no test function."
+help = "Exercise the selected services in a function with #[test]."
+
+[given]
+include = ["src/lib_test.rs"]
+
+[[scenarios]]
+id = "named-by-the-author"
+scenario = "The proof can describe the behavior it exercises."
+given.files.'src/lib_test.rs' = '#[test] fn records_a_report() {}'
+
+[[scenarios]]
+id = "ordinary-helper"
+scenario = "A helper alone leaves the fixture library untested."
+given.files.'src/lib_test.rs' = 'fn records_a_report() {}'
+then.findings = [{ path = "src/lib_test.rs" }]
+
+[[scenarios]]
+id = "ignored"
+scenario = "An ignored test does not run with the package tests."
+given.files.'src/lib_test.rs' = '#[ignore] #[test] fn skips_the_collector() {}'
+then.findings = [{ path = "src/lib_test.rs" }]
