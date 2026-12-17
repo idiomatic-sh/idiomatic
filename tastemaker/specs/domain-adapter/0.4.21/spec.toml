@@ -20,7 +20,7 @@ rules = [
   { rule = "no-hex-folders", include = ["src/**"], description = "Each directory directly under src names a concept, never a hex layer folder." },
   { rule = "role-filenames", include = ["src/**"], description = "Recognize collection entries by their location under a concept and require domain role filenames." },
   { rule = "idiomatic.arch/collection-members@0.3.0", include = ["src/**/collections.rs", "src/**/collections/**"], params = { item-trait = [], generators = [] }, description = "Keep each collection list, module, local interface and member together." },
-  { rule = "idiomatic.arch/executable-implements-role@0.1.1", include = ["src/*/collections/*/*/item.rs"], params = { contracts = [] }, description = "Each member implements its own collection’s item trait." },
+  { rule = "idiomatic.arch/executable-implements-role@0.1.2", include = ["src/*/collections/*/*/item.rs"], params = { contracts = [], sdk-roles = [] }, description = "Each member implements its own collection’s item trait." },
   { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }], params = { case-table = "refused" }, description = "Concept module files contain module declarations only." },
   { rule = "behavior-proof", include = ["src/*/*.rs", "src/*/concepts/*/*.rs", "src/*/collections/*/*/item*.rs"], description = "Each role with written behavior has an adjacent proof." },
   { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["src/*/concepts/*/interface.rs"], description = "An interface declares its trait contract and the handles that contract uses." },

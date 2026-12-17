@@ -1,3 +1,7 @@
+## 0.4.21
+
+Use the updated executable role check for collection items.
+
 ## 0.4.20
 
 Require removal of temporary guidance about factory visibility from service owner modules.

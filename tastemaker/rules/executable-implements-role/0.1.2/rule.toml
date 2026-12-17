@@ -2,6 +2,7 @@ description = "An executable item, use case or adapter implements its role's tra
 why = "An unrelated helper can implement Display while the port remains unimplemented. Match both sides of one top-level impl. By default, <Collection>Item belongs to <Part>Item, <Part>UseCase to <Part>UseCaseImpl and <Port>OutboundPort to <Port><Part>Adapter. A collection may instead bind its generated owner to an explicit generator. Apply this rule to executable files. A required test atom under conjunctions and single-branch alternatives cannot witness production in written declarations or local macro bodies. Do not use later arms as proof when an earlier matcher may consume the call. This conservatively rejects some disjoint matchers with the same arity, repeated tokens or shared dispatch tags. This syntax check does not evaluate target configurations, arbitrary Boolean equivalence, cfg_attr expansion or general macro expansion. Declaration-only schemas have their own contract."
 
 query = '''
+param sdk-roles: list<table>;
 param contracts: list<table>;
 let files = select path as file from "filesystem.file" where glob_any(path, "{**/collections/*/*/item.rs,**/outbound/*/adapters/*/adapter.rs,**/output/*/adapters/*/adapter.rs,**/inbound/use_cases/*/use_case.rs}");
 let items = capture(from=files, path="file", pattern="{*prefix}/{role}/{part}/item.rs", captures=["prefix","role","part"]);
@@ -57,7 +58,16 @@ let bound = select l.id as id, l.file as file, l.ord as ord, l.separator as sepa
 let direct = antijoin(left=written, right=bound, left-on=["id","ord"], right-on=["id","ord"]);
 let resolved = union(left=direct, right=bound);
 let leaves = replace(from=resolved, text="target", pattern="^.*::", replacement="", output="name");
-let traits = select id, file, name from leaves where ord < separator;
+let contract-heads = select id, file, target, name from leaves where ord < separator;
+let sdk-mappings = rows(from=$sdk-roles, columns=["path","role"]);
+let sdk-targets = select l.id as id, l.file as file, l.target as path, r.role as name from contract-heads as l join sdk-mappings as r on l.target = r.path where ends_with(l.target,"ServicePort") and glob_any(l.target,"*::*");
+let sdk-redirects = select l.id as id from sdk-targets as l join imports as r on l.file = r.file where starts_with(l.path,concat(r.binding,"::")) and r.target != r.binding;
+let sdk-candidates = antijoin(left=sdk-targets, right=sdk-redirects, left-on=["id"], right-on=["id"]);
+let sdk-ports = select id, file, name from sdk-candidates where (ends_with(file,"/use_case.rs") and ends_with(name,"UseCase")) or (ends_with(file,"/adapter.rs") and ends_with(name,"OutboundPort"));
+let other-ports = antijoin(left=contract-heads, right=sdk-ports, left-on=["id"], right-on=["id"]);
+let original-roles = select id, file, name from other-ports;
+let source-roles = union(left=original-roles, right=sdk-ports);
+let traits = select id, file, name from source-roles;
 let owners = select id, file, name from leaves where ord > separator;
 let impls = select l.file as file, l.name as trait, r.name as owner from traits as l join owners as r on l.id = r.id;
 let ordinary = select l.file as file, l.role as role, l.part as part, r.trait as trait, r.owner as owner from defaults as l join impls as r on l.file = r.file;
@@ -228,6 +238,7 @@ emit missing subject "file" key("file");
 '''
 
 [params]
+sdk-roles = { type = "list<table>", description = "Map an exact qualified SDK service path to its use case or outbound port role. Imports are resolved before comparing. Each row supplies path and role." }
 contracts = { type = "list<table>", description = "Each {kind, role, owner, trait, generator} replaces the default for a collection, port or use case directory. The kind is item, adapter or use_case. Multiple rows for that kind and role are alternatives. The trait is its leaf name. The owner can be literal, <Part>Item, <Part>, <DeclaredItem> (the file's sole type ending in Item), <Package><Part> (a provider's use case) or <Part><Role> (an adapter). An empty generator requires an impl. A qualified generator names a trusted external macro taking the declared type first. A bare generator requires its collection's interface.rs in scope. Match fixed parameter arity, an expression tail or a semicolon-delimited repetition. This syntax check does not execute Rust macro expansion. The supported local syntax uses a first identifier parameter, optionally forwarded to a tagged arm of the same macro, and a non-generic trait path immediately before for. Import the generator by its own name via the exact crate path or super::super::interface. Generic local trait heads require a direct impl instead. Use [] for conventional names." }
 
 [diagnostic]
@@ -236,6 +247,7 @@ message = "the executable role has no matching trait implementation for its owne
 help = "Implement the collection Item, use case UseCase or outbound Port for its directory's concrete owner. A configured item generator must name the owner first."
 
 [given]
+params.sdk-roles = []
 include = ["src/**"]
 params.contracts = []
 files.'Cargo.toml' = """
@@ -1224,3 +1236,36 @@ macro_rules! item {
 }
 '''
 then.findings = [{ path = "src/domain/collections/unit_shapes/circle/item.rs" }]
+
+[[scenarios]]
+id = "sdk-walk-renamed"
+scenario = "The imported SDK port retains its declared role."
+given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
+given.files."src/inbound/use_cases/walk/use_case.rs" = 'use sdk::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+
+[[scenarios]]
+id = "sdk-walk-impostor"
+scenario = "The same leaf and alias from another SDK do not match."
+given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
+given.files."src/inbound/use_cases/walk/use_case.rs" = 'use other::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+then.findings = [{ path = "src/inbound/use_cases/walk/use_case.rs" }]
+
+[[scenarios]]
+id = "sdk-syntax-renamed"
+scenario = "The imported SDK port retains its declared role."
+given.params.sdk-roles = [{ path = "sdk::interface::ReadServicePort", role = "SyntaxOutboundPort" }]
+given.files."src/outbound/syntax/adapters/native/adapter.rs" = 'use sdk::interface::ReadServicePort as SyntaxOutboundPort; struct SyntaxNativeAdapter; impl SyntaxOutboundPort for SyntaxNativeAdapter {}'
+
+[[scenarios]]
+id = "sdk-syntax-impostor"
+scenario = "The same leaf and alias from another SDK do not match."
+given.params.sdk-roles = [{ path = "sdk::interface::ReadServicePort", role = "SyntaxOutboundPort" }]
+given.files."src/outbound/syntax/adapters/native/adapter.rs" = 'use other::interface::ReadServicePort as SyntaxOutboundPort; struct SyntaxNativeAdapter; impl SyntaxOutboundPort for SyntaxNativeAdapter {}'
+then.findings = [{ path = "src/outbound/syntax/adapters/native/adapter.rs" }]
+
+[[scenarios]]
+id = "sdk-redirected"
+scenario = "Redirecting the SDK name cannot confer the configured role."
+given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
+given.files."src/inbound/use_cases/walk/use_case.rs" = 'use foreign as sdk; use sdk::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+then.findings = [{ path = "src/inbound/use_cases/walk/use_case.rs" }]

@@ -29,7 +29,7 @@ specs = [
   { spec = "idiomatic.ryo/compile-fail-suite@0.1.1", include = ["crates/languages/interface"], params = { min-fail = 8, min-pass = 1 }, description = "Keep the language interface compile-time guarantees and a valid caller." },
   { spec = "idiomatic.ryo/compile-fail-suite@0.1.1", include = ["crates/kernel/relations"], params = { min-fail = 1, min-pass = 0 }, description = "Require the rejected relation construction case." },
   { spec = "idiomatic.arch/rust-product@0.2.2", include = ["."], params = { product = "ryo", version = "0.2.0", cli = "crates/edges/cli" }, description = "Shared Rust product root files (Cargo.toml, Cargo.lock, clippy, deny, mutants, nextest, release-plz, tastemaker.lock, README, asymptote)." },
-  { spec = "idiomatic.arch/idiomatic-rust@0.3.15", include = ["."], params = { domain-packages = ["crates/kernel/*/Cargo.toml", "crates/kernel/*/interface/Cargo.toml", "crates/engine/Cargo.toml", "crates/languages/interface/Cargo.toml"], vocabulary-constructors = ["point_literal", "count_literal", "outcome_literal"], vocabulary-targets = ["PointName", "CountName", "OutcomeName"], dependency-types = ["Instruments", "*Settings", "?*OutboundPort", "?*ServicePort", "?*UseCase", "?*UseCaseImpl", "?*Service", "?*Adapter", "?*Factory", "?*Item", "?*Writer", "?*Reader"], dependency-names = ["kit", "instruments", "settings"], entry-root = "crates/edges/sdk/src/resources", concrete-collaborators = ["idiomatic_instrumentation::Off", "instrumentation::Off"], apart = "crates/languages/adapters", cli = "crates/edges/cli", libraries = ["blake3::*", "sysinfo::*", "rayon::*", "postcard::*"] }, description = "Workspace-wide idiomatic Rust architectural, boundary, and quality rules." },
+  { spec = "idiomatic.arch/idiomatic-rust@0.3.16", include = ["."], params = { domain-packages = ["crates/kernel/*/Cargo.toml", "crates/kernel/*/interface/Cargo.toml", "crates/engine/Cargo.toml", "crates/languages/interface/Cargo.toml"], vocabulary-constructors = ["point_literal", "count_literal", "outcome_literal"], vocabulary-targets = ["PointName", "CountName", "OutcomeName"], dependency-types = ["Instruments", "*Settings", "?*OutboundPort", "?*ServicePort", "?*UseCase", "?*UseCaseImpl", "?*Service", "?*Adapter", "?*Factory", "?*Item", "?*Writer", "?*Reader"], dependency-names = ["kit", "instruments", "settings"], entry-root = "crates/edges/sdk/src/resources", concrete-collaborators = ["idiomatic_instrumentation::Off", "instrumentation::Off"], apart = "crates/languages/adapters", cli = "crates/edges/cli", libraries = ["blake3::*", "sysinfo::*", "rayon::*", "postcard::*"] }, description = "Workspace-wide idiomatic Rust architectural, boundary, and quality rules." },
   { spec = "idiomatic.arch/idiomatic-project@0.4.1", include = ["."], params = { allowed-test-targets = ["allocation", "allocations", "bdd", "check", "command_line", "command_tree", "compile_fail", "conformance", "contracts", "fit", "growth", "numbered", "points", "readme", "routes", "smoke"], replay-corpora = [{ corpus = "dagster" }, { corpus = "django" }, { corpus = "ruff" }, { corpus = "vscode" }], cli = "crates/edges/cli" }, description = "Workspace-wide project hygiene, file length, Cargo workspace, test-only feature, and test layout rules." },
 ]
 templates = [
@@ -41,7 +41,11 @@ rules = [
   { rule = "idiomatic.arch/no-adapter-dependencies@0.1.1", include = ["crates/**/Cargo.toml"], exclude = ["crates/edges/*/Cargo.toml", "**/tests/fixtures/**"], params = { adapter-packages = [] }, description = "Discover concrete adapter package names from local manifests so a registry or Git alias cannot bypass the dependency boundary." },
   { rule = "idiomatic.arch/single-factory@0.1.0", include = ["crates/**/src/**/factory.rs", "crates/**/src/**/factory/mod.rs"], exclude = ["**/tests/fixtures/**", { placed-by = "component-construction" }, { placed-by = "additional-component-construction" }, { placed-by = "syntax-component-construction" }, { placed-by = "nodes-component-construction" }, { placed-by = "tokens-component-construction" }, { placed-by = "fills-factory" }], description = "Only component factories discovered by the owning spec may bind their own implementation." },
   { rule = "idiomatic.ryo/provider-fill-receivers@0.1.0", include = ["crates/languages/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests.rs", "**/tests/**", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs"], description = "Inspect generated fill contracts at their definition in the shared SDK and every provider." },
-  { rule = "idiomatic.arch/behavior-implementation-name@0.1.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests/**", "**/tests.rs", "**/fixtures/**", "**/fixtures.rs", "**/cases.rs", "**/acceptance.rs"], description = "Check the concrete owner of a behavior contract independently of whether its name already looks like a dependency." },
+  { rule = "idiomatic.arch/behavior-implementation-name@0.1.1", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests/**", "**/tests.rs", "**/fixtures/**", "**/fixtures.rs", "**/cases.rs", "**/acceptance.rs"], params = { sdk-roles = [
+    { path = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort", role = "WalkUseCase" },
+    { path = "ryo_language::project::concepts::provider::interface::ProviderServicePort", role = "ProjectUseCase" },
+    { path = "ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort", role = "SyntaxOutboundPort" },
+  ] }, description = "Check the concrete owner of a behavior contract independently of whether its name already looks like a dependency." },
   { rule = "idiomatic.arch/behavior-role-name@0.1.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests/**", "**/tests.rs", "**/fixtures/**", "**/fixtures.rs", "**/cases.rs", "**/acceptance.rs"], description = "Discover behavior in production traits and require a role-specific name, including callbacks and nested services." },
   { rule = "idiomatic.arch/contract-operation-receiver@0.1.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/tests.rs", "**/tests/**", "**/*_test.rs", "**/*_test/**", "**/test.rs", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs"], description = "Executable contracts need receivers throughout the workspace." },
   { rule = "idiomatic.arch/construction-root-placement@0.1.0", include = ["crates/**/src/**/*.rs"], exclude = ["**/fixtures/**", { placed-by = "composition" }, { placed-by = "boundary-construction" }], params = { roots = { variable = "construction-roots" } }, description = "Verify that public factories and edge composition belong to wiring templates." },
@@ -49,7 +53,7 @@ rules = [
   { alias = "library-root", rule = "idiomatic.arch/component-construction-at-root@0.2.3", include = ["crates/**/src/lib.rs"], params = { concrete = ["?*Service", "?*Adapter", "?*UseCaseImpl"] }, description = "Library roots declare modules. Crate factories bind caller-selected dependencies." },
   { alias = "inherited-provider-kit", rule = "idiomatic.arch/no-concrete-collaborator-in-core@0.2.1", include = ["crates/**/src/**/factory.rs", "crates/**/src/**/composition.rs", "crates/**/src/**/connections.rs"], exclude = ["crates/edges/**", "**/fixtures/**", "**/*_test/**"], params = { concrete-implementers = ["idiomatic_instrumentation::Off", "instrumentation::Off"] }, description = "Nested builders inherit the process kit even when they create local workers." },
   { alias = "implementation-operations", rule = "idiomatic.arch/service-operations-on-traits@0.1.0", include = ["crates/**/src/**/use_case.rs", "crates/**/src/**/adapter.rs", "crates/**/src/**/collections/**/item.rs"], exclude = ["crates/**/src/**/fixtures/**", "crates/kernel/relations/src/catalog/collections/relations/*/item.rs"], description = "A trait implementation on a role must not sit beside an exposed free-function or inherent bypass." },
-  { rule = "idiomatic.arch/executable-implements-role@0.1.1", include = [
+  { rule = "idiomatic.arch/executable-implements-role@0.1.2", include = [
     "crates/**/src/**/adapter.rs",
     "crates/**/src/**/use_case.rs",
     "crates/**/src/**/collections/**/item.rs",
@@ -58,11 +62,14 @@ rules = [
   ], exclude = [
     "crates/**/src/**/fixtures/**",
     "crates/kernel/relations/src/catalog/collections/relations/*/item.rs",
-  ], params = { contracts = [
-    { kind = "item", role = "relations", owner = "<Part>Item", trait = "FillItem", generator = "" },
-    { kind = "item", role = "relations", owner = "<Part>Item", trait = "FillItem", generator = "ryo_language::fills" },
-    { kind = "item", role = "manifests", owner = "<Part>Item", trait = "ManifestItem", generator = "ryo_language::reads" },
-    { kind = "item", role = "links", owner = "<Part>Item", trait = "ManifestItem", generator = "ryo_language::reads" },
+  ], params = { sdk-roles = [
+    { path = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort", role = "WalkUseCase" },
+    { path = "ryo_language::project::concepts::provider::interface::ProviderServicePort", role = "ProjectUseCase" },
+    { path = "ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort", role = "SyntaxOutboundPort" },
+  ], contracts = [
+    { kind = "item", role = "relations", owner = "<Part>Item", trait = "FillBindingServicePort", generator = "ryo_language::fills" },
+    { kind = "item", role = "manifests", owner = "<Part>Item", trait = "ManifestItemServicePort", generator = "ryo_language::reads" },
+    { kind = "item", role = "links", owner = "<Part>Item", trait = "ManifestItemServicePort", generator = "ryo_language::reads" },
     { kind = "item", role = "operators", owner = "<Part>Item", trait = "OperatorsItem", generator = "" },
     { kind = "item", role = "vocabularies", owner = "<Part>", trait = "VocabulariesItem", generator = "vocabulary_ordinals" },
     { kind = "item", role = "functions", owner = "<DeclaredItem>", trait = "FunctionsItem", generator = "" },
@@ -712,14 +719,15 @@ then.findings = [{ rule = "idiomatic.arch/single-factory", path = "crates/engine
 
 [[scenarios]]
 id = "provider-relation-contract"
-scenario = "The generator and a direct implementation bind the same contract. A private marker or an implementation for a different owner cannot satisfy the item."
+scenario = "Only the SDK generator for the declared item binds a relation. Neither a direct implementation nor an unrelated marker supplies the generated reader."
 given.files."crates/languages/adapters/first/src/domain/relations/collections/relations/calls/item.rs" = "pub struct CallsItem; ryo_language::fills!(CallsItem);"
 given.files."crates/languages/adapters/second/src/domain/relations/collections/relations/calls/item.rs" = "pub struct CallsItem; impl OtherItem for CallsItem {}"
-given.files."crates/languages/adapters/third/src/domain/relations/collections/relations/calls/item.rs" = "use ryo_language::FillItem; pub struct CallsItem<I>(I); impl<I> FillItem for CallsItem<I> where I: Instruments {}"
-given.files."crates/languages/adapters/fourth/src/domain/relations/collections/relations/calls/item.rs" = "pub struct CallsItem; struct OtherItem; impl ryo_language::FillItem for OtherItem {}"
+given.files."crates/languages/adapters/third/src/domain/relations/collections/relations/calls/item.rs" = "use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort; pub struct CallsItem<I>(I); impl<I> FillBindingServicePort for CallsItem<I> where I: Instruments {}"
+given.files."crates/languages/adapters/fourth/src/domain/relations/collections/relations/calls/item.rs" = "pub struct CallsItem; struct OtherItem; impl ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort for OtherItem {}"
 then.only = ["idiomatic.arch/executable-implements-role"]
 then.findings = [
   { rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/second/src/domain/relations/collections/relations/calls/item.rs" },
+  { rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/third/src/domain/relations/collections/relations/calls/item.rs" },
   { rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/fourth/src/domain/relations/collections/relations/calls/item.rs" },
 ]
 
@@ -1022,3 +1030,17 @@ hidden = { package = "idiomatic-sh-ryo-python", path = "../../languages/adapters
 '''
 then.only = ['idiomatic.arch/internal-package-allowlist']
 then.findings = [{ rule = 'idiomatic.arch/internal-package-allowlist', path = 'crates/edges/sdk/Cargo.toml', line = 1 }]
+
+
+[[scenarios]]
+id = "provider-service-identities"
+scenario = "Only the SDK contract with the right directory role and concrete owner is a provider implementation."
+given.files.'crates/languages/adapters/demo/src/inbound/use_cases/walk/use_case.rs' = 'use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+given.files.'crates/languages/adapters/demo/src/inbound/use_cases/project/use_case.rs' = 'use ryo_language::project::concepts::provider::interface::ProviderServicePort; struct ProjectUseCaseImpl; impl ProviderServicePort for ProjectUseCaseImpl {}'
+given.files.'crates/languages/adapters/demo/src/outbound/syntax/adapters/native/adapter.rs' = 'use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort; struct SyntaxNativeAdapter; impl SyntaxReadServicePort for SyntaxNativeAdapter {}'
+given.files.'crates/languages/adapters/other/src/inbound/use_cases/project/use_case.rs' = 'use other::ProviderServicePort as ProjectUseCase; struct ProjectUseCaseImpl; impl ProjectUseCase for ProjectUseCaseImpl {}'
+then.only = ["idiomatic.arch/behavior-implementation-name", "idiomatic.arch/executable-implements-role"]
+then.findings = [
+  { rule = "idiomatic.arch/behavior-implementation-name", path = "crates/languages/adapters/other/src/inbound/use_cases/project/use_case.rs", line = 1 },
+  { rule = "idiomatic.arch/executable-implements-role", path = "crates/languages/adapters/other/src/inbound/use_cases/project/use_case.rs" },
+]

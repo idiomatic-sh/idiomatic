@@ -1,3 +1,7 @@
+## 0.3.16
+
+Apply the test builder path check to nested provider benchmarks.
+
 ## 0.3.15
 
 Check shared slice reader constructors alongside exclusive scratch loans.

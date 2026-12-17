@@ -1,3 +1,7 @@
+## 0.3.47
+
+Bind the language SDK service contracts to their inbound and outbound roles. Verify the same provider test builder path in benchmarks.
+
 ## 0.3.46
 
 Require reader constructors over shared slices to retain the supplied data and borrow the selected worker field.

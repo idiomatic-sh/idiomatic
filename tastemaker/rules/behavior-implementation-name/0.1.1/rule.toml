@@ -2,6 +2,7 @@ description = "The concrete type that implements a behavior contract names its i
 why = "A passive record can have a neutral name. Implementing a role gives its owner a responsibility that should be visible at construction and use, including when the contract supplies default operations. Compare the outer type on each side of impl, following direct imports, references, parentheses and type aliases reached by direct imports, crate paths or sibling paths within a source tree. Check public top-level declarations in interface.rs only when an actual implementation resolves to the declared outer type. A blanket impl over a type parameter has no concrete owner to name. Tuples, arrays, slices, pointers and trait objects need a named wrapper to implement a role. Unrelated data and marker traits impose no naming obligation. This syntax check does not expand macros, resolve glob imports or reexports, or infer generic substitutions."
 
 query = '''
+param sdk-roles: list<table>;
 let nodes = select id, kind, file, span from "syntax-tree" where text = "";
 let children = select l.parent as parent, l.ordinal as pos, r.id as id, r.kind as kind from "syntax-child" as l join nodes as r on l.child = r.id;
 let test-only = select declaration as id from "decorates" where target = "cfg" and matches(arguments, "\A\s*(test|any\s*\(\s*test\s*,?\s*\)|all\s*\(\s*((?:[^()]|\([^()]*\))*,\s*)?test\s*(,.*)?\))\s*\z");
@@ -59,7 +60,16 @@ let inner = select l.id as id, l.file as file, l.span as span, l.sep as sep, l.p
 let all = union(left=headers, right=inner);
 let leaves = antijoin(left=all, right=edges, left-on=["ty"], right-on=["src"]);
 let sides = select l.id as id, l.file as file, l.span as span, l.sep as sep, l.pos as pos, r.target as target, r.name as name from leaves as l join names as r on l.ty = r.ty;
-let traits = select id, name as trait from sides where pos < sep and glob_any(name,"{?*ServicePort,?*OutboundPort,?*UseCase,?*Item}");
+let contract-heads = select id, file, target, name from sides where pos < sep and glob_any(name,"{?*ServicePort,?*OutboundPort,?*UseCase,?*Item}");
+let sdk-mappings = rows(from=$sdk-roles, columns=["path","role"]);
+let sdk-targets = select l.id as id, l.file as file, l.target as path, r.role as name from contract-heads as l join sdk-mappings as r on l.target = r.path where ends_with(l.target,"ServicePort") and glob_any(l.target,"*::*");
+let sdk-redirects = select l.id as id from sdk-targets as l join imports as r on l.file = r.file where starts_with(l.path,concat(r.binding,"::")) and r.target != r.binding;
+let sdk-candidates = antijoin(left=sdk-targets, right=sdk-redirects, left-on=["id"], right-on=["id"]);
+let sdk-ports = select id, file, name from sdk-candidates where (ends_with(file,"/use_case.rs") and ends_with(name,"UseCase")) or (ends_with(file,"/adapter.rs") and ends_with(name,"OutboundPort"));
+let other-ports = antijoin(left=contract-heads, right=sdk-ports, left-on=["id"], right-on=["id"]);
+let original-roles = select id, file, name from other-ports;
+let source-roles = union(left=original-roles, right=sdk-ports);
+let traits = select id, name as trait from source-roles;
 let nominal = select id, file, span, target, name from sides where pos > sep;
 let unnamed = antijoin(left=separators, right=nominal, left-on=["id"], right-on=["id"]);
 let anonymous = project(from=unnamed, columns=["id","file","span"]);
@@ -84,12 +94,16 @@ let findings = union(left=naming, right=leaks);
 emit findings subject "file" key("span");
 '''
 
+[params]
+sdk-roles = { type = "list<table>", description = "Map an exact qualified SDK service path to its use case or outbound port role. Imports are resolved before comparing. Each row supplies path and role." }
+
 [diagnostic]
 primary = "span"
 message = "`{name}` {problem} `{trait}`"
 help = "Use <Role>Service, Reader, Writer or Factory for service ports, <Role>Adapter for outbound ports, <Role>UseCaseImpl for inbound contracts, and <Role>Item for collection items. Keep concrete implementations private and publish their contracts."
 
 [given]
+params.sdk-roles = []
 include = ["**/src/**/*.rs"]
 
 [[scenarios]]
@@ -356,3 +370,36 @@ type Borrowed<'a> = &'a super::interface::Cursor;
 impl PageOutboundPort for Borrowed<'_> {}
 '''
 then.findings = [{ path = "demo/src/page/interface.rs", line = 1 }]
+
+[[scenarios]]
+id = "sdk-walk-renamed"
+scenario = "The imported SDK port retains its declared role."
+given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
+given.files."demo/src/inbound/use_cases/walk/use_case.rs" = 'use sdk::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+
+[[scenarios]]
+id = "sdk-walk-impostor"
+scenario = "The same leaf and alias from another SDK do not match."
+given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
+given.files."demo/src/inbound/use_cases/walk/use_case.rs" = 'use other::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+then.findings = [{ path = "demo/src/inbound/use_cases/walk/use_case.rs", line = 1 }]
+
+[[scenarios]]
+id = "sdk-syntax-renamed"
+scenario = "The imported SDK port retains its declared role."
+given.params.sdk-roles = [{ path = "sdk::interface::ReadServicePort", role = "SyntaxOutboundPort" }]
+given.files."demo/src/outbound/syntax/adapters/native/adapter.rs" = 'use sdk::interface::ReadServicePort as SyntaxOutboundPort; struct SyntaxNativeAdapter; impl SyntaxOutboundPort for SyntaxNativeAdapter {}'
+
+[[scenarios]]
+id = "sdk-syntax-impostor"
+scenario = "The same leaf and alias from another SDK do not match."
+given.params.sdk-roles = [{ path = "sdk::interface::ReadServicePort", role = "SyntaxOutboundPort" }]
+given.files."demo/src/outbound/syntax/adapters/native/adapter.rs" = 'use other::interface::ReadServicePort as SyntaxOutboundPort; struct SyntaxNativeAdapter; impl SyntaxOutboundPort for SyntaxNativeAdapter {}'
+then.findings = [{ path = "demo/src/outbound/syntax/adapters/native/adapter.rs", line = 1 }]
+
+[[scenarios]]
+id = "sdk-redirected"
+scenario = "Redirecting the SDK name cannot confer the configured role."
+given.params.sdk-roles = [{ path = "sdk::interface::TraverseServicePort", role = "WalkUseCase" }]
+given.files."demo/src/inbound/use_cases/walk/use_case.rs" = 'use foreign as sdk; use sdk::interface::TraverseServicePort as WalkUseCase; struct WalkUseCaseImpl; impl WalkUseCase for WalkUseCaseImpl {}'
+then.findings = [{ path = "demo/src/inbound/use_cases/walk/use_case.rs", line = 1 }]

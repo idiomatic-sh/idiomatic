@@ -53,7 +53,9 @@ let u11 = union(left=u10, right=k12);
 let u12 = union(left=u11, right=k13);
 let u13 = union(left=u12, right=k14);
 let port-support = project(from=port-fixtures, columns=["occurrence"]);
-let kept = union(left=u13, right=port-support);
+let provider-builder = select occurrence from paths where matches(file, "(?:^|/)benchmarks/provider/bench[.]rs$") and matches(arguments, "^\x22[.][.]/[.][.]/tests/support/provider/builder[.]rs\x22$");
+let shared = union(left=port-support, right=provider-builder);
+let kept = union(left=u13, right=shared);
 
 let refused = antijoin(left=paths, right=kept, left-on=["occurrence"], right-on=["occurrence"]);
 emit refused subject "file" key("span");
@@ -251,4 +253,21 @@ mod events;
 then.findings = [
   { path = 'src/outbound/report/nested/fixtures.rs', line = 1 },
   { path = 'src/outbound/report/fixtures.rs', line = 1 },
+]
+
+[[scenarios]]
+id = "provider-benchmark-builder"
+scenario = "Only the nested provider benchmark may reuse the same crate's builder."
+given.files.'benchmarks/provider/bench.rs' = '''
+#[path = "../../tests/support/provider/builder.rs"] mod wiring;
+#[path = "../../tests/support/provider/fixtures.rs"] mod fixtures;
+#[path = "../../../tests/support/provider/builder.rs"] mod other;
+'''
+given.files.'src/domain/bench.rs' = '''
+#[path = "../../tests/support/provider/builder.rs"] mod wiring;
+'''
+then.findings = [
+  { path = "benchmarks/provider/bench.rs", line = 2 },
+  { path = "benchmarks/provider/bench.rs", line = 3 },
+  { path = "src/domain/bench.rs", line = 1 },
 ]
