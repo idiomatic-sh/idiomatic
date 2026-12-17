@@ -43,5 +43,7 @@ pub trait VisitServicePort {
     ///
     /// # Errors
     /// Reports an unsupported path, parser failure, or invalid delivery count.
+    /// Discard any output from this file on error. The borrowed first model may
+    /// have reached the consumer before a later callback invalidated the walk.
     fn visit(&mut self, visit: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError>;
 }

@@ -7,15 +7,15 @@ use crate::visit_fixture::Bound;
 use ryo_language::author::errors::FixedNamesError;
 use ryo_language::author::interface::AuthorServicePort as _;
 use ryo_language::author::schema::CheckedNames;
-
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort as _;
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
+
 use ryo_language::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, TypedReaderServicePort, VisitServicePort as _,
 };
 use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort as _;
-use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
 
 use crate::{language_capture, numbered_fake, store_table};
 use divan::Bencher;
@@ -628,20 +628,39 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
         let path = record.path.clone();
         let source = record.source.clone();
 
-        let expected = str::from_utf8(capture.file("base-words.capture")?)
+        let expected: Vec<_> = str::from_utf8(capture.file("base-words.capture")?)
             .map_err(|error| ReplayError::new(error.to_string()))?
             .lines()
             .map(|line| line.as_bytes().to_vec())
             .collect();
+        let factory = BatchWalkFactory::new(kit.clone(), HashMap::from([(0, record)]));
+        // Verify the public freeze result independently before measuring both reader layers.
+        let vocabulary = factory.worker().vocabulary();
+        let checked = CheckedNames::try_from(vocabulary.fixed.0.as_slice())
+            .map_err(|err| ReplayError::new(err.to_string()))?;
+        let author = ryo_language::author::factory::new(dictionaries.clone(), kit.clone());
+        let (frozen, policy) = author.freeze(checked);
+        let mut slots = LayerObservation {
+            dictionaries: policy.clone(),
+            fact: None,
+            named: None,
+            independent: false,
+        };
+        slots.inspect(
+            &mut policy.layer(&frozen),
+            &policy.layer(&frozen),
+            path.as_bytes(),
+        );
+        if slots.fact.as_ref() != Some(&expected)
+            || slots.named.as_ref() != Some(&expected)
+            || !slots.independent
+        {
+            return Err(ReplayError::new(
+                "published dictionary differs from captured fixed names",
+            ));
+        }
         Ok(Preparation {
-            prepared: (
-                BatchWalkFactory::new(kit.clone(), HashMap::from([(0, record)])),
-                kit,
-                dictionaries,
-                trees,
-                path,
-                source,
-            ),
+            prepared: (factory, kit, dictionaries, trees, path, source),
             expected: FrozenSlots(expected),
         })
     }
@@ -654,19 +673,6 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
             named: None,
             independent: false,
         };
-        if !REGISTER {
-            let vocabulary = factory.worker().vocabulary();
-            let checked = CheckedNames::try_from(vocabulary.fixed.0.as_slice())
-                .map_err(|err| ReplayError::new(err.to_string()))?;
-            let author = ryo_language::author::factory::new(dictionaries.clone(), kit.clone());
-            let frozen = author.freeze(checked);
-            observed.inspect(
-                &mut dictionaries.layer(&frozen),
-                &dictionaries.layer(&frozen),
-                path.as_bytes(),
-            );
-            return Ok(observed);
-        }
         let registrar = ryo_language::walk::concepts::registrar::factory::new(
             ryo_language::author::concepts::token_words::factory::new(
                 author_fixture::table(),
@@ -681,7 +687,7 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
             || registrar.symbol_table(),
             kit.clone(),
             registrar.trees().clone(),
-            crate::visit_fixture::cells(),
+            ryo_relations::cells::factory::new(kit.clone()),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let request = WalkRequest {
@@ -775,7 +781,7 @@ where
             )
         },
         kit.clone(),
-        crate::fixture_trees::new(kit),
-        crate::visit_fixture::cells(),
+        crate::fixture_trees::new(kit.clone()),
+        ryo_relations::cells::factory::new(kit),
     )
 }

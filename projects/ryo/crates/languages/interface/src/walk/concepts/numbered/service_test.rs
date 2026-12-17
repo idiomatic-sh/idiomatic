@@ -31,6 +31,7 @@ use core::fmt::Debug;
 use instrumentation::Instruments;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
+use std::panic::AssertUnwindSafe;
 
 use crate::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
 use crate::connection::concepts::fillers::interface::{FileNotes, NamedFills};
@@ -445,6 +446,11 @@ impl<Tree: TreeRead, V: ParsedVisitServicePort<GatedWalk>> WalkServicePort
             request,
             model: &mut state,
         });
+        assert_ne!(
+            <&str>::from(request.path),
+            "panic.demo",
+            "parser panic after delivery"
+        );
         if <&str>::from(request.path) == "duplicate.demo" {
             visit.visit(ParsedFile {
                 tree: finished,
@@ -606,6 +612,43 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
     assert_eq!(result, Err(WalkError::Unsupported));
     assert_eq!(direct.0, 2);
     assert_eq!(typed.retained_kinds(), &[]);
+}
+
+#[test]
+fn caught_parser_panic_does_not_detach_the_reader() {
+    fn exercise<R>(reader: &mut R)
+    where
+        R: TypedReader,
+    {
+        let mut consumer = ForwardedVisits::default();
+        let mut symbols = Symbols::default();
+        let mut session = R::Session::from((reader, &mut consumer));
+        let panic = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            session.visit(
+                test_visit("panic.demo", 1, LanguageNaming::Detected),
+                &mut symbols,
+            )
+        }));
+        let _payload = panic.expect_err("panic must be propagated");
+        session
+            .visit(
+                test_visit("ok.demo", 2, LanguageNaming::Detected),
+                &mut symbols,
+            )
+            .expect("reader survives unwind");
+    }
+    let kit = Recorder::default();
+    let chosen = kit.clone();
+    let walk = numbered(
+        move || GatedWalk::recorded(&chosen, Metadata::Words),
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
+        kit.clone(),
+        crate::author::types_test::fixture_trees::new(kit.clone()),
+    )
+    .expect("register");
+    exercise(&mut walk.open_typed());
+    let _snapshot = kit.snapshot().expect("both walks were closed");
 }
 
 #[test]
@@ -1020,11 +1063,9 @@ where
     S: TokenWordsServicePort + Send + Sync + 'static,
 {
     let cells = ryo_relations::cells::factory::new(kit.clone());
-    let worker = workers.worker();
     let checked = CheckedVocabulary::try_from((
-        worker,
-        dictionaries,
-        ryo_language::author::factory::new,
+        workers,
+        ryo_language::author::factory::new(dictionaries, kit.clone()),
         &kit,
     ))?;
     let visits = file_visit::factory::new(
@@ -1035,7 +1076,6 @@ where
     let description = ryo_relations::description::factory::new(kit.clone());
     Ok(super::factory::new(
         checked,
-        workers,
         ReaderParts {
             tokens: select_table(),
             trees,
@@ -1111,15 +1151,16 @@ fn unchecked_visit_policy_cannot_hide_a_dropped_model_or_receive_the_second_call
     let workers = move || GatedWalk::recorded(&worker_kit, Metadata::Words);
     let calls = Arc::new(AtomicUsize::default());
     let checked = CheckedVocabulary::try_from((
-        workers.worker(),
-        crate::author::types_test::fixture_symbols::new(kit.clone()),
-        crate::author::factory::new,
+        workers,
+        crate::author::factory::new(
+            crate::author::types_test::fixture_symbols::new(kit.clone()),
+            kit.clone(),
+        ),
         &kit,
     ))
     .expect("valid grammar");
     let walk = super::factory::new(
         checked,
-        workers,
         ReaderParts {
             tokens: crate::author::concepts::token_words::factory::new(
                 author_fixture::table(),

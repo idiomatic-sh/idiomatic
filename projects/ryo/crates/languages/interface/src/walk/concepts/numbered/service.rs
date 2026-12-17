@@ -50,13 +50,14 @@ use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
+use std::panic::AssertUnwindSafe;
 
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::KindBits;
 use ryo_tree::trees::interface::TreesServicePort;
 
-/// Let the engine count every parser callback before lending the first model.
+/// Count every callback and lend only the first model while its borrow is valid.
 impl<W: Fillers, T> ParsedVisitServicePort<W> for T
 where
     T: for<'f, 'a> FnMut(ParsedFile<'f, &'a mut W::File<'f>>),
@@ -134,6 +135,15 @@ impl<R, C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
     }
 }
 
+/// Classify refusal outcomes independently of the reader lifetime.
+fn walk_verdict(error: WalkError) -> OutcomeName {
+    match error {
+        WalkError::WorkerMismatch => OutcomeName::from(LanguageOutcome::WorkerMismatch),
+        WalkError::Library => OutcomeName::from(LanguageOutcome::Library),
+        WalkError::Unsupported => OutcomeName::from(LanguageOutcome::Unsupported),
+    }
+}
+
 /// Builds a single measurement count entry for `Instruments::leave`.
 const fn count_metric(name: CountName, value: CountAmount) -> [MeasurementCount; 1] {
     [MeasurementCount { name, value }]
@@ -161,8 +171,6 @@ where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
-    /// Factory selected by the provider for every reader.
-    workers: W,
     /// Tree factory selected at registration.
     trees: Trees,
     /// Per-file visitor and fact policies.
@@ -172,7 +180,7 @@ where
     /// Metadata about each declared relation.
     description: B,
     /// Grammar, checked worker and dictionary retained as a single registration.
-    registration: CheckedVocabulary<W::Worker, D>,
+    registration: CheckedVocabulary<W, W::Worker, D>,
     /// Shared spelling policy supplied at registration.
     table: S,
     /// Measuring adapter injected at link time.
@@ -286,15 +294,13 @@ where
 {
     /// Bind the validated language to its selected reader policies.
     pub(super) fn new(
-        checked: CheckedVocabulary<W::Worker, D>,
-        workers: W,
+        checked: CheckedVocabulary<W, W::Worker, D>,
         readers: ReaderParts<S, Trees, E>,
         instruments: I,
         catalog: A,
         description: B,
     ) -> Self {
         Self {
-            workers,
             trees: readers.trees,
             visits: readers.visits,
             catalog,
@@ -329,7 +335,7 @@ where
     /// A factory that changes the grammar or parser configuration after
     /// registration cannot safely reuse the frozen dictionary or cached facts.
     fn try_worker(&self) -> Result<W::Worker, WalkError> {
-        let worker = self.workers.worker();
+        let worker = self.registration.workers.worker();
         if worker.configuration_identity() != self.registration.walk.configuration_identity()
             || worker.vocabulary() != self.registration.vocabulary
         {
@@ -490,12 +496,14 @@ where
     C: NumberedConsumer,
 {
     fn visit(&mut self, visit: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
-        let reader = self.reader.take().ok_or(WalkError::Unsupported)?;
+        let current = self.reader.as_ref().ok_or(WalkError::Unsupported)?;
+        let instruments = current.instruments;
         self.publications = Count::from(0_usize);
-        let instruments = reader.instruments;
         let walk_point = PointName::from(LanguagePoint::Walk);
         let walk_start = instruments.enter(walk_point);
-        let checked = (|| {
+        // Restore the batch borrow before cleanup and propagate any parser or consumer panic.
+        let reader = self.reader.take().ok_or(WalkError::Unsupported)?;
+        let attempt = || {
             let VisitRequest {
                 request,
                 naming,
@@ -561,13 +569,25 @@ where
             reader.dictionaries.clear(&mut reader.named_words);
 
             outcome?;
+            reader.visits.validate(visits)?;
             if usize::from(visits) != 1 || usize::from(publications) != 1 {
                 return Err(WalkError::Unsupported);
             }
-            reader.visits.validate(visits).map(|()| elements)
-        })();
-        let result = match checked {
-            Ok(elements) => {
+            Ok(elements)
+        };
+        let checked = std::panic::catch_unwind(AssertUnwindSafe(attempt));
+        let reader = self.reader.insert(reader);
+        if matches!(reader.release, TreeLifetime::File) {
+            reader.tree.clear();
+        }
+        match checked {
+            Err(payload) => {
+                reader.scratch.reset_after_file();
+                shrink_reader_buffers(&mut reader.words, &mut reader.notes);
+                instruments.leave(walk_start, &[]);
+                std::panic::resume_unwind(payload)
+            }
+            Ok(Ok(elements)) => {
                 instruments.outcome(walk_point, OutcomeName::from(LanguageOutcome::Walked));
                 instruments.leave(
                     walk_start,
@@ -575,22 +595,12 @@ where
                 );
                 Ok(())
             }
-            Err(error) => {
-                let verdict = match error {
-                    WalkError::WorkerMismatch => OutcomeName::from(LanguageOutcome::WorkerMismatch),
-                    WalkError::Library => OutcomeName::from(LanguageOutcome::Library),
-                    WalkError::Unsupported => OutcomeName::from(LanguageOutcome::Unsupported),
-                };
-                instruments.outcome(walk_point, verdict);
+            Ok(Err(error)) => {
+                instruments.outcome(walk_point, walk_verdict(error));
                 instruments.leave(walk_start, &[]);
                 Err(error)
             }
-        };
-        if matches!(reader.release, TreeLifetime::File) {
-            reader.tree.clear();
         }
-        self.reader = Some(reader);
-        result
     }
 }
 
@@ -647,7 +657,7 @@ where
 {
     /// Bind the checked worker and its two spelling layers to the reader.
     pub(super) fn new(
-        registration: &'a CheckedVocabulary<W::Worker, D>,
+        registration: &'a CheckedVocabulary<W, W::Worker, D>,
         instruments: &'a I,
         readers: ReaderParts<&'a S, &'a Trees, &'a E>,
         worker: Result<W::Worker, WalkError>,

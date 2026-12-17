@@ -5,7 +5,6 @@ use super::service_test::{DuplicateFixedWalk, EmptyFixedWalk, SpelledWalk};
 use crate::author::errors::FixedNamesError;
 use crate::author::types::FixedWord;
 use crate::author::types_test::author_fixture;
-use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort as _;
 use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
@@ -23,11 +22,9 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
         SpelledWalk
     };
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
-    let worker = workers.worker();
     let walk = CheckedVocabulary::try_from((
-        worker,
-        dictionaries.clone(),
-        crate::author::factory::new,
+        workers,
+        crate::author::factory::new(dictionaries.clone(), Off),
         &Off,
     ))
     .expect("unique vocabulary");

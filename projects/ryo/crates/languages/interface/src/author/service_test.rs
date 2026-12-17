@@ -173,13 +173,13 @@ impl<const N: usize> PartialEq<ExpectedWords<N>> for FrozenDictionary {
 
 fn check(service: &impl AuthorServicePort) {
     let empty = ExpectedWords([""]);
-    assert_eq!(service.freeze(CheckedNames::default()), empty);
+    assert_eq!(service.freeze(CheckedNames::default()).0, empty);
     let names = [NameText::from("zeta"), NameText::from("alpha")];
     let checked = CheckedNames::try_from(names.as_slice()).expect("distinct names");
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let expected = ExpectedWords(["", "zeta", "alpha"]);
-    assert_eq!(service.freeze(checked), expected);
-    let base = service.freeze(checked);
+    assert_eq!(service.freeze(checked).0, expected);
+    let (base, _) = service.freeze(checked);
     for layer in [dictionaries.layer(&base), dictionaries.layer(&base)] {
         assert_eq!(u64::from(dictionaries.count(&layer)), 3);
         for (slot, spelling) in (0_u32..).zip(["", "zeta", "alpha"]) {

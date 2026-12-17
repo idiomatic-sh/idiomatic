@@ -34,7 +34,6 @@ use ryo_replay::{
     ReplayError,
 };
 use std::hint;
-
 /// Observed totals from one `ProjectReplay` run.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ProjectObserved {
@@ -51,7 +50,6 @@ pub(crate) struct ProjectObserved {
     /// Whether the declared manifest coverage matched.
     coverage_ok: bool,
 }
-
 /// Prepared state for one `ProjectReplay` iteration.
 pub(crate) struct ProjectPrepared<E> {
     /// Configured `LinkedProject` bound to the replay's measuring kit.
@@ -61,10 +59,8 @@ pub(crate) struct ProjectPrepared<E> {
     /// Number of manifests in the fixture.
     manifest_count: usize,
 }
-
 /// Replay `ProjectUseCase` + `LinkedProject` manifest reads, entries, and `file_rows` across all four corpora.
 pub(crate) struct ProjectReplay;
-
 impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> E> ReplayCase<I, F>
     for ProjectReplay
 {
@@ -72,7 +68,6 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
     type Prepared = ProjectPrepared<E>;
     type Expected = ProjectObserved;
     type Output<'a> = ProjectObserved;
-
     fn prepare(
         capture: &Capture,
         kit: F,
@@ -115,9 +110,9 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
             ManifestSink::from(&mut rows),
         );
         let mut counter = ProjectRowCounter::default();
-        let mut validated = ProjectFileRows::default();
-        ProjectRowsServicePort::deliver(&project_rows::factory::new(Off), rows, &mut validated);
-        let _delivered = Delivery::from((&mut validated, &mut counter));
+        let mut staged = ProjectFileRows::default();
+        ProjectRowsServicePort::deliver(&project_rows::factory::new(Off), rows, &mut staged);
+        let _delivered = Delivery::from((&mut staged, &mut counter));
         if counter.workspace_rows != workspace_rows {
             return Err(ReplayError::new(
                 "workspace reader disagrees with captured member count",
@@ -133,15 +128,13 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
             expected,
         })
     }
-
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        let coverage_ok = state.engine.manifest_names() == MANIFEST_NAMES
+        let mut coverage_ok = state.engine.manifest_names() == MANIFEST_NAMES
             && state.engine.coverage(Relation::WorkspaceMember) == Coverage::Answers
             && state.engine.coverage(Relation::PackageDependency) == Coverage::Answers
             && state.engine.coverage(Relation::SourceDependency)
                 == Coverage::Absent(AbsenceCause::NoManifests)
             && state.engine.coverage(Relation::Function) == Coverage::Elsewhere;
-
         let request = state.request.as_request();
         let mut entries = ProjectEntries::default();
         state.engine.project_entries(&request, &mut entries);
@@ -152,14 +145,16 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
                 .engine
                 .file_entries(&request, file_id, &empty_bytes, &mut entries);
         }
-
         let mut symbols = Symbols::default();
         let mut rows = ProjectFileRows::default();
         let refused = match state.engine.project(&request, &mut symbols, &mut rows) {
-            Ok(resolved) => u64::try_from(resolved.refused.len()).unwrap_or(u64::MAX),
+            Ok(resolved) => {
+                coverage_ok &=
+                    resolved.observed_entries.as_slice() == request.observed_entries.as_ref();
+                u64::try_from(resolved.refused.len()).unwrap_or(u64::MAX)
+            }
             Err(_) => u64::MAX,
         };
-
         let mut sink = ProjectRowCounter::default();
         let _delivered = Delivery::from((&mut rows, &mut sink));
         let mut file_sink = ProjectRowCounter::default();
@@ -176,7 +171,7 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
         let observed_entries = ObservedEntries::default();
         for idx in 0_usize..state.manifest_count {
             let file_id = FileId::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            let _outcome = state.engine.file_rows(
+            let outcome = state.engine.file_rows(
                 &request,
                 file_id,
                 &empty_bytes,
@@ -184,9 +179,11 @@ impl<I: Instruments, E: LinkedServicePort + 'static, F: FnOnce(BenchProject) -> 
                 &mut symbols,
                 &mut rows,
             );
+            coverage_ok &= outcome.is_ok_and(|receipt| {
+                receipt.observed_entries.as_slice() == observed_entries.as_ref()
+            });
             let _file_delivery = Delivery::from((&mut rows, &mut file_sink));
         }
-
         ProjectObserved {
             entries: u64::try_from(entries.0.len()).unwrap_or(u64::MAX),
             workspace_rows: sink.workspace_rows,

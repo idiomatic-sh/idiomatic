@@ -30,11 +30,9 @@ where
     D: InternServicePort<Instruments = I>,
     S: TokenWordsServicePort + Send + Sync + 'static,
 {
-    let worker = workers.worker();
     let checked = CheckedVocabulary::try_from((
-        worker,
-        dictionaries,
-        ryo_language::author::factory::new,
+        workers,
+        ryo_language::author::factory::new(dictionaries, kit.clone()),
         &kit,
     ))?;
     let visits = file_visit::factory::new(facts(cells, kit.clone()), kit.clone());
@@ -42,7 +40,6 @@ where
     let description = description(kit.clone());
     Ok(numbered::factory::new(
         checked,
-        workers,
         ReaderParts {
             tokens: select_table(),
             trees,

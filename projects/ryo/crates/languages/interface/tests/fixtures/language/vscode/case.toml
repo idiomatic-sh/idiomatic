@@ -287,6 +287,13 @@ point = "performance::numbered_fake::BatchTokenLinkFill.fill"
 calls = 12
 counts = {}
 
+# Every submitted walk token-link row requires one cell encoding.
+[[points]]
+operation = "language.walk.visit_batch"
+point = "relations.cells.encode-row"
+calls = 50
+counts = {}
+
 [[points]]
 operation = "language.walk.visit_batch"
 point = "language.fill.token_link"

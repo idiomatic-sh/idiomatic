@@ -1,5 +1,4 @@
 //! fills_by_key: the compiler accepts this.
-use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_language::author::types::SyntaxCompleteness;
 

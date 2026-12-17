@@ -786,12 +786,14 @@ fn memory_language(
     walk: BatchWalkFactory<ComponentKit>,
 ) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, FixedNamesError>
 {
+    let recorder = kit.clone();
+    let description = numbering::description(kit);
     ryo_language::link!(
         "bench-lang",
         walk: walk,
         project: connection_fake::ConnProject,
-        dictionaries: fixture_symbols::new(kit.clone()),
-        cells:ryo_relations::cells::factory::new(kit.clone()),catalog:fixture_terms::catalog(kit.clone()),description:numbering::description(kit),instruments: kit.clone(),
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),kit.clone()),fixture_trees::new(kit.clone()),kit.clone()),
+        dictionaries: fixture_symbols::new(recorder.clone()),
+        cells:ryo_relations::cells::factory::new(recorder.clone()),catalog:fixture_terms::catalog(recorder.clone()),description:description,instruments: recorder.clone(),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),recorder.clone()),fixture_trees::new(recorder.clone()),recorder.clone()),
     )
 }

@@ -1,5 +1,5 @@
 //! Freeze validated names into the worker's shared base dictionary.
-use super::interface::AuthorServicePort;
+use super::interface::{AuthorServicePort, FrozenVocabulary};
 use super::types::{ByteSlice, Bytes, EntryObservation, ObservedEntries};
 use crate::author::schema::CheckedNames;
 use crate::author::types::{FixedWord, ManifestName, NameNote, Why};
@@ -31,8 +31,9 @@ where
     I: Instruments,
     D: Dictionaries<Instruments = I>,
 {
+    type Dictionaries = D;
     /// Assigns the empty spelling to slot zero, then interns the validated names in order.
-    fn freeze(&self, names: CheckedNames<'_>) -> FrozenDictionary {
+    fn freeze(&self, names: CheckedNames<'_>) -> FrozenVocabulary<D> {
         let start = self
             .instruments
             .enter(PointName::from(LanguagePoint::VocabularyFreeze));
@@ -54,7 +55,7 @@ where
                 value: CountAmount::from(u64::from(TextCount::from(&base))),
             }],
         );
-        base
+        (base, self.dictionaries.clone())
     }
 }
 

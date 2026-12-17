@@ -304,10 +304,11 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
         let mut named_words = dictionaries.layer(&FrozenDictionary::default());
         let mut symbols = Symbols::default();
         let mut diag_counter = SyntaxErrorCounter::default();
-        let delivery =
-            file_visit::factory::new(crate::numbering::facts(cells::factory::new(Off), Off), Off);
-
         let encoder = cells::factory::new(self.kit.clone());
+        let delivery = file_visit::factory::new(
+            crate::numbering::facts(encoder.clone(), self.kit.clone()),
+            self.kit.clone(),
+        );
         let policy = crate::numbering::facts(encoder.clone(), self.worker.instruments().clone());
         let provider = connection_fake::bind_facts(&policy, &self.worker);
         for (idx, file) in fixture.files.iter().enumerate() {
