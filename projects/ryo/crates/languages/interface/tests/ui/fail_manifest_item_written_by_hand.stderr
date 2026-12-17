@@ -1,17 +1,43 @@
 error[E0276]: impl has stricter requirements than trait
- --> tests/ui/fail_manifest_item_written_by_hand.rs:9:5
-  |
-9 |     const READER: ManifestReader<WorkspaceMember, (), Kit> = ManifestReader {
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ impl has extra requirement `ByHand: ryo_language::declared::Manifest`
+  --> tests/ui/fail_manifest_item_written_by_hand.rs:11:5
+   |
+11 |     const READER: ManifestReader<WorkspaceMember, (), Kit> = ManifestReader {
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ impl has extra requirement `ByHand: ryo_language::connection::concepts::manifest_item::interface::Manifest`
 
-error[E0277]: the trait bound `ByHand: ryo_language::declared::Manifest` is not satisfied
- --> tests/ui/fail_manifest_item_written_by_hand.rs:8:46
-  |
-8 | impl<Kit: Instruments> ManifestItem<Kit> for ByHand {
-  |                                              ^^^^^^ unsatisfied trait bound
-  |
-help: the trait `ryo_language::declared::Manifest` is not implemented for `ByHand`
- --> tests/ui/fail_manifest_item_written_by_hand.rs:6:1
-  |
-6 | struct ByHand;
-  | ^^^^^^^^^^^^^
+error[E0277]: the trait bound `ByHand: ryo_language::connection::concepts::manifest_item::interface::Manifest` is not satisfied
+  --> tests/ui/fail_manifest_item_written_by_hand.rs:10:46
+   |
+10 | impl<Kit: Instruments> ManifestItem<Kit> for ByHand {
+   |                                              ^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ryo_language::connection::concepts::manifest_item::interface::Manifest` is not implemented for `ByHand`
+  --> tests/ui/fail_manifest_item_written_by_hand.rs:8:1
+   |
+ 8 | struct ByHand;
+   | ^^^^^^^^^^^^^
+
+error[E0277]: the trait bound `ByHand: ManifestRoute<_, _, Kit>` is not satisfied
+  --> tests/ui/fail_manifest_item_written_by_hand.rs:10:46
+   |
+10 | impl<Kit: Instruments> ManifestItem<Kit> for ByHand {
+   |                                              ^^^^^^ unsatisfied trait bound
+   |
+help: the trait `ManifestRoute<_, _, Kit>` is not implemented for `ByHand`
+  --> tests/ui/fail_manifest_item_written_by_hand.rs:8:1
+   |
+ 8 | struct ByHand;
+   | ^^^^^^^^^^^^^
+help: the trait `ManifestRoute<R, D, I>` is implemented for `RegisteredManifest`
+  --> src/project/concepts/linked/service.rs
+   |
+   | / impl<R: RelationsItem, D, I> ManifestRoute<R, D, I> for RegisteredManifest
+   | | where
+   | |     CatalogMembership: From<[R; 0]>,
+   | |     ProjectFileRows: Rows<R::Row>,
+   | |__________________________________^
+note: required by a bound in `ManifestItemServicePort`
+  --> src/connection/concepts/manifest_item/interface.rs
+   |
+   | pub trait ManifestItemServicePort<Worker, Out = ProjectFileRows>:
+   |     Manifest + ManifestRoute<Self::Relation, Self::Derived, Worker>
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ManifestItemServicePort`

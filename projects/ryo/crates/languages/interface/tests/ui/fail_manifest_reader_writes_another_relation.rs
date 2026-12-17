@@ -4,14 +4,14 @@ use ryo_language::connection::concepts::manifest::types::ManifestReader;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_relations::catalog::schema::{PackageDependency, WorkspaceMemberRow};
 use ryo_relations::cells::types::FileId;
-use ryo_relations::rows::interface::RowsServicePort as Rows;
+use ryo_language::connection::concepts::manifest::types::ManifestEmission;
 
 const READER: ManifestReader<PackageDependency, (), (), ProjectFileRows> = ManifestReader {
     read: |_, _, _, mut out| {
-        out.write(WorkspaceMemberRow {
+        out.extend([ManifestEmission::<PackageDependency>::Write(WorkspaceMemberRow {
             workspace: FileId::from(1_u32),
             package: FileId::from(2_u32),
-        });
+        })]);
     },
     relation: PhantomData,
 };

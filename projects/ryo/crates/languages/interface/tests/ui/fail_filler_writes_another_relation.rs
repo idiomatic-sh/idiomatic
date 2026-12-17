@@ -33,7 +33,7 @@ impl Fillers for WrongWalk {
 
     ryo_relations::each_relation!(ryo_language::no_fillers);
 
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -44,18 +44,18 @@ impl Fillers for WrongWalk {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
 

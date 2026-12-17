@@ -60,7 +60,7 @@ macro_rules! all_but_workspace_member {
     };
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
-        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+        fn $module<Worker>(&self) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
             Support::from(AbsenceCause::NoManifests)
         }
     };

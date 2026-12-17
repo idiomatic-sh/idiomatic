@@ -1,14 +1,14 @@
-error[E0277]: the trait bound `(): Rows<WorkspaceMemberRow>` is not satisfied
-  --> tests/ui/fail_manifest_reader_wrong_sink.rs:14:15
+error[E0277]: the trait bound `(): RowsServicePort<WorkspaceMemberRow>` is not satisfied
+  --> tests/ui/fail_manifest_reader_wrong_sink.rs:17:15
    |
-14 | const READER: ManifestReader<WorkspaceMember, FileId, Off, ()> =
-   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `Rows<WorkspaceMemberRow>` is not implemented for `()`
+17 | const READER: ManifestReader<WorkspaceMember, FileId, Off, ()> = Members::READER;
+   |               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ the trait `RowsServicePort<WorkspaceMemberRow>` is not implemented for `()`
    |
-help: the trait `Rows<WorkspaceMemberRow>` is implemented for `ProjectFileRows`
+help: the trait `RowsServicePort<WorkspaceMemberRow>` is implemented for `ProjectFileRows`
   --> src/connection/concepts/project_rows/service.rs
    |
-   |             impl Rows<::ryo_relations::catalog::types::$row> for ProjectFileRows {
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |             impl Rows<::ryo_relations::catalog::schema::$row> for ProjectFileRows {
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
    | ryo_relations::each_relation!(project_rows_impls);
    | ------------------------------------------------- in this macro invocation
@@ -21,27 +21,27 @@ note: required by a bound in `ManifestReader`
    |          ^^^^^^^^^^^^ required by this bound in `ManifestReader`
    = note: this error originates in the macro `project_rows_impls` which comes from the expansion of the macro `ryo_relations::each_relation` (in Nightly builds, run with -Z macro-backtrace for more info)
 
-error[E0277]: the trait bound `(): Rows<WorkspaceMemberRow>` is not satisfied
-  --> tests/ui/fail_manifest_reader_wrong_sink.rs:15:5
+error[E0277]: the trait bound `(): RowsServicePort<WorkspaceMemberRow>` is not satisfied
+  --> tests/ui/fail_manifest_reader_wrong_sink.rs:17:66
    |
-15 |     Members::READER;
-   |     ^^^^^^^ the trait `Rows<WorkspaceMemberRow>` is not implemented for `()`
+17 | const READER: ManifestReader<WorkspaceMember, FileId, Off, ()> = Members::READER;
+   |                                                                  ^^^^^^^ the trait `RowsServicePort<WorkspaceMemberRow>` is not implemented for `()`
    |
-help: the trait `Rows<WorkspaceMemberRow>` is implemented for `ProjectFileRows`
+help: the trait `RowsServicePort<WorkspaceMemberRow>` is implemented for `ProjectFileRows`
   --> src/connection/concepts/project_rows/service.rs
    |
-   |             impl Rows<::ryo_relations::catalog::types::$row> for ProjectFileRows {
-   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |             impl Rows<::ryo_relations::catalog::schema::$row> for ProjectFileRows {
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ...
    | ryo_relations::each_relation!(project_rows_impls);
    | ------------------------------------------------- in this macro invocation
-note: required by a bound in `ryo_language::ManifestItem::READER`
-  --> src/connection/concepts/manifest/types.rs
+note: required by a bound in `ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort::READER`
+  --> src/connection/concepts/manifest_item/interface.rs
    |
-   | pub trait ManifestItem<Worker, Out = ProjectFileRows>: Manifest
+   | pub trait ManifestItemServicePort<Worker, Out = ProjectFileRows>:
 ...
    |     Out: Rows<<Self::Relation as RelationsItem>::Row>,
-   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ManifestItem::READER`
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ required by this bound in `ManifestItemServicePort::READER`
 ...
    |     const READER: ManifestReader<Self::Relation, Self::Derived, Worker, Out>;
    = note: this error originates in the macro `project_rows_impls` which comes from the expansion of the macro `ryo_relations::each_relation` (in Nightly builds, run with -Z macro-backtrace for more info)

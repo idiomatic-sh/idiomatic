@@ -1,8 +1,8 @@
 //! fills_by_key: the compiler accepts this.
 use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_language::CellsService;
 use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::fill_item::interface::FillBindingFactory;
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,
 };
@@ -17,6 +17,7 @@ use ryo_operators::prepare::types::Demand;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::schema::{TokenLink, TokenLinkColumn, TokenLinkRow};
 use ryo_relations::catalog::types::{Column, Relation};
+use ryo_relations::cells;
 use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::{FileId, NodeId};
 use ryo_relations::row_writer::types::{Missing, ReportText};
@@ -38,8 +39,8 @@ struct KeyedFile {
 
 fn link(file: &KeyedFile, source: u32) -> TokenLinkRow {
     TokenLinkRow {
-        source: CellsService.node_id(file.file, Position::from(source)),
-        target: CellsService.node_id(file.file, Position::from(source + 1_u32)),
+        source: cells::factory::new(Off).node_id(file.file, Position::from(source)),
+        target: cells::factory::new(Off).node_id(file.file, Position::from(source + 1_u32)),
         link_kind: Symbol::from(1_u32),
         file: file.file,
         span: ByteSpan {
@@ -60,13 +61,13 @@ ryo_language::fills! {
         }
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
-        let at = u32::from(CellsService.node_position(NodeId::from(u64::from(key))));
+        let at = u32::from(cells::factory::new(Off).node_position(NodeId::from(u64::from(key))));
         if at < file.count {
             rows.write(link(file, at));
         }
     }
     key(Column::TokenLink(TokenLinkColumn::Target)) |file, _words, key, rows| {
-        let at = u32::from(CellsService.node_position(NodeId::from(u64::from(key))));
+        let at = u32::from(cells::factory::new(Off).node_position(NodeId::from(u64::from(key))));
         if at > 0_u32 && at - 1_u32 < file.count {
             rows.write(link(file, at - 1_u32));
         }
@@ -83,7 +84,7 @@ impl Fillers for KeyedWalk {
 
     ryo_relations::each_relation!(ryo_language::no_fillers);
 
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -94,18 +95,18 @@ impl Fillers for KeyedWalk {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
 
@@ -131,16 +132,10 @@ impl Rows<TokenLinkRow> for Kept {
     fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
 }
 
-fn new<I: Instruments>(
-    instruments: I,
-) -> impl for<'f> KeyedFillItem<Instruments = I, Relation = TokenLink, File<'f> = KeyedFile> {
-    Links { instruments }
-}
-
 fn main() {
-    let reader = new(Off);
+    let reader = Links { instruments: Off };
     assert_eq!(
-        <Links<instrumentation::Off> as KeyedFillItem>::KEYS,
+        <<Links<Off> as FillBindingFactory>::Reader<'_, Kept> as KeyedFillItem>::KEYS,
         [
             Column::TokenLink(TokenLinkColumn::Source),
             Column::TokenLink(TokenLinkColumn::Target),
@@ -151,32 +146,34 @@ fn main() {
         count: 3_u32,
     };
     let base = FrozenDictionary::default();
-    let mut words = ryo_symbols::factory::new(Off).layer(&base);
+    let mut words = ryo_symbols::factory::new(
+        Off,
+        ryo_symbols::lookup::factory::new(Off, ryo_symbols::history::factory::new(Off)),
+    )
+    .layer(&base);
 
     let mut whole = Kept::default();
     let fill = KeyedFillDispatch::filled_keyed(
-        &reader,
+        &mut ryo_language::fills!(@bind &reader,&mut whole),
         &mut file,
         &mut words,
         &Demand::Exists,
-        &mut whole,
     );
     assert_eq!(fill, Fill::Written(FillExtent::Asked));
     assert_eq!(whole.0.len(), 3_usize);
 
     let mut by_source = Kept::default();
     let key = CellWord::from(u64::from(
-        CellsService.node_id(FileId::from(1_u32), Position::from(1_u32)),
+        cells::factory::new(Off).node_id(FileId::from(1_u32), Position::from(1_u32)),
     ));
     let fill = KeyedFillDispatch::filled_keyed(
-        &reader,
+        &mut ryo_language::fills!(@bind &reader,&mut by_source),
         &mut file,
         &mut words,
         &Demand::Key {
             column: ColumnNumber::from(0_u32),
             key,
         },
-        &mut by_source,
     );
     assert_eq!(fill, Fill::Written(FillExtent::Asked));
     assert_eq!(by_source.0.len(), 1_usize);

@@ -1,11 +1,11 @@
 error[E0080]: evaluation panicked: fills! key clause names the same column more than once
-  --> tests/ui/fail_fills_duplicate_key_clause.rs:56:1
+  --> tests/ui/fail_fills_duplicate_key_clause.rs:68:1
    |
-56 | / ryo_language::fills! {
-57 | |     DuplicateKeyItem<I> => TokenLink, file<'f>(<DuplicateKeyWalk as ryo_language::Fillers>::File<'f>) |_file, _words, _rows| {}
-58 | |     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
-59 | |     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
-60 | | }
-   | |_^ evaluation of `<DuplicateKeyItem<I> as ryo_language::KeyedFillItem>::KEYS::_` failed here
+68 | / ryo_language::fills! {
+69 | |     DuplicateKeyItem<I> => TokenLink, file<'f>(<DuplicateKeyWalk as ryo_language::connection::concepts::fillers::interface::Filler...
+70 | |     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
+71 | |     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
+72 | | }
+   | |_^ evaluation of `<_::BoundReader<'_, DuplicateKeyItem<I>, Out> as ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort>::KEYS::_` failed here
    |
    = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `ryo_language::fills` (in Nightly builds, run with -Z macro-backtrace for more info)
