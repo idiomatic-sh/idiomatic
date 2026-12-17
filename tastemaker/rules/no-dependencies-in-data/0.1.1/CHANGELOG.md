@@ -6,9 +6,10 @@ Replace the configured `dependencies` parameter, name-suffix shortcuts (`*Servic
 
 - Identify active behavior traits structurally from declared trait methods and behavioral supertraits (excluding passive standard value, conversion, operator, formatting, error, iteration, and marker traits) plus external non-passive traits.
 - Flag concrete records with production non-blanket implementations of active traits, exported records declared in implementation files (`service.rs`, `adapter.rs`, `use_case.rs`, `item.rs`), callables (`Fn*`, `AsyncFn*`), and `fn` pointer types.
-- Detect interior-mutability and synchronization state (`Mutex`, `RwLock`, `RefCell`, `Cell`, `OnceCell`, `OnceLock`, `LazyLock`, `LazyCell`, `UnsafeCell`, `SyncUnsafeCell`, `Condvar`, `Atomic*`) inside data records and operation inputs while guarding domain types named `Cell` (only matching `Cell` with generic arguments or `std::`/`core::`/`alloc::` paths).
+- Detect mutable interior-mutability and synchronization state (`Mutex`, `RwLock`, `RefCell`, `Cell`, `OnceCell`, `UnsafeCell`, `SyncUnsafeCell`, `Condvar`) directly on data records and direct operation parameters without cascading through downstream read-only record borrows, while preserving write-once lazy memoization (`OnceLock`, `LazyLock`, `LazyCell`), lock-free `Atomic*` fields, and domain types named `Cell` (only matching `Cell` with generic arguments or `std::`/`core::`/`alloc::` paths).
+- Exclude `**/contract.rs` contract test-helper files alongside `**/fixtures/**`, `**/tests/**`, `**/benches/**`, and `**/*_test.rs`.
 - Prevent explicit `std::`/`core::`/`alloc::` imports from being shadowed by local private records sharing the same leaf name.
-- Propagate behavior and interior-mutability state through foreign private generic storage slots, while continuing to exempt `PhantomData` markers, passive traits, exclusive `&mut` session state, interface method return views, adapter-private wrappers, and file-private interior-mutable helpers inside implementation modules.
+- Propagate behavior dependencies across records and operations and through foreign private generic storage slots, while continuing to exempt `PhantomData` markers, passive traits, exclusive `&mut` session state, interface method return views, adapter-private wrappers, and file-private helpers inside implementation modules.
 
 ## 0.1.0
 

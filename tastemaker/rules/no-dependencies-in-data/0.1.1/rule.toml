@@ -1,11 +1,11 @@
 description = "Keep retained behavior, callbacks and interior-mutability state out of operation inputs and data records."
-why = "Construct component owners with their collaborators and internal synchronization state. Inspect records passed to operations and non-owner data declarations across files and packages, following fields, enum payloads, type aliases, transparent containers, generic storage positions and associated type constraints. Classify traits, implementers and callables purely by structure—trait methods, behavioral supertraits, callable/function-pointer types, non-blanket trait implementations and exported implementation files—rather than name suffixes or configured lists. Detect interior-mutability and synchronization primitives (`Mutex`, `RwLock`, `RefCell`, `Cell`, `OnceCell`, `OnceLock`, `LazyLock`, `LazyCell`, `UnsafeCell`, `SyncUnsafeCell`, `Condvar`, `Atomic*`) inside data records while preserving domain types (such as enums named `Cell`), phantom markers, private implementation-local helpers (`item.rs`/`service.rs`/`adapter.rs`/`use_case.rs`), adapter-private wrappers, and opaque state borrowed exclusively by a trait session constructor without public construction. Test guards remain structural. Feature combinations and macros are not expanded."
+why = "Construct component owners with their collaborators and internal synchronization state. Inspect records passed to operations and non-owner data declarations across files and packages, following fields, enum payloads, type aliases, transparent containers, generic storage positions and associated type constraints. Classify traits, implementers and callables purely by structure—trait methods, behavioral supertraits, callable/function-pointer types, non-blanket trait implementations and exported implementation files—rather than name suffixes or configured lists. Detect mutable interior-mutability and synchronization primitives (`Mutex`, `RwLock`, `RefCell`, `Cell`, `OnceCell`, `UnsafeCell`, `SyncUnsafeCell`, `Condvar`) directly on data records and direct operation parameters without cascading through downstream read-only record borrows, while preserving write-once lazy memoization (`OnceLock`, `LazyLock`, `LazyCell`), lock-free `Atomic*` fields, domain types (such as enums named `Cell`), phantom markers, private implementation-local helpers (`item.rs`/`service.rs`/`adapter.rs`/`use_case.rs`), adapter-private wrappers, and opaque state borrowed exclusively by a trait session constructor without public construction. Test guards remain structural. Feature combinations and macros are not expanded."
 
 query = '''
 param wiring: set<string>;
 param provider-root: string;
 param entry-root: string;
-let source-nodes = select id, kind, file, span from "syntax-tree" where text = "" and not glob_any(file, "{**/*_test.rs,**/tests/**,**/fixtures/**,**/fixtures.rs,**/benches/**}");
+let source-nodes = select id, kind, file, span from "syntax-tree" where text = "" and not glob_any(file, "{**/*_test.rs,*_test.rs,**/tests/**,tests/**,**/fixtures/**,fixtures/**,**/fixtures.rs,fixtures.rs,**/contract.rs,contract.rs,**/benches/**,benches/**}");
 let tree = project(from="syntax-tree", columns=["id","kind","text"]);
 let cfg-metas = select id from tree where kind = "cfg-meta";
 let attributes = select l.id as id, r.parent as attribute from cfg-metas as l join "syntax-child" as r on l.id = r.child;
@@ -245,7 +245,6 @@ let stored = select l.owner as owner, r.ty as ty from sources as l join type-chi
 let public-storage = select l.owner as owner, r.ty as ty from exposed-fields as l join type-children as r on l.field = r.parent;
 let inputs = select l.fn as fn, l.slot as slot, r.ty as ty from slots as l join type-children as r on l.slot = r.parent;
 
-let transparent = select ty from refs where glob_any(leaf, "{Option,Result,Box,Arc,Rc,Vec,VecDeque,BinaryHeap,LinkedList,BTreeMap,HashMap,BTreeSet,HashSet,Cell,RefCell,OnceCell,OnceLock,Mutex,RwLock,Pin,Cow,Weak}");
 let arguments = select l.ty as ty, l.arg as arg, r.ty as value from args as l join type-children as r on l.arg = r.parent;
 let nominal = antijoin(left=refs, right=holders, left-on=["ty"], right-on=["ty"]);
 let carriers-with-args = select ty from nominal where leaf != "PhantomData";
@@ -411,10 +410,10 @@ let impl-component-owners = antijoin(left=public-impl-records, right=data-value-
 let impl-component-refs = select l.ty as ty from holders as l join impl-component-owners as r on l.owner = r.owner;
 
 let unresolved-value-refs = antijoin(left=value-refs, right=holders, left-on=["ty"], right-on=["ty"]);
-let sync-cells = select ty from unresolved-value-refs where glob_any(leaf, "{Mutex,RwLock,RefCell,OnceCell,OnceLock,LazyLock,LazyCell,UnsafeCell,SyncUnsafeCell,Condvar,AtomicBool,AtomicI8,AtomicI16,AtomicI32,AtomicI64,AtomicIsize,AtomicPtr,AtomicU8,AtomicU16,AtomicU32,AtomicU64,AtomicUsize}");
+let sync-cells = select ty from unresolved-value-refs where glob_any(leaf, "{Mutex,RwLock,RefCell,OnceCell,UnsafeCell,SyncUnsafeCell,Condvar}");
 let cell-candidates = select ty, target from unresolved-value-refs where leaf = "Cell";
 let generic-cells = select l.ty as ty from cell-candidates as l join args as r on l.ty = r.ty;
-let std-cells = select ty from cell-candidates where glob_any(target, "{std,core,alloc}::*::Cell");
+let std-cells = select ty from cell-candidates where glob_any(target, "{std,core,alloc,::std,::core,::alloc}::*::Cell");
 let interior-cells = union(left=generic-cells, right=std-cells);
 let interior-mutability = union(left=sync-cells, right=interior-cells);
 
@@ -422,16 +421,8 @@ let trait-behaviors = union(left=active-contracts, right=callables);
 let fn-behaviors = union(left=trait-behaviors, right=callbacks);
 let concrete-behaviors = union(left=behavioral-refs, right=impl-component-refs);
 let behavior-deps = union(left=fn-behaviors, right=concrete-behaviors);
-let dependencies-in-code = union(left=behavior-deps, right=interior-mutability);
 
-let exposed-dependencies = select l.src as ty from boundary-reach as l join dependencies-in-code as r on l.dst = r.ty;
-let external-dependencies = select l.ty as ty from foreign-holders as l join exposed-dependencies as r on l.ty = r.ty;
-let all-dependencies = union(left=dependencies-in-code, right=external-dependencies);
-let contained = select l.src as ty from reach as l join all-dependencies as r on l.dst = r.ty;
-let contaminated = union(left=contained, right=external-dependencies);
 let requests = select l.slot as slot, l.ty as ty from exposed as l join holders as r on l.ty = r.ty;
-let all-violations = select l.slot as slot, l.ty as ty from requests as l join contaminated as r on l.ty = r.ty;
-
 let beh-exposed = select l.src as ty from boundary-reach as l join behavior-deps as r on l.dst = r.ty;
 let beh-external = select l.ty as ty from foreign-holders as l join beh-exposed as r on l.ty = r.ty;
 let beh-all = union(left=behavior-deps, right=beh-external);
@@ -439,31 +430,15 @@ let beh-contained = select l.src as ty from reach as l join beh-all as r on l.ds
 let beh-contaminated = union(left=beh-contained, right=beh-external);
 let beh-slots = select l.slot as slot from requests as l join beh-contaminated as r on l.ty = r.ty;
 
-let private-records = antijoin(left=catalog, right=public, left-on=["owner"], right-on=["item"]);
-let impl-private = select l.owner as owner, l.file as file from private-records as l join impl-files as r on l.owner = r.owner;
-let impl-private-uses = select l.owner as owner, l.file as file, r.ty as ty from impl-private as l join holders as r on l.owner = r.owner;
-let reached-holders = select l.ty as src, r.dst as dst_ty from impl-private-uses as l join reach as r on l.ty = r.src;
-let reached-contaminated = select l.src as src, l.dst_ty as dst_ty from reached-holders as l join contaminated as r on l.dst_ty = r.ty;
-let reached-records = select l.src as src, r.owner as dst_owner from reached-contaminated as l join holders as r on l.dst_ty = r.ty;
-let helper-with-file = select l.owner as owner, l.file as file, r.dst_owner as dst_owner from impl-private-uses as l join reached-records as r on l.ty = r.src;
-let helper-dst-file = select l.owner as owner, l.file as src_file, r.file as dst_file, l.dst_owner as dst_owner from helper-with-file as l join catalog as r on l.dst_owner = r.owner;
-let cross-file-leak = select owner from helper-dst-file where src_file != dst_file;
-let pub-leak = select l.owner as owner from helper-with-file as l join public as r on l.dst_owner = r.item;
-let tainted-private-impl = union(left=cross-file-leak, right=pub-leak);
-let pure-impl-private = antijoin(left=impl-private, right=tainted-private-impl, left-on=["owner"], right-on=["owner"]);
+let alias-holders = select l.ty as ty, l.owner as owner from holders as l join declarations as r on l.owner = r.id where r.kind = "type-alias";
+let alias-edges = select l.ty as src, r.ty as dst from alias-holders as l join stored as r on l.owner = r.owner;
+let im-unwrap-edges = union(left=storage, right=alias-edges);
+let im-unwrap = closure(edges=im-unwrap-edges, source="src", destination="dst");
+let im-inner-inputs = select l.fn as fn, l.slot as slot, r.dst as ty from inputs as l join im-unwrap as r on l.ty = r.src;
+let im-exposed = union(left=inputs, right=im-inner-inputs);
+let direct-im-slots = select l.slot as slot from im-exposed as l join interior-mutability as r on l.ty = r.ty;
 
-let free-ops = antijoin(left=operations, right=methods, left-on=["id"], right-on=["id"]);
-let priv-free-ops = antijoin(left=free-ops, right=public, left-on=["id"], right-on=["item"]);
-let impl-free-ops = select l.id as fn, l.file as file from priv-free-ops as l where glob_any(l.file, "{**/service.rs,**/service/**/*.rs,**/adapter.rs,**/adapter/**/*.rs,**/use_case.rs,**/use_case/**/*.rs,**/item.rs,**/item/**/*.rs}");
-let impl-free-slots = select l.fn as fn, l.file as file, r.slot as slot from impl-free-ops as l join slots as r on l.fn = r.fn;
-let same-file-sync-req = select l.slot as slot, l.ty as ty, s.file as file from all-violations as l join impl-free-slots as s on l.slot = s.slot;
-let helper-ty-owner = select l.slot as slot, l.ty as ty, l.file as fn_file, r.owner as owner from same-file-sync-req as l join holders as r on l.ty = r.ty;
-let exempt-sync-slots = select l.slot as slot from helper-ty-owner as l join pure-impl-private as r on l.owner = r.owner and l.fn_file = r.file;
-
-let non-beh-slots = antijoin(left=all-violations, right=beh-slots, left-on=["slot"], right-on=["slot"]);
-let kept-sync-pairs = antijoin(left=non-beh-slots, right=exempt-sync-slots, left-on=["slot"], right-on=["slot"]);
-let kept-sync-slots = select slot from kept-sync-pairs;
-let violations = union(left=beh-slots, right=kept-sync-slots);
+let violations = union(left=beh-slots, right=direct-im-slots);
 let bad-inputs = select r.file as file, r.span as span from violations as l join nodes as r on l.slot = r.id;
 
 let port-sessions = select m.owner as owner, m.name as name from member-bounds as m join active-contracts as r on m.ty = r.ty;
@@ -522,14 +497,36 @@ let data = antijoin(left=exported-data, right=roots, left-on=["file"], right-on=
 
 let data-fields = select l.owner as owner, r.field as field from data as l join fields as r on l.owner = r.owner;
 let data-types = select l.owner as owner, l.field as field, r.ty as ty from data-fields as l join type-children as r on l.field = r.parent;
-let hazards = union(left=all-dependencies, right=contained);
-let offending = select l.owner as owner, l.field as field from data-types as l join hazards as r on l.ty = r.ty;
-let checked-inputs = select l.ty as ty from requests as l join contaminated as r on l.ty = r.ty;
+
+let beh-hazards = union(left=beh-all, right=beh-contained);
+let beh-offending = select l.owner as owner, l.field as field from data-types as l join beh-hazards as r on l.ty = r.ty;
+let checked-inputs = select l.ty as ty from requests as l join beh-contaminated as r on l.ty = r.ty;
 let nested-inputs = select r.dst as ty from checked-inputs as l join boundary-reach as r on l.ty = r.src;
 let checked-types = union(left=checked-inputs, right=nested-inputs);
 let checked-records = select r.owner as owner from checked-types as l join holders as r on l.ty = r.ty;
-let unreported-fields = antijoin(left=offending, right=checked-records, left-on=["owner"], right-on=["owner"]);
-let bad-fields = select r.file as file, r.span as span from unreported-fields as l join nodes as r on l.field = r.id;
+let unreported-beh-fields = antijoin(left=beh-offending, right=checked-records, left-on=["owner"], right-on=["owner"]);
+
+let im-direct-contained = select l.src as ty from im-unwrap as l join interior-mutability as r on l.dst = r.ty;
+let im-direct-hazards = union(left=interior-mutability, right=im-direct-contained);
+let owning-wrappers = select l.id as src, r.ty as dst from nodes as l join type-children as r on l.id = r.parent where glob_any(l.kind, "{paren-type,tuple-type,array-type,slice-type,for-type}");
+let owning-transparent = union(left=owning-wrappers, right=carrier-edges);
+let owning-storage = union(left=owning-transparent, right=payloads);
+let im-owning-edges = union(left=owning-storage, right=alias-edges);
+let data-owner-ids = select owner from data;
+let non-data-or-data = union(left=data-owner-ids, right=non-data-owners);
+let opaque-private = antijoin(left=catalog, right=non-data-or-data, left-on=["owner"], right-on=["owner"]);
+let opaque-non-impl = antijoin(left=opaque-private, right=impl-files, left-on=["owner"], right-on=["owner"]);
+let opaque-non-adapter = select owner from opaque-non-impl where not glob_any(file, "**/adapters/**");
+let opaque-local = select l.ty as ty, l.owner as owner from local-holders as l join opaque-non-adapter as r on l.owner = r.owner;
+let opaque-edges = select l.ty as src, r.ty as dst from opaque-local as l join stored as r on l.owner = r.owner;
+let im-field-edges = union(left=im-owning-edges, right=opaque-edges);
+let im-field-reach = closure(edges=im-field-edges, source="src", destination="dst");
+let im-owned-hazards = select l.src as ty from im-field-reach as l join im-direct-hazards as r on l.dst = r.ty;
+let im-hazards = union(left=im-direct-hazards, right=im-owned-hazards);
+let im-offending = select l.owner as owner, l.field as field from data-types as l join im-hazards as r on l.ty = r.ty;
+
+let all-offending-fields = union(left=unreported-beh-fields, right=im-offending);
+let bad-fields = select r.file as file, r.span as span from all-offending-fields as l join nodes as r on l.field = r.id;
 let findings = union(left=bad-inputs, right=bad-fields);
 emit findings subject "file" key("span");
 '''
@@ -1774,11 +1771,11 @@ then.findings = [
 
 [[scenarios]]
 id = "compile-cache-mutex-in-data"
-scenario = "Interior-mutability and synchronization state inside data records or operation inputs is caught regardless of naming, while domain enums named Cell and private impl/adapter caches stay clean."
+scenario = "Mutable interior-mutability state inside data records or direct operation inputs is caught at the declaring field or parameter without cascading into downstream borrows, while OnceLock, atomics, domain Cell enums and private impl/adapter caches stay clean."
 given.files.'src/prepare/types.rs' = '''
 use std::cell::{Cell as LocalCell, OnceCell, RefCell};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize};
 
 #[derive(Default, Debug)]
 pub struct BoundGraph {
@@ -1801,8 +1798,16 @@ struct Scratch {
     raw_cell: LocalCell<usize>,
 }
 
+#[derive(Debug)]
+pub struct Shape {
+    ordered: OnceLock<Box<[u32]>>,
+    remaining_scan_cost: AtomicUsize,
+}
+
 pub struct InputBundle(Mutex<State>);
 fn evaluate(input: InputBundle) {}
+fn inspect_graph(graph: &BoundGraph) {}
+fn bad(lock: &Mutex<Cache>) {}
 
 #[derive(Clone, Copy, Debug)]
 pub enum Cell {
@@ -1844,12 +1849,11 @@ then.findings = [
   { path = "src/prepare/types.rs", line = 7 },
   { path = "src/prepare/types.rs", line = 13 },
   { path = "src/prepare/types.rs", line = 18 },
-  { path = "src/prepare/types.rs", line = 19 },
   { path = "src/prepare/types.rs", line = 20 },
   { path = "src/prepare/types.rs", line = 21 },
-  { path = "src/prepare/types.rs", line = 22 },
   { path = "src/prepare/types.rs", line = 23 },
-  { path = "src/prepare/types.rs", line = 27 },
+  { path = "src/prepare/types.rs", line = 32 },
+  { path = "src/prepare/types.rs", line = 35 },
 ]
 
 [[scenarios]]
@@ -1954,4 +1958,59 @@ given.files.'src/other.rs' = '''
 enum Path {
     Dynamic(Box<dyn Fn()>),
 }
+'''
+
+[[scenarios]]
+id = "contract-test-helpers-excluded"
+scenario = "Contract test-helper files (contract.rs) do not leak test implementations or cells into production data or impl detection."
+given.files.'src/output/render.rs' = '''
+#[cfg(test)]
+mod contract;
+pub trait Encoded {
+    fn json(&self);
+}
+pub struct Answer(pub u32);
+pub fn render(answer: Answer) {}
+'''
+given.files.'src/output/render/contract.rs' = '''
+use std::cell::Cell;
+#[derive(Default)]
+struct Answer {
+    displayed: Cell<usize>,
+}
+struct Refused;
+impl super::Encoded for Answer {
+    fn json(&self) {}
+}
+impl super::Encoded for Refused {
+    fn json(&self) {}
+}
+'''
+given.files.'src/output/refusal.rs' = '''
+pub struct Refused(pub u32);
+pub fn emit(refused: Refused) {}
+'''
+
+[[scenarios]]
+id = "zero-method-metadata-traits"
+scenario = "Zero-method metadata traits do not turn their implementers into active behavior dependencies."
+given.files.'src/catalog/interface.rs' = '''
+pub(crate) trait RelationDeclaration
+where
+    CatalogMembership: From<[Self::Item; 0]>,
+{
+    type Item;
+    const ID: u32 = 0;
+}
+'''
+given.files.'src/catalog/types.rs' = '''
+use super::interface::RelationDeclaration;
+pub struct Declaration;
+impl RelationDeclaration for Declaration {
+    type Item = u32;
+}
+pub struct Request {
+    pub decl: Declaration,
+}
+pub fn handle(req: Request) {}
 '''
