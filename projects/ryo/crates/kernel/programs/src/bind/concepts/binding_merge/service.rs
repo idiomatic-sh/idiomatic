@@ -367,6 +367,77 @@ impl FingerprintHasher {
     const fn finalize(self) -> SlicePlanFingerprint {
         SlicePlanFingerprint(self.0)
     }
+
+    /// Hashes every column name and cell kind of `shape`.
+    fn hash_shape(&mut self, shape: &Shape) {
+        let cols = shape.as_ref();
+        cols.len().hash(self);
+        for col in cols {
+            col.name.as_ref().hash(self);
+            core::mem::discriminant(&col.kind).hash(self);
+        }
+    }
+
+    /// Hashes a [`RelationSource`] including its inner catalog, hosted, or observation payload.
+    fn hash_relation_source(&mut self, source: RelationSource) {
+        match source {
+            RelationSource::Catalog(rel) => {
+                0_u8.hash(self);
+                rel.hash(self);
+            }
+            RelationSource::Declared => 1_u8.hash(self),
+            RelationSource::Hosted(num) => {
+                2_u8.hash(self);
+                num.hash(self);
+            }
+            RelationSource::Observation(obs) => {
+                3_u8.hash(self);
+                obs.hash(self);
+            }
+        }
+    }
+
+    /// Hashes a [`RuleEmit`] including step, subject, subject column, and deduplication keys.
+    fn hash_rule_emit(&mut self, emit: &RuleEmit) {
+        match emit {
+            RuleEmit::Unwritten => 0_u8.hash(self),
+            RuleEmit::Written(info) => {
+                1_u8.hash(self);
+                info.step.hash(self);
+                info.subject.hash(self);
+                info.subject_column.hash(self);
+                info.key.len().hash(self);
+                for key_col in &info.key {
+                    key_col.as_ref().hash(self);
+                }
+            }
+        }
+    }
+
+    /// Hashes a [`RuleCut`] including split emit scope, step scopes, and crossing descriptors.
+    fn hash_rule_cut(&mut self, cut: &RuleCut) {
+        match cut {
+            RuleCut::FileLocal => 0_u8.hash(self),
+            RuleCut::ProjectOnly => 1_u8.hash(self),
+            RuleCut::Split(split) => {
+                2_u8.hash(self);
+                split.emit.hash(self);
+                split.steps.hash(self);
+                split.crossing.len().hash(self);
+                for crossing in &split.crossing {
+                    crossing.step.hash(self);
+                    match crossing.subject {
+                        SubjectScope::AllRows => 0_u8.hash(self),
+                        SubjectScope::AdmittedBy(col) => {
+                            1_u8.hash(self);
+                            col.hash(self);
+                        }
+                    }
+                    self.hash_shape(&crossing.shape);
+                }
+            }
+        }
+    }
 }
 
 impl Hasher for FingerprintHasher {
@@ -408,8 +479,8 @@ impl From<(&Programs, &CompactCatalog, &SharedLoadedPlan)> for SlicePlanFingerpr
         compact.relations.len().hash(&mut hasher);
         for rel in &compact.relations {
             rel.name.as_ref().hash(&mut hasher);
-            hash_relation_source(rel.source, &mut hasher);
-            hash_shape(&rel.shape, &mut hasher);
+            hasher.hash_relation_source(rel.source);
+            hasher.hash_shape(&rel.shape);
         }
         compact.step_pool.len().hash(&mut hasher);
         for call in &compact.step_pool {
@@ -422,8 +493,8 @@ impl From<(&Programs, &CompactCatalog, &SharedLoadedPlan)> for SlicePlanFingerpr
             rule.rule.hash(&mut hasher);
             rule.step_indices.hash(&mut hasher);
             rule.scopes.hash(&mut hasher);
-            hash_rule_emit(&rule.emit, &mut hasher);
-            hash_rule_cut(&rule.cut, &mut hasher);
+            hasher.hash_rule_emit(&rule.emit);
+            hasher.hash_rule_cut(&rule.cut);
             match &rule.slice {
                 RuleSlice::Unsliced => 0_u8.hash(&mut hasher),
                 RuleSlice::Sliced(slice) => {
@@ -433,77 +504,6 @@ impl From<(&Programs, &CompactCatalog, &SharedLoadedPlan)> for SlicePlanFingerpr
             }
         }
         hasher.finalize()
-    }
-}
-
-/// Hashes every column name and cell kind of `shape`.
-fn hash_shape(shape: &Shape, hasher: &mut FingerprintHasher) {
-    let cols = shape.as_ref();
-    cols.len().hash(hasher);
-    for col in cols {
-        col.name.as_ref().hash(hasher);
-        core::mem::discriminant(&col.kind).hash(hasher);
-    }
-}
-
-/// Hashes a [`RelationSource`] including its inner catalog, hosted, or observation payload.
-fn hash_relation_source(source: RelationSource, hasher: &mut FingerprintHasher) {
-    match source {
-        RelationSource::Catalog(rel) => {
-            0_u8.hash(hasher);
-            rel.hash(hasher);
-        }
-        RelationSource::Declared => 1_u8.hash(hasher),
-        RelationSource::Hosted(num) => {
-            2_u8.hash(hasher);
-            num.hash(hasher);
-        }
-        RelationSource::Observation(obs) => {
-            3_u8.hash(hasher);
-            obs.hash(hasher);
-        }
-    }
-}
-
-/// Hashes a [`RuleEmit`] including step, subject, subject column, and deduplication keys.
-fn hash_rule_emit(emit: &RuleEmit, hasher: &mut FingerprintHasher) {
-    match emit {
-        RuleEmit::Unwritten => 0_u8.hash(hasher),
-        RuleEmit::Written(info) => {
-            1_u8.hash(hasher);
-            info.step.hash(hasher);
-            info.subject.hash(hasher);
-            info.subject_column.hash(hasher);
-            info.key.len().hash(hasher);
-            for key_col in &info.key {
-                key_col.as_ref().hash(hasher);
-            }
-        }
-    }
-}
-
-/// Hashes a [`RuleCut`] including split emit scope, step scopes, and crossing descriptors.
-fn hash_rule_cut(cut: &RuleCut, hasher: &mut FingerprintHasher) {
-    match cut {
-        RuleCut::FileLocal => 0_u8.hash(hasher),
-        RuleCut::ProjectOnly => 1_u8.hash(hasher),
-        RuleCut::Split(split) => {
-            2_u8.hash(hasher);
-            split.emit.hash(hasher);
-            split.steps.hash(hasher);
-            split.crossing.len().hash(hasher);
-            for crossing in &split.crossing {
-                crossing.step.hash(hasher);
-                match crossing.subject {
-                    SubjectScope::AllRows => 0_u8.hash(hasher),
-                    SubjectScope::AdmittedBy(col) => {
-                        1_u8.hash(hasher);
-                        col.hash(hasher);
-                    }
-                }
-                hash_shape(&crossing.shape, hasher);
-            }
-        }
     }
 }
 
