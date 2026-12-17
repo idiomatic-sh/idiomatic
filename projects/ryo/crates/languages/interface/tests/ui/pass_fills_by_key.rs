@@ -165,10 +165,11 @@ fn main() {
     .layer(&base);
 
     let mut whole = Kept::default();
-    let mut bound =
-        ryo_language::fills!(@bind_keyed &reader,&mut whole,&selector);
-    check_keys(&bound);
-    let fill = KeyedFillDispatch::filled_keyed(&mut bound, &mut file, &mut words, &Demand::Exists);
+    let fill = {
+        let mut bound = ryo_language::fills!(@bind_keyed &reader,&mut whole,&selector);
+        check_keys(&bound);
+        KeyedFillDispatch::filled_keyed(&mut bound, &mut file, &mut words, &Demand::Exists)
+    };
     assert_eq!(fill, Fill::Written(FillExtent::Asked));
     assert_eq!(whole.0.len(), 3_usize);
 
