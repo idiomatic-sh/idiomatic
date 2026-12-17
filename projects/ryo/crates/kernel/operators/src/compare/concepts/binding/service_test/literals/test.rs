@@ -4,6 +4,7 @@ use super::super::super::{
     schema::SelectBinder,
     schema::{BindFrame, BoundColumns, BoundSelect, SelectBindStep},
 };
+use super::super::PureBinder;
 use super::fixtures::{CompilerRequest, Resolved};
 use crate::compare::concepts::scalar_literals::interface::ScalarLiteralsServicePort;
 use crate::compare::types::{
@@ -33,7 +34,7 @@ fn binding_resolves_qualified_names_and_preserves_literal_ids() {
     assert_ne!(known, local);
     let mut words = dictionaries.layer(&frozen);
     let mut second = dictionaries.layer(&frozen);
-    let binder = super::super::PureBinder::new(dictionaries.clone(), Off);
+    let binder = PureBinder::new(dictionaries.clone(), Off);
     let args = SelectArguments {
         sources: vec![],
         columns: SelectedColumns::All,
