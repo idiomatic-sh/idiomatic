@@ -74,7 +74,8 @@ pub use ryo_relations::terms::types::{
 };
 pub use ryo_symbols::intern::interface::InternServicePort;
 pub use ryo_symbols::intern::types::Dictionary;
-pub use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
+pub use ryo_symbols::lookup::interface::LookupServicePort;
+pub use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId, TextLookup};
 pub use ryo_table::table::schema::ColumnNumber;
 pub use ryo_table::table::types::{
     ByteSpan, CellKind, CellWord, Count, NameText, Offset, Position,

@@ -38,6 +38,7 @@ use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
 use ryo_language::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FieldCode, KindBits, TreeImpact,
 };
+use ryo_language::{TextBytes, TextId, TextLookup};
 use ryo_operators::prepare::types::Demand;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
@@ -49,7 +50,6 @@ use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
