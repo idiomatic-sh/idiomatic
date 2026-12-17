@@ -356,7 +356,7 @@ let public-types = union(left=public-wrappers, right=constraints-edges);
 let boundary-graph = union(left=public-types, right=record-fields);
 let boundary-reach = closure(edges=boundary-graph, source="src", destination="dst");
 
-let potential-behavior = select * from trait-refs where not glob_any(leaf, "{From,FromStr,Serialize,Deserialize,DeserializeOwned,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Binary,Octal,LowerHex,UpperHex,LowerExp,UpperExp,Pointer,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Drop,Borrow,BorrowMut,ToOwned,ToString,Index,IndexMut,RangeBounds,Add,Sub,Mul,Div,Rem,Neg,Not,BitAnd,BitOr,BitXor,Shl,Shr,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,BitAndAssign,BitOrAssign,BitXorAssign,ShlAssign,ShrAssign,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Sized,Unpin,UnwindSafe,RefUnwindSafe}");
+let potential-behavior = select * from trait-refs where not glob_any(leaf, "{From,FromStr,Serialize,Deserialize,DeserializeOwned,TryFrom,Into,TryInto,AsRef,AsMut,Deref,DerefMut,Display,Debug,Binary,Octal,LowerHex,UpperHex,LowerExp,UpperExp,Pointer,Default,Clone,Copy,PartialEq,Eq,PartialOrd,Ord,Hash,Hasher,BuildHasher,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,BitAndAssign,BitOrAssign,BitXorAssign,ShlAssign,ShrAssign,Neg,Not,Drop,Borrow,BorrowMut,ToOwned,ToString,Index,IndexMut,RangeBounds,Add,Sub,Mul,Div,Rem,Neg,Not,BitAnd,BitOr,BitXor,Shl,Shr,AddAssign,SubAssign,MulAssign,DivAssign,RemAssign,BitAndAssign,BitOrAssign,BitXorAssign,ShlAssign,ShrAssign,IntoIterator,Iterator,ExactSizeIterator,DoubleEndedIterator,FusedIterator,FromIterator,Extend,Error,Send,Sync,Sized,Unpin,UnwindSafe,RefUnwindSafe}");
 let unresolved = antijoin(left=potential-behavior, right=trait-uses, left-on=["ty"], right-on=["ty"]);
 let external-contracts = select ty from unresolved;
 
@@ -410,7 +410,7 @@ let impl-component-owners = antijoin(left=public-impl-records, right=data-value-
 let impl-component-refs = select l.ty as ty from holders as l join impl-component-owners as r on l.owner = r.owner;
 
 let unresolved-value-refs = antijoin(left=value-refs, right=holders, left-on=["ty"], right-on=["ty"]);
-let sync-cells = select ty from unresolved-value-refs where glob_any(leaf, "{Mutex,RwLock,RefCell,OnceCell,UnsafeCell,SyncUnsafeCell,Condvar}");
+let sync-cells = select ty from unresolved-value-refs where glob_any(leaf, "{Mutex,RwLock,RefCell,UnsafeCell,SyncUnsafeCell,Condvar}");
 let cell-candidates = select ty, target from unresolved-value-refs where leaf = "Cell";
 let generic-cells = select l.ty as ty from cell-candidates as l join args as r on l.ty = r.ty;
 let std-cells = select ty from cell-candidates where glob_any(target, "{std,core,alloc,::std,::core,::alloc}::*::Cell");
@@ -1793,7 +1793,7 @@ struct Scratch {
     cell: RefCell<u32>,
     counter: AtomicU64,
     flag: Arc<RwLock<Vec<u8>>>,
-    once: OnceCell<String>,
+    // OnceCell is write-once lazy memoization like OnceLock
     locked: OnceLock<u32>,
     raw_cell: LocalCell<usize>,
 }
@@ -1850,7 +1850,6 @@ then.findings = [
   { path = "src/prepare/types.rs", line = 13 },
   { path = "src/prepare/types.rs", line = 18 },
   { path = "src/prepare/types.rs", line = 20 },
-  { path = "src/prepare/types.rs", line = 21 },
   { path = "src/prepare/types.rs", line = 23 },
   { path = "src/prepare/types.rs", line = 32 },
   { path = "src/prepare/types.rs", line = 35 },

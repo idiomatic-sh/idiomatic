@@ -265,7 +265,7 @@ let ser-bounds = select l.dst as ty from restrictions as l join ser-params as r 
 let ser-accumulators = select l.ty as ty from ser-bounds as l join access as r on l.ty = r.ty where matches(r.target, "^(::)?serde::(ser::)?Serializer\z");
 let accumulators = union(left=hash-accumulators, right=ser-accumulators);
 
-let lock-types = select ty from non-local-non-shadowed where glob_any(name, "{Mutex,RwLock,RefCell,OnceCell,UnsafeCell}");
+let lock-types = select ty from non-local-non-shadowed where glob_any(name, "{Mutex,RwLock,RefCell,UnsafeCell}");
 let cell-candidates = select ty, target, site from non-local-non-shadowed where name = "Cell";
 let cell-direct-std = select ty from cell-candidates where matches(target, "^(::)?(std|core)::cell::Cell\z");
 let cell-bare-args = select l.ty as ty from cell-candidates as l join arg-lists as r on l.ty = r.ty where l.target = "Cell";
@@ -556,7 +556,11 @@ let local-record-uses = select l.ty as ty, l.owner as owner from local-resolved 
 let local-state-uses = select l.ty as ty, l.owner as owner, r.root as root from local-record-uses as l join local-rec-roots as r on l.owner = r.owner;
 let raw-worker-state-pairs = select l.worker as worker, r.owner as owner from cand-state-roots as l join local-state-uses as r on l.ty = r.ty and l.root = r.root;
 let non-exported-state-pairs = antijoin(left=raw-worker-state-pairs, right=worker-asref-exports, left-on=["worker","owner"], right-on=["worker","owner"]);
-let raw-retained-state = select owner from non-exported-state-pairs;
+let derive-clone-ids = select declaration as owner from "decorates" where (target = "derive" or matches(target, "::derive\z")) and matches(arguments, "(^|[^A-Za-z0-9_])Clone([^A-Za-z0-9_]|\z)");
+let ro-worker-clone-a = antijoin(left=non-exported-state-pairs, right=worker-cap-a, left-on=["worker"], right-on=["owner"]);
+let ro-worker-clone = select l.worker as worker, l.owner as owner from ro-worker-clone-a as l join derive-clone-ids as r on l.owner = r.owner;
+let mut-or-nonclone-state = antijoin(left=non-exported-state-pairs, right=ro-worker-clone, left-on=["worker","owner"], right-on=["worker","owner"]);
+let raw-retained-state = select owner from mut-or-nonclone-state;
 let unpassed-retained-state = antijoin(left=raw-retained-state, right=passthrough-wrappers, left-on=["owner"], right-on=["owner"]);
 
 let value-trait-leaves = select ty from non-local-non-shadowed where glob_any(name, "{Copy,PartialEq,Eq,Hash,Ord,PartialOrd,Serialize,Deserialize,DeserializeOwned}");
@@ -2556,7 +2560,6 @@ then.findings = [
   { path = "src/cache.rs", line = 12 },
   { path = "src/cache.rs", line = 12 },
   { path = "src/cache.rs", line = 12 },
-  { path = "src/cache.rs", line = 13 },
   { path = "src/cache.rs", line = 13 },
 ]
 
