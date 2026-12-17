@@ -837,15 +837,9 @@ impl CheckFile for Reuse<'_> {
         let answer = super::tables_fake::fill(facts, rel, demand, file.fact_words, sink);
         let after = HeapStats::get();
         assert!(
-            !matches!(answer, FactAnswer::Refused(_)),
-            "column reuse fill refused {rel:?}: {answer:?}"
+            matches!(answer, FactAnswer::Answered(_)),
+            "column reuse requires a complete answer for {rel:?}: {answer:?}"
         );
-        if rel == Relation::Function {
-            assert!(
-                matches!(answer, FactAnswer::Answered(_)),
-                "function fill must answer: {answer:?}"
-            );
-        }
         if measure {
             *fill_blocks = after.total_blocks.saturating_sub(before.total_blocks);
             *fill_retained = after.curr_bytes.saturating_sub(before.curr_bytes);
