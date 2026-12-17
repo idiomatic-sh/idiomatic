@@ -176,9 +176,11 @@ where
             fixture.files.len(),
         )?;
         // These controls exercise contract cases outside the timed capture.
-        if let Some(first_file) = fixture.files.first() {
-            Self::verify_controls(first_file)?;
-        }
+        let first_file = fixture
+            .files
+            .first()
+            .ok_or_else(|| ReplayError::new("author capture requires at least one file"))?;
+        Self::verify_controls(first_file)?;
         let expected = AuthorObserved::expected(&fixture);
         Ok(Preparation {
             prepared: AuthorPrepared::from(fixture),
