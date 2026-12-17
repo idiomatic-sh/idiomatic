@@ -31,12 +31,10 @@ use crate::walk::interface::{
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_operators::TextCarriage;
-use ryo_relations::catalog::interface::Catalog as _;
-use ryo_relations::catalog::types::{
-    Expansions, OptionalCapability, Provenance, Relation, RelationPromise,
-};
-use ryo_relations::description::interface::Description as _;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Provenance, Relation, RelationPromise};
+use ryo_relations::description::interface::DescriptionServicePort as _;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
 use ryo_relations::{CatalogService, DescriptionService};

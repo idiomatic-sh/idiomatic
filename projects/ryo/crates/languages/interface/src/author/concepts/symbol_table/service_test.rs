@@ -11,7 +11,7 @@ use crate::author::types::{ByteSlice, Bytes};
 use instrumentation::Off;
 use ryo_relations::TermsService;
 use ryo_relations::cells::types::{FileId, Name, NamePlace, Origin, TextHash, WorkerNumber};
-use ryo_relations::terms::interface::Terms as _;
+use ryo_relations::terms::interface::TermsServicePort as _;
 use ryo_relations::terms::types::{DeclarationKind, Symbol};
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;

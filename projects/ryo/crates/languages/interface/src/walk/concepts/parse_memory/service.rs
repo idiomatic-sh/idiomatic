@@ -29,10 +29,11 @@ use crate::connection::types::{
 };
 use core::hint;
 use instrumentation::{Instruments, PointName};
-use ryo_operators::{RenderContext, RenderOutcome, RenderRequest};
+use ryo_operators::operator_catalog::errors::{RenderContext};
+use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::FileSummary;
@@ -425,8 +426,8 @@ struct CountingProjectSink {
 macro_rules! count_all_rows {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<::ryo_relations::catalog::types::$row> for CountingProjectSink {
-                fn write(&mut self, _: ::ryo_relations::catalog::types::$row) {
+            impl Rows<::ryo_relations::catalog::schema::$row> for CountingProjectSink {
+                fn write(&mut self, _: ::ryo_relations::catalog::schema::$row) {
                     self.rows = Count::from(usize::from(self.rows).saturating_add(1_usize));
                 }
                 fn partial(&mut self, _: ReportText<'_>, _: Missing) {

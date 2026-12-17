@@ -2,9 +2,9 @@
 use super::types::ManifestPlan;
 use crate::connection::concepts::manifest::types::ManifestReader;
 use crate::project::interface::ProjectUseCase;
-use ryo_relations::catalog::interface::RelationsItem;
+use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::catalog::types::CatalogMembership;
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 
 /// A relation's reader supplies its entry point at the declaring item.
 /// The registered route keeps the SDK's original reader when no item is selected.
@@ -29,12 +29,12 @@ macro_rules! manifest_routes {
     ) => {
         /// A dispatcher implements every route in the selected project's plan.
         pub trait ManifestRoutes<P: ProjectUseCase, D: ManifestPlan<P>, I>:
-            $( ManifestRoute<D::$variant, ryo_relations::catalog::types::$variant, P::Derived, I> + )* Send + Sync {}
+            $( ManifestRoute<D::$variant, ryo_relations::catalog::schema::$variant, P::Derived, I> + )* Send + Sync {}
         impl<P, D, I, T> ManifestRoutes<P, D, I> for T
         where
             P: ProjectUseCase,
             D: ManifestPlan<P>,
-            T: $( ManifestRoute<D::$variant, ryo_relations::catalog::types::$variant, P::Derived, I> + )* Send + Sync,
+            T: $( ManifestRoute<D::$variant, ryo_relations::catalog::schema::$variant, P::Derived, I> + )* Send + Sync,
         {}
     }
 }

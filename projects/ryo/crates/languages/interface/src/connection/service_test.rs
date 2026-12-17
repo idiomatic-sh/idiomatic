@@ -18,16 +18,17 @@ use crate::{
     TableFill, TreeRead as _,
 };
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
-use ryo_operators::{
-    ColumnSet, Demand, RenderContext, RenderOutcome, RenderReason, RenderRequest, TextCarriage,
-};
-use ryo_relations::catalog::interface::{Catalog as _, RelationsItem as _};
-use ryo_relations::catalog::types::{
-    Column, Relation, SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow,
-};
-use ryo_relations::cells::interface::Cells as _;
+use ryo_operators::prepare::types::{ColumnSet, Demand};
+use ryo_operators::operator_catalog::errors::{RenderContext, RenderReason};
+use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
+use ryo_operators::run::types::{TextCarriage};
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::cells::interface::RelationsItem as _;
+use ryo_relations::catalog::types::{Column, Relation};
+use ryo_relations::catalog::schema::{SyntaxErrorRow, TokenLink, TokenLinkColumn, TokenLinkRow};
+use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::terms::types::{AbsenceCause, Symbol};
 use ryo_relations::{CatalogService, CellsService};

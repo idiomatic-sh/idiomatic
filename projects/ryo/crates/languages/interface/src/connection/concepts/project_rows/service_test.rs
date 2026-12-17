@@ -2,9 +2,10 @@
 use super::service::ProjectDelivery;
 use super::types::ProjectFileRows;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_relations::catalog::types::{Relation, SourceDependencyRow, WorkspaceMemberRow};
+use ryo_relations::catalog::types::{Relation};
+use ryo_relations::catalog::schema::{SourceDependencyRow, WorkspaceMemberRow};
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -17,8 +18,8 @@ struct Recorded {
 macro_rules! recording_rows {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<::ryo_relations::catalog::types::$row> for Recorded {
-                fn write(&mut self, _row: ::ryo_relations::catalog::types::$row) {
+            impl Rows<::ryo_relations::catalog::schema::$row> for Recorded {
+                fn write(&mut self, _row: ::ryo_relations::catalog::schema::$row) {
                     self.events.push(format!("row:{:?}", Relation::$variant));
                 }
 

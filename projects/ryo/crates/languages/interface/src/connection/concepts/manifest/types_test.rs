@@ -7,7 +7,7 @@ use crate::author::types::{
 };
 use core::marker::PhantomData;
 use instrumentation::Off;
-use ryo_relations::catalog::types::WorkspaceMember;
+use ryo_relations::catalog::schema::WorkspaceMember;
 use ryo_relations::terms::types::AbsenceCause;
 
 #[test]

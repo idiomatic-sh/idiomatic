@@ -6,10 +6,10 @@ use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
 use core::marker::PhantomData;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::{
-    catalog::interface::RelationsItem,
+    cells::interface::RelationsItem,
     catalog::types::CatalogMembership,
     cells::types::FileId,
-    row_writer::interface::Rows,
+    rows::interface::RowsServicePort as Rows,
     row_writer::types::{Missing, ReportText},
 };
 use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};

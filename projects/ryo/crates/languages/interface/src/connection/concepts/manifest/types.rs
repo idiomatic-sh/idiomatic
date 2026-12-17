@@ -8,9 +8,9 @@ use crate::connection::concepts::declared::types::Manifest;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::marker::PhantomData;
-use ryo_relations::catalog::interface::RelationsItem;
+use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
 
 /// Whether a project request's `wanted` relations intersect this language's supported relations.

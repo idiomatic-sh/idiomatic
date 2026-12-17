@@ -14,9 +14,9 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_relations::catalog::types::{WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::terms::types::{AbsenceCause, Symbol};
 use ryo_table::table::types::NameText;

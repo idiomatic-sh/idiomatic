@@ -25,7 +25,7 @@ use crate::{
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::TextCarriage;
+use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};

@@ -43,13 +43,15 @@ use crate::{
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_operators::{Demand, TextCarriage};
+use ryo_operators::prepare::types::{Demand};
+use ryo_operators::run::types::{TextCarriage};
 use ryo_relations::CellsService;
-use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation, SyntaxErrorRow};
-use ryo_relations::cells::interface::Cells as _;
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::catalog::schema::{SyntaxErrorRow};
+use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::{FileId, NodeId};
 use ryo_relations::description::types::LanguageName;
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
 use ryo_symbols::intern::types::{Dictionary, DictionaryRestoreFault, DictionarySnapshot};
 use ryo_symbols::lookup::types::{
@@ -291,14 +293,14 @@ impl ProjectUseCase for StubProjectUseCase {
         fn resolve(&self, _: &ProjectRequest<'_>) -> Result<Resolved<()>, ProjectError> { Ok(Resolved::default()) }
     }
     absent_unit_readers! {
-        package_dependency => ryo_relations::catalog::types::PackageDependency,
-        workspace_member => ryo_relations::catalog::types::WorkspaceMember,
-        source_dependency => ryo_relations::catalog::types::SourceDependency,
-        analyzed_source => ryo_relations::catalog::types::AnalyzedSource,
-        file_package => ryo_relations::catalog::types::FilePackage,
-        module_identity => ryo_relations::catalog::types::ModuleIdentity,
-        project_namespace_membership => ryo_relations::catalog::types::ProjectNamespaceMembership,
-        manifest_diagnostic => ryo_relations::catalog::types::ManifestDiagnostic,
+        package_dependency => ryo_relations::catalog::schema::PackageDependency,
+        workspace_member => ryo_relations::catalog::schema::WorkspaceMember,
+        source_dependency => ryo_relations::catalog::schema::SourceDependency,
+        analyzed_source => ryo_relations::catalog::schema::AnalyzedSource,
+        file_package => ryo_relations::catalog::schema::FilePackage,
+        module_identity => ryo_relations::catalog::schema::ModuleIdentity,
+        project_namespace_membership => ryo_relations::catalog::schema::ProjectNamespaceMembership,
+        manifest_diagnostic => ryo_relations::catalog::schema::ManifestDiagnostic,
     }
 }
 
@@ -772,7 +774,7 @@ struct CountingDiagnostics<I: Instruments, D> {
 }
 
 crate::fills! {
-    CountingDiagnostics<I,D:Dictionaries> => ryo_relations::catalog::types::SyntaxError, file<'f>(CountingState<'f>) |file,words,rows,_kit,owner| {
+    CountingDiagnostics<I,D:Dictionaries> => ryo_relations::catalog::schema::SyntaxError, file<'f>(CountingState<'f>) |file,words,rows,_kit,owner| {
         use crate::author::concepts::diagnostics::interface::DiagnosticRows as _;
         owner.diagnostics
             .write_diagnostics(FileDiagnostics::from(file.tree),file.file,words,rows);

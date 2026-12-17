@@ -9,9 +9,9 @@ use super::service::{
 use super::types::{Diagnostics, SyntaxCompleteness};
 use crate::{Dictionaries as _, FileDiagnostics, FileTrees as _, TreeRead as _};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_relations::catalog::types::SyntaxErrorRow;
+use ryo_relations::catalog::schema::SyntaxErrorRow;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::lookup::interface::LookupServicePort as _;

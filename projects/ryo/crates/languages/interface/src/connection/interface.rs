@@ -6,10 +6,12 @@ use super::types::{
 };
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
 use instrumentation::Instruments;
-use ryo_operators::{Demand, RenderOutcome, RenderRequest, TextCarriage};
-use ryo_relations::catalog::interface::RelationsItem;
+use ryo_operators::prepare::types::{Demand};
+use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
+use ryo_operators::run::types::{TextCarriage};
+use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::catalog::types::{CatalogMembership, Column, Relation};
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::CellWord;

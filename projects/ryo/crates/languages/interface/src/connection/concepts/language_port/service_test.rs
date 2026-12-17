@@ -33,13 +33,13 @@ use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
 use instrumentation::recording::Recorder;
-use ryo_operators::TextCarriage;
-use ryo_relations::catalog::types::WorkspaceMemberRow;
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::schema::WorkspaceMemberRow;
 use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
     cells::types::FileId,
     description::types::LanguageName,
-    row_writer::interface::Rows,
+    rows::interface::RowsServicePort as Rows,
     row_writer::types::{Missing, ReportText},
     terms::types::{AbsenceCause, UnknownName},
 };
@@ -185,8 +185,8 @@ struct CountingWriter {
 macro_rules! noop_rows {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
-            impl Rows<::ryo_relations::catalog::types::$row> for CountingWriter {
-                fn write(&mut self, _: ::ryo_relations::catalog::types::$row) {
+            impl Rows<::ryo_relations::catalog::schema::$row> for CountingWriter {
+                fn write(&mut self, _: ::ryo_relations::catalog::schema::$row) {
                     if Relation::$variant == Relation::WorkspaceMember { self.workspace_rows += 1_usize; }
                 }
                 fn partial(&mut self, _: ReportText<'_>, _: Missing) { self.partials += 1_usize; }

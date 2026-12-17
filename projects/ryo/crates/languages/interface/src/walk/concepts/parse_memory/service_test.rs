@@ -39,7 +39,7 @@ use crate::{
     TableFill, TreeRead,
 };
 use instrumentation::{Instruments, Off, PointName};
-use ryo_operators::TextCarriage;
+use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
@@ -240,7 +240,7 @@ macro_rules! absent_manifests {
         $(
             fn $module<Worker>(
                 &self,
-            ) -> Support<ManifestReader<::ryo_relations::catalog::types::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+            ) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
                 absent(AbsenceCause::NoSuchConstruct)
             }
         )*

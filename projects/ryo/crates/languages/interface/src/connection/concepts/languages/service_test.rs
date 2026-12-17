@@ -21,7 +21,7 @@ use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
 use instrumentation::Off;
-use ryo_operators::TextCarriage;
+use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;

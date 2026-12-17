@@ -347,8 +347,8 @@ macro_rules! sink_impls {
         }
     };
     (@one $module:ident $row:ident) => {
-        impl Rows<::ryo_relations::catalog::types::$row> for ProjectRowSink {
-            fn write(&mut self, _: ::ryo_relations::catalog::types::$row) {}
+        impl Rows<::ryo_relations::catalog::schema::$row> for ProjectRowSink {
+            fn write(&mut self, _: ::ryo_relations::catalog::schema::$row) {}
             fn partial(&mut self, _: ReportText<'_>, _: Missing) {}
             fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
         }

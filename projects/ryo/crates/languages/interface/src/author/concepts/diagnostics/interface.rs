@@ -1,7 +1,7 @@
 //! Projection of parser diagnostics into syntax-error relation rows.
 
 use ryo_relations::{
-    catalog::types::SyntaxErrorRow, cells::types::FileId, row_writer::interface::Rows,
+    catalog::schema::SyntaxErrorRow, cells::types::FileId, rows::interface::RowsServicePort as Rows,
 };
 use ryo_symbols::intern::types::Dictionary;
 use ryo_tree::tree_read::types::Diagnostic;

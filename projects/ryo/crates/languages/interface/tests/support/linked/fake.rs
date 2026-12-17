@@ -312,8 +312,8 @@ macro_rules! project_sink_arm {
     (analyzed_source $($rest:tt)*) => {};
     (package_dependency $($rest:tt)*) => {};
     ($module:ident item $item:ident, row { $( #[$doc:meta] )* $row:ident }, $($rest:tt)*) => {
-        impl Rows<::ryo_relations::catalog::types::$row> for ProjectRowCounter {
-            fn write(&mut self, _row: ::ryo_relations::catalog::types::$row) {
+        impl Rows<::ryo_relations::catalog::schema::$row> for ProjectRowCounter {
+            fn write(&mut self, _row: ::ryo_relations::catalog::schema::$row) {
                 self.unexpected = true;
             }
             fn partial(&mut self, _report: ReportText<'_>, _missing: Missing) {

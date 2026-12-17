@@ -11,7 +11,7 @@ use ryo_relations::TermsService;
 use ryo_relations::cells::types::{
     FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber,
 };
-use ryo_relations::terms::interface::Terms as _;
+use ryo_relations::terms::interface::TermsServicePort as _;
 use ryo_relations::terms::types::{Symbol, SymbolMeaning};
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;

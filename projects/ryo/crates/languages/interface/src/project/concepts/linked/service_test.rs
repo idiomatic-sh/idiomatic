@@ -21,9 +21,10 @@ use crate::{
 };
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_relations::catalog::types::{Relation, WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::catalog::types::{Relation};
+use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::{RowWriter, Rows};
+use ryo_relations::rows::interface::{RowWriter, RowsServicePort as Rows};
 use ryo_relations::row_writer::types::{Missing, ReportText, RowKind};
 use ryo_relations::terms::types::AbsenceCause;
 use std::sync::Arc;
@@ -171,13 +172,13 @@ impl ProjectUseCase for MockProjectUseCase {
         project::reads_manifests::<MembersReader, _>()
     }
     absent_readers! {
-        package_dependency => ryo_relations::catalog::types::PackageDependency,
-        source_dependency => ryo_relations::catalog::types::SourceDependency,
-        analyzed_source => ryo_relations::catalog::types::AnalyzedSource,
-        file_package => ryo_relations::catalog::types::FilePackage,
-        module_identity => ryo_relations::catalog::types::ModuleIdentity,
-        project_namespace_membership => ryo_relations::catalog::types::ProjectNamespaceMembership,
-        manifest_diagnostic => ryo_relations::catalog::types::ManifestDiagnostic,
+        package_dependency => ryo_relations::catalog::schema::PackageDependency,
+        source_dependency => ryo_relations::catalog::schema::SourceDependency,
+        analyzed_source => ryo_relations::catalog::schema::AnalyzedSource,
+        file_package => ryo_relations::catalog::schema::FilePackage,
+        module_identity => ryo_relations::catalog::schema::ModuleIdentity,
+        project_namespace_membership => ryo_relations::catalog::schema::ProjectNamespaceMembership,
+        manifest_diagnostic => ryo_relations::catalog::schema::ManifestDiagnostic,
     }
 }
 
@@ -224,13 +225,13 @@ impl ProjectUseCase for PerFileMockProjectUseCase {
         project::reads_manifests::<MembersReader, _>()
     }
     absent_readers! {
-        package_dependency => ryo_relations::catalog::types::PackageDependency,
-        source_dependency => ryo_relations::catalog::types::SourceDependency,
-        analyzed_source => ryo_relations::catalog::types::AnalyzedSource,
-        file_package => ryo_relations::catalog::types::FilePackage,
-        module_identity => ryo_relations::catalog::types::ModuleIdentity,
-        project_namespace_membership => ryo_relations::catalog::types::ProjectNamespaceMembership,
-        manifest_diagnostic => ryo_relations::catalog::types::ManifestDiagnostic,
+        package_dependency => ryo_relations::catalog::schema::PackageDependency,
+        source_dependency => ryo_relations::catalog::schema::SourceDependency,
+        analyzed_source => ryo_relations::catalog::schema::AnalyzedSource,
+        file_package => ryo_relations::catalog::schema::FilePackage,
+        module_identity => ryo_relations::catalog::schema::ModuleIdentity,
+        project_namespace_membership => ryo_relations::catalog::schema::ProjectNamespaceMembership,
+        manifest_diagnostic => ryo_relations::catalog::schema::ManifestDiagnostic,
     }
 }
 
@@ -243,8 +244,8 @@ struct Sink {
 macro_rules! sink_row_arm {
     (workspace_member $($rest:tt)*) => {};
     ($module:ident item $item:ident, row { $( #[$doc:meta] )* $row:ident }, $($rest:tt)*) => {
-        impl Rows<::ryo_relations::catalog::types::$row> for Sink {
-            fn write(&mut self, _: ::ryo_relations::catalog::types::$row) {}
+        impl Rows<::ryo_relations::catalog::schema::$row> for Sink {
+            fn write(&mut self, _: ::ryo_relations::catalog::schema::$row) {}
             fn partial(&mut self, _: ReportText<'_>, _: Missing) {}
             fn partial_at(&mut self, _: FileId, _: ReportText<'_>, _: Missing) {}
         }

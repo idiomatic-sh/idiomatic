@@ -1,6 +1,6 @@
 //! The relation and model declared by a manifest item do not depend on its sink.
 
-use ryo_relations::{catalog::interface::RelationsItem, catalog::types::CatalogMembership};
+use ryo_relations::{cells::interface::RelationsItem, catalog::types::CatalogMembership};
 
 /// Manifest declaration supplied by `reads!` for every concrete item.
 pub trait Manifest

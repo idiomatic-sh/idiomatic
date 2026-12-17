@@ -4,10 +4,10 @@ use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::types::Coverage;
 use core::marker::PhantomData;
 use instrumentation::{Instruments, PointName};
-use ryo_relations::catalog::interface::RelationsItem;
+use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::terms::types::AbsenceCause;
 

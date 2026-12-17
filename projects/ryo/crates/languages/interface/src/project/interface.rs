@@ -10,7 +10,7 @@ use crate::connection::concepts::manifest::types::{
 };
 use crate::connection::errors::ProjectError;
 use ryo_relations::{
-    catalog::types::Relation, cells::types::FileId, row_writer::interface::RowWriter,
+    catalog::types::Relation, cells::types::FileId, rows::interface::RowWriter,
 };
 
 /// Generates one required manifest relation method per manifest catalog relation.
@@ -22,7 +22,7 @@ macro_rules! manifest_methods {
     ) => {
         $(
             #[doc = stringify!($module)]
-            fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::catalog::types::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments;
+            fn $module<Worker>(&self) -> Support<ManifestReader<::ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments;
         )*
     };
 }

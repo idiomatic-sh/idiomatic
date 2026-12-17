@@ -11,7 +11,7 @@ use crate::connection::errors::WalkError;
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
-use ryo_operators::TextCarriage;
+use ryo_operators::run::types::TextCarriage;
 use ryo_relations::{
     catalog::types::{Expansions, OptionalCapability, Relation},
     terms::types::UnknownName,

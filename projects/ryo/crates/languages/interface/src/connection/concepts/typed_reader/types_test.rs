@@ -10,7 +10,8 @@ use crate::connection::types::{
 };
 use crate::{Dictionaries as _, FileColumns, FileTrees as _};
 use instrumentation::Off;
-use ryo_operators::{Demand, RenderOutcome, RenderRequest};
+use ryo_operators::prepare::types::{Demand};
+use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::types::Dictionary;

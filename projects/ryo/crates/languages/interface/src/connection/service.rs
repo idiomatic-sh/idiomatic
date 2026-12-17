@@ -14,10 +14,12 @@ use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord};
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
-use ryo_operators::{Demand, RenderOutcome, RenderReason, RenderRequest};
-use ryo_relations::catalog::interface::RelationsItem;
+use ryo_operators::prepare::types::{Demand};
+use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
+use ryo_operators::operator_catalog::errors::{RenderReason};
+use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
-use ryo_relations::row_writer::interface::Rows;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextId;
@@ -102,7 +104,7 @@ macro_rules! fill_arm {
                 #[inline]
                 fn call(
                     self,
-                    rows: &mut impl ryo_relations::row_writer::interface::Rows<<Item as ryo_relations::catalog::interface::RelationsItem>::Row>,
+                    rows: &mut impl ryo_relations::rows::interface::RowsServicePort<<Item as ryo_relations::cells::interface::RelationsItem>::Row>,
                 ) -> Fill {
                     self.worker.$module(self.file, self.words, self.demand, rows)
                 }

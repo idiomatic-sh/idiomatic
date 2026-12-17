@@ -9,10 +9,7 @@ use crate::project::interface::{NoPerFileProject, ProjectUseCase};
 use crate::project::service as project;
 use crate::{EntryObservation, ObservedEntries, PerFileHandle, ProjectEntrySource};
 use instrumentation::{Instruments, Off};
-use ryo_relations::catalog::types::{
-    AnalyzedSource, FilePackage, ManifestDiagnostic, ModuleIdentity, PackageDependency,
-    ProjectNamespaceMembership, SourceDependency, WorkspaceMember,
-};
+use ryo_relations::catalog::schema::{AnalyzedSource, FilePackage, ManifestDiagnostic, ModuleIdentity, PackageDependency, ProjectNamespaceMembership, SourceDependency, WorkspaceMember};
 use ryo_relations::terms::types::AbsenceCause;
 
 struct EmptyProjectUseCase;

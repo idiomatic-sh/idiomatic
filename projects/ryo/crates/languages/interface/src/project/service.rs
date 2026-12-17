@@ -11,10 +11,10 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_relations::catalog::interface::RelationsItem;
+use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::catalog::types::{CatalogMembership, Relation};
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::interface::{RowWriter, Rows};
+use ryo_relations::rows::interface::{RowWriter, RowsServicePort as Rows};
 use ryo_relations::terms::types::AbsenceCause;
 
 /// Collects paths for one selected project before shared sorting and deduplication.

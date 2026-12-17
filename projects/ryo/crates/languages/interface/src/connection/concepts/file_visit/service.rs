@@ -10,7 +10,7 @@ use crate::connection::concepts::vocabulary::types::FieldNames;
 use crate::connection::interface::{FactSource as _, Fillers};
 use crate::connection::types::{NoteRequest, WordRequest};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
-use ryo_operators::TextCarriage;
+use ryo_operators::run::types::TextCarriage;
 use ryo_table::table::types::{ByteSpan, Count, NameText, Position};
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::{Element, ElementForm, FileSummary, TokenText};
