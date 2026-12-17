@@ -160,10 +160,14 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
                     &Off,
                 ),
                 crate::builder::evaluator(Off),
-                crate::fact_selection::factory::new(Off),
+                crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                 Off,
             ),
-            crate::frame_owner::factory::new(Store::<true>::default(), Off),
+            crate::frame_owner::factory::new(
+                Store::<true>::default(),
+                Off,
+                crate::write_policy::factory::new,
+            ),
         );
         let mut inputs = Inputs::<_, true>::from(work.input);
         let TestFrame { driver, buffers } = paired.split_frame();

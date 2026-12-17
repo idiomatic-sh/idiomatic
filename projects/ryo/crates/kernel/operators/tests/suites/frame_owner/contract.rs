@@ -10,8 +10,16 @@ use ryo_operators::run::types::NodeTable;
 fn separate_owners_keep_their_seeds_and_publications_independent() {
     let kit = Recorder::default();
     check(
-        factory::new(Store::default(), kit.clone()),
-        factory::new(Store::default(), Off),
+        factory::new(
+            Store::default(),
+            kit.clone(),
+            ryo_operators::write_policy::factory::new,
+        ),
+        factory::new(
+            Store::default(),
+            Off,
+            ryo_operators::write_policy::factory::new,
+        ),
     );
     let snapshot = kit.snapshot().expect("frame publication completed");
     let event = &snapshot.threads[&std::thread::current().id()].points["operators.worker.frame"];

@@ -175,10 +175,14 @@ pub(crate) fn scan(kind: u16) -> impl FnMut() -> (Count, Presence) {
                     ops::run::concepts::writers::factory::new(Off),
                 ),
             ),
-            ops::fact_selection::factory::new(Off),
+            ops::fact_selection::factory::new(Off, ryo_operators::write_policy::factory::new),
             Off,
         ),
-        ops::frame_owner::factory::new(Store::<false>::default(), Off),
+        ops::frame_owner::factory::new(
+            Store::<false>::default(),
+            Off,
+            ryo_operators::write_policy::factory::new,
+        ),
     );
     let mut inputs = Inputs::<_, false> {
         tables: Vec::new(),

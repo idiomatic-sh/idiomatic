@@ -13,7 +13,11 @@ fn repeated_frame_loans_and_file_cleanup_are_allocation_free() {
         return;
     }
     let _session = Profiler::builder().testing().build();
-    let mut frame = factory::new(Store::<false>::default(), Off);
+    let mut frame = factory::new(
+        Store::<false>::default(),
+        Off,
+        ryo_operators::write_policy::factory::new,
+    );
     cycle(&mut frame);
     let before = HeapStats::get();
     for _ in 0_usize..64 {

@@ -6,7 +6,11 @@ use instrumentation::Off;
 
 #[test]
 fn per_file_counters_retain_the_workers_prior_made_marks() {
-    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut worker = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     let initial = worker.counts();
     assert_eq!(
         (u64::from(initial.nodes_made), u64::from(initial.step_runs)),

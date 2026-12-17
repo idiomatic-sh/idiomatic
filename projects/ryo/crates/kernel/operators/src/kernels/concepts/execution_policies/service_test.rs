@@ -553,10 +553,14 @@ pub(crate) fn run_configured(
                 Off,
                 crate::run::concepts::worker_recipe::factory::new(Off, writers),
             ),
-            crate::fact_selection::factory::new(Off),
+            crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),
-        crate::frame_owner::factory::new(Store::<false>::default(), Off),
+        crate::frame_owner::factory::new(
+            Store::<false>::default(),
+            Off,
+            crate::write_policy::factory::new,
+        ),
     );
     let answer =
         file_run::new(&mut driver, &mut work.input, &mut work.context).run(&work.plan, work.node);

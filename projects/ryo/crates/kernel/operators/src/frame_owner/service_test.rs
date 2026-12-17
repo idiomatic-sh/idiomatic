@@ -8,12 +8,13 @@ use crate::run::concepts::{node_publication, worker_recipe};
 use crate::run::service_test::{self as worker_tests, Calls, Protected};
 use crate::run::types::FileBuffers;
 use crate::run::types::{ColoringFingerprint, FrameColoring, FrameSlot, Publication, SlotColoring};
-use crate::run::types::{NodeRows, NodeTable, WordBindingSlot};
+use crate::run::types::{NodeRows, NodeTable};
 use crate::steps::types::PlanNodeId;
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::worker_write::interface::WorkerWriteServicePort as _;
+use crate::worker_write::types::WordBindingSlot;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
@@ -236,7 +237,11 @@ fn check_dictionary(service: &mut impl FrameOwnerServicePort<Store = Store, Kit 
 #[test]
 fn frame_loans_observe_the_same_seed_until_request_end() {
     let kit = Recorder::default();
-    check(&mut super::factory::new(Store::default(), kit.clone()));
+    check(&mut super::factory::new(
+        Store::default(),
+        kit.clone(),
+        crate::write_policy::factory::new,
+    ));
     let snapshot = kit.snapshot().expect("frame publication completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["operators.worker.frame"].calls, 1);
@@ -251,8 +256,16 @@ fn each_worker_keeps_its_own_seed_and_records_only_its_own_writes() {
     let second = Recorder::default();
     let shape = test_dispatch::numeric_shape(1);
     let node = 1.into();
-    let mut left = super::factory::new(Store::<false>::default(), first.clone());
-    let mut right = super::factory::new(Store::default(), second.clone());
+    let mut left = super::factory::new(
+        Store::<false>::default(),
+        first.clone(),
+        crate::write_policy::factory::new,
+    );
+    let mut right = super::factory::new(
+        Store::default(),
+        second.clone(),
+        crate::write_policy::factory::new,
+    );
     left.seed(node, TestTable::from_rows(&shape, &[&[17]]));
     left.ended();
     assert_eq!(first, Calls("operators.worker.frame", 1));
@@ -273,7 +286,11 @@ fn each_worker_keeps_its_own_seed_and_records_only_its_own_writes() {
 
 #[test]
 fn publication_invalidates_answers_and_outlives_only_the_file() {
-    let mut frame = super::factory::new(Store::<false>::default(), Off);
+    let mut frame = super::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     let epoch = frame.view().0.scratch.known_epoch;
     let node = 0.into();
     let shape = test_dispatch::numeric_shape(1);
@@ -291,6 +308,6 @@ fn publication_invalidates_answers_and_outlives_only_the_file() {
 // Fixtures that exercise individual operations borrow the same initialized state as a live worker.
 impl<S: WorkerTablesServicePort> From<S> for FileBuffers<S> {
     fn from(store: S) -> Self {
-        FrameOwnerService::new(store, Off).into()
+        FrameOwnerService::new(store, Off, crate::write_policy::factory::new).into()
     }
 }

@@ -31,7 +31,7 @@ fn refused_acquisition_can_retry_and_empty_overflow_invalidates_the_stop_memo_on
     let slot = OnceCell::new();
     assert!(matches!(
         FactSelectionService::from((
-            &crate::fact_selection::factory::new(Off),
+            &crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             FrameLoan(&mut frame),
             &mut work.input,
             &mut work.context
@@ -56,7 +56,7 @@ fn refused_acquisition_can_retry_and_empty_overflow_invalidates_the_stop_memo_on
     });
     let empty = TestTable::from_rows(&shape, &[]);
     let reader = FactSelectionService::from((
-        &crate::fact_selection::factory::new(Off),
+        &crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
         FrameLoan(&mut frame),
         &mut work.input,
         &mut work.context,
@@ -71,7 +71,7 @@ fn refused_acquisition_can_retry_and_empty_overflow_invalidates_the_stop_memo_on
     assert_eq!(frame.scratch.empty_fills_overflow, OverflowEpoch(0));
     let another = OnceCell::new();
     let _reader = FactSelectionService::from((
-        &crate::fact_selection::factory::new(Off),
+        &crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
         FrameLoan(&mut frame),
         &mut work.input,
         &mut work.context,
@@ -96,7 +96,7 @@ fn an_invalid_shape_does_not_hide_a_later_empty_relation() {
     let refused = OnceCell::new();
     assert!(matches!(
         FactSelectionService::from((
-            &crate::fact_selection::factory::new(Off),
+            &crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             FrameLoan(&mut frame),
             &mut work.input,
             &mut work.context
@@ -110,7 +110,7 @@ fn an_invalid_shape_does_not_hide_a_later_empty_relation() {
     // A mismatched table consumed its loan slot. The next demand owns a fresh slot.
     let next = OnceCell::new();
     let result = FactSelectionService::from((
-        &crate::fact_selection::factory::new(Off),
+        &crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
         FrameLoan(&mut frame),
         &mut work.input,
         &mut work.context,

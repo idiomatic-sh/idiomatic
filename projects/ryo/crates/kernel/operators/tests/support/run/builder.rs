@@ -724,10 +724,17 @@ where
                 &kit,
             ),
             evaluator(kit.clone()),
-            ops::fact_selection::factory::new(kit.clone()),
+            ops::fact_selection::factory::new(
+                kit.clone(),
+                ryo_operators::write_policy::factory::new,
+            ),
             kit.clone(),
         ),
-        ops::frame_owner::factory::new(Store::<false>::default(), kit.clone()),
+        ops::frame_owner::factory::new(
+            Store::<false>::default(),
+            kit.clone(),
+            ryo_operators::write_policy::factory::new,
+        ),
     );
     with_driver(
         (

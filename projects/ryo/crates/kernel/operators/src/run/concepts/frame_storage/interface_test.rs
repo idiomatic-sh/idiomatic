@@ -12,7 +12,11 @@ use std::sync::Arc;
 
 #[test]
 fn slot_reuse_rejects_stale_eviction_and_releases_only_owned_results() {
-    let mut frame = crate::frame_owner::factory::new(Store::<true>::default(), Off);
+    let mut frame = crate::frame_owner::factory::new(
+        Store::<true>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     let shape = test_dispatch::numeric_shape(1);
     let owned = TestTable::from_rows(&shape, &[&[7]]);
     let released = PortCall::Release(Arc::as_ptr(owned.as_ref()).addr());
@@ -65,7 +69,11 @@ fn slot_reuse_rejects_stale_eviction_and_releases_only_owned_results() {
 
 #[test]
 fn constant_replacement_and_request_end_each_release_their_own_table() {
-    let mut frame = crate::frame_owner::factory::new(Store::<true>::default(), Off);
+    let mut frame = crate::frame_owner::factory::new(
+        Store::<true>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     let shape = test_dispatch::numeric_shape(1);
     let first = TestTable::from_rows(&shape, &[&[7]]);
     let next = TestTable::from_rows(&shape, &[&[9]]);

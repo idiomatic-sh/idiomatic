@@ -12,6 +12,7 @@ use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_storage::interface::FrameStorageServicePort as _;
 use crate::run::concepts::input_store::interface::InputStoreServicePort as _;
 use crate::run::types::{FactRows, FileBuffers, OverflowEpoch};
+use crate::write_policy::interface::WritePolicyServicePort;
 use instrumentation::{Instruments, MeasurementCount};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -24,19 +25,28 @@ pub(super) struct FactSelectionService<I, Loan = ()> {
     /// Recorder shared by all acquisitions.
     instruments: I,
 }
-impl<I: Instruments> FactSelectionService<I> {
+impl<I: WritePolicyServicePort> FactSelectionService<I> {
     /// Retain this worker’s recorder for the lifetime of the policy.
-    pub(super) fn new(instruments: I) -> Self {
+    pub(super) fn new<K>(instruments: K, select: impl FnOnce(K) -> I) -> Self
+    where
+        K: Instruments,
+        I: WritePolicyServicePort<Kit = K>,
+    {
+        let instruments = select(instruments);
         Self {
             instruments,
             loan: (),
         }
     }
 }
-impl<I: Instruments> FactSelectionServicePort for FactSelectionService<I> {
-    type Kit = I;
-    fn observer(&self) -> &I {
+impl<I: WritePolicyServicePort> FactSelectionServicePort for FactSelectionService<I> {
+    type Kit = I::Kit;
+    type Writes = I;
+    fn writes(&self) -> &I {
         &self.instruments
+    }
+    fn observer(&self) -> &I::Kit {
+        self.instruments.observer()
     }
     type Session<'a, S, P, R>
         = FactSelectionService<&'a I, FactLoan<'a, S, P, R>>
@@ -57,7 +67,7 @@ pub(super) struct FactLoan<'a, S: Tables, P, R> {
     resources: &'a mut R,
 }
 
-impl<'a, I, S: Tables, P, R, F: FactSelectionServicePort<Kit = I>>
+impl<'a, I, S: Tables, P, R, F: FactSelectionServicePort<Writes = I>>
     From<(
         &'a F,
         FrameLoan<&'a mut FileBuffers<S>>,
@@ -74,7 +84,7 @@ impl<'a, I, S: Tables, P, R, F: FactSelectionServicePort<Kit = I>>
         ),
     ) -> Self {
         Self {
-            instruments: owner.observer(),
+            instruments: owner.writes(),
             loan: FactLoan {
                 buffers: frame.0,
                 inputs,
@@ -144,7 +154,7 @@ impl<I, S: Tables, P, R> FillAccountingServicePort
     }
 }
 
-impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, R: FileResourcesServicePort>
+impl<I: WritePolicyServicePort, S: Tables, P: PlanInputsServicePort<S>, R: FileResourcesServicePort>
     FactReaderServicePort<S> for FactSelectionService<&I, FactLoan<'_, S, P, R>>
 {
     fn read_fact<'t>(
@@ -167,10 +177,13 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, R: FileResourcesSer
                 .store
                 .read_filled_fact(source, slot, facts);
         }
-        let start = self.instruments.enter(crate::run::constants::FILL.into());
+        let start = self
+            .instruments
+            .observer()
+            .enter(crate::run::constants::FILL.into());
         let filled = P::Fill::from((
             &mut *self.loan.inputs,
-            &mut self.loan.buffers.store,
+            I::Writer::from((self.instruments, &mut self.loan.buffers.store)),
             self.loan.resources.symbols(),
         ))
         .fill(relation, source.into())
@@ -181,7 +194,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>, R: FileResourcesSer
         let rows = filled
             .as_ref()
             .map_or(0, |reader| usize::from(reader.rows()));
-        self.instruments.leave(
+        self.instruments.observer().leave(
             start,
             &[MeasurementCount {
                 name: crate::run::constants::ROWS_OUT.into(),

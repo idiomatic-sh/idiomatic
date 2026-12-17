@@ -30,7 +30,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 ///     let decision = ryo_operators::stops::concepts::decision::factory::new(evaluation, sets, Off);
 ///     let stops = ryo_operators::stops::factory::new::<_, Store, _, _>(decision, prefix, &Off);
 ///     let _ = ryo_operators::run_driver::factory::new::<Store,_,_,_,_,_>(
-///         kernels, stops, ryo_operators::run::concepts::node_publication::factory::new(Off, ryo_operators::run::concepts::worker_recipe::factory::new(Off, ryo_operators::run::concepts::writers::factory::new(Off))), ryo_operators::fact_selection::factory::new(Off), Off,
+///         kernels, stops, ryo_operators::run::concepts::node_publication::factory::new(Off, ryo_operators::run::concepts::worker_recipe::factory::new(Off, ryo_operators::run::concepts::writers::factory::new(Off))), ryo_operators::fact_selection::factory::new(Off, ryo_operators::write_policy::factory::new), Off,
 ///     );
 /// }
 /// ```

@@ -1316,10 +1316,14 @@ fn run_real_plan(
                 &Off,
             ),
             builder::evaluator(Off),
-            crate::fact_selection::factory::new(Off),
+            crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),
-        crate::frame_owner::factory::new(Store::<false>::default(), Off),
+        crate::frame_owner::factory::new(
+            Store::<false>::default(),
+            Off,
+            crate::write_policy::factory::new,
+        ),
     );
     let mut context = Context {
         dictionaries: crate::kernel_fixture::symbols(Off),

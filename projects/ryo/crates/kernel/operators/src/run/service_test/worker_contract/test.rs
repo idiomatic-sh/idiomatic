@@ -66,10 +66,14 @@ fn proceeding_stops_keep_findings() -> Result<(), OperatorFault> {
                     kernels,
                     stops,
                     crate::builder::evaluator(Off),
-                    crate::fact_selection::factory::new(Off),
+                    crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                     Off,
                 ),
-                crate::frame_owner::factory::new(Store::<false>::default(), Off),
+                crate::frame_owner::factory::new(
+                    Store::<false>::default(),
+                    Off,
+                    crate::write_policy::factory::new,
+                ),
             );
             // The bound lookup and policy survive a file boundary. Row buffers must reset.
             for pass in 0_u8..2 {
@@ -129,10 +133,14 @@ fn each_required_input_can_empty_the_operator() -> Result<(), OperatorFault> {
                     kernels,
                     stops,
                     crate::builder::evaluator(Off),
-                    crate::fact_selection::factory::new(Off),
+                    crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                     Off,
                 ),
-                crate::frame_owner::factory::new(Store::<false>::default(), Off),
+                crate::frame_owner::factory::new(
+                    Store::<false>::default(),
+                    Off,
+                    crate::write_policy::factory::new,
+                ),
             );
             file_run::new(&mut driver, &mut work.input, &mut work.context)
                 .run(&work.plan, work.node)?;

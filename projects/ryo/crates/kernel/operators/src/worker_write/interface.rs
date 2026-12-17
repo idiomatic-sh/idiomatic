@@ -1,5 +1,7 @@
 //! The `worker_write` contract.
 
+use crate::worker_write::types::WordBindingSlot;
+use ryo_table::table::types::WordMap;
 use ryo_table::{
     pack_tables::interface::PackTablesServicePort as PackTables,
     table::{
@@ -12,7 +14,7 @@ use ryo_table::{
 };
 
 /// Writes allowed while the worker retains its prepared shapes and live table handles.
-/// Word-map installation is deliberately reserved for the worker's checked binding operation.
+/// Only a validated provider slot can receive a word map, and only on its first binding.
 pub trait WorkerWriteServicePort {
     /// The worker's selected table implementation.
     type Store: Tables;
@@ -47,6 +49,28 @@ pub trait WorkerWriteServicePort {
         shape: &<Self::Store as Tables>::Prepared,
         packed: &[&<Self::Store as PackTables>::Packed],
     ) -> Result<<Self::Store as PackTables>::Table, TableError>;
+    /// Inspect a validated fill before translating its dictionary.
+    fn raw<'t>(
+        &self,
+        slot: &'t <Self::Store as Tables>::Validated,
+    ) -> impl TableColumns + Copy + 't + use<'t, Self>
+    where
+        Self::Store: 't;
+    /// Narrow the loan so the caller can keep using its writer after a binding.
+    fn reborrow(&mut self) -> impl WorkerWriteServicePort<Store = Self::Store> + '_;
+    /// Lend one installation if the validated fill has no map yet.
+    fn word_slot<'a>(
+        self,
+        slot: &'a <Self::Store as Tables>::Validated,
+    ) -> WordBindingSlot<impl FnOnce(WordMap) + 'a>
+    where
+        Self::Store: 'a,
+        Self: 'a;
+    /// Share the validated table with the selected translation applied.
+    fn bound(
+        &self,
+        slot: &<Self::Store as Tables>::Validated,
+    ) -> <Self::Store as PackTables>::Table;
     /// Inspect columns before packing a table.
     fn columns<'t>(
         &self,

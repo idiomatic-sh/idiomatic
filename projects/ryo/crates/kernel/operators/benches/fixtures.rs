@@ -383,10 +383,17 @@ where
             kernels.clone(),
             stops,
             builder::evaluator(kit.clone()),
-            op::fact_selection::factory::new(kit.clone()),
+            op::fact_selection::factory::new(
+                kit.clone(),
+                ryo_operators::write_policy::factory::new,
+            ),
             kit.clone(),
         ),
-        op::frame_owner::factory::new(Store::<false>::default(), kit),
+        op::frame_owner::factory::new(
+            Store::<false>::default(),
+            kit,
+            ryo_operators::write_policy::factory::new,
+        ),
     );
     Services {
         builder,

@@ -29,6 +29,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 struct RefuseOnce<'worker, F>(&'worker F, AtomicBool);
 impl<F: FactSelectionServicePort> FactSelectionServicePort for RefuseOnce<'_, F> {
     type Kit = F::Kit;
+    type Writes = F::Writes;
+    fn writes(&self) -> &Self::Writes {
+        self.0.writes()
+    }
     fn observer(&self) -> &F::Kit {
         self.0.observer()
     }
@@ -92,11 +96,11 @@ fn direct_and_gated_demands_reuse_the_selected_policy() -> Result<(), OperatorFa
     let direct = [PlanInput::Relation(relation)];
     let gate = [PlanInput::Node(0.into())];
     check(
-        &super::factory::new(Recorder::default()),
+        &super::factory::new(Recorder::default(), crate::write_policy::factory::new),
         &[(&project, direct.as_slice())],
     )?;
     check(
-        &super::factory::new(Recorder::default()),
+        &super::factory::new(Recorder::default(), crate::write_policy::factory::new),
         &[(&base, direct.as_slice()), (&project, gate.as_slice())],
     )
 }
@@ -151,7 +155,11 @@ where
     W: InternServicePort,
     K: RunServicePort<Store>,
 {
-    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut frame = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     assert_eq!(
         D::Demand::from((driver, frame.lend(), &mut work.input, &mut work.context))
             .run(&work.plan, work.node),

@@ -288,10 +288,14 @@ fn frame_gate_and_project_share_the_actual_input_reader() -> Result<(), Operator
                     kernels,
                     stops,
                     builder::evaluator(Off),
-                    crate::fact_selection::factory::new(Off),
+                    crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
                     Off,
                 ),
-                crate::frame_owner::factory::new(Store::<true>::default(), Off),
+                crate::frame_owner::factory::new(
+                    Store::<true>::default(),
+                    Off,
+                    crate::write_policy::factory::new,
+                ),
             );
             let (result, table, producer) = if probe_before_frame {
                 let result = file_run::new(&mut worker, &mut inputs, &mut work.context)
@@ -402,7 +406,11 @@ fn released_address(call: &PortCall) -> Option<usize> {
 
 #[test]
 fn file_end_bounds_graph_partition_buffers_and_keeps_small_allocations() {
-    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut worker = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     for size in [8, SOFT_CAP_GRAPH, SOFT_CAP_GRAPH + 1, SOFT_CAP_GRAPH * 4, 8] {
         let graph = &mut worker.lend().0.scratch.graph;
         graph.edges.partition_columns.clear();
@@ -440,7 +448,11 @@ fn file_end_bounds_graph_partition_buffers_and_keeps_small_allocations() {
 
 #[test]
 fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
-    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut worker = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     {
         let state = &mut worker.lend().0.scratch;
         state.lines.resize(SOFT_CAP_LINES * 4, Count::from(0_usize));
@@ -474,7 +486,11 @@ fn ended_shrinks_oversized_scratch_buffers_and_preserves_subsequent_use() {
 
 #[test]
 fn retained_projection_starts_fresh_in_the_next_file() {
-    let mut worker = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut worker = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     let groups = crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default());
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[5], &[5], &[6]]);

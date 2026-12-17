@@ -91,7 +91,11 @@ fn empty_program_reports_absent_and_end_file_shrinks_oversized_hits() {
     );
     assert_eq!(usize::from(prefix.compiled_node_count(&program)), 0_usize);
 
-    let mut owner = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut owner = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     reset(&prefix, owner.lend().0);
     let scratch = owner
         .lend()
@@ -254,7 +258,11 @@ fn try_materialize_ignores_unbound_nodes_and_reports_fallback_empty_and_faults()
 
 #[test]
 fn unused_workers_do_not_allocate_prefix_storage_at_file_or_request_boundaries() {
-    let mut owner = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut owner = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     owner.clear_file_memo();
     owner.ended();
     owner.request_ended();

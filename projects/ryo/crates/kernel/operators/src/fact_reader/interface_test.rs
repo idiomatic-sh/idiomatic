@@ -15,7 +15,10 @@ use std::cell::OnceCell;
 
 #[test]
 fn refused_fill_keeps_the_slot_open_and_a_successful_retry_is_cached() {
-    check(&crate::fact_selection::factory::new(Recorder::default()));
+    check(&crate::fact_selection::factory::new(
+        Recorder::default(),
+        crate::write_policy::factory::new,
+    ));
 }
 fn check<F>(selection: &F)
 where

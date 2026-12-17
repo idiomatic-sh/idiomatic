@@ -26,6 +26,7 @@ use crate::scalar_bindings::interface::ScalarBindingsServicePort as _;
 use crate::test_dispatch;
 use crate::test_tables::{Store, TestTable};
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
+use crate::write_policy::interface::WritePolicyServicePort;
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::OperatorName,
     run::types::NodeTable, test_operations,
@@ -66,10 +67,14 @@ fn reads_lent_relation_inputs_for_union() {
                 &Off,
             ),
             crate::builder::evaluator(Off),
-            crate::fact_selection::factory::new(Off),
+            crate::fact_selection::factory::new(Off, crate::write_policy::factory::new),
             Off,
         ),
-        crate::frame_owner::factory::new(Store::<false>::default(), Off),
+        crate::frame_owner::factory::new(
+            Store::<false>::default(),
+            Off,
+            crate::write_policy::factory::new,
+        ),
     );
     file_run::new(&mut driver, &mut work.input, &mut work.context)
         .run(&work.plan, work.node)
@@ -173,32 +178,50 @@ fn a_scoped_provider_refusal_does_not_prevent_a_second_fill() {
     let mut work = test_operations::workload(OperatorName::Words, 2, Off).unwrap();
     work.input.fail_next_fill = true;
     let TestFrame { buffers, .. } = work.worker.split_frame();
-    check_fill_retry(&mut work.input, buffers, &mut work.context.dictionary);
+    check_fill_retry(
+        &crate::write_policy::factory::new(Off),
+        &mut work.input,
+        buffers,
+        &mut work.context.dictionary,
+    );
 }
 
-fn check_fill_retry<P>(
+fn check_fill_retry<P, W>(
+    policy: &W,
     provider: &mut P,
     buffers: &mut FileBuffers<Store>,
     dictionary: &mut Dictionary,
 ) where
     P: PlanInputsServicePort<Store>,
+    W: WritePolicyServicePort,
 {
     let relation = 0.into();
-    let refused = P::Fill::from((&mut *provider, &mut buffers.store, &mut *dictionary));
+    let refused = P::Fill::from((
+        &mut *provider,
+        W::Writer::from((policy, &mut buffers.store)),
+        &mut *dictionary,
+    ));
     assert_eq!(
         refused.fill(relation, &Demand::Exists),
         Err(OperatorFault::Fill(
             String::from("relation provider refused").into()
         ))
     );
-    let retry = P::Fill::from((&mut *provider, &mut buffers.store, &mut *dictionary));
+    let retry = P::Fill::from((
+        &mut *provider,
+        W::Writer::from((policy, &mut buffers.store)),
+        &mut *dictionary,
+    ));
     assert_eq!(retry.fill(relation, &Demand::Exists), Ok(()));
 }
 
 #[test]
 fn a_refused_loan_reuses_the_fill_until_the_file_ends() {
     let kit = Recorder::default();
-    check_loan(&crate::fact_selection::factory::new(kit));
+    check_loan(&crate::fact_selection::factory::new(
+        kit,
+        crate::write_policy::factory::new,
+    ));
 }
 fn check_loan<F>(selection: &F)
 where

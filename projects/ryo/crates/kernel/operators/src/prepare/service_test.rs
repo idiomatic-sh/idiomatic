@@ -151,10 +151,17 @@ fn graph_specific_shared_recipes() {
                         &recorder,
                     ),
                     crate::builder::evaluator(recorder.clone()),
-                    crate::fact_selection::factory::new(recorder.clone()),
+                    crate::fact_selection::factory::new(
+                        recorder.clone(),
+                        crate::write_policy::factory::new,
+                    ),
                     recorder.clone(),
                 ),
-                crate::frame_owner::factory::new(Store::<false>::default(), recorder.clone()),
+                crate::frame_owner::factory::new(
+                    Store::<false>::default(),
+                    recorder.clone(),
+                    crate::write_policy::factory::new,
+                ),
             );
             for _file in 0_i32..2_i32 {
                 file_run::new(&mut worker, &mut work.input, &mut work.context)

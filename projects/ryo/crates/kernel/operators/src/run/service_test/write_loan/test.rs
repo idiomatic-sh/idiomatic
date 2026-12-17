@@ -4,6 +4,7 @@ use crate::test_tables::{Store, TestTable};
 use crate::test_worker;
 use crate::worker_frame::interface::WorkerFrameServicePort as _;
 use crate::worker_write::interface::WorkerWriteServicePort;
+use crate::write_policy::interface::WritePolicyServicePort;
 use instrumentation::Off;
 use ryo_table::answer_write::interface::AnswerWriteServicePort as Answer;
 use ryo_table::fill_writer::interface::FillWriterServicePort as Fill;
@@ -16,12 +17,10 @@ use ryo_table::table_write::interface::TableWriteServicePort as Write;
 #[test]
 fn writer_loans_follow_the_selected_store() {
     let mut store = Store::default();
-    let direct = check(&mut store);
-    (&mut store).release(direct);
-
+    check_loan(&crate::write_policy::factory::new(Off), &mut store);
     // A fresh store at either boundary would lose the previously reserved buffer.
     let shape = worker_tests::worker_shape(&[("id", CellKind::Node)]);
-    let mut frame = crate::frame_owner::factory::new(store, Off);
+    let mut frame = crate::frame_owner::factory::new(store, Off, crate::write_policy::factory::new);
     let from_store = Write::finish(frame.writes().write(&shape, 0.into()));
     assert!(from_store.first_column_capacity() >= 1024);
     let from_frame = check(frame.writes());
@@ -118,4 +117,12 @@ fn check(mut service: impl WorkerWriteServicePort<Store = Store>) -> TestTable {
     assert!(reused.first_column_capacity() >= 1024);
     assert_eq!(reused, TestTable::from_rows(&shape, &[]));
     reused
+}
+
+fn check_loan<W>(owner: &W, store: &mut Store)
+where
+    W: WritePolicyServicePort,
+{
+    let direct = check(W::Writer::from((owner, &mut *store)));
+    W::Writer::from((owner, store)).release(direct);
 }

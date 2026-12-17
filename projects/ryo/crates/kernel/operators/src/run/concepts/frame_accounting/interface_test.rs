@@ -12,7 +12,11 @@ use std::sync::Arc;
 
 #[test]
 fn clearing_a_restricted_result_keeps_its_sibling_and_execution_history() {
-    let mut frame = crate::frame_owner::factory::new(Store::<true>::default(), Off);
+    let mut frame = crate::frame_owner::factory::new(
+        Store::<true>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     check(&mut frame);
 }
 

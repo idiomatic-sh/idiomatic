@@ -89,7 +89,7 @@ use ryo_table::table::schema::Shape;
 /// use ryo_operators::steps::types::PlanNodeId;
 /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 /// fn detached<'a, S: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'a>(store: S, node: PlanNodeId) -> NodeRows<'a, S> {
-///     let owner = factory::new(store, instrumentation::Off);
+///     let owner = factory::new(store, instrumentation::Off, ryo_operators::write_policy::factory::new);
 ///     owner.rows(node)
 /// }
 /// ```

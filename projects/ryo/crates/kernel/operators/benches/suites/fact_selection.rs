@@ -64,10 +64,17 @@ pub(crate) fn fact_replay(suite: &mut Suite, directory: &Path) -> Result<(), Rep
     suite.run_with::<FactSelectionReplay, _>(
         &Capture::manifest(&directory.join("source-matches")),
         |kit| {
-            let frame = frame_owner::factory::new(Store::<false>::default(), Off);
+            let frame = frame_owner::factory::new(
+                Store::<false>::default(),
+                Off,
+                ryo_operators::write_policy::factory::new,
+            );
             (
                 frame,
-                fact_selection::factory::new(kit.at_point("operators.fill")),
+                fact_selection::factory::new(
+                    kit.at_point("operators.fill"),
+                    ryo_operators::write_policy::factory::new,
+                ),
                 test_operations::workload(OperatorName::SourceMatches, 6, Off),
             )
         },

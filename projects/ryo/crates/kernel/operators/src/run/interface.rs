@@ -37,7 +37,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// use ryo_operators::run_driver::interface::RunDriverServicePort;
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// fn replace<S: WorkerTablesServicePort>(store: S, driver: impl RunDriverServicePort<S>) {
-///     let mut worker = factory::new(driver, ryo_operators::frame_owner::factory::new(store, instrumentation::Off));
+///     let mut worker = factory::new(driver, ryo_operators::frame_owner::factory::new(store, instrumentation::Off, ryo_operators::write_policy::factory::new));
 ///     let _ = AsMut::<FileBuffers<S>>::as_mut(&mut worker);
 /// }
 /// ```
@@ -49,7 +49,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// use ryo_operators::run_driver::interface::RunDriverServicePort;
 /// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 /// fn replace<S: WorkerTablesServicePort>(store: S, driver: impl RunDriverServicePort<S>) {
-///     let mut worker = factory::new(driver, ryo_operators::frame_owner::factory::new(store, instrumentation::Off));
+///     let mut worker = factory::new(driver, ryo_operators::frame_owner::factory::new(store, instrumentation::Off, ryo_operators::write_policy::factory::new));
 ///     let _ = std::borrow::BorrowMut::<FileBuffers<S>>::borrow_mut(&mut worker);
 /// }
 /// ```

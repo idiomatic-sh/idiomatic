@@ -58,10 +58,14 @@ fn retry_then_release_only_the_consumed_projection() -> Result<(), OperatorFault
             &Off,
         ),
         crate::builder::evaluator(Off),
-        crate::fact_selection::factory::new(kit.clone()),
+        crate::fact_selection::factory::new(kit.clone(), crate::write_policy::factory::new),
         kit.clone(),
     );
-    let mut frame = crate::frame_owner::factory::new(Store::<false>::default(), Off);
+    let mut frame = crate::frame_owner::factory::new(
+        Store::<false>::default(),
+        Off,
+        crate::write_policy::factory::new,
+    );
     check(
         &mut DemandChainService::from((&driver, frame.lend(), &mut work.input, &mut work.context)),
         &work.plan,
