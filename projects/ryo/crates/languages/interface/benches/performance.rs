@@ -21,7 +21,7 @@ use ryo_language::walk::concepts::parse_memory::errors::{
     NamingContractError, ParseMemoryError, ScratchShrinkError,
 };
 use ryo_language::walk::concepts::parse_memory::factory as memory_factory;
-use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort;
+use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
 use ryo_language::walk::concepts::parse_memory::types::{
     BrokenManifestProbe, ParseMemoryMultiplier, ParseMemoryReport, ScratchShrinkReport,
 };
@@ -69,7 +69,9 @@ use suites::project::{
 };
 use suites::walk::{NumberedReplay, VisitReplay, VocabularyReplay, WalkReplay};
 use suites::{author, connection, project, walk};
-use walk_requests::{KeyReplay as WalkRequestsKeyReplay, ParseMemoryReplay, ScratchReplay};
+use walk_requests::{
+    KeyReplay as WalkRequestsKeyReplay, ParseMemoryReplay, ScratchInput, ScratchReplay,
+};
 
 /// Independent author service requests.
 #[path = "../tests/support/author/builder.rs"]
@@ -227,17 +229,17 @@ fn replay() -> Result<(), ReplayError> {
     )?;
     suite.run_corpus_matrix_with::<FileRowsReplay,_>(&subject_dir,|kit|move |project|ryo_language::link!(@project project,kit.at_point("language.project.file_rows")))?;
     suite.run_corpus_matrix_with::<DeliveryReplay, _>(&subject_dir, |kit| {
-        move |operation, project| linked_fake::binding(kit, "delivery", operation, project)
+        move |operation, project| linked_fake::binding(&kit, "delivery", operation, project)
     })?;
     suite.run_corpus_matrix_with::<AppendReplay,_>(&subject_dir,|kit|move |project|ryo_language::link!(@project project,kit.at_point("language.project.append")))?;
     suite.run_corpus_matrix_with::<CandidateReplay<true>, _>(&subject_dir, |kit| {
-        move |operation, project| linked_fake::binding(kit, "entries", operation, project)
+        move |operation, project| linked_fake::binding(&kit, "entries", operation, project)
     })?;
     suite.run_corpus_matrix_with::<CandidateReplay<false>, _>(&subject_dir, |kit| {
-        move |operation, project| linked_fake::binding(kit, "entries", operation, project)
+        move |operation, project| linked_fake::binding(&kit, "entries", operation, project)
     })?;
     suite.run_corpus_matrix_with::<EntriesReplay, _>(&subject_dir, |kit| {
-        move |operation, project| linked_fake::binding(kit, "entries", operation, project)
+        move |operation, project| linked_fake::binding(&kit, "entries", operation, project)
     })?;
     suite.finish()
 }
@@ -277,7 +279,12 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
     )?;
     suite.run_with::<LinkedVocabularyReplay<false>, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/vocabularies/case.toml"),
-        |kit| (registration(kit.at_point("language.linked_vocabularies")),connection_requests::linked_port),
+        |kit| {
+            (
+                registration(kit.at_point("language.linked_vocabularies")),
+                connection_requests::linked_port,
+            )
+        },
     )?;
     suite.run_corpus_matrix_with::<ConnectionReplay, _>(subject_dir, |kit| {
         let (kit, dictionaries, trees) = bindings(kit);
@@ -696,11 +703,15 @@ mod visit_fixture;
 
 impl ParseMemoryReplay {
     /// This replay provider accepts every path, has no per-file project, and does not render.
-    pub(crate) fn check_contracts<W: WalkEngineServicePort, P: LinkedServicePort>(
+    pub(crate) fn check_contracts<W, P>(
         linked: &LanguageConnection<W, P>,
         bytes: &[u8],
-    ) -> Result<(), ReplayError> {
-        let mut service = memory_factory::new(Off, linked, || HeapBytes::default());
+    ) -> Result<(), ReplayError>
+    where
+        W: WalkEngineServicePort,
+        P: LinkedServicePort,
+    {
+        let mut service = memory_factory::new(Off, linked, |_| HeapBytes::default());
         let path = SourcePath::from("contract.fixture");
         let source = ByteSlice::from(bytes);
         let naming = service.check_naming_routing(path, SourcePath::from("foreign.data"), source);
@@ -709,14 +720,14 @@ impl ParseMemoryReplay {
         }
         service
             .check_project_wanted_gate(BrokenManifestProbe::None, PerFileSupport::Unsupported)
-            .map_err(|e| ReplayError::new(e.to_string()))?;
+            .map_err(|error| ReplayError::new(error.to_string()))?;
         service
             .check_render_capability(path, source, RenderSupport::Unsupported)
-            .map_err(|e| ReplayError::new(e.to_string()))
+            .map_err(|error| ReplayError::new(error.to_string()))
     }
 
     /// Measure one prepared sample through the production walk service.
-    pub(crate) fn measure<W: WalkEngineServicePort, P: LinkedServicePort>(
+    pub(crate) fn measure<W, P>(
         (linked, source, ceiling, peaks, kit): &mut (
             LanguageConnection<W, P>,
             Vec<u8>,
@@ -724,9 +735,13 @@ impl ParseMemoryReplay {
             [usize; 2],
             ComponentKit,
         ),
-    ) -> (Result<ParseMemoryReport, ParseMemoryError>, usize) {
+    ) -> (Result<ParseMemoryReport, ParseMemoryError>, usize)
+    where
+        W: WalkEngineServicePort,
+        P: LinkedServicePort,
+    {
         let mut calls = 0_usize;
-        let result = memory_factory::new(kit.clone(), linked, || {
+        let result = memory_factory::new(kit.clone(), linked, |_| {
             let bytes = peaks.get(calls).copied().unwrap_or(usize::MAX);
             calls += 1;
             HeapBytes::from(bytes)
@@ -742,18 +757,15 @@ impl ParseMemoryReplay {
 
 impl ScratchReplay {
     /// Measure one prepared sample through the production walk service.
-    pub(crate) fn measure<W: WalkEngineServicePort, P: LinkedServicePort>(
-        (linked, large, tiny, limit, live, kit): &mut (
-            LanguageConnection<W, P>,
-            Vec<u8>,
-            Vec<u8>,
-            HeapBytes,
-            [usize; 3],
-            ComponentKit,
-        ),
-    ) -> (Result<ScratchShrinkReport, ScratchShrinkError>, usize) {
+    pub(crate) fn measure<W, P>(
+        (linked, large, tiny, limit, live, kit): &mut ScratchInput<W, P>,
+    ) -> (Result<ScratchShrinkReport, ScratchShrinkError>, usize)
+    where
+        W: WalkEngineServicePort,
+        P: LinkedServicePort,
+    {
         let mut calls = 0_usize;
-        let result = memory_factory::new(kit.clone(), linked, || {
+        let result = memory_factory::new(kit.clone(), linked, |_| {
             let bytes = live.get(calls).copied().unwrap_or(usize::MAX);
             calls += 1;
             HeapBytes::from(bytes)
@@ -768,6 +780,7 @@ impl ScratchReplay {
     }
 }
 
+/// Compose a measured registration for each heap trace.
 fn memory_language(
     kit: ComponentKit,
     walk: BatchWalkFactory<ComponentKit>,
@@ -778,7 +791,7 @@ fn memory_language(
         walk: walk,
         project: connection_fake::ConnProject,
         dictionaries: fixture_symbols::new(kit.clone()),
-        cells:ryo_relations::cells::factory::new(Off),catalog:fixture_terms::catalog(kit.clone()),description:numbering::description(kit.clone()),instruments: kit.clone(),
-        register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),fixture_trees::new(kit.clone()),kit.clone()),
+        cells:ryo_relations::cells::factory::new(kit.clone()),catalog:fixture_terms::catalog(kit.clone()),description:numbering::description(kit),instruments: kit.clone(),
+        register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),kit.clone()),fixture_trees::new(kit.clone()),kit.clone()),
     )
 }

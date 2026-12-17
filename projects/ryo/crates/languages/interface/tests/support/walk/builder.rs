@@ -259,14 +259,7 @@ impl<
 > ReplayCase<RecordingKit, (RecordingKit, F)> for ScratchReplay
 {
     const OPERATION: OperationId = OperationId::new("language.walk.scratch_shrink");
-    type Prepared = (
-        LanguageConnection<W, P>,
-        Vec<u8>,
-        Vec<u8>,
-        HeapBytes,
-        [usize; 3],
-        ComponentKit,
-    );
+    type Prepared = ScratchInput<W, P>;
     type Expected = String;
     type Output<'a> = (Result<ScratchShrinkReport, ScratchShrinkError>, usize);
 
@@ -351,3 +344,13 @@ impl<
         );
     }
 }
+
+/// One linked worker, the two file samples, retained budget, heap trace and recorder.
+pub(crate) type ScratchInput<W, P> = (
+    LanguageConnection<W, P>,
+    Vec<u8>,
+    Vec<u8>,
+    HeapBytes,
+    [usize; 3],
+    ComponentKit,
+);

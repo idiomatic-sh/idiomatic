@@ -16,10 +16,9 @@ use ryo_tree::trees::interface::TreesServicePort;
 
 /// Bind the worker factory to its grammar and the caller's visit policies.
 pub fn new<I, W, D, S, T, E>(
-    checked: CheckedVocabulary,
+    checked: CheckedVocabulary<W::Worker, D>,
     workers: W,
-    walk: W::Worker,
-    readers: ReaderParts<D, S, T, E>,
+    readers: ReaderParts<S, T, E>,
     instruments: I,
     catalog: impl CatalogServicePort + Send + Sync + 'static,
     description: impl DescriptionServicePort + Send + Sync + 'static,
@@ -32,13 +31,5 @@ where
     D: InternServicePort<Instruments = I>,
     S: TokenWordsServicePort + Send + Sync + 'static,
 {
-    NumberedService::new(
-        checked,
-        workers,
-        walk,
-        readers,
-        instruments,
-        catalog,
-        description,
-    )
+    NumberedService::new(checked, workers, readers, instruments, catalog, description)
 }

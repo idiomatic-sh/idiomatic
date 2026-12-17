@@ -72,6 +72,7 @@ pub(crate) struct WalkFileState<'f> {
 
 /// Token-link filler for `BatchWalk<I>`.
 struct BatchTokenLinkFill<I> {
+    /// Recorder for this token-link request.
     instruments: I,
 }
 ryo_language::fills! {
@@ -311,6 +312,15 @@ impl<D: Dictionaries> LayerObservation<D> {
             })
             .collect()
     }
+    /// Check that interning a note in one layer preserves the other.
+    pub(crate) fn inspect(&mut self, fact: &mut Dictionary, named: &Dictionary, bytes: &[u8]) {
+        self.fact = self.ordinary_slots(fact);
+        self.named = self.ordinary_slots(named);
+        let path = TextBytes::from(bytes);
+        let inserted = self.dictionaries.intern(fact, path);
+        self.independent = self.dictionaries.find(fact, path) == TextLookup::Found(inserted)
+            && self.dictionaries.find(named, path) == TextLookup::Missing;
+    }
 }
 impl<D: Dictionaries> NumberedConsumer for LayerObservation<D> {
     type Session<'a, F>
@@ -322,18 +332,12 @@ impl<D: Dictionaries> NumberedConsumer for LayerObservation<D> {
 impl<D: Dictionaries, F: FactSource> ConsumeServicePort for Bound<'_, LayerObservation<D>, F> {
     fn consume(self, file: NumberedFile<'_>, _symbols: &mut Symbols) {
         let observed = self.0;
-        assert_eq!(self.1.completeness(), file.completeness);
+        assert_eq!(
+            self.1.completeness(),
+            file.completeness,
+            "model and receipt must agree"
+        );
         observed.inspect(file.fact_words, file.named_words, file.notes.as_ref());
-    }
-}
-impl<D: Dictionaries> LayerObservation<D> {
-    pub(crate) fn inspect(&mut self, fact: &mut Dictionary, named: &Dictionary, bytes: &[u8]) {
-        self.fact = self.ordinary_slots(fact);
-        self.named = self.ordinary_slots(named);
-        let path = TextBytes::from(bytes);
-        let inserted = self.dictionaries.intern(fact, path);
-        self.independent = self.dictionaries.find(fact, path) == TextLookup::Found(inserted)
-            && self.dictionaries.find(named, path) == TextLookup::Missing;
     }
 }
 

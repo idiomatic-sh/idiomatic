@@ -802,10 +802,10 @@ struct MethodDiagnostics<D> {
 
 impl<D: DiagnosticsServicePort + Clone + Send + Sync + 'static> MethodDiagnostics<D> {
     crate::fills! {
-        method MethodDiagnostics, owner, kit = &owner.instruments;
+        method MethodDiagnostics, self, kit = &self.instruments;
         fn fill(file: &mut CountingState<'_>, words: &mut Dictionary, rows: &mut impl Rows<SyntaxErrorRow>) {
 
-            for row in owner.diagnostics
+            for row in self.diagnostics
                 .write_diagnostics(FileDiagnostics::from(file.tree), file.file, words){rows.write(row);}
         }
     }

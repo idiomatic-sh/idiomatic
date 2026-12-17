@@ -7,9 +7,9 @@ use ryo_tree::tree_read::interface::TreeReadServicePort;
 /// the engine writer and only the parser's reusable buffers.
 pub trait SyntaxReadServicePort<I: Instruments>: Sized + Send + Sync + 'static {
     /// Private parser buffers kept across files by the owning worker.
-    type Scratch: Default + 'static;
+    type Scratch: 'static;
     /// Allocate scratch for an independent reader.
-    fn scratch(&self)->Self::Scratch;
+    fn scratch(&self) -> Self::Scratch;
     /// The writer and scratch stay borrowed until this reader is dropped.
     type Reader<'a, Tree: TreeReadServicePort>: ReadServicePort
         + From<(&'a Self, &'a mut Tree, &'a mut Self::Scratch)>;

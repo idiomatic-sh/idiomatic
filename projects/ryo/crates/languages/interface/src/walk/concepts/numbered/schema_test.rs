@@ -1,7 +1,6 @@
 //! Registration rejects invalid names before selecting the symbol table.
 use super::schema::CheckedVocabulary;
 use super::service_test;
-use std::cell::Cell;
 use super::service_test::{DuplicateFixedWalk, EmptyFixedWalk, SpelledWalk};
 use crate::author::errors::FixedNamesError;
 use crate::author::types::FixedWord;
@@ -11,6 +10,7 @@ use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
+use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -23,9 +23,14 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
         SpelledWalk
     };
     let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
-    let author = crate::author::factory::new(dictionaries.clone(), Off);
     let worker = workers.worker();
-    let walk = CheckedVocabulary::try_from((&worker, author, &Off)).expect("unique vocabulary");
+    let walk = CheckedVocabulary::try_from((
+        worker,
+        dictionaries.clone(),
+        crate::author::factory::new,
+        &Off,
+    ))
+    .expect("unique vocabulary");
     assert_eq!(calls.load(Ordering::Relaxed), 1);
     let layer = dictionaries.layer(&walk.base);
     // Registration reserves slot zero for empty text before the one declared spelling.

@@ -2,6 +2,15 @@
 use crate::author::types::{ByteSlice, SourcePath};
 use ryo_table::table::types::Count;
 
+/// Which allocator reading is required at a sampling boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HeapReading {
+    /// High-water mark since the parse sample began, including freed parser buffers.
+    Peak,
+    /// Storage still allocated after a file has been released.
+    Live,
+}
+
 /// Peak or budgeted heap size measured in bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct HeapBytes(usize);

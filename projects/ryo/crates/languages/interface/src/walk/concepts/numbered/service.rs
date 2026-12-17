@@ -50,7 +50,7 @@ use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::FrozenDictionary;
+
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::KindBits;
@@ -171,16 +171,10 @@ where
     catalog: A,
     /// Metadata about each declared relation.
     description: B,
-    /// Registration instance used exclusively for metadata.
-    walk: W::Worker,
+    /// Grammar, checked worker and dictionary retained as a single registration.
+    registration: CheckedVocabulary<W::Worker, D>,
     /// Shared spelling policy supplied at registration.
     table: S,
-    /// Factory for per-worker dictionaries.
-    dictionaries: D,
-    /// Grammar and fixed names validated once before the language was published.
-    vocabulary: WalkVocabulary,
-    /// Frozen base dictionary containing `""` at slot 0 followed by checked fixed names.
-    base: FrozenDictionary,
     /// Measuring adapter injected at link time.
     instruments: I,
 }
@@ -292,26 +286,21 @@ where
 {
     /// Bind the validated language to its selected reader policies.
     pub(super) fn new(
-        checked: CheckedVocabulary,
+        checked: CheckedVocabulary<W::Worker, D>,
         workers: W,
-        walk: W::Worker,
-        readers: ReaderParts<D, S, Trees, E>,
+        readers: ReaderParts<S, Trees, E>,
         instruments: I,
         catalog: A,
         description: B,
     ) -> Self {
-        let CheckedVocabulary { vocabulary, base } = checked;
         Self {
             workers,
             trees: readers.trees,
             visits: readers.visits,
             catalog,
             description,
-            walk,
+            registration: checked,
             table: readers.tokens,
-            dictionaries: readers.dictionaries,
-            vocabulary,
-            base,
             instruments,
         }
     }
@@ -341,8 +330,8 @@ where
     /// registration cannot safely reuse the frozen dictionary or cached facts.
     fn try_worker(&self) -> Result<W::Worker, WalkError> {
         let worker = self.workers.worker();
-        if worker.configuration_identity() != self.walk.configuration_identity()
-            || worker.vocabulary() != self.vocabulary
+        if worker.configuration_identity() != self.registration.walk.configuration_identity()
+            || worker.vocabulary() != self.registration.vocabulary
         {
             return Err(WalkError::WorkerMismatch);
         }
@@ -354,16 +343,20 @@ where
         let instruments = &self.instruments;
         let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
         let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
-        let fact_words = self.dictionaries.layer(&self.base);
-        let named_words = self.dictionaries.layer(&self.base);
+        let fact_words = self
+            .registration
+            .dictionaries
+            .layer(&self.registration.base);
+        let named_words = self
+            .registration
+            .dictionaries
+            .layer(&self.registration.base);
         instruments.leave(layer_start, &[]);
         let reader = Self::Typed::new(
-            &self.walk,
+            &self.registration,
             &self.instruments,
-            &self.vocabulary,
             ReaderParts {
                 trees: &self.trees,
-                dictionaries: &self.dictionaries,
                 visits: &self.visits,
                 tokens: &self.table,
             },
@@ -395,31 +388,32 @@ where
             .copied()
             .filter(|&relation| self.description.provenance_of(relation) == Provenance::Trees)
             .filter(|&relation| {
-                self.walk.coverage(relation) != Coverage::Absent(AbsenceCause::NotYetRead)
+                self.registration.walk.coverage(relation)
+                    != Coverage::Absent(AbsenceCause::NotYetRead)
             })
             .filter_map(|relation| match self.description.promise_of(relation) {
                 RelationPromise::Baseline => None,
                 RelationPromise::Optional(capability) => Some(capability),
             })
             .collect();
-        promised.extend_from_slice(self.walk.capabilities());
+        promised.extend_from_slice(self.registration.walk.capabilities());
         promised
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
-        self.walk.configuration_identity()
+        self.registration.walk.configuration_identity()
     }
     fn coverage(&self, relation: Relation) -> Coverage {
-        self.walk.coverage(relation)
+        self.registration.walk.coverage(relation)
     }
     fn includes_expansions(&self, relation: Relation) -> Expansions {
-        self.walk.includes_expansions(relation)
+        self.registration.walk.includes_expansions(relation)
     }
     fn kind_count(&self) -> Count {
         W::Worker::KIND_COUNT
     }
     fn named_declarations(&self) -> &'static [FileRelation] {
-        self.walk.named_declarations()
+        self.registration.walk.named_declarations()
     }
     type Reader<'a>
         = TypedWalkReader<'a, W, I, D, S, Trees, E>
@@ -434,7 +428,7 @@ where
         PROJECTIONS
     }
     fn recognizes(&self, path: SourcePath<'_>) -> Recognition {
-        self.walk.recognizes(path)
+        self.registration.walk.recognizes(path)
     }
     fn render_support(&self) -> RenderSupport {
         match <W::Worker as Fillers>::Renderer::RENDER {
@@ -443,22 +437,22 @@ where
         }
     }
     fn skips(&self) -> &'static [SkippedDirectory] {
-        self.walk.skips()
+        self.registration.walk.skips()
     }
     fn source_words(&self) -> SourceWords {
-        self.walk.source_words()
+        self.registration.walk.source_words()
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
-        self.walk.spells(kind)
+        self.registration.walk.spells(kind)
     }
     fn unknown_reasons(&self) -> &'static [UnknownName] {
-        self.walk.unknown_reasons()
+        self.registration.walk.unknown_reasons()
     }
     fn uses_project(&self) -> ProjectUse {
-        self.walk.uses_project()
+        self.registration.walk.uses_project()
     }
     fn vocabulary(&self) -> WalkVocabulary {
-        self.walk.vocabulary()
+        self.registration.walk.vocabulary()
     }
 }
 
@@ -570,8 +564,7 @@ where
             if usize::from(visits) != 1 || usize::from(publications) != 1 {
                 return Err(WalkError::Unsupported);
             }
-            reader.visits.validate(visits)?;
-            Ok(elements)
+            reader.visits.validate(visits).map(|()| elements)
         })();
         let result = match checked {
             Ok(elements) => {
@@ -654,20 +647,19 @@ where
 {
     /// Bind the checked worker and its two spelling layers to the reader.
     pub(super) fn new(
-        walk: &'a W::Worker,
+        registration: &'a CheckedVocabulary<W::Worker, D>,
         instruments: &'a I,
-        vocabulary: &'a WalkVocabulary,
-        readers: ReaderParts<&'a D, &'a S, &'a Trees, &'a E>,
+        readers: ReaderParts<&'a S, &'a Trees, &'a E>,
         worker: Result<W::Worker, WalkError>,
         fact_words: Dictionary,
         named_words: Dictionary,
     ) -> Self {
         Self {
-            walk,
+            walk: &registration.walk,
             instruments,
-            vocabulary,
+            vocabulary: &registration.vocabulary,
             trees: readers.trees,
-            dictionaries: readers.dictionaries,
+            dictionaries: &registration.dictionaries,
             visits: readers.visits,
             release: TreeLifetime::File,
             tree: readers.trees.empty(),

@@ -46,7 +46,7 @@ use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{ByteSpan, Position};
-use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_read::types::{Element, FileSummary};
 use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 use std::collections::HashMap;
@@ -743,18 +743,27 @@ impl Counterexample<WalkReplay> for WalkObserved {
     }
 }
 
-fn visit_batch_reader<R: NumberedReaderServicePort, C: NumberedConsumer>(
+/// Bind a batch consumer before replaying its file request.
+fn visit_batch_reader<R, C>(
     reader: &mut R,
     req: VisitRequest<'_>,
     symbols: &mut Symbols,
-    c: &mut C,
-) -> Result<(), WalkError> {
-    R::Session::from((reader, c)).visit(req, symbols)
+    consumer: &mut C,
+) -> Result<(), WalkError>
+where
+    R: NumberedReaderServicePort,
+    C: NumberedConsumer,
+{
+    R::Session::from((reader, consumer)).visit(req, symbols)
 }
-pub(crate) fn bind<I: Instruments>(
+/// Bind one recorded worker to its replay driver.
+pub(crate) fn bind<I>(
     kit: I,
     workers: BatchWalkFactory<I>,
-) -> Result<impl NumberedServicePort, FixedNamesError> {
+) -> Result<impl NumberedServicePort, FixedNamesError>
+where
+    I: Instruments,
+{
     let token_kit = kit.clone();
     crate::numbering::new(
         workers,
@@ -766,7 +775,7 @@ pub(crate) fn bind<I: Instruments>(
             )
         },
         kit.clone(),
-        crate::fixture_trees::new(kit.clone()),
+        crate::fixture_trees::new(kit),
         crate::visit_fixture::cells(),
     )
 }

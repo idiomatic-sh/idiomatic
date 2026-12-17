@@ -7,8 +7,8 @@ use super::errors::{
 use super::interface::ParseMemoryServicePort;
 use super::types::ParseMemoryMultiplier;
 use super::types::{
-    BrokenManifestProbe, HeapBytes, ParseMemoryReport, ParseMemorySample, ScratchShrinkReport,
-    ScratchShrinkSample,
+    BrokenManifestProbe, HeapBytes, HeapReading, ParseMemoryReport, ParseMemorySample,
+    ScratchShrinkReport, ScratchShrinkSample,
 };
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::SyntaxCompleteness;
@@ -112,8 +112,12 @@ impl From<&ParseMemoryReport> for Count {
     }
 }
 
-impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() -> HeapBytes>
-    ParseMemoryServicePort for ParseMemoryService<'_, I, W, P, H>
+impl<
+    I: Instruments,
+    W: WalkEngineServicePort,
+    P: LinkedServicePort,
+    H: FnMut(HeapReading) -> HeapBytes,
+> ParseMemoryServicePort for ParseMemoryService<'_, I, W, P, H>
 {
     fn check_multiplier(
         &mut self,
@@ -157,7 +161,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
                 let syntax = observed.completeness.syntax;
                 let fills = self.fills;
                 let peak_during = self.during;
-                let peak_after = (self.heap)();
+                let peak_after = (self.heap)(HeapReading::Peak);
                 let peak = if peak_after > peak_during {
                     peak_after
                 } else {
@@ -248,7 +252,7 @@ impl<I: Instruments, W: WalkEngineServicePort, P: LinkedServicePort, H: FnMut() 
                         drop(symbols);
                         Ok(RetainedVisit {
                             elements,
-                            heap: (self.heap)(),
+                            heap: (self.heap)(HeapReading::Live),
                         })
                     };
                 let warmup =
@@ -588,7 +592,7 @@ pub(super) fn refusal(error: Option<WalkError>) -> Result<(), NamingContractErro
     require_refusal(error)
 }
 
-impl<I, W, P, H: FnMut() -> HeapBytes> NumberedConsumerServicePort
+impl<I, W, P, H: FnMut(HeapReading) -> HeapBytes> NumberedConsumerServicePort
     for ParseMemoryService<'_, I, W, P, H>
 {
     type Session<'a, F>
@@ -615,7 +619,7 @@ impl<'a, S, F> From<(&'a mut S, &'a mut F)> for ProbeReader<'a, S, F> {
         Self::with(probe, facts)
     }
 }
-impl<I, W, P, H: FnMut() -> HeapBytes, F: FileFactsServicePort> ConsumeServicePort
+impl<I, W, P, H: FnMut(HeapReading) -> HeapBytes, F: FileFactsServicePort> ConsumeServicePort
     for ProbeReader<'_, ParseMemoryService<'_, I, W, P, H>, F>
 {
     fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
@@ -629,7 +633,7 @@ impl<I, W, P, H: FnMut() -> HeapBytes, F: FileFactsServicePort> ConsumeServicePo
             Reading::Peak => {
                 probe.fills = self.facts.fills_are_complete();
                 let _tree = hint::black_box(file.tree);
-                probe.during = (probe.heap)();
+                probe.during = (probe.heap)(HeapReading::Peak);
             }
             Reading::Seen => {
                 let _notes = hint::black_box(file.notes);

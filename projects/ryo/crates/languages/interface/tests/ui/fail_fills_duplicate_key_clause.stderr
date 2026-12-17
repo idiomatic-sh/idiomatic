@@ -6,6 +6,6 @@ error[E0080]: evaluation panicked: fills! key clause names the same column more 
 70 | |     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
 71 | |     key(Column::TokenLink(TokenLinkColumn::Source)) |_file, _words, _key, _rows| {}
 72 | | }
-   | |_^ evaluation of `<_::BoundReader<'_, DuplicateKeyItem<I>, Out> as ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort>::KEYS::_` failed here
+   | |_^ evaluation of `<_::BoundReader<'_, DuplicateKeyItem<I>, Out, Selector> as ryo_language::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort>::KEYS::_` failed here
    |
    = note: this error originates in the macro `$crate::panic::panic_2021` which comes from the expansion of the macro `ryo_language::fills` (in Nightly builds, run with -Z macro-backtrace for more info)

@@ -63,11 +63,10 @@ impl<I: Instruments> WalkServicePort for WalkService<'_, I> {
 #[macro_export]
 macro_rules! fills {
     (
-        method $item:ident, $this:ident, $worker:ident = $selected:expr;
+        method $item:ident, $self:ident, $worker:ident = $selected:expr;
         fn $method:ident($( $arg:ident: $ty:ty ),* $(,)?) $body:block
     ) => {
-        fn $method(&self, $( $arg: $ty ),*) {
-            let $this=self;
+        fn $method(&$self, $( $arg: $ty ),*) {
             let $worker = $selected;
             $crate::fills!(@measure $worker, $item.$method, $body)
         }

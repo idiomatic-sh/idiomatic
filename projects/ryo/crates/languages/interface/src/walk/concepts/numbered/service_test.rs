@@ -7,7 +7,10 @@ use crate::author::errors::FixedNamesError;
 use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
 use crate::author::types_test::author_fixture;
-use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::file_visit::interface::{
+    FileVisitServicePort, ParsedVisitServicePort,
+};
+use crate::connection::concepts::file_visit::types::NumberedVisitState;
 use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
@@ -26,6 +29,7 @@ use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
 use core::fmt::Debug;
 use instrumentation::Instruments;
+use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
 
 use crate::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
@@ -1016,9 +1020,13 @@ where
     S: TokenWordsServicePort + Send + Sync + 'static,
 {
     let cells = ryo_relations::cells::factory::new(kit.clone());
-    let author = ryo_language::author::factory::new(dictionaries.clone(), kit.clone());
     let worker = workers.worker();
-    let checked = CheckedVocabulary::try_from((&worker, author, &kit))?;
+    let checked = CheckedVocabulary::try_from((
+        worker,
+        dictionaries,
+        ryo_language::author::factory::new,
+        &kit,
+    ))?;
     let visits = file_visit::factory::new(
         facts::factory::new(filler_writer::factory::new(cells, kit.clone()), kit.clone()),
         kit.clone(),
@@ -1028,9 +1036,7 @@ where
     Ok(super::factory::new(
         checked,
         workers,
-        worker,
         ReaderParts {
-            dictionaries,
             tokens: select_table(),
             trees,
             visits,
@@ -1039,4 +1045,105 @@ where
         catalog,
         description,
     ))
+}
+
+/// A permissive adapter that accepts every count but never publishes a file.
+#[derive(Clone)]
+struct DroppedModel(Arc<AtomicUsize>);
+
+impl FileVisitServicePort<Recorder> for DroppedModel {
+    fn validate(&self, _: Count) -> Result<(), WalkError> {
+        Ok(())
+    }
+    type Session<'a, 'b, W, L, T, C>
+        = Self
+    where
+        Self: 'a,
+        'b: 'a,
+        W: Fillers<Instruments = Recorder> + 'a,
+        L: TreeLookupServicePort + 'a,
+        T: TokenWordsServicePort + 'a,
+        C: NumberedConsumer + 'a;
+}
+
+impl<W, L, T, C>
+    From<(
+        &Self,
+        &W,
+        &FieldNames,
+        &mut NumberedVisitState<'_>,
+        &mut C,
+        &L,
+        &T,
+    )> for DroppedModel
+{
+    fn from(
+        parts: (
+            &Self,
+            &W,
+            &FieldNames,
+            &mut NumberedVisitState<'_>,
+            &mut C,
+            &L,
+            &T,
+        ),
+    ) -> Self {
+        parts.0.clone()
+    }
+}
+
+impl<W> ParsedVisitServicePort<W> for DroppedModel
+where
+    W: Fillers,
+{
+    fn visit<'file>(&mut self, _: ParsedFile<'file, &mut W::File<'file>>)
+    where
+        W: 'file,
+    {
+        let _prior = self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn unchecked_visit_policy_cannot_hide_a_dropped_model_or_receive_the_second_callback() {
+    let kit = Recorder::default();
+    let worker_kit = kit.clone();
+    let workers = move || GatedWalk::recorded(&worker_kit, Metadata::Words);
+    let calls = Arc::new(AtomicUsize::default());
+    let checked = CheckedVocabulary::try_from((
+        workers.worker(),
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
+        crate::author::factory::new,
+        &kit,
+    ))
+    .expect("valid grammar");
+    let walk = super::factory::new(
+        checked,
+        workers,
+        ReaderParts {
+            tokens: crate::author::concepts::token_words::factory::new(
+                author_fixture::table(),
+                kit.clone(),
+            ),
+            trees: crate::author::types_test::fixture_trees::new(kit.clone()),
+            visits: DroppedModel(Arc::clone(&calls)),
+        },
+        kit.clone(),
+        crate::author::types_test::fixture_terms::catalog(kit.clone()),
+        ryo_relations::description::factory::new(kit),
+    );
+    let mut reader = walk.open();
+    let mut consumer = ForwardedVisits::default();
+    let mut symbols = Symbols::default();
+    for (path, count) in [("ok.demo", 1), ("duplicate.demo", 2)] {
+        let result = deliver(
+            &mut reader,
+            test_visit(path, 1, LanguageNaming::Detected),
+            &mut symbols,
+            &mut consumer,
+        );
+        assert_eq!(result, Err(WalkError::Unsupported));
+        assert_eq!(calls.load(Ordering::SeqCst), count);
+        assert_eq!(consumer.0, 0);
+    }
 }

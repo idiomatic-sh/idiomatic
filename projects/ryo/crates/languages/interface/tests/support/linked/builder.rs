@@ -1,7 +1,7 @@
 //! Captured primary file roles and project entry inventories.
 use crate::language_capture;
 use crate::linked_fake::MANIFEST_NAMES;
-use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::files::interface::FilesServicePort as _;
 use ryo_language::author::types::{FilePath, PrimaryFileRole, ProjectDependencies, SourcePath};
 
 use ryo_replay::{
