@@ -3,7 +3,6 @@ why = "Kernel service selection belongs in Ryo's development tooling so the shar
 templates = [
   { template = "manifest", file = "Cargo.toml", description = "Limit the private library to its four kernel services and instruments." },
   { template = "guide", file = "README.md", description = "Explain how to use the library as a development dependency." },
-  { template = "library", file = "src/lib.rs", description = "Publish the fixture API and wire its tests." },
   { template = "composition", file = "src/fixtures.rs", description = "Expose the typed collector with a caller-selected recorder." },
   { template = "proof", file = "src/lib_test.rs", description = "Check observed rows and reports." },
 ]
@@ -30,10 +29,9 @@ then.findings = [{ rule = "test-function", path = "fixtures/src/lib_test.rs" }]
 
 [[scenarios]]
 id = "private-library"
-scenario = "All five roles belong to the fixture crate."
+scenario = "All four roles belong to the fixture crate."
 given.files.'fixtures/README.md' = "# Fixture usage"
-given.files.'fixtures/src/lib.rs' = '#![doc = include_str!("../README.md")] pub use fixtures::{Collect, catalog, cells, collect, description, dictionaries, terms, trees}; mod fixtures; #[cfg(test)] mod lib_test;'
-given.files.'fixtures/src/fixtures.rs' = 'pub fn collect(kit: impl Instruments) -> Collect<impl CellsServicePort> { Collect::new(cells(kit)) }'
+given.files.'fixtures/src/fixtures.rs' = '#[cfg(test)] mod lib_test; pub fn collect(kit: impl Instruments) -> Collect<impl CellsServicePort> { Collect::new(cells(kit)) }'
 given.files.'fixtures/src/lib_test.rs' = '#[test] fn keeps_reports_separate() {}'
 given.files.'fixtures/Cargo.toml' = '''
 [package]
@@ -48,6 +46,7 @@ description = "Ryo host wiring and typed row observations for provider tests and
 
 [lib]
 name = "ryo_provider_fixtures"
+path = "src/fixtures.rs"
 
 [dependencies]
 idiomatic-instrumentation = { path = "../../../../tools/perf/instrumentation/interface" }
