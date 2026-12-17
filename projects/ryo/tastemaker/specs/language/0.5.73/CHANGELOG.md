@@ -1,3 +1,7 @@
+## 0.5.73
+
+Verify the exact project input position when a provider also needs a registrar policy. Reject shifted and substituted inputs.
+
 ## 0.5.72
 
 Adopt relation-member 0.1.10 for keyed reader bindings.

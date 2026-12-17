@@ -19,8 +19,9 @@ let calls = select c.owner as owner, c.stmt as stmt, c.call as call from callees
 let arguments = select c.owner as owner, e.id as id from calls as c join children as e on c.call = e.parent where e.kind = "arg-list";
 let values = select a.owner as owner, c.id as id, c.pos as pos, c.kind as kind from arguments as a join children as c on a.id = c.parent;
 let arity = group-count(from=values, keys=["owner"], count="total", distinct="id");
-let last = select r.owner as owner, r.id as id from values as l join values as r on l.owner = r.owner where l.pos < r.pos and r.kind = "path-expr";
-let chosen = select l.owner as owner, l.id as id from last as l join arity as a on l.owner = a.owner where a.total = 2;
+let predecessors = select r.owner as owner, r.id as id, l.id as previous from values as l join values as r on l.owner = r.owner where l.pos < r.pos and r.kind = "path-expr";
+let positions = group-count(from=predecessors, keys=["owner","id"], count="before", distinct="previous");
+let chosen = select l.owner as owner, l.id as id from positions as l join arity as a on l.owner = a.owner where l.before = 1 and (a.total = 2 or a.total = 3);
 let paths-used = select l.owner as owner, r.id as id from chosen as l join children as r on l.id = r.parent where r.kind = "path";
 let forwarded = select l.owner as owner, r.target as name from paths-used as l join "reference" as r on l.id = r.occurrence;
 
@@ -76,7 +77,7 @@ emit missing subject "file" key("span");
 [diagnostic]
 primary = "span"
 message = "Provider new must pass its second input or its project() result unchanged to one build_project call."
-help = "Bind project directly to build_project(kit, inputs). Use the caller's immutable dependency parameter or a fresh immutable binding from dependencies.project()."
+help = "Forward inputs in the second slot of build_project, before any additional registrar policy. Use the caller's immutable dependency parameter or a fresh immutable binding from dependencies.project()."
 
 [given]
 include = ["src/factory.rs"]
@@ -205,3 +206,27 @@ pub fn new<I, D, R>(dependencies: D, dictionaries: T, registrar: &mut R) {
     register(registrar, walk, project, dictionaries);
 }
 '''
+
+[[scenarios]]
+id = "registrar-policy"
+scenario = "Forward selected inputs before the table supplied by the registrar."
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let inputs = selected.project(); let table = registrar.symbol_table(); let project = build_project(kit, inputs, table); }'
+then.findings = []
+
+[[scenarios]]
+id = "replaced-inputs"
+scenario = "A policy after the project argument cannot disguise a replacement."
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let inputs = selected.project(); let table = registrar.symbol_table(); let project = build_project(kit, other, table); }'
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "shifted-inputs"
+scenario = "Supplying the inputs in the last slot cannot mask another value in the second."
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let inputs = selected.project(); let table = registrar.symbol_table(); let project = build_project(kit, table, inputs); }'
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "unassigned-extra-slot"
+scenario = "Reject additional arguments outside the supported constructor shapes."
+given.files."src/factory.rs" = 'pub fn new(selected: D, other: T, registrar: &mut R) { let inputs = selected.project(); let table = registrar.symbol_table(); let project = build_project(kit, inputs, table, other); }'
+then.findings = [{ path = "src/factory.rs", line = 1 }]

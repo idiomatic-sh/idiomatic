@@ -1,3 +1,7 @@
+## 0.4.83
+
+Apply the project input position check in language 0.5.73.
+
 ## 0.4.82
 
 Adopt the typed syntax expectation table from language 0.5.72.
