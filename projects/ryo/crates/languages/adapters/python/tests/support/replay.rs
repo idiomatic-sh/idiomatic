@@ -579,6 +579,7 @@ fn register_syntax(suite: &mut Suite, root: &Path, diagnostics: &Path) -> Result
         Comment at "ryo_python::outbound::syntax::adapters::ruff_python_parser::adapter::SyntaxRuffPythonParserAdapter.read" => ("syntax.read", "comment", "input.py"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "python.worker.reset" => ("worker.reset", "comment", "input.py"),
         Comment at "python.walk.syntax" => ("walk.syntax", "comment", "input.py"),
     );
     Ok(())
