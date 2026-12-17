@@ -1,0 +1,38 @@
+//! Symbols and paths occupy independent namespaces in a shared answer dictionary.
+use crate::subject::answers::interface::AnswersServicePort as _;
+use crate::subject::answers::types::{AnswerText, AnswerWord, AnswerWords};
+use instrumentation::Off;
+use ryo_language::author::types::SourcePath;
+use ryo_symbols::lookup::types::TextBytes;
+use ryo_table::table::types::CellWord;
+
+#[test]
+fn public_contract() {
+    let publisher = crate::subject::answers::factory::new(Off);
+    let words = AnswerWords::default();
+    let invalid = publisher.intern_symbol(&words, TextBytes::from(&[0xff_u8][..]));
+    assert!(invalid.is_err());
+    let symbol = publisher
+        .intern_symbol(&words, TextBytes::from(&b"name"[..]))
+        .expect("valid");
+    let path = publisher
+        .intern_path(&words, SourcePath::from("file.py"))
+        .expect("path");
+    assert_eq!(u32::from(symbol), 0);
+    assert_eq!(u32::from(path), 0);
+    let shared = words.clone();
+    let read = publisher.read(&shared);
+    let first = CellWord::from(0_u64);
+    assert_eq!(
+        publisher.text(&read, first),
+        AnswerWord::Known(AnswerText::from("name".to_owned()))
+    );
+    assert_eq!(
+        publisher.path(&read, first),
+        AnswerWord::Known(AnswerText::from("file.py".to_owned()))
+    );
+    assert_eq!(
+        publisher.text(&read, CellWord::from(u64::MAX)),
+        AnswerWord::Unknown
+    );
+}

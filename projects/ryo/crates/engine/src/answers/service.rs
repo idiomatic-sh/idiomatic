@@ -1,0 +1,736 @@
+//! Publish retained materialized rows and certified locations.
+use super::interface::LocationsServicePort;
+use super::interface::{AnswersServicePort, AnswersSessionServicePort};
+use super::types::AdmittedFiles;
+use super::types::AnswerPlace;
+use super::types::AnswerPlaces;
+use super::types::AnswerText;
+use super::types::AnswerWord;
+use super::types::AnswerWords;
+use super::types::AnswerWordsRead;
+use super::types::AnswerWordsStorage;
+use super::types::CertifiedLocationContext;
+use super::types::LocatedBatch;
+use super::types::NodeOrigin;
+use super::types::PathOrdinal;
+use super::types::PublishAnswers;
+use super::types::RowAdmission;
+use super::types::StoredText;
+use super::types::TypedCandidate;
+use super::types::TypedWord;
+use crate::scan::constants::{
+    FINDING_NO_SOURCE_ORIGIN, LOCATION_FILE_COLUMN, LOCATION_NODE_COLUMN, LOCATION_SPAN_COLUMN,
+    NODE_NO_SOURCE_ORIGIN, NULL_WORD,
+};
+use crate::scan::errors::FileRefusal;
+use crate::scan::types::AbsentWord;
+use crate::scan::types::RowKeeping;
+use crate::scan::types::{ScanOutcome, ScanPoint};
+use crate::screen::types::LocationColumn;
+use core::borrow::Borrow;
+use core::cmp::Ordering;
+use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
+use core::marker::PhantomData;
+use core::ops::Index;
+use instrumentation::Instruments;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::types::NodeTable;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
+use ryo_relations::cells::types::{FileId, Flag, Integer};
+use ryo_symbols::lookup::types::{TextBytes, TextId};
+use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{
+    AnswerLocation, ByteSpan, CellKind, CellWord, ColumnName, Half, Offset, Position, RowCount,
+    RowNumber, ShapeColumn,
+};
+use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use ryo_tree::locate::types::{Line, LineColumn};
+use ryo_tree::tree_read::types::Element;
+use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
+use std::sync::{PoisonError, RwLockWriteGuard};
+
+impl StoredText {
+    /// Clones the text into an owned [`AnswerText`].
+    #[must_use = "Return or compare the owned AnswerText."]
+    fn to_answer_text(&self) -> AnswerText {
+        AnswerText::from(self.0.as_ref().to_owned())
+    }
+}
+
+impl AnswerWordsStorage {
+    /// Interns a repository path and returns its compact origin ordinal.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ToolMessage`] if the path table overflows `u32`.
+    fn intern_path(&mut self, path: SourcePath<'_>) -> Result<PathOrdinal, ToolMessage> {
+        let path_str = path.as_ref();
+        if let Some(&existing) = self.path_ids.get(path_str) {
+            return Ok(existing);
+        }
+        let raw =
+            u32::try_from(self.paths.len()).map_err(|err| ToolMessage::from(err.to_string()))?;
+        let ordinal = PathOrdinal::from(raw);
+        let key = StoredText::from(path_str);
+        self.paths.push(key.clone());
+        let _old = self.path_ids.insert(key, ordinal);
+        Ok(ordinal)
+    }
+
+    /// Validates UTF-8 and interns a symbol spelling by content, returning its answer `TextId`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ToolMessage`] if `bytes` is not valid UTF-8 or the symbol table overflows `u32`.
+    fn intern_symbol_bytes(&mut self, bytes: TextBytes<'_>) -> Result<TextId, ToolMessage> {
+        let raw: &[u8] = bytes.into();
+        let text = core::str::from_utf8(raw).map_err(|err| ToolMessage::from(err.to_string()))?;
+        if let Some(&existing) = self.symbol_ids.get(text) {
+            return Ok(existing);
+        }
+        let raw_id =
+            u32::try_from(self.symbols.len()).map_err(|err| ToolMessage::from(err.to_string()))?;
+        let id = TextId::from(raw_id);
+        let key = StoredText::from(text);
+        self.symbols.push(key.clone());
+        let _old = self.symbol_ids.insert(key, id);
+        Ok(id)
+    }
+
+    /// Borrows a previously interned symbol text by answer `TextId`.
+    #[must_use = "Inspect the resolved symbol text for row comparison or decoding."]
+    fn symbol_text(&self, id: TextId) -> Option<&StoredText> {
+        match usize::try_from(u32::from(id)) {
+            Ok(idx) => self.symbols.get(idx),
+            Err(_) => None,
+        }
+    }
+
+    /// Borrows a previously interned path text by [`PathOrdinal`].
+    #[must_use = "Inspect the resolved path text for row comparison or decoding."]
+    fn path_text(&self, id: PathOrdinal) -> Option<&StoredText> {
+        match usize::try_from(u32::from(id)) {
+            Ok(idx) => self.paths.get(idx),
+            Err(_) => None,
+        }
+    }
+}
+
+impl Display for AnswerText {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.write_str(self.as_ref())
+    }
+}
+impl Borrow<str> for StoredText {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.0.as_ref()
+    }
+}
+impl Debug for PublishAnswers<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(PublishAnswers))
+            .field(stringify!(emit), &self.emit)
+            .field(stringify!(absent), &self.absent)
+            .field(stringify!(paths), &self.paths.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl AnswerWords {
+    fn write(&self) -> RwLockWriteGuard<'_, AnswerWordsStorage> {
+        self.storage.write().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+/// Comparable decoded cell value used for `OnePerKey` key matching and lexicographic tie-breaking.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum ComparableCell<'a> {
+    /// Null sentinel sorts before every non-null value.
+    Null,
+    /// Node ordered by resolved path spelling then local position.
+    Node {
+        /// Resolved file path spelling.
+        path: Option<&'a StoredText>,
+        /// Node position in the file tree.
+        pos: Position,
+    },
+    /// Symbol ordered by UTF-8 spelling.
+    Symbol(Option<&'a StoredText>),
+    /// File ordered by path spelling.
+    File(Option<&'a StoredText>),
+    /// Span ordered by start offset then end offset.
+    Span {
+        /// Start byte offset.
+        start: Offset,
+        /// End byte offset.
+        end: Offset,
+    },
+    /// Signed 64-bit integer.
+    Number(Integer),
+    /// Boolean flag.
+    Flag(Flag),
+}
+
+/// Decodes one typed word into a comparable value under the active answer dictionary.
+fn comparable_cell(
+    kind: CellKind,
+    word: TypedWord,
+    dict: &AnswerWordsStorage,
+) -> ComparableCell<'_> {
+    let raw = u64::from(word);
+    if raw == NULL_WORD {
+        return ComparableCell::Null;
+    }
+    let low = u32::try_from(raw & u64::from(u32::MAX)).unwrap_or(u32::MAX);
+    let high = u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX);
+    match kind {
+        CellKind::Node => ComparableCell::Node {
+            path: dict.path_text(PathOrdinal::from(high)),
+            pos: Position::from(low),
+        },
+        CellKind::Symbol => ComparableCell::Symbol(dict.symbol_text(TextId::from(low))),
+        CellKind::File => ComparableCell::File(dict.path_text(PathOrdinal::from(low))),
+        CellKind::Span => ComparableCell::Span {
+            start: Offset::from(high),
+            end: Offset::from(low),
+        },
+        CellKind::Number => ComparableCell::Number(Integer::from(raw.cast_signed())),
+        CellKind::Flag => ComparableCell::Flag(if raw == 0_u64 {
+            Flag::Lowered
+        } else {
+            Flag::Raised
+        }),
+    }
+}
+
+/// Compares two typed rows lexicographically by decoded value across all columns.
+fn compare_typed_rows(
+    left: &[TypedWord],
+    right: &[TypedWord],
+    columns: &[ShapeColumn],
+    dict: &AnswerWordsStorage,
+) -> Ordering {
+    for ((&lhs, &rhs), col) in left.iter().zip(right.iter()).zip(columns.iter()) {
+        let ord = comparable_cell(col.kind, lhs, dict).cmp(&comparable_cell(col.kind, rhs, dict));
+        if ord != Ordering::Equal {
+            return ord;
+        }
+    }
+    left.len().cmp(&right.len())
+}
+
+/// Tests whether one row's subject satisfies the admitted-file policy.
+#[must_use = "Skip candidate rows that return RowAdmission::Skipped."]
+fn subject_admitted(
+    admitted: AdmittedFiles<'_>,
+    subject_kind: CellKind,
+    subject_word: CellWord,
+    origin: NodeOrigin,
+) -> RowAdmission {
+    let AdmittedFiles::Listed(files) = admitted else {
+        return RowAdmission::Admitted;
+    };
+    let raw = u64::from(subject_word);
+    let kept = match subject_kind {
+        CellKind::File => {
+            if raw == NULL_WORD {
+                false
+            } else {
+                match u32::try_from(raw) {
+                    Ok(id) => files.contains(&FileId::from(id)),
+                    Err(_) => false,
+                }
+            }
+        }
+        CellKind::Node => {
+            if raw == NULL_WORD {
+                false
+            } else {
+                let file_num = match origin {
+                    NodeOrigin::File(file_id) => u32::from(file_id),
+                    NodeOrigin::InCell => u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX),
+                };
+                files.contains(&FileId::from(file_num))
+            }
+        }
+        CellKind::Symbol | CellKind::Span | CellKind::Number | CellKind::Flag => true,
+    };
+    if kept {
+        RowAdmission::Admitted
+    } else {
+        RowAdmission::Skipped
+    }
+}
+
+/// Resolves and interns one cell word during candidate typing.
+///
+/// # Errors
+///
+/// Returns [`FileRefusal::Answer`] if symbol UTF-8 or file-origin resolution fails.
+
+impl<S, R, P, L: Index<TextId, Output = [u8]>> PublicationWriter<'_, P, S, R, L> {
+    fn type_cell(
+        &self,
+        kind: CellKind,
+        cell: CellWord,
+        origin: NodeOrigin,
+        absent: AbsentWord,
+
+        paths: &[SourcePath<'_>],
+        dict: &mut AnswerWordsStorage,
+    ) -> Result<TypedWord, FileRefusal> {
+        let raw = u64::from(cell);
+        if raw == NULL_WORD {
+            return Ok(TypedWord::from(NULL_WORD));
+        }
+        match kind {
+            CellKind::Node => {
+                let file_id = match origin {
+                    NodeOrigin::File(id) => u32::from(id),
+                    NodeOrigin::InCell => u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX),
+                };
+                let file_idx = usize::try_from(file_id).unwrap_or(usize::MAX);
+                let Some(&path) = paths.get(file_idx) else {
+                    return Err(FileRefusal::Answer(ToolMessage::from(
+                        NODE_NO_SOURCE_ORIGIN.to_owned(),
+                    )));
+                };
+                let origin_id = dict.intern_path(path).map_err(FileRefusal::Answer)?;
+                let pos = raw & u64::from(u32::MAX);
+                Ok(TypedWord::from(
+                    (u64::from(u32::from(origin_id)) << 32_u32) | pos,
+                ))
+            }
+            CellKind::File => {
+                let file_idx = usize::try_from(raw)
+                    .map_err(|err| FileRefusal::Answer(ToolMessage::from(err.to_string())))?;
+                let Some(&path) = paths.get(file_idx) else {
+                    return Err(FileRefusal::Answer(ToolMessage::from(format!(
+                        "file outside the run: {raw}"
+                    ))));
+                };
+                let origin_id = dict.intern_path(path).map_err(FileRefusal::Answer)?;
+                Ok(TypedWord::from(u64::from(u32::from(origin_id))))
+            }
+            CellKind::Symbol => {
+                let sym_id = TextId::from(u32::try_from(raw).unwrap_or(u32::MAX));
+                if absent == AbsentWord::Known(sym_id) {
+                    return Ok(TypedWord::from(NULL_WORD));
+                }
+                let answer_id = dict
+                    .intern_symbol_bytes(TextBytes::from(&self.source[sym_id]))
+                    .map_err(FileRefusal::Answer)?;
+                Ok(TypedWord::from(u64::from(u32::from(answer_id))))
+            }
+            CellKind::Number | CellKind::Span | CellKind::Flag => Ok(TypedWord::from(raw)),
+        }
+    }
+}
+/// Deduplicates typed candidates according to `rows`, keeping lexicographically first payloads.
+#[must_use = "Emit the retained TypedCandidate rows into S::Answers."]
+fn retain_candidates(
+    candidates: Vec<TypedCandidate>,
+    rows: RowKeeping,
+    subject: ColumnNumber,
+    keys: &[ColumnNumber],
+    columns: &[ShapeColumn],
+    dict: &AnswerWordsStorage,
+) -> Vec<TypedCandidate> {
+    if rows == RowKeeping::EveryRow {
+        return candidates;
+    }
+    let mut index_by_key: BTreeMap<Vec<ComparableCell<'_>>, usize> = BTreeMap::new();
+    let mut kept: Vec<TypedCandidate> = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let mut identity = Vec::with_capacity(1_usize + keys.len());
+        let subj_idx = usize::try_from(u32::from(subject)).unwrap_or(usize::MAX);
+        if let (Some(&raw), Some(col)) = (candidate.words.get(subj_idx), columns.get(subj_idx)) {
+            identity.push(comparable_cell(col.kind, raw, dict));
+        }
+        for &key_col in keys {
+            let idx = usize::try_from(u32::from(key_col)).unwrap_or(usize::MAX);
+            if let (Some(&raw), Some(col)) = (candidate.words.get(idx), columns.get(idx)) {
+                identity.push(comparable_cell(col.kind, raw, dict));
+            }
+        }
+        match index_by_key.entry(identity) {
+            Entry::Vacant(slot) => {
+                let pos = kept.len();
+                let _inserted = slot.insert(pos);
+                kept.push(candidate);
+            }
+            Entry::Occupied(slot) => {
+                let pos = *slot.get();
+                if let Some(existing) = kept.get_mut(pos)
+                    && compare_typed_rows(&candidate.words, &existing.words, columns, dict)
+                        == Ordering::Less
+                {
+                    *existing = candidate;
+                }
+            }
+        }
+    }
+    kept
+}
+
+pub(super) struct AnswersService<I> {
+    instruments: I,
+}
+impl<I: Instruments> AnswersService<I> {
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+pub(super) struct PublicationWriter<'a, P, S, R, L> {
+    policy: &'a P,
+    runner: &'a mut R,
+    source: &'a L,
+    store: PhantomData<fn() -> S>,
+}
+impl<'a, P, S, R, L> PublicationWriter<'a, P, S, R, L> {
+    pub(super) fn with(policy: &'a P, runner: &'a mut R, source: &'a L) -> Self {
+        Self {
+            policy,
+            runner,
+            source,
+            store: PhantomData,
+        }
+    }
+}
+impl<'a, P, S, R, L> From<(&'a P, &'a mut R, &'a L)> for PublicationWriter<'a, P, S, R, L> {
+    fn from((policy, runner, source): (&'a P, &'a mut R, &'a L)) -> Self {
+        Self::with(policy, runner, source)
+    }
+}
+pub(super) struct LocationWriter<'a, P, S, R, L> {
+    policy: &'a P,
+    runner: &'a mut R,
+    source: &'a mut L,
+    store: PhantomData<fn() -> S>,
+}
+impl<'a, P, S, R, L> LocationWriter<'a, P, S, R, L> {
+    pub(super) fn with(policy: &'a P, runner: &'a mut R, source: &'a mut L) -> Self {
+        Self {
+            policy,
+            runner,
+            source,
+            store: PhantomData,
+        }
+    }
+}
+impl<'a, P, S, R, L> From<(&'a P, &'a mut R, &'a mut L)> for LocationWriter<'a, P, S, R, L> {
+    fn from((policy, runner, source): (&'a P, &'a mut R, &'a mut L)) -> Self {
+        Self::with(policy, runner, source)
+    }
+}
+impl<I: Instruments> AnswersServicePort for AnswersService<I> {
+    type Session<'a, S, R, L>
+        = PublicationWriter<'a, Self, S, R, L>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        R: RunServicePort<S> + 'a,
+        L: Index<TextId, Output = [u8]> + 'a;
+    type Locations<'a, S, R, L>
+        = LocationWriter<'a, Self, S, R, L>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        R: RunServicePort<S> + 'a,
+        L: FnMut(ByteSpan) -> AnswerPlace + 'a;
+    fn intern_symbol(
+        &self,
+        words: &AnswerWords,
+        bytes: TextBytes<'_>,
+    ) -> Result<TextId, ToolMessage> {
+        words.write().intern_symbol_bytes(bytes)
+    }
+    fn intern_path(
+        &self,
+        words: &AnswerWords,
+        path: SourcePath<'_>,
+    ) -> Result<PathOrdinal, ToolMessage> {
+        words.write().intern_path(path)
+    }
+
+    fn read<'a>(&self, words: &'a AnswerWords) -> AnswerWordsRead<'a> {
+        let guard = words.storage.read().unwrap_or_else(PoisonError::into_inner);
+        AnswerWordsRead { guard }
+    }
+    fn text(&self, read: &AnswerWordsRead<'_>, cell: CellWord) -> AnswerWord {
+        let raw = u64::from(cell);
+        match u32::try_from(raw) {
+            Ok(id) => match read.guard.symbol_text(TextId::from(id)) {
+                Some(text) => AnswerWord::Known(text.to_answer_text()),
+                None => AnswerWord::Unknown,
+            },
+            Err(_) => AnswerWord::Unknown,
+        }
+    }
+
+    fn path(&self, read: &AnswerWordsRead<'_>, cell: CellWord) -> AnswerWord {
+        let raw = u64::from(cell);
+        match u32::try_from(raw) {
+            Ok(id) => match read.guard.path_text(PathOrdinal::from(id)) {
+                Some(path) => AnswerWord::Known(path.to_answer_text()),
+                None => AnswerWord::Unknown,
+            },
+            Err(_) => AnswerWord::Unknown,
+        }
+    }
+}
+impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: Index<TextId, Output = [u8]>>
+    AnswersSessionServicePort for PublicationWriter<'_, AnswersService<I>, S, R, L>
+{
+    type Store = S;
+    fn publish(&mut self, request: PublishAnswers<'_>) -> Result<S::Answers, FileRefusal> {
+        self.policy
+            .instruments
+            .measure(ScanPoint::ScanPublish.into(), || {
+                let PublishAnswers {
+                    words,
+                    plan,
+                    emit,
+                    absent,
+                    paths,
+                    places: AnswerPlaces::Indexed(places),
+                } = request;
+                let place = |rn: RowNumber| {
+                    let idx = usize::try_from(u32::from(rn)).unwrap_or(usize::MAX);
+                    places.get(idx).copied().unwrap_or(AnswerPlace {
+                        line: Line::from(0_u32),
+                        column: LineColumn::from(0_u32),
+                    })
+                };
+                let shape = PreparedNode::from((plan, emit.bound.node)).shape;
+                let columns = Shape::as_ref(shape);
+                let retained = match self.runner.table(emit.bound.node) {
+                    NodeTable::Absent | NodeTable::Empty => Vec::new(),
+                    NodeTable::Materialized(handle) => {
+                        let reader = self.runner.as_ref().read(&handle);
+                        let row_count = usize::from(reader.rows());
+                        let width = columns.len();
+                        let subj_idx =
+                            usize::try_from(u32::from(emit.bound.subject)).unwrap_or(usize::MAX);
+                        let subj_kind = match columns.get(subj_idx) {
+                            Some(col) => col.kind,
+                            None => CellKind::Number,
+                        };
+                        let subj_cursor = reader.column(emit.bound.subject);
+                        {
+                            let mut guard = words.write();
+                            let dict = &mut *guard;
+                            let mut typed_rows = Vec::with_capacity(row_count);
+                            for row_idx in 0_usize..row_count {
+                                let row_num =
+                                    RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                                let subj_cell = subj_cursor.at(row_num);
+                                if subject_admitted(
+                                    emit.admitted,
+                                    subj_kind,
+                                    subj_cell,
+                                    emit.origin,
+                                ) == RowAdmission::Skipped
+                                {
+                                    continue;
+                                }
+                                let mut values = Vec::with_capacity(width);
+                                for (col_idx, col) in columns.iter().enumerate() {
+                                    let col_num = ColumnNumber::from(
+                                        u32::try_from(col_idx).unwrap_or(u32::MAX),
+                                    );
+                                    let cell = reader.column(col_num).at(row_num);
+                                    let typed = self.type_cell(
+                                        col.kind,
+                                        cell,
+                                        emit.origin,
+                                        absent,
+                                        paths,
+                                        dict,
+                                    )?;
+                                    values.push(typed);
+                                }
+                                typed_rows.push(TypedCandidate {
+                                    row: row_num,
+                                    words: values.into_boxed_slice(),
+                                });
+                            }
+                            let mut retained = retain_candidates(
+                                typed_rows,
+                                emit.rows,
+                                emit.bound.subject,
+                                &emit.bound.key,
+                                columns,
+                                dict,
+                            );
+                            if emit.rows == RowKeeping::EveryRow
+                                && emit.origin == NodeOrigin::InCell
+                            {
+                                retained.sort_by(|left, right| {
+                                    compare_typed_rows(&left.words, &right.words, columns, dict)
+                                });
+                            }
+                            retained
+                        }
+                    }
+                };
+                let buffers = &mut *self.runner;
+                let prepared = buffers.writes().prepare(shape);
+                let mut writer = buffers
+                    .writes()
+                    .write_answers(&prepared, RowCount::from(retained.len()));
+                for candidate in retained {
+                    let pos = place(candidate.row);
+                    let location = AnswerLocation {
+                        line: Half::from(u32::from(pos.line)),
+                        column: Half::from(u32::from(pos.column)),
+                    };
+                    let packed = candidate
+                        .words
+                        .iter()
+                        .map(|word| CellWord::from(u64::from(*word)))
+                        .collect();
+                    writer.answer(packed, location);
+                }
+                Ok(writer.finish())
+            })
+    }
+}
+/// Builds the answer schema for a certified [`LocatedNodes`] emit.
+fn location_shape(columns: &[LocationColumn]) -> Shape {
+    let shape_cols: Vec<ShapeColumn> = columns
+        .iter()
+        .map(|col| match col {
+            LocationColumn::File => ShapeColumn {
+                name: ColumnName::from(LOCATION_FILE_COLUMN.to_owned()),
+                kind: CellKind::File,
+            },
+            LocationColumn::Span => ShapeColumn {
+                name: ColumnName::from(LOCATION_SPAN_COLUMN.to_owned()),
+                kind: CellKind::Span,
+            },
+            LocationColumn::Node => ShapeColumn {
+                name: ColumnName::from(LOCATION_NODE_COLUMN.to_owned()),
+                kind: CellKind::Node,
+            },
+        })
+        .collect();
+    Shape::from(shape_cols)
+}
+
+impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: FnMut(ByteSpan) -> AnswerPlace>
+    LocationsServicePort for LocationWriter<'_, AnswersService<I>, S, R, L>
+{
+    type Store = S;
+    fn publish_locations(
+        &mut self,
+        words: &AnswerWords,
+        ctx: &CertifiedLocationContext<'_>,
+    ) -> Result<S::Answers, FileRefusal> {
+        let point = ScanPoint::ScanPublish.into();
+        let result = self.policy.instruments.measure(point, || {
+            let shape = location_shape(ctx.located.columns);
+            let shape_columns = Shape::as_ref(&shape);
+            let file_idx = usize::try_from(u32::from(ctx.file)).unwrap_or(usize::MAX);
+            let Some(&path) = ctx.paths.get(file_idx) else {
+                return Err(FileRefusal::Answer(ToolMessage::from(
+                    FINDING_NO_SOURCE_ORIGIN.to_owned(),
+                )));
+            };
+            let batch = {
+                let mut guard = words.write();
+                let dict = &mut *guard;
+                let origin = dict.intern_path(path).map_err(FileRefusal::Answer)?;
+                let mut typed_rows = Vec::new();
+                let mut row_spans = Vec::new();
+                for pos in ctx.located.nodes {
+                    let span = Element::from((ctx.tree, pos)).span;
+                    let mut values = Vec::with_capacity(ctx.located.columns.len());
+                    for col in ctx.located.columns {
+                        let raw = match col {
+                            LocationColumn::File => u64::from(u32::from(origin)),
+                            LocationColumn::Span => {
+                                (u64::from(u32::from(span.start)) << 32_u32)
+                                    | u64::from(u32::from(span.end))
+                            }
+                            LocationColumn::Node => {
+                                (u64::from(u32::from(origin)) << 32_u32) | u64::from(u32::from(pos))
+                            }
+                        };
+                        values.push(TypedWord::from(raw));
+                    }
+                    let row_num =
+                        RowNumber::from(u32::try_from(row_spans.len()).unwrap_or(u32::MAX));
+                    row_spans.push(span);
+                    typed_rows.push(TypedCandidate {
+                        row: row_num,
+                        words: values.into_boxed_slice(),
+                    });
+                }
+                let candidates = retain_candidates(
+                    typed_rows,
+                    ctx.rows,
+                    ctx.subject,
+                    ctx.keys,
+                    shape_columns,
+                    dict,
+                );
+                LocatedBatch {
+                    candidates,
+                    spans: row_spans,
+                }
+            };
+            let mut place = |row_num: RowNumber| {
+                let idx = usize::try_from(u32::from(row_num)).unwrap_or(usize::MAX);
+                match batch.spans.get(idx) {
+                    Some(&span) => (self.source)(span),
+                    None => AnswerPlace {
+                        line: Line::from(0_u32),
+                        column: LineColumn::from(0_u32),
+                    },
+                }
+            };
+            let retained = batch.candidates;
+            let buffers = &mut *self.runner;
+            let prepared = buffers.writes().prepare(&shape);
+            let mut writer = buffers
+                .writes()
+                .write_answers(&prepared, RowCount::from(retained.len()));
+            for candidate in retained {
+                let pos = place(candidate.row);
+                let location = AnswerLocation {
+                    line: Half::from(u32::from(pos.line)),
+                    column: Half::from(u32::from(pos.column)),
+                };
+                let packed = candidate
+                    .words
+                    .iter()
+                    .map(|word| CellWord::from(u64::from(*word)))
+                    .collect();
+                writer.answer(packed, location);
+            }
+            Ok(writer.finish())
+        });
+        if result.is_ok() {
+            self.policy
+                .instruments
+                .outcome(point, ScanOutcome::Certified.into());
+        }
+        result
+    }
+}
+
+impl From<&str> for StoredText {
+    #[inline]
+    fn from(value: &str) -> Self {
+        Self(value.into())
+    }
+}
