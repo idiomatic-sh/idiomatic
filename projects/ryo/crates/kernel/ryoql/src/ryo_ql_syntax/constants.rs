@@ -222,7 +222,7 @@ pub(crate) fn advance<'i, T>(
     let Some(consumed) = input
         .len()
         .checked_sub(rest.len())
-        .filter(|&end| input.is_char_boundary(end))
+        .filter(|&end| input.get(end..) == Some(rest))
     else {
         return Err(ErrMode::Cut(ContextError::new()));
     };

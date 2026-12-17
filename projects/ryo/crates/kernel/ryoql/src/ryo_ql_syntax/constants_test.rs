@@ -11,6 +11,7 @@ use crate::ryo_ql_syntax::service_test::GRAMMAR;
 use instrumentation::Off;
 use winnow::combinator;
 use winnow::combinator::eof;
+use winnow::error::ErrMode;
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
 
@@ -195,4 +196,19 @@ fn delegate<'i, T>(
         let result = operation(&mut cursor);
         ryo_ql_syntax_constants::advance(input, cursor, result)
     }
+}
+
+#[test]
+fn reader_cannot_consume_by_substituting_an_unrelated_suffix() {
+    for replacement in ["xxx", "longer than the whole source", "øabc"] {
+        let mut source = LocatingSlice::new("øabcd");
+        let answer =
+            ryo_ql_syntax_constants::advance(&mut source, QueryCursor::from(replacement), Ok(()));
+        assert!(matches!(answer, Err(ErrMode::Cut(_))));
+        assert_eq!(*source, "øabcd");
+    }
+    let mut source = LocatingSlice::new("øabcd");
+    let cursor = QueryCursor::from("abcd");
+    ryo_ql_syntax_constants::advance(&mut source, cursor, Ok(())).expect("actual suffix");
+    assert_eq!(*source, "abcd");
 }
