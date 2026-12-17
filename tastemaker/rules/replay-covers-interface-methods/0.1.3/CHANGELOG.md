@@ -1,3 +1,7 @@
+## 0.1.3
+
+Follow direct self calls through private inherent methods defined for the same type in the same source file. Helpers do not become benchmark entry points.
+
 ## 0.1.2
 
 Trace calls through private service operation groups and require coverage of the methods implemented there.

@@ -1,5 +1,5 @@
 description = "In any crate that has benchmark or replay files under `benches/`, every production method of a local service trait or imported ServicePort implemented in that crate's services, use cases or collection items is exercised in `benches/**/*.rs`."
-why = "When a crate ships replay or benchmark workloads under `benches/`, adding a new method to an implemented service contract without exercising it in `benches/` leaves the new entry point unmeasured and unverified against replay corpora. Pure handle or outbound port traits that are not implemented by those roles are excluded, as are crates without `benches/`. Calls under unit-test declarations cannot prove a production route. An explicit call via an imported local trait identifies its implementations even when another service shares the verb. The library and module paths must agree with the contract declaration. A qualified call via a glob or re-export cannot establish the identity of a shared method."
+why = "When a crate ships replay or benchmark workloads under `benches/`, adding a new method to an implemented service contract without exercising it in `benches/` leaves the new entry point unmeasured and unverified against replay corpora. Pure handle or outbound port traits that are not implemented by those roles are excluded, as are crates without `benches/`. Calls under unit-test declarations cannot prove a production route. An explicit call via an imported local trait identifies its implementations even when another service shares the verb. The library and module paths must agree with the contract declaration. A qualified call via a glob or re-export cannot establish the identity of a shared method. A direct self call may continue through a private inherent method on the same written type in file-level implementations in one source file. This does not infer aliases, generic specialization or runtime execution."
 
 query = '''
 let all-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
@@ -159,7 +159,31 @@ let sibling-targets = select c.site as site,i.id as id from local-paths as c joi
 let explicit-targets = union(left=canonical-targets,right=sibling-targets);
 let explicit-roots = select t.id as id from explicit-targets as t join bench-invocations as b on t.site=b.id;
 let explicit-edges = select c.related as caller,t.id as callee from enclosing as c join explicit-targets as t on c.id=t.site;
-let delegations = union(left=named-edges,right=explicit-edges);
+let inherent = antijoin(left=svc-impls,right=impl-for,left-on=["id"],right-on=["id"]);
+let inherent-types = select i.id as impl_id,i.file as file,c.child as child from inherent as i join "syntax-child" as c on i.id=c.parent;
+let trait-types = select c.impl_id as impl_id,c.file as file,c.child as child from svc-impl-children as c join svc-trait-impls as i on c.impl_id=i.impl_id where c.ord>i.for_ord;
+let receiver-types = union(left=inherent-types,right=trait-types);
+let file-impl-types = select t.impl_id as impl_id,t.file as file,t.child as child from receiver-types as t join root-items as r on t.impl_id=r.id;
+let receivers = select t.impl_id as owner,t.file as file,p.target as receiver from file-impl-types as t join ptype-refs as p on t.child=p.ptype;
+let receiver-children = select r.owner as owner,r.file as file,r.receiver as receiver,c.child as id from receivers as r join "syntax-child" as c on r.owner=c.parent;
+let method-lists = select r.owner as owner,r.file as file,r.receiver as receiver,r.id as id from receiver-children as r join assoc-lists as a on r.id=a.id;
+let receiver-items = select l.owner as owner,l.file as file,l.receiver as receiver,c.child as id from method-lists as l join "syntax-child" as c on l.id=c.parent;
+let members = select i.owner as owner,i.file as file,i.receiver as receiver,f.id as id,f.name as method_name from receiver-items as i join "function" as f on i.id=f.id;
+let helper-items = select m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name from members as m join inherent as i on m.owner=i.id;
+let private-items = antijoin(left=helper-items,right="visibility",left-on=["id"],right-on=["declaration"]);
+let live-items = antijoin(left=private-items,right=test-only,left-on=["id"],right-on=["id"]);
+let self-params = select id from tree-nodes where kind="self-param";
+let receiver-lists = select c.parent as id from self-params as p join "syntax-child" as c on p.id=c.child;
+let receiver-methods = select c.parent as id from receiver-lists as l join "syntax-child" as c on l.id=c.child;
+let helpers = select m.id as id,m.file as file,m.receiver as receiver,m.method_name as method_name from live-items as m join receiver-methods as r on m.id=r.id;
+let receiver-exprs = select c.call as call,c.id as id from method-children as c join tree-nodes as n on c.id=n.id where n.kind="path-expr";
+let receiver-paths = select e.call as call,c.child as id from receiver-exprs as e join "syntax-child" as c on e.id=c.parent;
+let self-calls = select p.call as id from receiver-paths as p join "reference" as r on p.id=r.occurrence where r.target="self";
+let local-sites = select c.related as caller,c.method_name as method_name from enclosing as c join self-calls as s on c.id=s.id;
+let local-calls = select s.caller as caller,m.file as file,m.receiver as receiver,s.method_name as method_name from local-sites as s join members as m on s.caller=m.id;
+let helper-edges = select l.caller as caller,h.id as callee from local-calls as l join helpers as h on l.file=h.file and l.receiver=h.receiver and l.method_name=h.method_name;
+let service-edges = union(left=named-edges,right=explicit-edges);
+let delegations = union(left=service-edges,right=helper-edges);
 let routes = closure(edges=delegations, source="caller", destination="callee");
 let named-roots = select i.id as id from direct as b join unambiguous as i on b.pkg = i.pkg and b.method_name = i.method_name;
 let roots = union(left=named-roots,right=explicit-roots);
@@ -850,3 +874,89 @@ given.files.'src/store/interface.rs' = 'pub trait StoreServicePort { fn save(&se
 given.files.'src/store/service.rs' = 'impl StoreServicePort for LedgerService { fn save(&self) {} }'
 given.files.'benches/performance.rs' = 'fn run(service: LedgerService) { service.run(); }'
 then.findings = [{ path = "src/ledger/interface.rs", line = 1 }]
+
+[[scenarios]]
+id = "same-receiver-helper"
+scenario = "Follow private self calls on the same implementation, including a generic receiver. Reject calls on an unrelated receiver and dead helpers."
+given.files.'src/post/interface.rs' = 'pub trait PostServicePort { fn post(&self); }'
+given.files.'src/post/service.rs' = '''
+struct Worker<T>(T);
+struct Other;
+impl<T> PostServicePort for Worker<T> {
+    fn post(&self) { self.stage(); self.0.skip(); }
+}
+impl<T> Worker<T> {
+    fn stage(&self) { self.dispatch(); }
+    fn dispatch(&self) { self.0.commit(); }
+    fn skip(&self) { self.0.abort(); }
+    fn unused(&self) { self.0.expire(); }
+}
+impl Other { fn stage(&self) { self.cancel(); } }
+mod nested {
+    struct Worker<T>(T);
+    impl<T> Worker<T> { fn stage(&self) { self.cancel(); } }
+}
+'''
+given.files.'src/log/interface.rs' = '''
+pub trait LogServicePort {
+    fn commit(&self);
+    fn abort(&self);
+    fn expire(&self);
+    fn cancel(&self);
+}
+'''
+given.files.'src/log/service.rs' = '''
+impl LogServicePort for LogService {
+    fn commit(&self) {}
+    fn abort(&self) {}
+    fn expire(&self) {}
+    fn cancel(&self) {}
+}
+'''
+given.files.'benches/performance.rs' = 'fn run(worker: impl PostServicePort) { worker.post(); }'
+then.findings = [
+  { path = "src/log/interface.rs", line = 3 },
+  { path = "src/log/interface.rs", line = 4 },
+  { path = "src/log/interface.rs", line = 5 },
+]
+
+[[scenarios]]
+id = "private-route-boundaries"
+scenario = "Test-only, externally callable and other-file helpers do not establish private replay routes."
+given.files.'src/post/interface.rs' = 'pub trait PostServicePort { fn post(&self); }'
+given.files.'src/post/service.rs' = '''
+impl PostServicePort for Worker {
+    fn post(&self) { self.preview(); self.publish(); self.flush(); self.rotate(); }
+}
+trait Rotation { fn rotate(&self); }
+impl Rotation for Worker { fn rotate(&self) {} }
+impl Worker {
+    fn rotate(log: &impl LogServicePort) { log.truncate(); }
+    #[cfg(test)] fn preview(&self) { self.discard(); }
+    pub(crate) fn publish(&self) { self.write(); }
+}
+'''
+given.files.'src/other/service.rs' = 'impl Worker { fn flush(&self) { self.persist(); } }'
+given.files.'src/log/interface.rs' = '''
+pub trait LogServicePort {
+    fn discard(&self);
+    fn write(&self);
+    fn persist(&self);
+    fn truncate(&self);
+}
+'''
+given.files.'src/log/service.rs' = '''
+impl LogServicePort for LogService {
+    fn discard(&self) {}
+    fn write(&self) {}
+    fn persist(&self) {}
+    fn truncate(&self) {}
+}
+'''
+given.files.'benches/performance.rs' = 'fn run(worker: impl PostServicePort) { worker.post(); }'
+then.findings = [
+  { path = "src/log/interface.rs", line = 2 },
+  { path = "src/log/interface.rs", line = 3 },
+  { path = "src/log/interface.rs", line = 4 },
+  { path = "src/log/interface.rs", line = 5 },
+]
