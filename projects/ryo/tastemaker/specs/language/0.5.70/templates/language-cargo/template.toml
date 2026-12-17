@@ -21,7 +21,7 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-# Bind ryo_replay to the workspace replay runner.
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
 # Bind the allocation and benchmark tools here.
 
 [[test]]
@@ -79,7 +79,7 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
 dhat.workspace = true
 divan.workspace = true
 
@@ -145,7 +145,7 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
 dhat.workspace = true
 divan.workspace = true
 
@@ -204,7 +204,7 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
 dhat.workspace = true
 divan.workspace = true
 
@@ -276,7 +276,7 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
 dhat.workspace = true
 divan.workspace = true
 
@@ -336,7 +336,7 @@ ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface"
 
 [dev-dependencies]
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../../interface", features = ["testing"] }
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../../../../tools/perf/runners/replay", features = ["provider-fixtures"] }
 dhat.workspace = true
 divan.workspace = true
 

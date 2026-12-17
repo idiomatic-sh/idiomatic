@@ -77,7 +77,10 @@ let tuple-sizes = group-count(from=pairs, keys=["owner"], count="total", distinc
 let kit-receivers = select p.owner as owner, p.id as call, p.pos as pos, e.id as id from pairs as p join edges as e on p.id = e.parent where p.kind = "method-call-expr" and e.kind = "path-expr";
 let kit-paths = select k.owner as owner,k.call as call,k.pos as pos,e.id as id from kit-receivers as k join edges as e on k.id=e.parent where e.kind="path";
 let kit-methods = select k.owner as owner,k.call as call,k.pos as pos from kit-paths as k join "reference" as r on k.id=r.occurrence where r.target="instruments";
-let clone-names = select k.owner as owner,k.pos as pos,e.id as id from kit-methods as k join edges as e on k.call=e.parent where e.kind="name-ref";
+let method-arguments = select m.call as call,e.id as id from kit-methods as m join edges as e on m.call=e.parent where e.kind="arg-list";
+let nonempty = select a.call as call from method-arguments as a join edges as e on a.id=e.parent where glob_any(e.kind,"*-expr");
+let zero-arity = antijoin(left=kit-methods,right=nonempty,left-on=["call"],right-on=["call"]);
+let clone-names = select k.owner as owner,k.pos as pos,e.id as id from zero-arity as k join edges as e on k.call=e.parent where e.kind="name-ref";
 let clone-words = select k.owner as owner,k.pos as pos,e.child as id from clone-names as k join "syntax-child" as e on k.id=e.parent;
 let clones = select k.owner as owner,k.pos as pos from clone-words as k join "syntax-tree" as t on k.id=t.id where t.text="clone";
 let direct-workers = select p.owner as owner,p.pos as pos,e.id as id from pairs as p join edges as e on p.id=e.parent where p.kind="path-expr" and e.kind="path";
@@ -1314,6 +1317,52 @@ fn build_walk(instruments: I, dependencies: D) -> Worker {
             crate::domain::language::factory::new,
             crate::domain::syntax::factory::new,
             crate::inbound::use_cases::walk::readers::fills::factory::new,
+            build_readers,
+        ),
+    );
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+then.findings = [{ path = "src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "scratch-1"
+scenario = "A single typed buffer constructor supplies worker-owned scratch."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = ryo_language::walk::concepts::bound_walk::factory::new(
+        instruments.clone(),
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            crate::domain::buffers::factory::new,
+            build_readers,
+        ),
+    );
+    move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
+}
+fn build_readers(kit: I) -> Readers { crate::inbound::use_cases::walk::readers::fills::interface::Readers { value: kit } }
+'''
+
+[[scenarios]]
+id = "scratch-2"
+scenario = "Two selections for the same scratch role make worker construction ambiguous."
+given.files.'src/factory.rs' = '''
+fn build_walk(instruments: I, dependencies: D) -> Worker {
+    let selected = ryo_language::walk::concepts::bound_walk::factory::new(
+        instruments.clone(),
+        dependencies,
+        (
+            crate::outbound::syntax::adapters::orchard::factory::new,
+            crate::domain::language::factory::new,
+            crate::domain::syntax::factory::new,
+            crate::inbound::use_cases::walk::readers::fills::factory::new,
+            crate::domain::buffers::factory::new,
+            crate::domain::buffers::factory::new,
             build_readers,
         ),
     );

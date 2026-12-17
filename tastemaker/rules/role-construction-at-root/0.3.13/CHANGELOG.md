@@ -1,6 +1,6 @@
 ## 0.3.13
 
-Recognize a uniquely declared empty enum as an unavailable associated capability when every known role implementation resolves to that enum and uses receiver methods. Keep constructors, fields, nested arguments, conditional variants and ambiguous owners subject to the factory boundary.
+Recognize a uniquely declared empty enum as an unavailable associated capability when the Cargo binding identifies its declaring package and every known role implementation resolves to that enum and uses receiver methods. Keep constructors, fields, nested arguments, conditional variants and ambiguous owners subject to the factory boundary.
 
 ## 0.3.12
 

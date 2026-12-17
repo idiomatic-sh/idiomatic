@@ -8,7 +8,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::outbound::syntax::fixtures::contract::{check, parse};
 use crate::fixtures::contract::QuietKit;
 
-use crate::domain::syntax::types::ParserScratch;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use ryo_language::TreesServicePort as _;
 use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::types::{FieldRequest, WalkRequest}};
 
@@ -48,9 +48,9 @@ fn subject(input: Input) -> Result<Value, Failure> {
         Input::Text(text, dump) => vec![(text.to_owned(), dump.to_owned())],
     };
     assert!(!cases.is_empty(), "the standard must supply cases");
-    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
-    let mut scratch = adapter.scratch();
+    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
     let adapter = super::factory::new(QuietKit);
+    let mut scratch = adapter.scratch();
     let mut matches = true;
     for (text, expected) in cases {
         let request = WalkRequest {

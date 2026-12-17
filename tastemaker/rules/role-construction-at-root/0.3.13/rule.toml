@@ -1,5 +1,5 @@
 description = "Only the owning component’s factory constructs a concrete collaborator. Consumers use contracts."
-why = "A component factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations for shared and exclusive references. Follow parentheses and references to the outer type only. Generic arguments and data borrowed in a trait argument remain independent. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, suffix checks, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately, including associated type bindings. A lifetime-bearing associated type may name its local operation when a reciprocal role implementation substitutes its owner for Self. Require both roles to resolve to declarations in the same module. Match the owner’s type tokens in order and require each argument position to forward a declared lifetime, Self or a type parameter. A reverse lifetime must be anonymous or declared on that implementation. For a private operation storing a shared owner borrow directly or inside Option, require the exact specialization in the field and both signatures of one local From conversion. A generic operation may instead retain a shared reference to a declared associated type of its worker. Require Self at the owner position, the worker contract on the conversion parameter and that parameter at the head of both input tuples. The conversion must directly pass a getter on this worker as the first constructor argument. Match the getter’s shared result to the projected type. Match the tuple position, declared lifetime, generic slots and receiving role. Resolve From and Option within the module. A competing binding or unresolved glob prevents proof through the prelude. Other concrete selections in the same items remain subject to the factory boundary. Only the same written unary visitor bound on a forwarded parameter can repeat the owner. This checks the written relationship and does not infer borrowing or type equivalence. An associated declaration can also map two roles declared in the same lexical module (both visible at most to the parent module) when a receiver method in that implementation directly emits the associated handle. Require an unqualified local declaration, a matching implementation, and only forwarded lifetimes and type parameters. Reject associated dependencies in parameters, generic bounds, where clauses, associated constants and receiverless results on the same resolved owner, including qualified projections. Keep nested roles visible. A directly imported empty enum can declare the absence of an associated reader. Require the exact module path behind the import, an unconditional variant list with no members, and every known role implementation resolved to the same declaration with receiver methods only. Keep value selections, implementation suffixes and nested arguments visible. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. A unique unconditional record declared in the source module can supply its own type and value only when every matching role owner resolves to a declaration in a different package. Preserve selections through qualified external names, shadowing imports and the implementation suffixes. A crate-qualified variant requires the exact linked data enum and member. For a projected record alias in a block, require all matching implementations to bind to explicitly package-restricted records in another package. Accept only resolved declarations or imports from linked sibling modules for that proof. A projected record must have one active binding without competing imports. A matching unit struct in another package does not establish the identity of an external path. Outside these proofs, identical leaf names can still match across crates. For macro arguments that the Rust provider can parse, anchor each path reference at its written token so that the same scope and factory checks apply. This syntax check does not resolve inferred types, opaque macro grammars or paths generated by macro expansion."
+why = "A component factory::new may bind a type declared and implemented in a sibling file when its opaque return names the same contract. Use super::module::Type directly or through an import. An implementation can have any name. Discover it from the trait it implements, including implementations for shared and exclusive references. Follow parentheses and references to the outer type only. Generic arguments and data borrowed in a trait argument remain independent. When an adapter or use case module has no explicitly marked role, infer its owner from behavior implementations. This avoids promoting helper types in modules with an explicit role. Compare written type names and direct import aliases across the placement. Check explicit local types, casts, generic arguments and qualified calls. A type parameter belongs to its declaring item and its associated items. An enum can prove its variant in the same lexical module, through an explicit inline module or a resolved Self type. For explicit imports through crate, super or super::super, require a unique chain of unconditional flat file modules from src/lib.rs to the consumer and to the exact enum. Package layouts with custom library roots or mod.rs need separate evidence. An imported enum proves its own type only at a resolved binding and its values only at exact declared variants. Keep constructor calls, suffix checks, alternate roots, redirects, re-exports and uncertain bindings visible. Local imports can shadow a parameter in their enclosing block. The head of a trait bound names a contract. Check the types supplied to that contract separately, including associated type bindings. A lifetime-bearing associated type may name its local operation when a reciprocal role implementation substitutes its owner for Self. Require both roles to resolve to declarations in the same module. Match the owner’s type tokens in order and require each argument position to forward a declared lifetime, Self or a type parameter. A reverse lifetime must be anonymous or declared on that implementation. For a private operation storing a shared owner borrow directly or inside Option, require the exact specialization in the field and both signatures of one local From conversion. A generic operation may instead retain a shared reference to a declared associated type of its worker. Require Self at the owner position, the worker contract on the conversion parameter and that parameter at the head of both input tuples. The conversion must directly pass a getter on this worker as the first constructor argument. Match the getter’s shared result to the projected type. Match the tuple position, declared lifetime, generic slots and receiving role. Resolve From and Option within the module. A competing binding or unresolved glob prevents proof through the prelude. Other concrete selections in the same items remain subject to the factory boundary. Only the same written unary visitor bound on a forwarded parameter can repeat the owner. This checks the written relationship and does not infer borrowing or type equivalence. An associated declaration can also map two roles declared in the same lexical module (both visible at most to the parent module) when a receiver method in that implementation directly emits the associated handle. Require an unqualified local declaration, a matching implementation, and only forwarded lifetimes and type parameters. Reject associated dependencies in parameters, generic bounds, where clauses, associated constants and receiverless results on the same resolved owner, including qualified projections. Keep nested roles visible. A directly imported empty enum can declare the absence of an associated reader. Require a Cargo dependency binding to the declaring package, the exact module path behind the import, an unconditional variant list with no members, and every known role implementation resolved to the same declaration with receiver methods only. Keep value selections, implementation suffixes and nested arguments visible. Treat unresolved associated selections as concrete dependencies. For declared methods, identify receiverless constructors returning Self or the owner directly or inside standard owning wrappers. Custom wrappers and aliases beyond direct imports require compiler evidence. Unknown forwarding wrappers and secondary traits in unmarked modules can be mistaken for owners. A unique unconditional record declared in the source module can supply its own type and value only when every matching role owner resolves to a declaration in a different package. Preserve selections through qualified external names, shadowing imports and the implementation suffixes. A crate-qualified variant requires the exact linked data enum and member. For a projected record alias in a block, require all matching implementations to bind to explicitly package-restricted records in another package. Accept only resolved declarations or imports from linked sibling modules for that proof. A projected record must have one active binding without competing imports. A matching unit struct in another package does not establish the identity of an external path. Outside these proofs, identical leaf names can still match across crates. For macro arguments that the Rust provider can parse, anchor each path reference at its written token so that the same scope and factory checks apply. This syntax check does not resolve inferred types, opaque macro grammars or paths generated by macro expansion."
 
 query = '''
 param roles: set<string>;
@@ -751,19 +751,25 @@ let enum-bodies = select l.declaration as declaration, l.name as name, l.package
 let vacant = antijoin(left=enum-bodies, right=children-of, left-on=["body"], right-on=["parent"]);
 let duplicate-declarations = select l.declaration as declaration from vacant as l join local-types as r on l.name = r.name where l.declaration != r.id;
 let empty-bodies = antijoin(left=vacant, right=duplicate-declarations, left-on=["declaration"], right-on=["declaration"]);
-let empty-imports = select l.id as id, r.name as name, r.module as module from normalized-imports as l join empty-bodies as r on l.package = r.package and l.leaf = r.name where l.target = concat("crate::",r.module,"::",r.name);
-let empty-owners = select l.impl as impl, r.name as leaf, r.module as module from resolved-impls as l join empty-imports as r on l.declaration = r.id;
+let empty-imports = select l.id as id, r.name as name, r.module as module, r.package as package from normalized-imports as l join empty-bodies as r on l.package = r.package and l.leaf = r.name where l.target = concat("crate::",r.module,"::",r.name);
+let empty-owners = select l.impl as impl, r.name as leaf, r.module as module, r.package as package from resolved-impls as l join empty-imports as r on l.declaration = r.id;
 let instance-methods = select l.impl as impl from methods as l join receivers as r on l.id = r.method;
 let static-methods = antijoin(left=parameters, right=receivers, left-on=["method"], right-on=["method"]);
 let static-owners = select l.impl as impl from methods as l join static-methods as r on l.id = r.method;
 let receiver-only = antijoin(left=instance-methods, right=static-owners, left-on=["impl"], right-on=["impl"]);
-let absent-owners = select l.impl as impl, l.leaf as leaf, l.module as module from empty-owners as l join receiver-only as r on l.impl = r.impl;
+let absent-owners = select l.impl as impl, l.leaf as leaf, l.module as module, l.package as package from empty-owners as l join receiver-only as r on l.impl = r.impl;
 let other-roles = antijoin(left=implementations, right=absent-owners, left-on=["impl","leaf"], right-on=["impl","leaf"]);
 let absent-roles = antijoin(left=absent-owners, right=other-roles, left-on=["leaf"], right-on=["leaf"]);
 let outside-imports = select id, file, binding, target from file-imports where glob_any(target,"*::*") and not glob_any(target,"{crate,self,super}::*");
-let outside-paths = replace(from=outside-imports, text="target", pattern="^[^:]+::", replacement="", output="tail");
+let outside-paths = capture(from=outside-imports, path="target", pattern="{prefix}::{*tail}", captures=["prefix","tail"]);
 let outside-names = replace(from=outside-paths, text="tail", pattern="^.*::", replacement="", output="leaf");
-let marker-imports = select l.id as import, l.binding as binding, r.leaf as leaf from outside-names as l join absent-roles as r on l.leaf = r.leaf where l.tail = concat(r.module,"::",r.leaf);
+let marker-paths = select l.id as import, l.file as file, l.binding as binding, l.prefix as prefix, r.leaf as leaf, r.package as package from outside-names as l join absent-roles as r on l.leaf = r.leaf where l.tail = concat(r.module,"::",r.leaf);
+let wildcard-files = select n.file as file from module-globs as g join nodes as n on g.related=n.id;
+let explicit-markers = antijoin(left=marker-paths,right=wildcard-files,left-on=["file"],right-on=["file"]);
+let external-markers = antijoin(left=explicit-markers, right=file-definitions, left-on=["file","prefix"], right-on=["file","name"]);
+let unaliased-markers = antijoin(left=external-markers, right=written-imports, left-on=["file","prefix"], right-on=["file","binding"]);
+let marker-sources = select l.import as import, l.binding as binding, l.prefix as prefix, l.leaf as leaf, l.package as package, r.package as source from unaliased-markers as l join "file-package" as r on l.file = r.path;
+let marker-imports = select l.import as import, l.binding as binding, l.leaf as leaf from marker-sources as l join "package-dependency" as r on l.source = r.source and l.prefix = r.binding where r.kind = "normal" and r.target = concat(l.package,"/Cargo.toml");
 let marker-references = select l.occurrence as ty, r.binding as binding, r.leaf as leaf from "resolves" as l join marker-imports as r on l.definition = r.import;
 let assigned-types = select alias as id from associated-types;
 let constrained-types = select id from nodes where kind = "assoc-type-arg";
@@ -3926,8 +3932,46 @@ then.findings = []
 
 [[scenarios]]
 id = "uninhabited-associated-capability"
-scenario = "An empty role can mark an unavailable capability through its exact imported type. Its calls, fields, nested arguments and unrelated modules remain checked."
-given.files.'crates/library/src/lib.rs' = 'mod types; mod service;'
+scenario = "Only the Cargo binding to the declaring package can supply the empty marker. Calls, fields, nested arguments and unrelated packages remain checked."
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/*"]
+'''
+given.files.'crates/library/Cargo.toml' = '''
+[package]
+name = "library"
+version = "0.1.0"
+'''
+given.files.'crates/client/Cargo.toml' = '''
+[package]
+name = "client"
+version = "0.1.0"
+[dependencies]
+library = { path = "../library" }
+foreign = { path = "../foreign" }
+'''
+given.files.'crates/foreign/Cargo.toml' = '''
+[package]
+name = "foreign"
+version = "0.1.0"
+'''
+given.files.'crates/foreign/src/lib.rs' = '''
+pub struct Concrete;
+pub mod library { pub mod types { pub use crate::Concrete as Unavailable; } }
+pub mod types { pub use crate::Concrete as Unavailable; }
+'''
+given.files.'crates/client/src/lib.rs' = 'mod service; mod shadow; mod wildcard;'
+given.files.'crates/client/src/wildcard.rs' = '''
+use foreign::*;
+use library::types::Unavailable;
+impl HostPort for Shadow { type Reader = Unavailable; }
+'''
+given.files.'crates/client/src/shadow.rs' = '''
+use foreign as library;
+use library::types::Unavailable;
+impl HostPort for Shadow { type Reader = Unavailable; }
+'''
+given.files.'crates/library/src/lib.rs' = 'pub mod types; mod service;'
 given.files.'crates/library/src/types.rs' = 'pub enum Unavailable {}'
 given.files.'crates/library/src/service.rs' = '''
 use crate::types::Unavailable;
@@ -3944,6 +3988,8 @@ impl HostPort for Third { type Reader = Box<Disabled>; }
 struct Holder { field: Disabled }
 fn select() { Disabled::new(); }
 type Selected = Disabled;
+use foreign::types::Unavailable as Foreign;
+impl HostPort for Fourth { type Reader = Foreign; }
 '''
 then.findings = [
   { path = "crates/client/src/service.rs", line = 6 },
@@ -3951,12 +3997,32 @@ then.findings = [
   { path = "crates/client/src/service.rs", line = 8 },
   { path = "crates/client/src/service.rs", line = 9 },
   { path = "crates/client/src/service.rs", line = 10 },
+  { path = "crates/client/src/service.rs", line = 12 },
+  { path = "crates/client/src/shadow.rs", line = 3 },
+  { path = "crates/client/src/wildcard.rs", line = 3 },
 ]
 
 [[scenarios]]
 id = "inhabited-or-callable-associated-roles"
 scenario = "Real and conditional variants, receiverless operations, conflicting declarations and conditional imports cannot prove an absent capability."
-given.files.'crates/library/src/lib.rs' = 'mod types; mod service;'
+given.files.'Cargo.toml' = '''
+[workspace]
+members = ["crates/*"]
+'''
+given.files.'crates/library/Cargo.toml' = '''
+[package]
+name = "library"
+version = "0.1.0"
+'''
+given.files.'crates/client/Cargo.toml' = '''
+[package]
+name = "client"
+version = "0.1.0"
+[dependencies]
+library = { path = "../library" }
+'''
+given.files.'crates/client/src/lib.rs' = 'mod service;'
+given.files.'crates/library/src/lib.rs' = 'pub mod types; mod service;'
 given.files.'crates/library/src/types.rs' = '''
 pub enum Reader { Available }
 pub enum Optional { #[cfg(feature = "present")] Available }

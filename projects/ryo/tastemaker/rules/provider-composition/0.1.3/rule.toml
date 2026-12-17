@@ -42,13 +42,33 @@ let slots = select e.parent as owner, e.child as list from edges as e join tree 
 let params = select l.owner as owner, e.child as param from slots as l join edges as e on l.list = e.parent;
 let inputs = select p.owner as owner, e.child as pat from params as p join edges as e on p.param = e.parent;
 let mutable = select e.parent as pat from edges as e join tree as t on e.child = t.id where t.kind = "mut-kw";
+let unstable = select b.owner as owner from by-owner as b join mutable as m on b.pat=m.pat where glob_any(b.name,"{selection,instruments,walk,project}");
+let constant = antijoin(left=unshadowed,right=unstable,left-on=["owner"],right-on=["owner"]);
 let fixed = antijoin(left=inputs, right=mutable, left-on=["pat"], right-on=["pat"]);
 let selected = select i.owner as owner, n.name as name from fixed as i join reserved as n on i.pat = n.pat where glob_any(n.name, "{dependencies,dictionaries,cells,catalog,description,registrar}");
 let input-counts = group-count(from=selected, keys=["owner"], count="total", distinct="name");
-let fixed-inputs = select u.owner as owner from unshadowed as u join input-counts as c on u.owner = c.owner where c.total = 6;
+let fixed-inputs = select u.owner as owner from constant as u join input-counts as c on u.owner = c.owner where c.total = 6;
 let qualified-extraction = select occurrence as call, owner from sites where target = "ryo_language::project::interface::ProjectServicePort::into_worker";
-let imported-extraction = select s.occurrence as call,s.owner as owner from "static-call" as s join "static-import" as i on s.file=i.file where i.target="ryo_language::project::interface::ProjectServicePort" and i.binding="ProjectServicePort" and s.target="ProjectServicePort::into_worker";
-let sdk-extractions = union(left=qualified-extraction, right=imported-extraction);
+let all-use-ids = select occurrence as id from "static-import";
+let gates = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr}");
+let gated-uses = axis(from=gates,relation="syntax-child",direction=descendant,domain=all-use-ids);
+let conditional = select related as id from gated-uses;
+let disabled = union(left=gates,right=conditional);
+let candidates-imported = antijoin(left="static-import",right=disabled,left-on=["occurrence"],right-on=["id"]);
+let binding-counts = group-count(from="static-import",keys=["file","binding"],count="n",distinct="occurrence");
+let actual-imports = select i.file as file,i.binding as binding,i.target as target from candidates-imported as i join binding-counts as c on i.file=c.file and i.binding=c.binding where c.n=1;
+let imported-extraction = select s.occurrence as call,s.owner as owner from "static-call" as s join actual-imports as i on s.file=i.file where i.target="ryo_language::project::interface::ProjectServicePort" and i.binding="ProjectServicePort" and s.target="ProjectServicePort::into_worker";
+let identified = union(left=qualified-extraction,right=imported-extraction);
+let local-types = select file from "defines" where kind!="import" and glob_any(name,"{ProjectServicePort,ryo_language}");
+let sdk-aliases = select file from "static-import" where binding="ryo_language" and target!="ryo_language";
+let named-redirects = union(left=local-types,right=sdk-aliases);
+let wildcard-tokens = select id from "syntax-tree" where text="*";
+let use-items = select id,file from "syntax-tree" where kind="use";
+let wildcard-uses = axis(from=use-items,relation="syntax-child",direction=descendant,domain=wildcard-tokens);
+let glob-redirects = select u.file as file from use-items as u join wildcard-uses as w on u.id=w.id;
+let redirected = union(left=named-redirects,right=glob-redirects);
+let blocked = select f.id as owner from "function" as f join redirected as d on f.file=d.file;
+let sdk-extractions = antijoin(left=identified,right=blocked,left-on=["owner"],right-on=["owner"]);
 let selected-calls = select l.stmt as stmt,r.owner as owner,r.call as call from callees as l join sdk-extractions as r on l.node=r.call;
 let chosen-calls = select s.owner as owner,s.call as call from selected-calls as s join names as n on s.stmt=n.stmt where n.name="selection";
 let selectors = select c.owner as owner,a.expression as id from chosen-calls as c join "call-argument" as a on c.call=a.call where a.position=0;
@@ -68,7 +88,19 @@ let kit-owners = select e.owner as owner from by-owner as e join kit-names as k 
 let walk-arguments = select s.owner as owner, a.expression as id from local-calls as s join "call-argument" as a on s.occurrence=a.call where s.target="build_walk" and a.position=1;
 let worker-owners = select w.owner as owner from walk-arguments as w join properties as p on w.id=p.field where p.name="worker";
 let bindings-used = select k.owner as owner from kit-owners as k join worker-owners as w on k.owner=w.owner;
-let matched = select b.owner as owner from bindings-used as b join extracted as e on b.owner=e.owner;
+let builder-kits = select s.owner as owner, s.target as target,a.expression as id from local-calls as s join "call-argument" as a on s.occurrence=a.call where a.position=0;
+let kit-methods = select b.owner as owner,b.target as target,b.id as call,c.id as id from builder-kits as b join children as c on b.id=c.parent where c.kind="name-ref";
+let kit-tokens = select k.owner as owner,k.target as target,k.call as call,e.child as id from kit-methods as k join edges as e on k.id=e.parent;
+let clones = select k.owner as owner,k.target as target,k.call as call from kit-tokens as k join ids as i on k.id=i.id where i.text="clone";
+let parameters = select k.call as call,c.id as id from clones as k join children as c on k.call=c.parent where c.kind="arg-list";
+let arguments-used = select p.call as call from parameters as p join children as c on p.id=c.parent where glob_any(c.kind,"*-expr");
+let plain = antijoin(left=clones,right=arguments-used,left-on=["call"],right-on=["call"]);
+let receivers = select k.owner as owner,k.target as target,c.id as id from plain as k join children as c on k.call=c.parent where c.kind="path-expr";
+let receiver-paths = select r.owner as owner,r.target as target,c.id as id from receivers as r join children as c on r.id=c.parent where c.kind="path";
+let used-kits = select k.owner as owner,k.target as target from receiver-paths as k join "reference" as r on k.id=r.occurrence where r.target="instruments";
+let kit-totals = group-count(from=used-kits,keys=["owner"],count="total",distinct="target");
+let single-kit = select b.owner as owner from bindings-used as b join kit-totals as t on b.owner=t.owner where t.total=2;
+let matched = select b.owner as owner from single-kit as b join extracted as e on b.owner=e.owner;
 let unique = select f.owner as owner from fixed-inputs as f join matched as m on f.owner=m.owner;
 let macros = select id from tree where kind = "macro-call";
 let in-entry = axis(from=entries, relation="syntax-child", direction=descendant, domain=macros);
@@ -451,5 +483,84 @@ given.files.'demo/src/factory.rs' = '''
 fn build_walk() {}
 fn build_project() {}
 pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(other); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+[[scenarios]]
+id = "split-walk"
+scenario = "Reject a substituted selection (split-walk)."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(replacement.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "split-project"
+scenario = "Reject a substituted selection (split-project)."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(replacement.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "reassignment"
+scenario = "Reject a substituted selection (reassignment)."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let mut instruments = selection.instruments; instruments = replacement(); let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "extra-argument"
+scenario = "Reject a substituted selection (extra-argument)."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(other), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "audit"
+scenario = "Another call receiving the kit cannot compensate for a project using another recorder."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {} fn audit(i: I) {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(replacement.clone()); let _ = audit(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "fake-sdk"
+scenario = "A local module cannot supply the SDK selection."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {} mod ryo_language {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "second-walk"
+scenario = "A discarded call cannot compensate for a mismatched linked worker."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {}
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let _ = build_walk(instruments.clone(), fake()); let walk = build_walk(other.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
+'''
+then.findings = [{ path = "demo/src/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "glob-shadow"
+scenario = "A wildcard import can redirect an otherwise qualified SDK selection."
+given.files.'demo/src/factory.rs' = '''
+fn build_walk() {} use foreign::*;
+fn build_project() {}
+pub fn new(dependencies: D, dictionaries: T, cells: C, catalog: A, description: B, registrar: R) { let selection = ryo_language::project::interface::ProjectServicePort::into_worker(dependencies); let instruments = selection.instruments; let walk = build_walk(instruments.clone(), selection.worker); let project = build_project(instruments.clone()); ryo_language::link!(NAME, walk: walk, project: project, dictionaries: dictionaries, cells: cells, catalog: catalog, description: description, instruments: instruments, register: &registrar,); }
 '''
 then.findings = [{ path = "demo/src/factory.rs", line = 1 }]

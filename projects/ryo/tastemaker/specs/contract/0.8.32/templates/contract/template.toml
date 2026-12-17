@@ -114,7 +114,10 @@ where
     type Scratch = compile_error!("TM: supply the worker scratch and initialize it from the selected parser in parser_scratch");
     const KIND_COUNT: Count = compile_error!("TM: derive the complete provider vocabulary count");
 
-    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
+    fn parser_scratch(&self) -> Self::Scratch {
+        let parser = self.ports.syntax.scratch();
+        compile_error!("TM: build the provider scratch with the selected parser state")
+    }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         compile_error!("TM: declare the supported walk capabilities")
