@@ -1,6 +1,6 @@
 //! Implementation of the `mention` named relation filler.
 use super::interface::MentionServicePort;
-use super::types::Mention;
+use super::types::RustMention;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::file_view::types::RustFile;
@@ -56,7 +56,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, S: Scope
         &self,
         file: &mut RustFile<'_>,
         words: &mut Dictionary,
-    ) -> impl Iterator<Item = Mention> {
+    ) -> impl Iterator<Item = RustMention> {
         let span_guard = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
@@ -90,7 +90,7 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, S: Scope
                     start: self.elements.start_at(tree.elements, at),
                     end: self.elements.end_at(tree.elements, at),
                 };
-                Some(Mention {
+                Some(RustMention {
                     occurrence: self.cells.to_bits(Value::Node(occurrence)),
                     owner: self.cells.to_bits(Value::Node(enclosing)),
                     target: self.cells.to_bits(Value::Symbol(target)),

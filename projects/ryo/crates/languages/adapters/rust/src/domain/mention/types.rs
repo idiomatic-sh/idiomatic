@@ -1,7 +1,7 @@
 //! One identifier and its enclosing syntax.
 use ryo_language::CellWord;
 /// Encoded values for the language-owned mention columns.
-pub(crate) struct Mention {
+pub(crate) struct RustMention {
     /// Occurrence node.
     pub(crate) occurrence: CellWord,
     /// Lexical owner.
