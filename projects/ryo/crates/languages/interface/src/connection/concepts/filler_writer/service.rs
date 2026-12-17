@@ -1,6 +1,6 @@
 //! `Rows<R::Row>` implementation and column-buffered fill runner for `FillerWriter`.
 
-use super::interface::FillerWriterServicePort;
+use super::interface::{EmitServicePort, FillerWriterServicePort, ProducerServicePort};
 use super::types::FillResult;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
@@ -17,12 +17,11 @@ use ryo_relations::{
 use ryo_table::{table::types::CellWord, table_fill::interface::TableFillServicePort as TableFill};
 
 /// Buffer the relation at its catalog width, taking spares only when needed.
-pub(super) struct FillerWriterService<'o, R, F: ?Sized, E, I, const WIDTH: usize> {
+pub(super) struct FillerWriterService<'o, R, F: ?Sized, E, I, P, const WIDTH: usize> {
     cells: &'o E,
     instruments: &'o I,
     out: &'o mut F,
-    taken: Option<[Vec<CellWord>; WIDTH]>,
-    partial: Option<PartialRows>,
+    producer: P,
     relation: PhantomData<fn() -> R>,
 }
 
@@ -32,12 +31,13 @@ impl<
     F: TableFill + ?Sized,
     E: CellsServicePort,
     I: Instruments,
+    P: ProducerServicePort<R>,
     const WIDTH: usize,
-> FillerWriterService<'o, R, F, E, I, WIDTH>
+> FillerWriterService<'o, R, F, E, I, P, WIDTH>
 where
     CatalogMembership: From<[R; 0]>,
 {
-    pub(super) fn new(out: &'o mut F, cells: &'o E, instruments: &'o I) -> Self {
+    pub(super) fn new(out: &'o mut F, cells: &'o E, producer: P, instruments: &'o I) -> Self {
         const {
             assert!(
                 WIDTH == size_of::<R::Words>() / size_of::<CellWord>(),
@@ -48,8 +48,7 @@ where
             cells,
             instruments,
             out,
-            taken: None,
-            partial: None,
+            producer,
             relation: PhantomData,
         }
     }
@@ -60,19 +59,46 @@ impl<
     F: TableFill + ?Sized,
     E: CellsServicePort,
     I: Instruments,
+    P: ProducerServicePort<R>,
     const WIDTH: usize,
-> FillerWriterServicePort<R> for FillerWriterService<'_, R, F, E, I, WIDTH>
+> FillerWriterServicePort for FillerWriterService<'_, R, F, E, I, P, WIDTH>
 where
     CatalogMembership: From<[R; 0]>,
 {
-    fn finish(self, outcome: Fill) -> FillResult {
+    fn run(self) -> FillResult {
         let Self {
             out,
-            taken,
-            partial,
+            producer,
             instruments,
+            cells,
             ..
         } = self;
+        let mut taken = None;
+        let mut partial = None;
+        let outcome = {
+            let push = |words: &[CellWord]| {
+                if taken.is_none() {
+                    let mut spares = [const { Vec::new() }; WIDTH];
+                    for column in &mut spares {
+                        *column = out.take();
+                        column.clear();
+                    }
+                    taken = Some(spares);
+                }
+                if let Some(columns) = taken.as_mut() {
+                    for (column, &word) in columns.iter_mut().zip(words) {
+                        column.push(word);
+                    }
+                }
+            };
+            let mut writer = RowWriter::<R, _, _> {
+                cells,
+                push,
+                partial: &mut partial,
+                relation: PhantomData,
+            };
+            P::Session::from((producer, &mut writer)).emit()
+        };
         match outcome {
             Fill::Absent(cause) => {
                 debug_assert!(
@@ -126,35 +152,24 @@ where
     }
 }
 
-impl<
-    R: RelationsItem,
-    F: TableFill + ?Sized,
-    E: CellsServicePort,
-    I: Instruments,
-    const WIDTH: usize,
-> Rows<R::Row> for FillerWriterService<'_, R, F, E, I, WIDTH>
+/// Only the anonymous closure borrows the spares during a batch.
+struct RowWriter<'a, R, E, P> {
+    cells: &'a E,
+    push: P,
+    partial: &'a mut Option<PartialRows>,
+    relation: PhantomData<fn() -> R>,
+}
+impl<R: RelationsItem, E: CellsServicePort, P: FnMut(&[CellWord])> Rows<R::Row>
+    for RowWriter<'_, R, E, P>
 where
     CatalogMembership: From<[R; 0]>,
 {
-    #[inline]
     fn write(&mut self, row: R::Row) {
-        let columns = self.taken.get_or_insert_with(|| {
-            core::array::from_fn(|_| {
-                let mut column = self.out.take();
-                column.clear();
-                column
-            })
-        });
-        for (column, &word) in columns
-            .iter_mut()
-            .zip(self.cells.encode_row::<R>(row).as_ref())
-        {
-            column.push(word);
-        }
+        (self.push)(self.cells.encode_row::<R>(row).as_ref());
     }
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
         if self.partial.is_none() {
-            self.partial = Some(PartialRows {
+            *self.partial = Some(PartialRows {
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,
             });
@@ -163,7 +178,7 @@ where
 
     fn partial_at(&mut self, _file: FileId, report: ReportText<'_>, missing: Missing) {
         if self.partial.is_none() {
-            self.partial = Some(PartialRows {
+            *self.partial = Some(PartialRows {
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,
             });

@@ -1,5 +1,5 @@
 //! Unit tests for `SourceWords` and `IdentifierTest`.
-use super::interface::IdentifierTest;
+use super::interface::SourceWordsServicePort as IdentifierTest;
 use super::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{DeclaredColumn, Spelling, WordForm};
 use ryo_relations::catalog::types::NameRef;

@@ -7,6 +7,7 @@ use crate::author::types::ByteSlice;
 use crate::connection::concepts::facts::interface::{FactsServicePort, FileFactsServicePort as _};
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use crate::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use crate::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use crate::connection::concepts::typed_reader::types::NumberedFile;
 use crate::connection::concepts::vocabulary::types::FieldNames;
@@ -134,7 +135,7 @@ where
         }
 
         let consume_start = instruments.enter(PointName::from(LanguagePoint::Consume));
-        self.consume.consume(
+        C::Session::from((&mut *self.consume, &mut facts)).consume(
             NumberedFile {
                 tree,
                 words,
@@ -143,7 +144,6 @@ where
                 fields: self.fields,
                 completeness,
                 notes: self.state.notes,
-                facts: &mut facts,
             },
             self.state.symbols,
         );

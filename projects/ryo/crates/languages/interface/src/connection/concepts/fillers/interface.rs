@@ -7,6 +7,7 @@ use crate::connection::types::{
     Coverage, FileCompleteness, FileRows, FillCompleteness, NamedRequest,
 };
 use instrumentation::Instruments;
+use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::types::Dictionary;
@@ -69,7 +70,7 @@ pub trait FillersServicePort: Send + Sync + 'static {
         Self: 'f;
 
     /// Static syntax renderer for this language, or [`NoSyntaxRenderer`] when unsupported.
-    type Renderer: SyntaxRenderer<Self>;
+    type Renderer: SyntaxRenderer<Self, Callback = SyntaxWriter<Self>>;
 
     ryo_relations::each_relation!(filler_methods);
 
@@ -100,3 +101,11 @@ pub trait FillersServicePort: Send + Sync + 'static {
     /// Returns the configured walk's kinds, fields, and fixed names.
     fn vocabulary(&self) -> WalkVocabulary;
 }
+
+/// Render a single node using the worker's configured readers.
+pub type SyntaxWriter<W> = fn(
+    &W,
+    &mut <W as FillersServicePort>::File<'_>,
+    RenderRequest<'_>,
+    &mut Dictionary,
+) -> Result<RenderOutcome, WalkError>;

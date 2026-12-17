@@ -3,7 +3,8 @@
 use super::interface::{
     CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
 };
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author::concepts::diagnostics;
+use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord, ToolMessage};
 use crate::connection::concepts::facts;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
@@ -17,6 +18,7 @@ use crate::connection::types::{
     FillCompleteness, FillExtent, NamedRequest,
 };
 use crate::connection::types_test::test_tables;
+use crate::fixture_terms as terms;
 use crate::{
     DiagnosticRows as _, Dictionaries, FieldCode, FileTrees as _, NamedFills, SyntaxWriter,
     TableFill, TreeRead as _,
@@ -36,7 +38,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, Symbol};
-use ryo_relations::{CatalogService, CellsService};
+use ryo_relations::{description, form, row_writer};
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
@@ -67,14 +69,22 @@ macro_rules! static_items {
 }
 
 fn catalog_shape(relation: Relation) -> Shape {
-    let cols: Vec<ShapeColumn> = CatalogService
+    let encoder = cells::factory::new(Off);
+    let reports = row_writer::factory::new(Off);
+    let catalog = ryo_relations::factory::new(
+        description::factory::new(Off),
+        terms::new(Off),
+        encoder.clone(),
+        reports.clone(),
+        form::factory::new(encoder, reports, Off),
+        Off,
+    );
+    let cols: Vec<ShapeColumn> = catalog
         .columns(relation)
         .iter()
         .map(|&column| ShapeColumn {
-            name: <&str>::from(CatalogService.column_name(column))
-                .to_owned()
-                .into(),
-            kind: CatalogService.kind(column),
+            name: <&str>::from(catalog.column_name(column)).to_owned().into(),
+            kind: catalog.kind(column),
         })
         .collect();
     Shape::from(cols)
@@ -122,7 +132,7 @@ compact_methods! {
     }
     fn link_row(file: FileId, pos: u32) -> TokenLinkRow {
         let span = ByteSpan { start: Offset::from(pos), end: Offset::from(pos + 1_u32) };
-        TokenLinkRow { source: CellsService.node_id(file, Position::from(pos)), target: CellsService.node_id(file, Position::from(pos + 1_u32)), link_kind: Symbol::from(1_u32), file, span }
+        TokenLinkRow { source: cells::factory::new(Off).node_id(file, Position::from(pos)), target: cells::factory::new(Off).node_id(file, Position::from(pos + 1_u32)), link_kind: Symbol::from(1_u32), file, span }
     }
     fn key_of(col: u32, raw: u64) -> Demand {
         Demand::Key { column: ColumnNumber::from(col), key: CellWord::from(raw) }
@@ -184,7 +194,7 @@ compact_methods! {
         writer.leave_node(end);
         let finished = writer.finished().as_ref();
         let (mut words, mut kept) = (dictionaries.layer(&FrozenDictionary::default()), KeptDiagnostics::default());
-        crate::DiagnosticRowsService::new(Off,dictionaries.clone()).syntax_error_rows(crate::FileDiagnostics::from(finished), FileId::from(3_u32), &mut words, &mut kept);
+        kept.0.extend(diagnostics::factory::new(Off,dictionaries.clone(),cells::factory::new(Off)).syntax_error_rows(crate::FileDiagnostics::from(finished), FileId::from(3_u32), &mut words));
         assert_eq!(kept.0.len(), 1_usize, "emits one row per tree diagnostic");
         if let Some(row) = kept.0.first() {
             assert_eq!(row.file, FileId::from(3_u32), "preserves file id");
@@ -257,7 +267,7 @@ let mut source=provider.open(&mut state);
         expect(Relation::TokenLink, &subset, (asked.clone(), 3_usize));
         assert_eq!(probe.counts(), (5_usize, 5_usize), "5 takes and 5 cols");
         probe.reset();
-        let node = u64::from(CellsService.node_id(FileId::from(4_u32), Position::from(1_u32)));
+        let node = u64::from(cells::factory::new(Off).node_id(FileId::from(4_u32), Position::from(1_u32)));
         expect(Relation::TokenLink, &key_of(0_u32, node), (asked, 1_usize));
         expect(Relation::TokenLink, &key_of(2_u32, 1_u64), (FactAnswer::Answered(FillExtent::Whole), 3_usize));
         probe.reset();
@@ -348,7 +358,7 @@ crate::fills! {
         for index in 0_u32..3_u32 { rows.write(link_row(*file, index)); }
     }
     key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, rows| {
-        let pos = u32::from(CellsService.node_position(ryo_relations::cells::types::NodeId::from(u64::from(key))));
+        let pos = u32::from(cells::factory::new(Off).node_position(ryo_relations::cells::types::NodeId::from(u64::from(key))));
         if pos < 3_u32 { rows.write(link_row(*file, pos)); }
     }
 }
@@ -364,6 +374,7 @@ macro_rules! no_fillers_except_token_link_group {
 }
 
 impl<I: Instruments, D: Dictionaries> SyntaxRenderer<MockWalk<I, D>> for MockWalk<I, D> {
+    type Callback = SyntaxWriter<Self>;
     const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, file, request, words| {
         file.seen_renders.push(request.node);
         match u32::from(request.node) {

@@ -1,5 +1,5 @@
 //! Shared per-file walk, fill, and named-relation request and answer types.
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, SourcePath, ToolMessage};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_relations::catalog::types::NameRef;

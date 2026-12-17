@@ -4,8 +4,9 @@ use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::concepts::token_words::types::TokenSpelling;
 use crate::author::concepts::{symbol_table, token_words};
-use crate::author::service_test::terms;
 use crate::connection::concepts::facts;
+use crate::connection::concepts::typed_reader::interface::ConsumeServicePort;
+use crate::fixture_terms as terms;
 use crate::walk::concepts::numbered::service_test::SpelledWalk;
 use crate::{
     ByteSlice, Bytes, Dictionaries as _, FactSource, FieldCode, FieldNames, FieldRequest,
@@ -23,14 +24,20 @@ use std::cell::Cell;
 
 struct Sink<'a>(&'a Cell<usize>, &'a [Option<&'a str>]);
 
-impl NumberedConsumer for Sink<'_> {
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, symbols: &mut Symbols)
+impl<'s> NumberedConsumer for Sink<'s> {
+    type Session<'a, F>
+        = (&'a mut Self, &'a mut F)
     where
-        F: FactSource + ?Sized + 'file,
-    {
-        assert_eq!(file.words.len(), self.1.len());
+        F: FactSource + 'a,
+        Self: 'a;
+}
+
+impl<F: FactSource> ConsumeServicePort for (&mut Sink<'_>, &mut F) {
+    fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
+        let (sink, facts) = self;
+        assert_eq!(file.words.len(), sink.1.len());
         let source = ByteSlice::from(&b"one"[..]);
-        for (&word, &expected) in file.words.iter().zip(self.1) {
+        for (&word, &expected) in file.words.iter().zip(sink.1) {
             if let Some(text) = expected {
                 assert_ne!(word, Symbol::NO_SYMBOL);
                 assert_eq!(
@@ -47,9 +54,9 @@ impl NumberedConsumer for Sink<'_> {
             lexical: SyntaxCompleteness::Complete,
         };
         assert_eq!(file.completeness, expected);
-        assert_eq!(file.facts.completeness(), expected);
+        assert_eq!(facts.completeness(), expected);
         assert_eq!(file.notes.as_slice(), ByteSlice::from(&b""[..]));
-        self.0.set(self.0.get() + 1);
+        sink.0.set(sink.0.get() + 1);
     }
 }
 
@@ -90,8 +97,8 @@ impl<T: TokenWordsServicePort> TokenWordsServicePort for Observe<'_, T> {
         spellings: impl ExactSizeIterator<Item = TokenSpelling<'s>>,
         words: &'out mut Vec<Symbol>,
     ) -> &'out [Symbol] {
-        self.0.set(self.0.get() + 1);
-        self.1.collect_words(symbols, source, spellings, words)
+        sink.0.set(sink.0.get() + 1);
+        sink.1.collect_words(symbols, source, spellings, words)
     }
 }
 

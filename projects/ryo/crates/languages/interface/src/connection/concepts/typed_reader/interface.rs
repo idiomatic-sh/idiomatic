@@ -8,10 +8,17 @@ use crate::connection::types::VisitRequest;
 
 /// Typed consumer receiving a walked `NumberedFile` with a borrowed `FactSource`.
 pub trait NumberedConsumerServicePort {
-    /// Consumes one walked file and its fact source without wrapping the borrowed source.
-    fn consume<'file, F>(&mut self, file: NumberedFile<'file, F>, symbols: &mut Symbols)
+    /// Bind one deferred fact source before passing the file payload.
+    type Session<'a, F>: From<(&'a mut Self, &'a mut F)> + ConsumeServicePort
     where
-        F: FactSource + ?Sized;
+        Self: 'a,
+        F: FactSource + 'a;
+}
+
+/// Delivers the file to the receiver selected for its model.
+pub trait ConsumeServicePort {
+    /// Consume one walked file and its interned symbols.
+    fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols);
 }
 
 /// Un-erased worker reader opened from `NumberedWalk::open_typed`.

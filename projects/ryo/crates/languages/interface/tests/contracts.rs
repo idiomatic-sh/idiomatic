@@ -27,3 +27,9 @@ mod recording_table;
 
 #[path = "support/terms/builder.rs"]
 mod fixture_terms;
+
+#[path = "support/author/fake.rs"]
+mod author_fixture;
+
+#[path = "support/connection/builder.rs"]
+mod connection_builder;

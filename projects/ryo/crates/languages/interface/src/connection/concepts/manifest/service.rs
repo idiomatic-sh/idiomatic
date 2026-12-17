@@ -1,6 +1,6 @@
 //! Crate-internal constructors and accessors for `Support`.
 use super::interface::ManifestServicePort;
-use super::types::{ManifestEmission,ManifestSink, Support, SupportAnswer};
+use super::types::{ManifestEmission, ManifestSink, Support, SupportAnswer};
 use crate::connection::concepts::declared::types::WantedMatch;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::types::Coverage;
@@ -26,14 +26,20 @@ where
     }
 }
 
-impl<'a,R,Out> Extend<ManifestEmission<'a,R>> for ManifestSink<'_,R,Out>
-where R:RelationsItem, CatalogMembership:From<[R;0]>, Out:Rows<R::Row> {
-    fn extend<T:IntoIterator<Item=ManifestEmission<'a,R>>>(&mut self,emissions:T) {
+impl<'a, R, Out> Extend<ManifestEmission<'a, R>> for ManifestSink<'_, R, Out>
+where
+    R: RelationsItem,
+    CatalogMembership: From<[R; 0]>,
+    Out: Rows<R::Row>,
+{
+    fn extend<T: IntoIterator<Item = ManifestEmission<'a, R>>>(&mut self, emissions: T) {
         for emission in emissions {
             match emission {
                 ManifestEmission::Write(row) => self.out.write(row),
-                ManifestEmission::Partial(report,missing) => self.out.partial(report,missing),
-                ManifestEmission::PartialAt(file,report,missing) => self.out.partial_at(file,report,missing),
+                ManifestEmission::Partial(report, missing) => self.out.partial(report, missing),
+                ManifestEmission::PartialAt(file, report, missing) => {
+                    self.out.partial_at(file, report, missing)
+                }
             }
         }
     }

@@ -1,12 +1,11 @@
 //! Unit tests for `FillerWriter` and `run_fill` backed by the local pooled table mock.
 use super::factory;
 use super::interface::FillerWriterServicePort;
-use super::types::FillResult;
+use super::interface::{EmitServicePort, ProducerServicePort};
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
 use crate::connection::types_test::test_tables;
 use instrumentation::Off;
 use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
-use ryo_relations::CellsService;
 use ryo_relations::catalog::schema::{SyntaxError, SyntaxErrorRow};
 use ryo_relations::cells;
 use ryo_relations::cells::interface::CellsServicePort as _;
@@ -115,7 +114,7 @@ fn syntax_error_shape() -> Shape {
 
 fn sample_row(file: u32, ordinal: u32, message: u32) -> SyntaxErrorRow {
     SyntaxErrorRow {
-        id: CellsService.diagnostic_id(FileId::from(file), ChildOrdinal::from(ordinal)),
+        id: cells::factory::new(Off).diagnostic_id(FileId::from(file), ChildOrdinal::from(ordinal)),
         message: Symbol::from(message),
         phase: Symbol::from(10_u32),
         impact: Symbol::from(11_u32),
@@ -135,10 +134,17 @@ enum FillCase {
     RepeatedPartials,
 }
 
-impl FillCase {
-    fn call(self, rows: &mut impl Rows<SyntaxErrorRow>) -> Fill {
-        match self {
-            Self::TwoRowsPartialFirst => {
+impl ProducerServicePort<SyntaxError> for FillCase {
+    type Session<'a, T>
+        = (Self, &'a mut T)
+    where
+        T: Rows<SyntaxErrorRow> + 'a;
+}
+impl<T: Rows<SyntaxErrorRow>> EmitServicePort for (FillCase, &mut T) {
+    fn emit(self) -> Fill {
+        let (case, rows) = self;
+        match case {
+            FillCase::TwoRowsPartialFirst => {
                 rows.write(sample_row(1_u32, 0_u32, 100_u32));
                 rows.partial(ReportText::from("first cause"), Missing::Any);
                 rows.partial_at(
@@ -149,7 +155,7 @@ impl FillCase {
                 rows.write(sample_row(1_u32, 1_u32, 200_u32));
                 Fill::Written(FillExtent::Asked)
             }
-            Self::PartialAtFirst => {
+            FillCase::PartialAtFirst => {
                 rows.partial_at(
                     FileId::from(5_u32),
                     ReportText::from("at-first"),
@@ -158,8 +164,8 @@ impl FillCase {
                 rows.partial(ReportText::from("later"), Missing::Any);
                 Fill::Written(FillExtent::Asked)
             }
-            Self::Absent => Fill::Absent(AbsenceCause::NotYetRead),
-            Self::RepeatedPartials => {
+            FillCase::Absent => Fill::Absent(AbsenceCause::NotYetRead),
+            FillCase::RepeatedPartials => {
                 rows.partial(ReportText::from("initial partial"), Missing::Any);
                 for index in 0_u32..32_u32 {
                     rows.partial(
@@ -185,10 +191,13 @@ fn filler_writer_preserves_columns_and_partials() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let finished = check(
-        factory::new::<SyntaxError, 7>(&mut sink, &cells::factory::new(Off), &probe),
+    let finished = factory::new::<SyntaxError, 7>(
+        &mut sink,
+        &cells::factory::new(Off),
         FillCase::TwoRowsPartialFirst,
-    );
+        &probe,
+    )
+    .run();
 
     assert_eq!(probe.submissions.load(Ordering::SeqCst), 1);
     assert_eq!(probe.rows.load(Ordering::SeqCst), 2);
@@ -231,10 +240,13 @@ fn filler_writer_preserves_columns_and_partials() {
     );
 
     let mut reverse_sink = store.write_filled(&prepared);
-    let reverse = check(
-        factory::new::<SyntaxError, 7>(&mut reverse_sink, &cells::factory::new(Off), &probe),
+    let reverse = factory::new::<SyntaxError, 7>(
+        &mut reverse_sink,
+        &cells::factory::new(Off),
         FillCase::PartialAtFirst,
-    );
+        &probe,
+    )
+    .run();
     assert_eq!(
         probe.submissions.load(Ordering::SeqCst),
         2,
@@ -258,10 +270,13 @@ fn absent_fill_leaves_table_fill_untouched() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = check(
-        factory::new::<SyntaxError, 7>(&mut sink, &cells::factory::new(Off), &probe),
+    let result = factory::new::<SyntaxError, 7>(
+        &mut sink,
+        &cells::factory::new(Off),
         FillCase::Absent,
-    );
+        &probe,
+    )
+    .run();
     assert_eq!(
         result.answer,
         FactAnswer::Refused(AbsenceCause::NotYetRead),
@@ -283,10 +298,13 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     let prepared = store.prepare(&syntax_error_shape());
     let mut sink = store.write_filled(&prepared);
 
-    let result = check(
-        factory::new::<SyntaxError, 7>(&mut sink, &cells::factory::new(Off), &probe),
+    let result = factory::new::<SyntaxError, 7>(
+        &mut sink,
+        &cells::factory::new(Off),
         FillCase::RepeatedPartials,
-    );
+        &probe,
+    )
+    .run();
 
     assert_eq!(
         result.answer,
@@ -296,9 +314,4 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
         }),
         "repeated partial and partial_at calls preserve only the first report"
     );
-}
-
-fn check(mut service: impl FillerWriterServicePort<SyntaxError>, case: FillCase) -> FillResult {
-    let outcome = case.call(&mut service);
-    service.finish(outcome)
 }

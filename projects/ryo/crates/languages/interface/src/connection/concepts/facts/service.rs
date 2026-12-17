@@ -8,9 +8,9 @@ use crate::connection::concepts::fill_item::interface::FillItemServicePort as Fi
 use crate::connection::concepts::filler_writer;
 use crate::connection::concepts::filler_writer::types::FillResult;
 use crate::connection::concepts::fillers::interface::{
-    FileNotes, FillersServicePort as Fillers, NamedFills,
+    FileNotes, FillersServicePort as Fillers, NamedFills, SyntaxWriter,
 };
-use crate::connection::concepts::fillers::types::{NoSyntaxRenderer, SyntaxRenderer, SyntaxWriter};
+use crate::connection::concepts::fillers::types::{NoSyntaxRenderer, SyntaxRenderer};
 use crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
 use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
@@ -36,6 +36,7 @@ use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::tree_read::types::KindBits;
 
 impl<W: Fillers + ?Sized> SyntaxRenderer<W> for NoSyntaxRenderer {
+    type Callback = SyntaxWriter<W>;
     const RENDER: Option<SyntaxWriter<W>> = None;
 }
 
@@ -98,6 +99,18 @@ impl<'a, F, T: ?Sized> From<(&'a mut F, &'a mut T)> for FactsWriter<'a, F, T> {
     }
 }
 
+/// One output slot per requested named relation.
+pub(super) struct NamedBatchWriter<'a, 'b, F, T> {
+    facts: &'a mut F,
+    output: &'a mut [&'b mut T],
+}
+
+impl<'a, 'b, F, T> From<(&'a mut F, &'a mut [&'b mut T])> for NamedBatchWriter<'a, 'b, F, T> {
+    fn from((facts, output): (&'a mut F, &'a mut [&'b mut T])) -> Self {
+        Self { facts, output }
+    }
+}
+
 /// Emits one monomorphized `Fillers` dispatch arm for a `Filled` catalog relation.
 macro_rules! fill_arm {
     (
@@ -116,9 +129,18 @@ macro_rules! fill_arm {
         if $relation == Relation::$item {
             type Item = crate::$item;
             const WIDTH: usize = [ $( ::core::stringify!($field) ),* ].len();
-            let mut writer = filler_writer::factory::new::<Item,WIDTH>($out,$cells,$instruments);
-            let outcome=$worker.$module($file,$words,$demand,&mut writer);
-            return writer.finish(outcome);
+            struct Provider<'a,'f,W:Fillers>(&'a W,&'a mut W::File<'f>,&'a mut Dictionary,&'a Demand);
+            impl<W:Fillers> filler_writer::interface::ProducerServicePort<Item> for Provider<'_,'_,W>{
+                type Session<'a,T>=(Self,&'a mut T) where T:crate::Rows<<Item as RelationsItem>::Row>+'a;
+            }
+            impl<W:Fillers,T:crate::Rows<<Item as RelationsItem>::Row>> filler_writer::interface::EmitServicePort for (Provider<'_,'_,W>,&mut T){
+                fn emit(self)->Fill{
+                    let (Provider(worker,file,words,demand),rows)=self;
+                    worker.$module(file,words,demand,rows)
+                }
+            }
+            let producer=Provider::<$walk>($worker,$file,$words,$demand);
+            return filler_writer::factory::new::<Item,WIDTH>($out,$cells,producer,$instruments).run();
         }
     };
 }
@@ -166,7 +188,7 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments> FileFacts
         Self: 'a,
         T: TableFill + 'a;
     type Named<'a, 'b, T>
-        = FactsWriter<'a, Self, [&'b mut T]>
+        = NamedBatchWriter<'a, 'b, Self, T>
     where
         Self: 'a,
         'b: 'a,
@@ -226,7 +248,7 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments, T: TableF
     }
 }
 impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments, T: TableFill>
-    NamedFillServicePort for FactsWriter<'_, FileFactsReader<'_, '_, W, E, I>, [&mut T]>
+    NamedFillServicePort for NamedBatchWriter<'_, '_, FileFactsReader<'_, '_, W, E, I>, T>
 {
     fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
         let point = PointName::from(LanguagePoint::Named);

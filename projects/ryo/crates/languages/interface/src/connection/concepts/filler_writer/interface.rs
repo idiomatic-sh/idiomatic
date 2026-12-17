@@ -5,11 +5,25 @@ use ryo_relations::catalog::types::CatalogMembership;
 use ryo_relations::cells::interface::RelationsItem;
 use ryo_relations::rows::interface::RowsServicePort;
 
-/// Lazily take spares, then submit the requested relation as one batch.
-pub trait FillerWriterServicePort<R: RelationsItem>: RowsServicePort<R::Row>
+/// Select the typed producer before borrowing columns.
+pub trait ProducerServicePort<R: RelationsItem>: Sized
 where
     CatalogMembership: From<[R; 0]>,
 {
-    /// Finish the batch and preserve the first partial report.
-    fn finish(self, outcome: Fill) -> FillResult;
+    /// Bind the writer selected by the column owner.
+    type Session<'a, T>: From<(Self, &'a mut T)> + EmitServicePort
+    where
+        T: RowsServicePort<R::Row> + 'a;
+}
+
+/// Write one relation for the selected file.
+pub trait EmitServicePort {
+    /// Return the extent or refusal from the language.
+    fn emit(self) -> Fill;
+}
+
+/// Lazily take spares and return each one to the table owner.
+pub trait FillerWriterServicePort {
+    /// Publish a completed batch, preserving its first partial report.
+    fn run(self) -> FillResult;
 }

@@ -209,7 +209,7 @@ impl<L: LanguagesServicePort, R: ProjectRowsServicePort + Send + Sync, I: Instru
         consulted.sort_by(|left, right| {
             let state_key = |state: ProjectDependencyState| match state {
                 ProjectDependencyState::Missing => (0_u8, 0_u128),
-                ProjectDependencyState::Present(fingerprint) => (1_u8, u128::from(fingerprint)),
+                ProjectDependencyState::Present(digest) => (1_u8, u128::from(digest)),
             };
             left.path
                 .cmp(&right.path)
