@@ -764,7 +764,9 @@ let outside-imports = select id, file, binding, target from file-imports where g
 let outside-paths = capture(from=outside-imports, path="target", pattern="{prefix}::{*tail}", captures=["prefix","tail"]);
 let outside-names = replace(from=outside-paths, text="tail", pattern="^.*::", replacement="", output="leaf");
 let marker-paths = select l.id as import, l.file as file, l.binding as binding, l.prefix as prefix, r.leaf as leaf, r.package as package from outside-names as l join absent-roles as r on l.leaf = r.leaf where l.tail = concat(r.module,"::",r.leaf);
-let external-markers = antijoin(left=marker-paths, right=file-definitions, left-on=["file","prefix"], right-on=["file","name"]);
+let wildcard-files = select n.file as file from module-globs as g join nodes as n on g.related=n.id;
+let explicit-markers = antijoin(left=marker-paths,right=wildcard-files,left-on=["file"],right-on=["file"]);
+let external-markers = antijoin(left=explicit-markers, right=file-definitions, left-on=["file","prefix"], right-on=["file","name"]);
 let unaliased-markers = antijoin(left=external-markers, right=written-imports, left-on=["file","prefix"], right-on=["file","binding"]);
 let marker-sources = select l.import as import, l.binding as binding, l.prefix as prefix, l.leaf as leaf, l.package as package, r.package as source from unaliased-markers as l join "file-package" as r on l.file = r.path;
 let marker-imports = select l.import as import, l.binding as binding, l.leaf as leaf from marker-sources as l join "package-dependency" as r on l.source = r.source and l.prefix = r.binding where r.kind = "normal" and r.target = concat(l.package,"/Cargo.toml");
@@ -3955,9 +3957,15 @@ version = "0.1.0"
 '''
 given.files.'crates/foreign/src/lib.rs' = '''
 pub struct Concrete;
+pub mod library { pub mod types { pub use crate::Concrete as Unavailable; } }
 pub mod types { pub use crate::Concrete as Unavailable; }
 '''
-given.files.'crates/client/src/lib.rs' = 'mod service; mod shadow;'
+given.files.'crates/client/src/lib.rs' = 'mod service; mod shadow; mod wildcard;'
+given.files.'crates/client/src/wildcard.rs' = '''
+use foreign::*;
+use library::types::Unavailable;
+impl HostPort for Shadow { type Reader = Unavailable; }
+'''
 given.files.'crates/client/src/shadow.rs' = '''
 use foreign as library;
 use library::types::Unavailable;
@@ -3991,6 +3999,7 @@ then.findings = [
   { path = "crates/client/src/service.rs", line = 10 },
   { path = "crates/client/src/service.rs", line = 12 },
   { path = "crates/client/src/shadow.rs", line = 3 },
+  { path = "crates/client/src/wildcard.rs", line = 3 },
 ]
 
 [[scenarios]]
