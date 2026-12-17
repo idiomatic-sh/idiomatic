@@ -187,7 +187,7 @@ pub struct PlanEmit {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct EmitSubject(String);
 
-/// One relation input of a [`Plan`].
+/// One relation input of a [`Plan`](crate::lower::types::Plan).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlanRelation {
     /// The relation's name as written in the rule.

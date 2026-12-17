@@ -22,5 +22,5 @@ fn typed_projection_retains_no_results() {
         assert_eq!(typed.headings[1].as_ref(), "span");
     }
     assert_eq!(crate::live_bytes(), retained);
-    assert!(crate::blocks() <= before + 64 * 128);
+    assert!(crate::blocks() <= before + 64 * 24);
 }

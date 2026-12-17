@@ -9,7 +9,6 @@ use ryo_replay::Preparation;
 use ryo_replay::RecordingKit;
 use ryo_replay::ReplayCase;
 use ryo_replay::ReplayError;
-use ryo_ryoql::check::interface::CheckServicePort as _;
 
 use super::typing;
 use super::typing::TypedControl;
