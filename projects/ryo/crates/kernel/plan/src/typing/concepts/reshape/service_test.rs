@@ -1,19 +1,27 @@
 //! Unit tests for table reshaping operator typing (`project`, `extend`, `rows`, `capture`).
 use super::interface::ReshapeServicePort;
+use crate::cases;
 use crate::cases::TestEventLog;
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::service_test;
 use crate::typing::service_test::missing_input;
 use crate::typing::types::OpName;
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_ryoql::Expression;
-use ryo_table::table::types::CellKind::{File, Node, Span};
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_table::table::types::CellKind::File;
+use ryo_table::table::types::CellKind::Node;
+use ryo_table::table::types::CellKind::Span;
 
 #[test]
 fn type_reshape_validates_extend_and_project_columns() {
     let log = TestEventLog::default();
-    let owner = super::factory::new(&log);
+    let owner = super::factory::new(
+        setup::checks(log.clone()),
+        setup::resolve(log.clone()),
+        log.clone(),
+    );
     let point = "ryo_plan::typing::concepts::reshape::service::type_reshape";
     let checked = cases::check_query(
         "let n = select id, file, span from \"syntax-tree\";\n\
@@ -25,7 +33,7 @@ fn type_reshape_validates_extend_and_project_columns() {
     let Expression::Select(select) = &checked.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = crate::factory::select(&Off)
+    let first = setup::select(Off.clone())
         .type_select(&state, &checked.linked.steps[0].name, select)
         .expect("select");
     state.steps.push(first);
@@ -60,7 +68,11 @@ fn type_reshape_validates_extend_and_project_columns() {
 
 #[test]
 fn reshape_contract() {
-    check(&super::factory::new(&Off));
+    check(&super::factory::new(
+        setup::checks(Off),
+        setup::resolve(Off),
+        Off,
+    ));
 }
 
 fn check(service: &impl ReshapeServicePort) {

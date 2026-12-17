@@ -1,26 +1,54 @@
 //! Cross-rule multi-query CSE: projection-widening scan sharing.
-use crate::lower::concepts::bases::types::{OwnedInput, ResolvedWorkerBase};
-use crate::lower::concepts::cse::types::{
-    CostBucket, ExtractedProjection, GroupBucket, ProjectedPair, ProjectionSignature,
-    ResolvedCandidate, RuleIndex, RuleStepKey, TreeColumnInfo, WidenCandidate, WidenGroupIndex,
-    WidenGroupKey, WidenPlan, WidenReuse, WidenStepAction, WidenedGroupPlan, WidenedRuleMeta,
-};
-use crate::lower::constants::{
-    TREE_EDGES_CHILD_KEY_ORDINAL, TREE_ELEMENTS_TEXT_ORDINAL, TREE_ID_KEY_ORDINAL,
-    TREE_PLACES_LINE_COL_ORDINALS,
-};
-use crate::lower::interface::ScanConditionServicePort;
-use crate::lower::types::{Plan, PlannedRule, RuleEmit, WorkerRule};
+use super::interface::CseServicePort;
+use crate::expansion::types::RuleEmit;
+use crate::lower::concepts::bases::types::OwnedInput;
+use crate::lower::concepts::bases::types::ResolvedWorkerBase;
+use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
+use crate::lower::concepts::cse::types::CostBucket;
+use crate::lower::concepts::cse::types::ExtractedProjection;
+use crate::lower::concepts::cse::types::GroupBucket;
+use crate::lower::concepts::cse::types::ProjectedPair;
+use crate::lower::concepts::cse::types::ProjectionSignature;
+use crate::lower::concepts::cse::types::ResolvedCandidate;
+use crate::lower::concepts::cse::types::RuleIndex;
+use crate::lower::concepts::cse::types::RuleStepKey;
+use crate::lower::concepts::cse::types::TreeColumnInfo;
+use crate::lower::concepts::cse::types::WidenCandidate;
+use crate::lower::concepts::cse::types::WidenGroupIndex;
+use crate::lower::concepts::cse::types::WidenGroupKey;
+use crate::lower::concepts::cse::types::WidenPlan;
+use crate::lower::concepts::cse::types::WidenReuse;
+use crate::lower::concepts::cse::types::WidenStepAction;
+use crate::lower::concepts::cse::types::WidenedGroupPlan;
+use crate::lower::concepts::cse::types::WidenedRuleMeta;
+use crate::lower::constants::TREE_EDGES_CHILD_KEY_ORDINAL;
+use crate::lower::constants::TREE_ELEMENTS_TEXT_ORDINAL;
+use crate::lower::constants::TREE_ID_KEY_ORDINAL;
+use crate::lower::constants::TREE_PLACES_LINE_COL_ORDINALS;
+use crate::lower::types::Plan;
+use crate::lower::types::PlannedRule;
+use crate::lower::types::WorkerRule;
 use crate::partition::types::RuleCut;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::operator_catalog::service as operator_catalog;
-use ryo_operators::{
-    AliasName, CountMark, CountedRows, ExpressionColumn, OperatorCall, PlanExpression, ProbeMark,
-    RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns, Side, SourceAlias,
-    StepNumber, TreeForm,
-};
-use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::CountedRows;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::Side;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::steps::types::StepNumber;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
 use ryo_tree::tree_read::types::Presence;
 
@@ -202,16 +230,16 @@ fn extract_projection_columns(
 
 /// Identify scans that can share a wider projection across worker rules.
 #[derive(Debug)]
-pub(crate) struct ScanWidening<'i, I, N> {
+pub(super) struct CseService<I, N> {
     /// Shared with the lowering service.
-    instruments: &'i I,
+    instruments: I,
     /// Normalization operations required by this pass.
     normalization: N,
 }
 
-impl<'i, I: Instruments, N: ScanConditionServicePort> ScanWidening<'i, I, N> {
+impl<I: Instruments, N: ScanConditionServicePort> CseService<I, N> {
     /// Bind the recorder and normalization contract for this pass.
-    pub(crate) const fn new(instruments: &'i I, normalization: N) -> Self {
+    pub(super) const fn new(instruments: I, normalization: N) -> Self {
         Self {
             instruments,
             normalization,
@@ -243,7 +271,7 @@ impl<'i, I: Instruments, N: ScanConditionServicePort> ScanWidening<'i, I, N> {
             {
                 return Presence::Absent;
             }
-            let consumer_items = operator_catalog::items(shared);
+            let consumer_items = shared.as_ref();
             if consumer_items.len() < orig_projected.len() {
                 return Presence::Present;
             }
@@ -453,7 +481,7 @@ impl<'i, I: Instruments, N: ScanConditionServicePort> ScanWidening<'i, I, N> {
             else {
                 continue;
             };
-            let items = operator_catalog::items(shared_items);
+            let items = shared_items.as_ref();
             let Some(src) = select.sources.first().filter(|_| !items.is_empty()) else {
                 continue;
             };
@@ -527,43 +555,6 @@ impl<'i, I: Instruments, N: ScanConditionServicePort> ScanWidening<'i, I, N> {
             };
             record_widen_candidate(key, &resolved.shape, candidate, buckets, group_index);
         }
-    }
-
-    /// Precompute cross-rule projection-widening groups across all `rules` in `build_logical_plan`.
-    pub(crate) fn build_widen_plan(
-        &self,
-        plan: &Plan,
-        rules: &[WorkerRule],
-        rule_metas: &[WidenedRuleMeta],
-    ) -> WidenPlan {
-        let point = concat!(module_path!(), stringify!(::build_widen_plan)).into();
-        self.instruments.measure(point, || {
-            let mut buckets: Vec<GroupBucket> = Vec::new();
-            let mut group_index: FxHashMap<WidenGroupKey, WidenGroupIndex> = FxHashMap::default();
-            let canon_zero = self.normalization.scan_alias();
-
-            for (rule_pos, worker_rule) in rules.iter().enumerate() {
-                let Some(meta) = rule_metas.get(rule_pos) else {
-                    continue;
-                };
-                let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
-                    continue;
-                };
-                let Some(planned) = plan.rules.get(usize::from(plan_idx)) else {
-                    continue;
-                };
-                self.collect_rule_widen_candidates(
-                    RuleIndex(rule_pos),
-                    planned,
-                    meta,
-                    &canon_zero,
-                    &mut buckets,
-                    &mut group_index,
-                );
-            }
-
-            finalize_widen_groups(buckets, &canon_zero)
-        })
     }
 }
 
@@ -653,36 +644,75 @@ fn finalize_widen_groups(buckets: Vec<GroupBucket>, canon_zero: &SourceAlias) ->
     result
 }
 
-/// Build a lightweight `Select(widened, orig_items, Every)` projection over a widened scan node.
-pub(crate) fn build_wrapper_projection(orig_select: &SelectArguments) -> Option<OperatorCall> {
-    let SelectedColumns::Items(shared) = &orig_select.columns else {
-        return None;
-    };
-    let items: Vec<SelectItem> = operator_catalog::items(shared)
-        .iter()
-        .map(|item| {
-            let src_col = if let PlanExpression::Column(col) = &item.value {
-                col.column.clone()
-            } else {
-                item.name.clone()
-            };
-            SelectItem {
-                name: item.name.clone(),
-                value: PlanExpression::Column(ExpressionColumn {
-                    column: src_col,
-                    alias: SourceAlias::Unwritten,
-                }),
+impl<I: Instruments, N: ScanConditionServicePort> CseServicePort for CseService<I, N> {
+    /// Precompute cross-rule projection-widening groups across all `rules` in `build_logical_plan`.
+    fn build_widen_plan(
+        &self,
+        plan: &Plan,
+        rules: &[WorkerRule],
+        rule_metas: &[WidenedRuleMeta],
+    ) -> WidenPlan {
+        let point = concat!(module_path!(), stringify!(::build_widen_plan)).into();
+        self.instruments.measure(point, || {
+            let mut buckets: Vec<GroupBucket> = Vec::new();
+            let mut group_index: FxHashMap<WidenGroupKey, WidenGroupIndex> = FxHashMap::default();
+            let canon_zero = self.normalization.scan_alias();
+
+            for (rule_pos, worker_rule) in rules.iter().enumerate() {
+                let Some(meta) = rule_metas.get(rule_pos) else {
+                    continue;
+                };
+                let Some(&plan_idx) = plan.indices.get(&worker_rule.rule) else {
+                    continue;
+                };
+                let Some(planned) = plan.rules.get(usize::from(plan_idx)) else {
+                    continue;
+                };
+                self.collect_rule_widen_candidates(
+                    RuleIndex(rule_pos),
+                    planned,
+                    meta,
+                    &canon_zero,
+                    &mut buckets,
+                    &mut group_index,
+                );
             }
+
+            finalize_widen_groups(buckets, &canon_zero)
         })
-        .collect();
-    Some(OperatorCall::Select(SelectArguments {
-        sources: vec![SelectSource {
-            step: StepNumber::from(0_usize),
-            alias: SourceAlias::Unwritten,
-        }],
-        columns: SelectedColumns::Items(items.into()),
-        condition: RowCondition::Every,
-        probe: ProbeMark::Unmarked,
-        count: CountMark::Unmarked,
-    }))
+    }
+    /// Build a lightweight `Select(widened, orig_items, Every)` projection over a widened scan node.
+    fn build_wrapper_projection(&self, orig_select: &SelectArguments) -> Option<OperatorCall> {
+        let SelectedColumns::Items(shared) = &orig_select.columns else {
+            return None;
+        };
+        let items: Vec<SelectItem> = shared
+            .as_ref()
+            .iter()
+            .map(|item| {
+                let src_col = if let PlanExpression::Column(col) = &item.value {
+                    col.column.clone()
+                } else {
+                    item.name.clone()
+                };
+                SelectItem {
+                    name: item.name.clone(),
+                    value: PlanExpression::Column(ExpressionColumn {
+                        column: src_col,
+                        alias: SourceAlias::Unwritten,
+                    }),
+                }
+            })
+            .collect();
+        Some(OperatorCall::Select(SelectArguments {
+            sources: vec![SelectSource {
+                step: StepNumber::from(0_usize),
+                alias: SourceAlias::Unwritten,
+            }],
+            columns: SelectedColumns::Items(items.into()),
+            condition: RowCondition::Every,
+            probe: ProbeMark::Unmarked,
+            count: CountMark::Unmarked,
+        }))
+    }
 }

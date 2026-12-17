@@ -1,7 +1,9 @@
 //! Downstream column-use reachability and axis exists-marking pass.
 use super::interface::AxisMarksServicePort;
 use crate::arguments::constants::{ARG_CHILD, ARG_ID};
-use crate::expansion::service as expansion;
+use crate::expansion::types::Emitted;
+use crate::expansion::types::Readers;
+use crate::expansion::types::StepReplacement;
 use crate::expansion::types::Steps;
 use crate::passes::concepts::axis_marks::types::ColumnUse;
 use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort;
@@ -12,12 +14,20 @@ use crate::passes::concepts::reachability::interface::ReachabilityServicePort;
 use crate::passes::concepts::reachability::types::{MultiplicityView, RowBehavior, Worked};
 use crate::passes::constants::RELATED_COLUMN;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service as operator_catalog;
-use ryo_operators::{
-    AxisArguments, Comparator, Direction, ExistsMark, OperatorCall, PlanExpression, ProbeMark,
-    RowComparison, RowCondition, SelectArguments, SelectedColumns, SourceAlias, StepInputs,
-    StepNumber,
-};
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::ExistsMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::AxisArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::types::CellKind;
 use ryo_tree::tree_read::types::Presence;
 
@@ -36,7 +46,7 @@ fn is_universal_child_domain(
     relation: StepNumber,
     domain: StepNumber,
 ) -> ChildDomainCoverage {
-    let Some(OperatorCall::Select(sel)) = expansion::calls(steps).get(usize::from(domain)) else {
+    let Some(OperatorCall::Select(sel)) = steps[..].get(usize::from(domain)) else {
         return ChildDomainCoverage::Narrow;
     };
     let [source] = sel.sources.as_slice() else {
@@ -51,7 +61,7 @@ fn is_universal_child_domain(
     let SelectedColumns::Items(items) = &sel.columns else {
         return ChildDomainCoverage::Narrow;
     };
-    if operator_catalog::items(items).iter().any(|item| {
+    if items.as_ref().iter().any(|item| {
         item.name.as_ref() == ARG_ID
             && matches!(
                 &item.value,
@@ -99,7 +109,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort>
         ) {
             return None;
         }
-        if expansion::emitted(steps, axis_step) == Presence::Present
+        if steps[Emitted(axis_step)] == Presence::Present
             || is_universal_child_domain(steps, axis.relation, axis.domain)
                 != ChildDomainCoverage::Universal
         {
@@ -107,13 +117,13 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort>
         }
         let mut cur = axis_step;
         let mut rel_col = String::from(RELATED_COLUMN);
-        if let [next] = expansion::readers(steps, cur)
-            && expansion::emitted(steps, *next) == Presence::Absent
+        if let [next] = &steps[Readers(cur)]
+            && steps[Emitted(*next)] == Presence::Absent
             && let Some(OperatorCall::Select(rename)) = all_calls.get(usize::from(*next))
             && rename.sources.len() == 1
             && matches!(rename.condition, RowCondition::Every)
             && let SelectedColumns::Items(items) = &rename.columns
-            && let Some(mapped) = operator_catalog::items(items).iter().find(|item| {
+            && let Some(mapped) = items.as_ref().iter().find(|item| {
                 matches!(
                     &item.value,
                     PlanExpression::Column(col) if col.column.as_ref() == rel_col.as_str()
@@ -123,7 +133,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort>
             rel_col = mapped.name.as_ref().to_owned();
             cur = *next;
         }
-        let [join_step] = expansion::readers(steps, cur) else {
+        let [join_step] = &steps[Readers(cur)] else {
             return None;
         };
         let OperatorCall::Select(join) = all_calls.get(usize::from(*join_step))? else {
@@ -148,7 +158,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort>
         {
             return None;
         }
-        let other_has_node_id = expansion::shape(steps, other.step)
+        let other_has_node_id = steps[other.step]
             .as_ref()
             .iter()
             .any(|col| col.name.as_ref() == ARG_ID && col.kind == CellKind::Node);
@@ -323,7 +333,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort>
             }
             SelectedColumns::Items(items) => {
                 if in_condition == Mention::Found
-                    || operator_catalog::items(items).iter().any(|item| {
+                    || items.as_ref().iter().any(|item| {
                         self.expressions
                             .reads_column(&item.value, column, &aliases, unqualified)
                             == Mention::Found
@@ -344,7 +354,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> 
     /// Narrow universal `axis(..., direction=child|descendant|deep, domain=tree_children)` steps
     /// when their sole consumer joins `related` against an earlier selective `id: Node` table.
     fn pushdown_axis_domains(&self, steps: &mut Steps) -> MarkCount {
-        let all_calls = expansion::calls(steps);
+        let all_calls = &steps[..];
         let patches: Vec<(StepNumber, StepNumber)> = all_calls
             .iter()
             .enumerate()
@@ -358,13 +368,15 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> 
             })
             .collect();
         for &(axis_step, new_domain) in &patches {
-            if let Some(OperatorCall::Axis(axis)) =
-                expansion::calls(steps).get(usize::from(axis_step))
-            {
+            if let Some(OperatorCall::Axis(axis)) = steps[..].get(usize::from(axis_step)) {
                 let mut next = *axis;
                 next.domain = new_domain;
                 let inputs = StepInputs(vec![next.from, next.relation, next.domain]);
-                expansion::replace(steps, axis_step, OperatorCall::Axis(next), inputs);
+                steps.extend([StepReplacement {
+                    step: axis_step,
+                    call: OperatorCall::Axis(next),
+                    inputs: inputs,
+                }]);
             }
         }
         MarkCount(patches.len())
@@ -373,7 +385,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> 
     fn mark_axes(&self, steps: &mut Steps) -> MarkCount {
         let point = concat!(module_path!(), stringify!(::mark_axes)).into();
         self.instruments.measure(point, || {
-            let all_calls = expansion::calls(steps);
+            let all_calls = &steps[..];
             let mut blind_memo = vec![Worked::Open; all_calls.len()];
             let mut used_memo = vec![Worked::Open; all_calls.len()];
             let marks: Vec<StepNumber> = all_calls
@@ -409,14 +421,16 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> 
                 })
                 .collect();
             for &step_number in &marks {
-                if let Some(OperatorCall::Axis(axis)) =
-                    expansion::calls(steps).get(usize::from(step_number))
-                {
+                if let Some(OperatorCall::Axis(axis)) = steps[..].get(usize::from(step_number)) {
                     let mut next = *axis;
                     next.exists = ExistsMark::Marked;
                     let call = OperatorCall::Axis(next);
                     let next_inputs = self.expressions.step_inputs(steps, step_number);
-                    expansion::replace(steps, step_number, call, next_inputs);
+                    steps.extend([StepReplacement {
+                        step: step_number,
+                        call: call,
+                        inputs: next_inputs,
+                    }]);
                 }
             }
             MarkCount(marks.len())
@@ -430,7 +444,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> 
         step: StepNumber,
         column: ColumnTarget<'_>,
     ) -> ColumnUse {
-        if expansion::emitted(steps, step) == Presence::Present {
+        if steps[Emitted(step)] == Presence::Present {
             return ColumnUse::Used;
         }
         let index = usize::from(step);
@@ -439,9 +453,9 @@ impl<I: Instruments, E: PlanExpressionsServicePort, R: ReachabilityServicePort> 
             Some(Worked::Fails) => return ColumnUse::Unused,
             Some(Worked::Open) | None => {}
         }
-        let all_calls = expansion::calls(steps);
+        let all_calls = &steps[..];
         let mut use_state = ColumnUse::Unused;
-        for &reader in expansion::readers(steps, step) {
+        for &reader in &steps[Readers(step)] {
             let Some(reading) = all_calls.get(usize::from(reader)) else {
                 continue;
             };

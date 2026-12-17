@@ -1,17 +1,36 @@
 //! Scope helpers, view extractors, and hash-consed step appending for pack expansion.
+use super::types::StepRemap;
 use super::types::{PackExpander, StepBinding, StepLookup};
 use crate::expansion::concepts::state::types::ProgramScope;
 use crate::expansion::types::ExpandedFailure;
+use crate::expansion::types::SharedSteps;
 use crate::expansion::types::StepHash;
+use crate::lower::errors::PlanLoweringError;
 use crate::lower::types::PackRule;
-use crate::lower::types::PlanLoweringError;
 use crate::partition::types::BaseUse;
-use ryo_operators::{OperatorCall, StepInputs, StepNumber};
-use ryo_ryoql::{ImportDeclaration, WrittenProgram};
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::steps::types::StepNumber;
+use ryo_ryoql::program::types::ImportDeclaration;
+use ryo_ryoql::program::types::WrittenProgram;
 use ryo_table::table::schema::Shape;
 
 /// Scope helpers, view extractors, and hash-consed step appending for pack expansion.
-pub(crate) trait StateServicePort: Send + Sync {
+pub trait StateServicePort: Send + Sync {
+    /// Remap every input [`StepNumber`] inside an [`OperatorCall`].
+    fn remap_call(&self, call: &OperatorCall, mapping: StepRemap<'_>) -> OperatorCall;
+
+    /// Hash-cons `call` into `shared`, returning its dense [`StepNumber`].
+    fn intern_shared(&self, shared: &mut SharedSteps, call: OperatorCall) -> StepNumber;
+
+    /// Intern one call into [`SharedSteps`] after remapping its input step ordinals.
+    fn append_shared(
+        &self,
+        shared: &mut SharedSteps,
+        call: &OperatorCall,
+        mapping: StepRemap<'_>,
+    ) -> StepNumber;
+
     /// Build an import alias -> module id map from a document's imports.
     fn import_scope<'p>(&self, imports: &'p [ImportDeclaration]) -> ProgramScope<'p>;
     /// Look up a local step name in `scope`.

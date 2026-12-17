@@ -1,27 +1,35 @@
 //! Typing service: validates column kinds, scopes, closed words, and literal regexes in `judge`.
-use crate::lower::constants::{PlanCount, PlanPoint};
+use crate::lower::constants::PlanCount;
+use crate::lower::constants::PlanPoint;
+use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort as _;
 use crate::typing::errors::TypingError;
 use crate::typing::interface::TypingServicePort;
 use crate::typing::types::{
     ClosedWordSet, LocatedFault, NativeEdges, PreparedTyping, TypedQuery, TypedStep,
 };
-use crate::typing_sessions::interface::{
-    StatementTypingServicePort as _, TypingSessionsServicePort,
-};
+use crate::typing_sessions::interface::TypingSessionsServicePort;
+use instrumentation::Instruments;
 use instrumentation::{Instruments as _, MeasurementCount};
-use ryo_operators::StepScope;
-use ryo_relations::catalog::interface::ResolveCatalog;
-use ryo_relations::catalog::types::{NameRef, RowScope, SourceLookup, TreeReading};
+use ryo_operators::prepare::types::StepScope;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::catalog::types::NameRef;
+use ryo_relations::catalog::types::RowScope;
+use ryo_relations::catalog::types::SourceLookup;
+use ryo_relations::catalog::types::TreeReading;
 use ryo_relations::description::interface::DescriptionServicePort;
-use ryo_relations::description::types::{ColumnDescription, RelationName};
+use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::description::types::RelationName;
 use ryo_relations::terms::interface::TermsServicePort;
-use ryo_relations::terms::types::{Vocabulary, WordBlock};
-use ryo_ryoql::check::service as check;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    ArgumentValue, Attribution, CheckError, CheckedQuery, Expression, Joining, RefusalMessage,
-    SourceReference,
-};
+use ryo_relations::terms::types::Vocabulary;
+use ryo_relations::terms::types::WordBlock;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_syntax::types::Joining;
+use ryo_ryoql::query_syntax::types::SourceReference;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::RefusalMessage;
 use ryo_table::table::types::ColumnName;
 use std::collections::HashMap;
 
@@ -83,7 +91,7 @@ impl From<LocatedFault> for CheckError {
 
 /// Concrete [`TypingServicePort`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
-pub(super) struct TypingService<C, D, T, S> {
+pub(super) struct TypingService<C, D, T, S, I> {
     /// Built-in relation catalog.
     catalog: C,
     /// Column descriptions for vocabulary lookup.
@@ -92,23 +100,33 @@ pub(super) struct TypingService<C, D, T, S> {
     terms: T,
     /// Bind statement checks for the current query.
     sessions: S,
+    /// Measure query checks.
+    instruments: I,
 }
 
-impl<C, D, T, S> TypingService<C, D, T, S>
+impl<C, D, T, S, I> TypingService<C, D, T, S, I>
 where
-    C: ResolveCatalog,
+    C: CatalogServicePort,
     D: DescriptionServicePort,
     T: TermsServicePort,
     S: TypingSessionsServicePort,
+    I: Instruments,
 {
     /// Construct the typing service with its collaborators and measuring adapter.
     #[must_use = "Constructing TypingService has no effect unless the service is used."]
-    pub(super) const fn new(catalog: C, description: D, terms: T, sessions: S) -> Self {
+    pub(super) const fn new(
+        catalog: C,
+        description: D,
+        terms: T,
+        sessions: S,
+        instruments: I,
+    ) -> Self {
         Self {
             catalog,
             description,
             terms,
             sessions,
+            instruments,
         }
     }
 
@@ -121,7 +139,7 @@ where
                 .iter()
                 .map(|col| ColumnDescription {
                     name: ColumnName::from(col.name.as_ref().to_owned()),
-                    kind: self.catalog.host_kind(col.kind),
+                    kind: self.catalog.host_cell_kind(col.kind),
                     words: Vocabulary::Open,
                 })
                 .collect();
@@ -194,15 +212,16 @@ where
     }
 }
 
-impl<C, D, T, S> TypingServicePort for TypingService<C, D, T, S>
+impl<C, D, T, S, I> TypingServicePort for TypingService<C, D, T, S, I>
 where
-    C: ResolveCatalog + Send + Sync,
+    C: CatalogServicePort + Send + Sync,
     D: DescriptionServicePort + Send + Sync,
     T: TermsServicePort + Send + Sync,
     S: TypingSessionsServicePort,
+    I: Instruments,
 {
     fn check(&self, query: &CheckedQuery) -> Result<TypedQuery, Box<LocatedFault>> {
-        let instruments = self.sessions.instruments();
+        let instruments = &self.instruments;
         let start = instruments.enter(PlanPoint::Typing.into());
         let prepared = self.prepare_query(query);
         let result = self.sessions.session().run_typing(prepared);
@@ -228,24 +247,18 @@ fn referenced_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
         match &step.expression {
             Expression::Select(select) => {
                 if let SourceReference::Relation(rel) = &select.from.reference {
-                    names.push(NameRef::from(<&str>::from(
-                        ryo_ql_syntax::written_relation_text(rel),
-                    )));
+                    names.push(NameRef::from(<&str>::from(rel.as_ref())));
                 }
                 if let Joining::Joined(join) = &select.join
                     && let SourceReference::Relation(rel) = &join.source.reference
                 {
-                    names.push(NameRef::from(<&str>::from(
-                        ryo_ql_syntax::written_relation_text(rel),
-                    )));
+                    names.push(NameRef::from(<&str>::from(rel.as_ref())));
                 }
             }
             Expression::Call(call) => {
                 for arg in &call.arguments {
                     if let ArgumentValue::Text(rel) = &arg.value {
-                        names.push(NameRef::from(<&str>::from(
-                            ryo_ql_syntax::written_literal_text(rel),
-                        )));
+                        names.push(NameRef::from(<&str>::from(rel.as_ref())));
                     }
                 }
             }
@@ -254,16 +267,12 @@ fn referenced_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
     for contract in &query.linked.fragment_contracts {
         for input in &contract.inputs {
             if let ArgumentValue::Text(rel) = &input.value {
-                names.push(NameRef::from(<&str>::from(
-                    ryo_ql_syntax::written_literal_text(rel),
-                )));
+                names.push(NameRef::from(<&str>::from(rel.as_ref())));
             }
         }
     }
     for obs in &query.observations {
-        names.push(NameRef::from(<&str>::from(
-            check::observation_binding_name_text(&obs.name),
-        )));
+        names.push(NameRef::from(<&str>::from(obs.name.as_ref())));
     }
     names
 }

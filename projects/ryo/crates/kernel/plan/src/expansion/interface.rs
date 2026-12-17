@@ -1,9 +1,10 @@
 //! Expansion interface for lowering a pack into typed steps.
 
 use crate::expansion::types::ExpandedPack;
-use crate::lower::types::{DeclaredShape, PackPrograms};
+use crate::lower::types::DeclaredShape;
+use crate::lower::types::PackPrograms;
 use ryo_relations::description::types::HostedRelation;
-use ryo_ryoql::BoundObservationInput;
+use ryo_ryoql::check::types::BoundObservationInput;
 
 /// Context shared across every rule lowered in one pack.
 #[derive(Debug)]
@@ -26,7 +27,7 @@ pub trait ExpansionServicePort: Send + Sync {
 
 /// The components that share a pack’s rule and fragment scopes.
 #[derive(Debug)]
-pub(crate) struct ExpansionParts<R, P, F, J, C, S> {
+pub struct ExpansionParts<R, P, F, J, C, S> {
     /// Resolve input relations and identify the file inventory.
     pub relations: R,
     /// Record declared observations and resolve the written emit.

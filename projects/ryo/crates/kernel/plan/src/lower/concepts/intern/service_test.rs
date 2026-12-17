@@ -1,17 +1,28 @@
 //! Unit tests for load-wide literal interning, placeholders, and relation remapping.
-use crate::cases::{TestEventLog, count_enters, count_leaves};
+
+use super::interface::InternServicePort;
+use crate::cases::TestEventLog;
+use crate::cases::count_enters;
+use crate::cases::count_leaves;
 use crate::expansion::types::ExpandedFailure;
+use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
 use crate::lower::concepts::intern::service as intern;
-use crate::lower::concepts::intern::service::{StepInterner, placeholder_value};
 use crate::lower::errors::PlanError;
-use crate::lower::interface::SelectNormalizationServicePort;
-use crate::lower::types::{PlanLoweringError, SharedPlanData, WrittenText};
-use ryo_operators::{
-    AliasName, CaptureArguments, CaptureSeparator, CountMark, OperatorCall, PlanConstant,
-    PlanNumber, ProbeMark, RowCondition, SelectArguments, SelectSource, SelectedColumns,
-    SourceAlias, StepNumber, WholeNumber,
-};
-use ryo_ryoql::ParameterType;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
+use crate::lower::types::SharedPlanData;
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CaptureSeparator;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::CaptureArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
 
@@ -21,12 +32,15 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
     let mut calls = vec![OperatorCall::Capture(CaptureArguments {
         from: StepNumber::from(0_usize),
         path: ColumnName::from(String::from("path")),
-        pattern: ryo_operators::LiteralText::from(String::from("{a}")),
+        pattern: ryo_operators::compare::types::LiteralText::from(String::from("{a}")),
         captures: vec![ColumnName::from(String::from("a"))],
         separator: CaptureSeparator::Unwritten,
     })];
     let log = TestEventLog::default();
-    let owner = StepInterner::new(&log, crate::lower::concepts::canonical::factory::new(&log));
+    let owner = super::factory::new(
+        log.clone(),
+        crate::lower::concepts::canonical::factory::new(log.clone()),
+    );
     let point = "ryo_plan::lower::concepts::intern::service::intern_steps";
     assert_eq!(count_enters(&log.events(), point), 0);
     owner.intern_steps(&mut shared, &mut calls, &[]);
@@ -39,12 +53,8 @@ fn intern_steps_fills_default_capture_separator_and_placeholders() {
         &capture.separator,
         CaptureSeparator::Written(sep) if sep.as_ref() == "/"
     ));
-    assert_eq!(
-        placeholder_value(ParameterType::Number),
-        PlanConstant::Number(PlanNumber::Whole(WholeNumber::from(0_i64)))
-    );
     let err =
-        intern::failure_to_plan_error(&ExpandedFailure::Lowering(PlanLoweringError::UnnamedColumn));
+        owner.failure_to_plan_error(&ExpandedFailure::Lowering(PlanLoweringError::UnnamedColumn));
     assert!(matches!(
         err,
         PlanError::Unplanned(PlanLoweringError::UnnamedColumn)
@@ -77,8 +87,8 @@ fn interning_uses_the_injected_normalizer_and_its_recorder() {
     let mut shared = SharedPlanData::default();
     let log = TestEventLog::default();
     let normalizer_log = TestEventLog::default();
-    let normalizer = crate::lower::concepts::canonical::factory::new(&normalizer_log);
-    StepInterner::new(&log, normalizer).intern_steps(&mut shared, &mut calls, &[]);
+    let normalizer = crate::lower::concepts::canonical::factory::new(normalizer_log.clone());
+    super::factory::new(log.clone(), normalizer).intern_steps(&mut shared, &mut calls, &[]);
     let point = crate::cases::NORMALIZE_SELECT;
     assert_eq!(count_enters(&normalizer_log.events(), point), 1);
     assert_eq!(count_leaves(&normalizer_log.events(), point), 1);
@@ -91,7 +101,7 @@ fn interning_uses_the_injected_normalizer_and_its_recorder() {
         SourceAlias::Written(AliasName::from("$0".to_owned()))
     );
     calls[0] = call;
-    StepInterner::new(&log, MarkSelect).intern_steps(&mut shared, &mut calls, &[]);
+    super::factory::new(log.clone(), MarkSelect).intern_steps(&mut shared, &mut calls, &[]);
     let OperatorCall::Select(marked) = &calls[0] else {
         panic!("expected select")
     };

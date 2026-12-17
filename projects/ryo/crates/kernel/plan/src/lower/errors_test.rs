@@ -1,11 +1,21 @@
 //! Sibling error proofs covering every [`PlanError`] and [`PlanLoweringError`] variant.
+use crate::lower::errors::PackAlias;
 use crate::lower::errors::PlanError;
-use crate::lower::types::{
-    PackAlias, PlanLoweringError, UnknownKind, UnplannedLine, UnplannedPack, WrittenText,
-};
-use ryo_operators::{NoColumnNamedFault, OperatorFault, StepNumber};
-use ryo_relations::description::types::{KindWord, LanguageName};
-use ryo_ryoql::{Attribution, ByteOffset, CheckError, QuerySpan, RefusalMessage};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::UnknownKind;
+use crate::lower::errors::UnplannedLine;
+use crate::lower::errors::UnplannedPack;
+use crate::lower::errors::WrittenText;
+use ryo_operators::operator_catalog::errors::NoColumnNamedFault;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::steps::types::StepNumber;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::ByteOffset;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_ryoql::query_tokens::types::RefusalMessage;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
 

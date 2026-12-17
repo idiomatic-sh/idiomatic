@@ -2,10 +2,11 @@
 
 use crate::typing::errors::TypingError;
 use crate::typing::types::{OpName, TypedStep, TypingState};
-use ryo_ryoql::{Call, StepName};
+use ryo_ryoql::query_syntax::types::Call;
+use ryo_ryoql::query_tokens::types::StepName;
 
 /// Derive the output schema for a table reshaping call.
-pub(crate) trait ReshapeServicePort {
+pub trait ReshapeServicePort {
     /// Type `project`, `extend`, `rows`, `rank`, `words`, `prefixes`, `capture`, `subtree-class`.
     fn type_reshape(
         &self,

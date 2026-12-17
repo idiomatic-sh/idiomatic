@@ -1,22 +1,28 @@
 //! Unit tests for local `subtree-class` verification.
+
+use crate::cases;
 use crate::cases::{LogEvent, TestEventLog, count_enters};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service as expansion;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::subtree::interface::SubtreeServicePort;
-use crate::partition::concepts::subtree::service::subtree_class_has_node_keys;
+
 use crate::partition::concepts::subtree::types::{ClassCheck, NodeKeys};
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, RuleOrdinal, StepNumber};
-use ryo_relations::CatalogService;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::StepNumber;
 
 #[test]
 fn subtree_class_checks_node_keys_and_locality() {
     let log = TestEventLog::default();
     let point = "ryo_plan::partition::concepts::subtree::service::is_local_class";
     assert_eq!(count_enters(&log.events(), point), 0);
-    check(&super::factory::new(log.clone()));
+    check(&super::factory::new(
+        setup::columns(log.clone()),
+        log.clone(),
+    ));
     let enter = LogEvent::Enter(point.to_owned());
     let leave = LogEvent::Leave {
         point: point.to_owned(),
@@ -32,14 +38,14 @@ fn check(service: &impl SubtreeServicePort) {
                  let pairs = select l.id as id, l.file as file, l.span as span from c as l join c as r on l.cls = r.cls where l.id != r.id;\n\
                  emit pairs subject \"file\" key(\"span\");";
     let pack = lower_fixture::single_pack("r0", query);
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
         bound_observations: &[],
     });
-    let (idx, subtree) = expansion::calls(&expanded.steps)
+    let (idx, subtree) = expanded.steps[..]
         .iter()
         .enumerate()
         .find_map(|(pos, call)| {
@@ -51,10 +57,10 @@ fn check(service: &impl SubtreeServicePort) {
         })
         .expect("subtree-class step");
     assert_eq!(
-        subtree_class_has_node_keys(&expanded.steps, subtree),
+        setup::subtree(Off).subtree_class_has_node_keys(&expanded.steps, subtree),
         NodeKeys::AllNodes
     );
-    let all_local = vec![Locality::Local; crate::expansion::service::calls(&expanded.steps).len()];
+    let all_local = vec![Locality::Local; expanded.steps[..].len()];
     assert_eq!(
         service.is_local_class(
             &expanded.steps,

@@ -1,26 +1,26 @@
 //! Exercise repeated successful and refused operations through the same session owner.
 
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::typing_sessions::interface::{
-    StatementTypingServicePort as _, TypingSessionsServicePort,
-};
+use crate::cases_test::graph as setup;
+use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort as _;
+use crate::typing_sessions::interface::TypingSessionsServicePort;
 
-use crate::lower::types::WrittenText;
+use crate::lower::errors::WrittenText;
 use crate::typing::errors::TypingError;
 use crate::typing::types::{LocatedFault, PreparedTyping, TypedQuery, TypingRefusal};
-use ryo_operators::StepCount;
+use ryo_operators::run::types::StepCount;
 use ryo_table::table::types::ColumnName;
 
 #[test]
 fn repeated_checks_borrow_the_recorders_selected_for_each_owner() {
     let first = TestEventLog::default();
     let second = TestEventLog::default();
-    let left = super::factory::new(first.clone(), crate::factory::statements);
+    let left = super::factory::new(first.clone(), setup::statement_typing);
     assert_ne!(first, second);
     check(&left, &first, 0);
     assert_eq!(second.events(), Vec::new());
     check(
-        &super::factory::new(second.clone(), crate::factory::statements),
+        &super::factory::new(second.clone(), setup::statement_typing),
         &second,
         0,
     );
@@ -45,7 +45,7 @@ fn check(
         previous
     );
     let mut query = crate::cases::check_query(crate::cases::ALPHA_ROOT_QUERY);
-    let state = crate::lower_fixture::typing_state(&query);
+    let state = crate::cases_test::lower_fixture::typing_state(&query);
     let accepted = PreparedTyping {
         query: &query,
         catalog_steps: state.catalog_steps,
@@ -65,7 +65,7 @@ fn check(
     assert_eq!(count_enters(&after_valid, run), previous + 1);
     assert_eq!(count_leaves(&after_valid, run), previous + 1);
     query.linked.emit.subject = ColumnName::from("unknown".to_owned());
-    let invalid = crate::lower_fixture::typing_state(&query);
+    let invalid = crate::cases_test::lower_fixture::typing_state(&query);
     let rejected = PreparedTyping {
         query: &query,
         catalog_steps: invalid.catalog_steps,

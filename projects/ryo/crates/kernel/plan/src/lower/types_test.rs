@@ -1,16 +1,36 @@
 //! Sibling type proofs for `lower/types.rs` wrappers and conversions.
+
+use crate::cases;
+use crate::cases_test::lower_fixture;
+use crate::expansion::types::EmitSubject;
+use crate::expansion::types::RuleRole;
+use crate::lower::errors::PackAlias;
 use crate::lower::errors::PlanError;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::UnplannedLine;
+use crate::lower::errors::UnplannedPack;
+use crate::lower::errors::WrittenText;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{
-    BaseAlias, BindingNodes, BindingNumber, BindingSlice, ContextObservation, ContextValue,
-    EmitSubject, LowerRequest, ObservationProducer, PackAlias, PackPrograms, RuleContext, RuleRole,
-    StepNodes,
-};
-use crate::partition::types::{RuleCut, RuleSlice};
-use crate::{cases, lower_fixture};
-use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber};
-use ryo_ryoql::ObservationName;
-use ryo_table::table::types::{ColumnName, Count};
+use crate::lower::types::BaseAlias;
+use crate::lower::types::BindingNodes;
+use crate::lower::types::BindingNumber;
+use crate::lower::types::BindingSlice;
+use crate::lower::types::ContextObservation;
+use crate::lower::types::ContextValue;
+use crate::lower::types::LowerRequest;
+use crate::lower::types::ObservationProducer;
+use crate::lower::types::PackPrograms;
+use crate::lower::types::RuleContext;
+use crate::lower::types::StepNodes;
+use crate::partition::types::RuleCut;
+use crate::partition::types::RuleSlice;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::StepNumber;
+use ryo_ryoql::query_tokens::types::ObservationName;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 #[test]
@@ -176,7 +196,7 @@ emit u subject \"file\" key(\"span\");";
         cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
         cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
-    let nodes = service.logical(&plan, &bindings, |_prog, slots| slots);
+    let nodes = StepNodes::from(service.logical(&plan, &bindings));
     assert_eq!(
         nodes[(
             BindingNumber(Count::from(0_usize)),
@@ -207,7 +227,10 @@ emit j subject \"file\" key(\"span\");";
     );
     let right_marked_semijoin = concat_plan.rules[0].steps.iter().any(|call| {
         if let OperatorCall::Select(args) = call {
-            matches!(args.probe, ryo_operators::ProbeMark::Probed(_))
+            matches!(
+                args.probe,
+                ryo_operators::operands::types::ProbeMark::Probed(_)
+            )
         } else {
             false
         }
@@ -216,4 +239,23 @@ emit j subject \"file\" key(\"span\");";
         !right_marked_semijoin,
         "right column read as concat argument 0 must prevent semijoin probe-only marking"
     );
+}
+
+#[test]
+fn pack_alias_and_written_text_roundtrip() {
+    let alias = PackAlias::from(String::from("producer 0"));
+    assert_eq!(alias.as_ref(), "producer 0");
+    assert_eq!(String::from(alias.clone()), "producer 0");
+
+    let text = WrittenText::from(String::from("missing-step"));
+    assert_eq!(text.as_ref(), "missing-step");
+    assert_eq!(String::from(text.clone()), "missing-step");
+
+    let pack = UnplannedPack {
+        lines: vec![UnplannedLine {
+            alias,
+            reason: PlanLoweringError::UnknownStep(text),
+        }],
+    };
+    assert_eq!(pack.lines.len(), 1);
 }

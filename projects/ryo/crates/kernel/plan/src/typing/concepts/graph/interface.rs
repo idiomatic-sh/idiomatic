@@ -2,10 +2,11 @@
 
 use crate::typing::errors::TypingError;
 use crate::typing::types::{OpName, TypedStep, TypingState};
-use ryo_ryoql::{Call, StepName};
+use ryo_ryoql::query_syntax::types::Call;
+use ryo_ryoql::query_tokens::types::StepName;
 
 /// Infer column types for tree axes and graph traversals.
-pub(crate) trait GraphServicePort {
+pub trait GraphServicePort {
     /// Type `axis`.
     fn type_axis(
         &self,

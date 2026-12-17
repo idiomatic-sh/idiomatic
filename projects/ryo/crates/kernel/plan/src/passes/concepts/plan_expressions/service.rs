@@ -4,7 +4,9 @@ use crate::arguments::constants::{
     DIR_ANCESTOR, DIR_CHILD, DIR_DEEP, DIR_DESCENDANT, DIR_NEAREST_ANCESTOR, DIR_NEXT_SIBLING,
     DIR_PARENT, DIR_PREVIOUS_SIBLING,
 };
-use crate::expansion::service as expansion;
+use crate::expansion::types::Emitted;
+use crate::expansion::types::Readers;
+use crate::expansion::types::StepReplacement;
 use crate::expansion::types::Steps;
 use crate::passes::concepts::plan_expressions::types::{
     ColumnTarget, MarkCount, Mention, PushdownPatch, PushdownTotality, ReadAlias,
@@ -13,13 +15,27 @@ use crate::passes::constants::LEGACY_COL_TAG;
 use crate::passes::constants::POINT_MARK_PUSHDOWNS;
 use hashbrown::HashSet;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service as operator_catalog;
-use ryo_operators::{
-    AliasName, Comparator, CountMark, CountedRows, Direction, ExpressionColumn, ExpressionPair,
-    OperatorCall, OptionalColumn, PlanConstant, PlanExpression, ProbeMark, RowComparison,
-    RowCondition, SelectArguments, SelectedColumns, SharedItems, SourceAlias,
-    SourceMatchesArguments, StepInputs, StepNumber,
-};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::CountedRows;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::OptionalColumn;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::SharedItems;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::SourceMatchesArguments;
+use ryo_operators::steps::types::StepNumber;
 use ryo_tree::tree_read::types::Presence;
 
 impl From<&SourceAlias> for ReadAlias {
@@ -344,7 +360,7 @@ impl<I: Instruments> PlanExpressionsServicePort for PlanExpressionsService<I> {
                         .any(|name| matches_col(ColumnTarget(name.as_ref())))
                     || matches!(
                         &capture.separator,
-                        ryo_operators::CaptureSeparator::Written(text)
+                        ryo_operators::operands::types::CaptureSeparator::Written(text)
                             if matches_col(ColumnTarget(text.as_ref()))
                     )
             }
@@ -417,14 +433,14 @@ impl<I: Instruments> PlanExpressionsServicePort for PlanExpressionsService<I> {
     fn mark_pushdowns(&self, steps: &mut Steps) -> MarkCount {
         let point = POINT_MARK_PUSHDOWNS.into();
         self.instruments.measure(point, || {
-            let all_calls = expansion::calls(steps);
+            let all_calls = &steps[..];
             let patches: Vec<PushdownPatch> = (0..all_calls.len())
                 .filter_map(|place| {
                     let step_number = StepNumber::from(place);
-                    if expansion::emitted(steps, step_number) == Presence::Present {
+                    if steps[Emitted(step_number)] == Presence::Present {
                         return None;
                     }
-                    let [reader] = expansion::readers(steps, step_number) else {
+                    let [reader] = &steps[Readers(step_number)] else {
                         return None;
                     };
                     let (Some(OperatorCall::Select(join)), Some(OperatorCall::Select(filter))) =
@@ -440,9 +456,7 @@ impl<I: Instruments> PlanExpressionsServicePort for PlanExpressionsService<I> {
                 })
                 .collect();
             for patch in &patches {
-                if let Some(OperatorCall::Select(join)) =
-                    expansion::calls(steps).get(usize::from(patch.step))
-                {
+                if let Some(OperatorCall::Select(join)) = steps[..].get(usize::from(patch.step)) {
                     let mut next = join.clone();
                     match next.probe {
                         ProbeMark::Unmarked => {
@@ -466,7 +480,11 @@ impl<I: Instruments> PlanExpressionsServicePort for PlanExpressionsService<I> {
                     }
                     let call = OperatorCall::Select(next);
                     let next_inputs = self.step_inputs(steps, patch.step);
-                    expansion::replace(steps, patch.step, call, next_inputs);
+                    steps.extend([StepReplacement {
+                        step: patch.step,
+                        call: call,
+                        inputs: next_inputs,
+                    }]);
                 }
             }
             MarkCount(patches.len())
@@ -513,7 +531,9 @@ fn resolve_join_column<'a>(
     if read.alias != SourceAlias::Unwritten && read.alias != *projection.outer {
         return None;
     }
-    let mut origins = operator_catalog::items(projection.columns)
+    let mut origins = projection
+        .columns
+        .as_ref()
         .iter()
         .filter(|item| item.name == read.column);
     let PlanExpression::Column(origin) = &origins.next()?.value else {

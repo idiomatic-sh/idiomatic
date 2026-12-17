@@ -1,19 +1,29 @@
 //! Unit tests for grouping, ordering, semantic rendering, and span projection typing.
 use super::interface::GroupingServicePort;
+use crate::cases;
 use crate::cases::TestEventLog;
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::service_test;
 use crate::typing::service_test::missing_input;
 use crate::typing::types::OpName;
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_ryoql::Expression;
-use ryo_table::table::types::CellKind::{File, Node, Number, Span, Symbol};
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_table::table::types::CellKind::File;
+use ryo_table::table::types::CellKind::Node;
+use ryo_table::table::types::CellKind::Number;
+use ryo_table::table::types::CellKind::Span;
+use ryo_table::table::types::CellKind::Symbol;
 
 #[test]
 fn typing_operators_validates_group_count_and_span_bounds() {
     let log = TestEventLog::default();
-    let owner = super::factory::new(&log);
+    let owner = super::factory::new(
+        setup::checks(log.clone()),
+        setup::resolve(log.clone()),
+        log.clone(),
+    );
     let point = "ryo_plan::typing::concepts::grouping::service::type_span_bounds";
     let checked = cases::check_query(
         "let n = select id, file, span from \"syntax-tree\";\n\
@@ -25,7 +35,7 @@ fn typing_operators_validates_group_count_and_span_bounds() {
     let Expression::Select(select) = &checked.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = crate::factory::select(&Off)
+    let first = setup::select(Off.clone())
         .type_select(&state, &checked.linked.steps[0].name, select)
         .expect("select");
     state.steps.push(first);
@@ -62,7 +72,11 @@ fn typing_operators_validates_group_count_and_span_bounds() {
 
 #[test]
 fn grouping_contract() {
-    check(&super::factory::new(&Off));
+    check(&super::factory::new(
+        setup::checks(Off),
+        setup::resolve(Off),
+        Off,
+    ));
 }
 
 fn check(service: &impl GroupingServicePort) {

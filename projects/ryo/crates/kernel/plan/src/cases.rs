@@ -1,55 +1,35 @@
 //! Shared unit-test helpers and local collaborator fixtures for `ryo_plan`.
-use crate::lower::types::{BaseAlias, BindingNumber, BindingSlice, GivenBase, WorkerRule};
+use crate::lower::types::BaseAlias;
+use crate::lower::types::BindingNumber;
+use crate::lower::types::BindingSlice;
+use crate::lower::types::GivenBase;
+use crate::lower::types::WorkerRule;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_operators::{
-    OperatorCall, OperatorCatalogService, OperatorItems, RelationInput, RowsArguments, RuleOrdinal,
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::RowsArguments;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::RelationInput;
+use ryo_ryoql::ryo_ql_syntax::{
+    schema::{QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery},
+    types::ModuleText,
 };
-use ryo_relations::CatalogService;
-use ryo_relations::description::types::{
-    HostedRelation, KindVocabularies, KindVocabulary, KindWord, LanguageName,
-};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    BoundObservationInput, Check as _, CheckEnv, CheckService, CheckedQuery, ConditionSitesService,
-    NamedRelationSchema, ObservationInputsService, ProgramIdentityService, ProgramLineService,
-    ProgramTextService, QueryRequest, QuerySyntaxService, QueryTokensService, RyoQlSyntaxEnv,
-    RyoQlSyntaxService, ValidationService,
-};
+
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+use ryo_ryoql::check::interface::CheckServicePort as _;
+use ryo_ryoql::check::types::BoundObservationInput;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::check::types::NamedRelationSchema;
+use ryo_ryoql::check::types::QueryRequest;
 use ryo_table::table::types::Count;
 use std::sync::{Arc, Mutex};
 
 /// Normalization point expected by callers of the canonical service.
 pub(crate) const NORMALIZE_SELECT: &str =
     "ryo_plan::lower::concepts::canonical::service::normalize_select";
-
-/// Syntax environment for `ryo_ryoql::RyoQlSyntaxService` in unit tests.
-pub(crate) struct TestSyntaxEnv;
-
-impl RyoQlSyntaxEnv for TestSyntaxEnv {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = Off;
-}
-
-/// Check environment for `ryo_ryoql::CheckService` in unit tests.
-pub(crate) struct TestCheckEnv;
-
-impl CheckEnv for TestCheckEnv {
-    type Syntax = RyoQlSyntaxService<TestSyntaxEnv>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Instruments = Off;
-    type Conditions = ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ObservationInputsService<Self::Instruments>;
-    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-}
 
 /// Recorded instrumentation event for unit tests.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,28 +122,28 @@ pub(crate) fn check_query_with(
     hosted: Vec<HostedRelation>,
     observations: Vec<BoundObservationInput>,
 ) -> CheckedQuery {
-    let checker = CheckService::<TestCheckEnv>::new(
-        RyoQlSyntaxService::<TestSyntaxEnv>::new(grammar(), Off),
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        ConditionSitesService::new(Off),
-        ObservationInputsService::new(Off),
-        ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
-            Off,
-        ),
-        Off,
-    );
-    let catalog = ryo_ql_syntax::query_module_catalog_try_new(modules.iter().map(|&(id, src)| {
-        ryo_ql_syntax::query_module_source_try_new(id.into(), src.into())
-            .expect("valid fixture module")
-    }))
+    let checker = crate::cases_test::graph::checker(Off);
+    let catalog = QueryModuleCatalog::try_from(
+        modules
+            .iter()
+            .map(|&(id, src)| {
+                QueryModuleSource::try_from(ModuleText {
+                    id: id.into(),
+                    text: src.into(),
+                })
+                .expect("valid fixture module")
+            })
+            .collect::<Vec<_>>(),
+    )
     .expect("distinct fixture module ids");
     checker
         .check(QueryRequest {
-            text: ryo_ql_syntax::with_modules("test-query".into(), source.into(), &catalog)
-                .expect("valid root"),
+            text: RyoQlQuery::try_from(QueryBundle {
+                id: "test-query".into(),
+                text: source.into(),
+                catalog: &catalog,
+            })
+            .expect("valid root"),
             named,
             hosted,
             observations,
@@ -227,7 +207,7 @@ pub(crate) fn find_rows(steps: &[OperatorCall]) -> &RowsArguments {
         .iter()
         .find_map(|call| {
             if let OperatorCall::Rows(args) = call {
-                Some(ryo_operators::operator_catalog::service::arguments(args))
+                Some(args.as_ref())
             } else {
                 None
             }
@@ -260,17 +240,4 @@ pub(crate) fn sample_kinds() -> KindVocabularies {
             fixed: Vec::new(),
         },
     ])
-}
-
-/// Wire the grammar for this fixture.
-pub(crate) const fn grammar() -> <TestSyntaxEnv as RyoQlSyntaxEnv>::Documents {
-    ProgramTextService::new(
-        ProgramLineService::new(
-            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-            QueryTokensService::new(Off),
-            Off,
-        ),
-        ProgramIdentityService::new(Off),
-        Off,
-    )
 }

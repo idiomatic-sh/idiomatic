@@ -1,11 +1,15 @@
 //! Decode structured operator arguments from primitive values.
 
 use crate::arguments::types::GivenArgs;
-use crate::lower::types::PlanLoweringError;
-use ryo_operators::{
-    AsOfBound, ConstantRow, Direction, EdgeArguments, ExtendedValue, GroupOrderArguments,
-    OrderComparison, OutputColumn,
-};
+use crate::lower::errors::PlanLoweringError;
+use ryo_operators::operands::types::AsOfBound;
+use ryo_operators::operands::types::ConstantRow;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::ExtendedValue;
+use ryo_operators::operands::types::OrderComparison;
+use ryo_operators::operands::types::OutputColumn;
+use ryo_operators::operator_catalog::types::EdgeArguments;
+use ryo_operators::operator_catalog::types::GroupOrderArguments;
 use ryo_table::table::types::ColumnName;
 
 /// Parse relational, graph and ordering arguments.

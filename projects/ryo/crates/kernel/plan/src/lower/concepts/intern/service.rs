@@ -1,46 +1,75 @@
 //! Load-wide literal interning, relation remapping, and refusal formatting helpers.
+use super::interface::InternServicePort;
+use crate::expansion::types::PlanRelation;
+use crate::expansion::types::RuleRole;
 use crate::expansion::types::{ExpandedFailure, ExpandedPack};
+use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
 use crate::lower::concepts::intern::types::RelationKey;
-use crate::lower::constants::{
-    CAPTURE_SEPARATOR, PLACEHOLDER_TRUE, PRODUCER_ALIAS_PREFIX, QUERY_PACK_ALIAS,
-};
+use crate::lower::constants::CAPTURE_SEPARATOR;
+use crate::lower::constants::PLACEHOLDER_TRUE;
+use crate::lower::constants::PRODUCER_ALIAS_PREFIX;
+use crate::lower::constants::QUERY_PACK_ALIAS;
+use crate::lower::errors::PackAlias;
 use crate::lower::errors::PlanError;
-use crate::lower::interface::SelectNormalizationServicePort;
-use crate::lower::types::{
-    PackAlias, PackPrograms, Plan, PlanLoweringError, PlanRelation, RuleRole, SharedPlanData,
-    UnplannedLine, UnplannedPack, UnplannedRule, WrittenText,
-};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::UnplannedLine;
+use crate::lower::errors::UnplannedPack;
+use crate::lower::errors::WrittenText;
+use crate::lower::types::PackPrograms;
+use crate::lower::types::Plan;
+use crate::lower::types::SharedPlanData;
+use crate::lower::types::UnplannedRule;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::{
-    CaptureSeparator, LiteralText, OperatorCall, PlanConstant, PlanNumber, RelationInput,
-    RowCondition, RuleOrdinal, SelectedColumns, WholeNumber,
-};
-use ryo_ryoql::ParameterType;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::CaptureSeparator;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::RelationInput;
+use ryo_ryoql::ryo_ql_syntax::types::ParameterType;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
 use std::hash::Hash;
 
 /// Intern literals and normalize select aliases for a batch of steps.
 #[derive(Debug)]
-pub(crate) struct StepInterner<'i, I, N> {
+pub(super) struct InternService<I, N> {
     /// Shared with the lowering service.
-    instruments: &'i I,
+    instruments: I,
     /// Normalization operations required by this pass.
     normalization: N,
 }
 
-impl<'i, I: Instruments, N: SelectNormalizationServicePort> StepInterner<'i, I, N> {
+impl<I: Instruments, N: SelectNormalizationServicePort> InternService<I, N> {
     /// Bind the recorder and normalization contract for this pass.
-    pub(crate) const fn new(instruments: &'i I, normalization: N) -> Self {
+    pub(super) const fn new(instruments: I, normalization: N) -> Self {
         Self {
             instruments,
             normalization,
         }
     }
+}
 
+/// Replace `value` with an equal previously interned copy, or insert it.
+fn intern_set<T>(set: &mut FxHashSet<T>, value: &mut T)
+where
+    T: Clone + Eq + Hash,
+{
+    if let Some(existing) = set.get(value) {
+        value.clone_from(existing);
+    } else {
+        let _inserted = set.insert(value.clone());
+    }
+}
+
+impl<I: Instruments, N: SelectNormalizationServicePort> InternServicePort for InternService<I, N> {
     /// Intern `Capture` separators and shared literal payloads across `steps`.
-    pub(crate) fn intern_steps(
+    fn intern_steps(
         &self,
         shared: &mut SharedPlanData,
         steps: &mut [OperatorCall],
@@ -102,135 +131,111 @@ impl<'i, I: Instruments, N: SelectNormalizationServicePort> StepInterner<'i, I, 
             }
         });
     }
-}
-
-/// Replace `value` with an equal previously interned copy, or insert it.
-fn intern_set<T>(set: &mut FxHashSet<T>, value: &mut T)
-where
-    T: Clone + Eq + Hash,
-{
-    if let Some(existing) = set.get(value) {
-        value.clone_from(existing);
-    } else {
-        let _inserted = set.insert(value.clone());
-    }
-}
-
-/// Produce a placeholder constant of `kind` for `judge` lowering.
-pub(crate) fn placeholder_value(kind: ParameterType) -> PlanConstant {
-    match kind {
-        ParameterType::Flag => PlanConstant::Text(LiteralText::from(PLACEHOLDER_TRUE.to_owned())),
-        ParameterType::Number => PlanConstant::Number(PlanNumber::Whole(WholeNumber::from(0_i64))),
-        ParameterType::Text => PlanConstant::Text(LiteralText::from(String::new())),
-        ParameterType::Numbers
-        | ParameterType::Texts
-        | ParameterType::TextSets
-        | ParameterType::Tables => PlanConstant::List(Vec::new()),
-    }
-}
-
-/// Convert an [`ExpandedFailure`] into its public [`PlanError`].
-pub(crate) fn failure_to_plan_error(failure: &ExpandedFailure) -> PlanError {
-    match failure {
-        ExpandedFailure::Lowering(err) => PlanError::Unplanned(err.clone()),
-        ExpandedFailure::Admission {
-            step,
-            origin,
-            span,
-            fault,
-        } => PlanError::Admission {
-            step: *step,
-            origin: origin.clone(),
-            span: *span,
-            fault: fault.clone(),
-        },
-    }
-}
-
-/// Record observing-pack refusal lines (`query` + `producer {i}` in first-seen order).
-pub(crate) fn record_observing_pack_refusal(
-    pack: &PackPrograms,
-    expanded: &ExpandedPack,
-    plan: &mut Plan,
-) -> Count {
-    let error = if let [only] = expanded.unplanned.as_slice()
-        && let ExpandedFailure::Lowering(PlanLoweringError::NotGiven(name)) = &only.failure
-    {
-        PlanError::Unplanned(PlanLoweringError::NotGiven(name.clone()))
-    } else {
-        let mut producer_aliases: FxHashMap<RuleOrdinal, PackAlias> = FxHashMap::default();
-        let mut next_producer = 0_usize;
-        for rule in &pack.rules {
-            if rule.role == RuleRole::Observed {
-                let _entry = producer_aliases.entry(rule.ordinal).or_insert_with(|| {
-                    let label = PackAlias::from(format!("{PRODUCER_ALIAS_PREFIX}{next_producer}"));
-                    next_producer += 1;
-                    label
-                });
-            }
+    /// Convert an [`ExpandedFailure`] into its public [`PlanError`].
+    fn failure_to_plan_error(&self, failure: &ExpandedFailure) -> PlanError {
+        match failure {
+            ExpandedFailure::Lowering(err) => PlanError::Unplanned(err.clone()),
+            ExpandedFailure::Admission {
+                step,
+                origin,
+                span,
+                fault,
+            } => PlanError::Admission {
+                step: *step,
+                origin: origin.clone(),
+                span: *span,
+                fault: fault.clone(),
+            },
         }
-        let mut lines = Vec::with_capacity(expanded.unplanned.len());
-        for failed in &expanded.unplanned {
-            let alias = if failed.role == RuleRole::Emits {
-                PackAlias::from(QUERY_PACK_ALIAS.to_owned())
-            } else {
-                producer_aliases
-                    .entry(failed.ordinal)
-                    .or_insert_with(|| {
+    }
+    /// Record observing-pack refusal lines (`query` + `producer {i}` in first-seen order).
+    fn record_observing_pack_refusal(
+        &self,
+        pack: &PackPrograms,
+        expanded: &ExpandedPack,
+        plan: &mut Plan,
+    ) -> Count {
+        let error = if let [only] = expanded.unplanned.as_slice()
+            && let ExpandedFailure::Lowering(PlanLoweringError::NotGiven(name)) = &only.failure
+        {
+            PlanError::Unplanned(PlanLoweringError::NotGiven(name.clone()))
+        } else {
+            let mut producer_aliases: FxHashMap<RuleOrdinal, PackAlias> = FxHashMap::default();
+            let mut next_producer = 0_usize;
+            for rule in &pack.rules {
+                if rule.role == RuleRole::Observed {
+                    let _entry = producer_aliases.entry(rule.ordinal).or_insert_with(|| {
                         let label =
                             PackAlias::from(format!("{PRODUCER_ALIAS_PREFIX}{next_producer}"));
                         next_producer += 1;
                         label
-                    })
-                    .clone()
-            };
-            let reason = match &failed.failure {
-                ExpandedFailure::Lowering(err) => err.clone(),
-                ExpandedFailure::Admission { fault, .. } => {
-                    PlanLoweringError::Unread(WrittenText::from(fault.to_string()))
+                    });
                 }
-            };
-            lines.push(UnplannedLine { alias, reason });
-        }
-        PlanError::UnplannedPack(UnplannedPack { lines })
-    };
-    let mut refused_count = 0_usize;
-    for rule in &pack.rules {
-        if rule.role == RuleRole::Emits && !rule.context.observations.is_empty() {
-            refused_count += 1;
-            plan.unplanned.push(UnplannedRule {
-                rule: rule.ordinal,
-                reason: error.clone(),
-            });
-        }
-    }
-    Count::from(refused_count)
-}
-
-/// Remap pack-local `RelationInput` indices into load-wide `plan_relations`.
-pub(crate) fn remap_pack_relations(
-    expanded: &mut ExpandedPack,
-    plan_relations: &mut Vec<PlanRelation>,
-    relation_map: &mut FxHashMap<RelationKey, RelationInput>,
-) {
-    let mut local_to_global = Vec::with_capacity(expanded.relations.len());
-    for relation in &expanded.relations {
-        let key = RelationKey {
-            name: relation.name.clone(),
-            source: relation.source,
+            }
+            let mut lines = Vec::with_capacity(expanded.unplanned.len());
+            for failed in &expanded.unplanned {
+                let alias = if failed.role == RuleRole::Emits {
+                    PackAlias::from(QUERY_PACK_ALIAS.to_owned())
+                } else {
+                    producer_aliases
+                        .entry(failed.ordinal)
+                        .or_insert_with(|| {
+                            let label =
+                                PackAlias::from(format!("{PRODUCER_ALIAS_PREFIX}{next_producer}"));
+                            next_producer += 1;
+                            label
+                        })
+                        .clone()
+                };
+                let reason = match &failed.failure {
+                    ExpandedFailure::Lowering(err) => err.clone(),
+                    ExpandedFailure::Admission { fault, .. } => {
+                        PlanLoweringError::Unread(WrittenText::from(fault.to_string()))
+                    }
+                };
+                lines.push(UnplannedLine { alias, reason });
+            }
+            PlanError::UnplannedPack(UnplannedPack { lines })
         };
-        let global = *relation_map.entry(key).or_insert_with(|| {
-            let id = RelationInput::from(u32::try_from(plan_relations.len()).unwrap_or(u32::MAX));
-            plan_relations.push(relation.clone());
-            id
-        });
-        local_to_global.push(global);
+        let mut refused_count = 0_usize;
+        for rule in &pack.rules {
+            if rule.role == RuleRole::Emits && !rule.context.observations.is_empty() {
+                refused_count += 1;
+                plan.unplanned.push(UnplannedRule {
+                    rule: rule.ordinal,
+                    reason: error.clone(),
+                });
+            }
+        }
+        Count::from(refused_count)
     }
-    for call in &mut expanded.steps.as_mut().calls {
-        if let OperatorCall::Base(input) = call {
-            let idx = usize::try_from(u32::from(*input)).unwrap_or(usize::MAX);
-            if let Some(&mapped) = local_to_global.get(idx) {
-                *input = mapped;
+    /// Remap pack-local `RelationInput` indices into load-wide `plan_relations`.
+    fn remap_pack_relations(
+        &self,
+        expanded: &mut ExpandedPack,
+        plan_relations: &mut Vec<PlanRelation>,
+        relation_map: &mut FxHashMap<RelationKey, RelationInput>,
+    ) {
+        let mut local_to_global = Vec::with_capacity(expanded.relations.len());
+        for relation in &expanded.relations {
+            let key = RelationKey {
+                name: relation.name.clone(),
+                source: relation.source,
+            };
+            let global = *relation_map.entry(key).or_insert_with(|| {
+                let id =
+                    RelationInput::from(u32::try_from(plan_relations.len()).unwrap_or(u32::MAX));
+                plan_relations.push(relation.clone());
+                id
+            });
+            local_to_global.push(global);
+        }
+        for call in &mut expanded.steps.as_mut().calls {
+            if let OperatorCall::Base(input) = call {
+                let idx = usize::try_from(u32::from(*input)).unwrap_or(usize::MAX);
+                if let Some(&mapped) = local_to_global.get(idx) {
+                    *input = mapped;
+                }
             }
         }
     }

@@ -1,7 +1,7 @@
 //! Checked rule identifiers and the reserved identifier for a standalone query.
-use super::concepts::refusal::types::WrittenText;
 use super::constants::SYNTHETIC_QUERY;
 use super::errors::RuleIdSchemaError;
+use super::errors::WrittenText;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 
 /// A validated non-blank rule identifier.

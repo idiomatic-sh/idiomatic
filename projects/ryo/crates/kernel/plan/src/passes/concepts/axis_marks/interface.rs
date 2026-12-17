@@ -3,9 +3,9 @@ use super::types::ColumnUse;
 use crate::expansion::types::Steps;
 use crate::passes::concepts::plan_expressions::types::{ColumnTarget, MarkCount};
 use crate::passes::concepts::reachability::types::Worked;
-use ryo_operators::StepNumber;
+use ryo_operators::steps::types::StepNumber;
 /// Narrow axis domains and mark existence-only traversals.
-pub(crate) trait AxisMarksServicePort: Send + Sync {
+pub trait AxisMarksServicePort: Send + Sync {
     /// Narrow universal `axis(..., direction=child|descendant|deep, domain=tree_children)` steps
     /// when their sole consumer joins `related` against an earlier selective `id: Node` table.
     fn pushdown_axis_domains(&self, steps: &mut Steps) -> MarkCount;

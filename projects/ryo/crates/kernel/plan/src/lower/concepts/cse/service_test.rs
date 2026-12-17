@@ -1,20 +1,38 @@
 //! Unit tests for cross-rule multi-query CSE: base-projection unfolding and projection-widening.
+use super::interface::CseServicePort;
+use crate::cases;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::cases_test::lower_fixture::pack_rule;
+use crate::expansion::types::RuleEmit;
 use crate::lower::concepts::cse::service as cse;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms, RuleEmit};
-use crate::lower_fixture::pack_rule;
-use crate::{cases, lower_fixture};
+use crate::lower::types::BindingNumber;
+use crate::lower::types::BindingSlice;
+use crate::lower::types::LowerRequest;
+use crate::lower::types::PackPrograms;
+use crate::lower::types::{LogicalInputs, StepNodes};
 use instrumentation::Off;
-use ryo_operators::{
-    CompareService, CountMark, ExpressionColumn, FunctionItems, KernelsService, OperatorCall,
-    OperatorCatalogService, OperatorItems, PlanExpression, PlanNodeId, Prepare, PrepareService,
-    ProbeMark, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
-    SourceAlias, StepNumber,
-};
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::{PreparedNode, PreparedOverview};
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::StepNumber;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
-use ryo_table::table::types::{ColumnName, Count};
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
 
 #[test]
 fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
@@ -50,36 +68,28 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
         cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
         cases::worker_rule(2, 2, None, BindingSlice::Ordinary),
     ];
-    service.logical(&plan, &rules, |program, step_map| {
-        let prepare = PrepareService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(OperatorItems::all(), Off),
-                CompareService::new(FunctionItems::all(), Off),
-                ryo_symbols::factory::new(Off),
-                Off,
-            ),
-            ryo_symbols::factory::new(Off),
-            Off,
-        );
-        let mut dict = InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        );
-        let prepared = Prepare::prepare(&prepare, program, &[], &mut dict)
+    {
+        let logical = service.logical(&plan, &rules);
+        let inputs = LogicalInputs::from(&logical);
+        let program = service.program(&logical, &inputs);
+        let prepare = setup::preparation(Off);
+        let mut dict = InternServicePort::layer(&setup::symbols(Off), &FrozenDictionary::default());
+        let prepared = prepare
+            .prepare(&program, &[], &mut dict)
             .expect("merged CSE program must prepare cleanly");
+        let step_map = StepNodes::from(logical);
 
-        let total_nodes = usize::from(ryo_operators::prepare::service::node_count(&prepared));
+        let total_nodes = usize::from(PreparedOverview::from(&prepared).node_count);
         let mut filtered_base_scans = 0_usize;
         let mut text_reading_scans = 0_usize;
         for idx in 0..total_nodes {
             let nid = PlanNodeId::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            if let OperatorCall::Select(select) =
-                ryo_operators::prepare::service::call(&prepared, nid)
+            if let OperatorCall::Select(select) = PreparedNode::from((&prepared, nid)).call
                 && select.sources.len() == 1_usize
                 && matches!(select.condition, RowCondition::Tested(_))
             {
                 filtered_base_scans += 1;
-                let shape = ryo_operators::prepare::service::shape(&prepared, nid);
+                let shape = PreparedNode::from((&prepared, nid)).shape;
                 if shape.as_ref().iter().any(|col| col.name.as_ref() == "text") {
                     text_reading_scans += 1;
                 }
@@ -102,7 +112,7 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
             },
         )];
         assert!(usize::try_from(u32::from(r0_emit_node)).unwrap_or(usize::MAX) < total_nodes);
-    });
+    }
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
 }
@@ -129,23 +139,16 @@ fn projection_widening_preserves_distinct_projection_via_wrapper() {
         cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
         cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
-    service.logical(&plan, &rules, |program, step_map| {
-        let prepare = PrepareService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(OperatorItems::all(), Off),
-                CompareService::new(FunctionItems::all(), Off),
-                ryo_symbols::factory::new(Off),
-                Off,
-            ),
-            ryo_symbols::factory::new(Off),
-            Off,
-        );
-        let mut dict = InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        );
-        let prepared = Prepare::prepare(&prepare, program, &[], &mut dict)
+    {
+        let logical = service.logical(&plan, &rules);
+        let inputs = LogicalInputs::from(&logical);
+        let program = service.program(&logical, &inputs);
+        let prepare = setup::preparation(Off);
+        let mut dict = InternServicePort::layer(&setup::symbols(Off), &FrozenDictionary::default());
+        let prepared = prepare
+            .prepare(&program, &[], &mut dict)
             .expect("merged Distinct-wrapper program must prepare cleanly");
+        let step_map = StepNodes::from(logical);
 
         let r0_emit = step_map[(
             BindingNumber(Count::from(0_usize)),
@@ -163,22 +166,21 @@ fn projection_widening_preserves_distinct_projection_via_wrapper() {
         )];
         assert_ne!(r0_emit, r1_emit);
         assert_eq!(
-            ryo_operators::prepare::service::shape(&prepared, r0_emit)
+            PreparedNode::from((&prepared, r0_emit))
+                .shape
                 .as_ref()
                 .len(),
             3
         );
         assert_eq!(
-            ryo_operators::prepare::service::shape(&prepared, r1_emit)
+            PreparedNode::from((&prepared, r1_emit))
+                .shape
                 .as_ref()
                 .len(),
             2
         );
-        assert_eq!(
-            ryo_operators::prepare::service::inputs(&prepared, r1_emit),
-            &[r0_emit]
-        );
-    });
+        assert_eq!(PreparedNode::from((&prepared, r1_emit)).inputs, &[r0_emit]);
+    }
 }
 
 #[test]
@@ -202,7 +204,9 @@ fn wrapper_projection_maps_aliased_columns_onto_widened_scan() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    let wrapped = cse::build_wrapper_projection(&orig).expect("items select must build wrapper");
+    let wrapped = super::factory::new(Off, crate::lower::concepts::canonical::factory::new(Off))
+        .build_wrapper_projection(&orig)
+        .expect("items select must build wrapper");
     let OperatorCall::Select(select) = wrapped else {
         panic!("wrapper must be a Select");
     };
@@ -242,23 +246,16 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
         cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
         cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
-    service.logical(&plan, &rules, |program, step_map| {
-        let prepare = PrepareService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(OperatorItems::all(), Off),
-                CompareService::new(FunctionItems::all(), Off),
-                ryo_symbols::factory::new(Off),
-                Off,
-            ),
-            ryo_symbols::factory::new(Off),
-            Off,
-        );
-        let mut dict = InternServicePort::layer(
-            &ryo_symbols::factory::new(Off),
-            &FrozenDictionary::default(),
-        );
-        let prepared = Prepare::prepare(&prepare, program, &[], &mut dict)
+    {
+        let logical = service.logical(&plan, &rules);
+        let inputs = LogicalInputs::from(&logical);
+        let program = service.program(&logical, &inputs);
+        let prepare = setup::preparation(Off);
+        let mut dict = InternServicePort::layer(&setup::symbols(Off), &FrozenDictionary::default());
+        let prepared = prepare
+            .prepare(&program, &[], &mut dict)
             .expect("merged program must prepare cleanly");
+        let step_map = StepNodes::from(logical);
 
         let r0_h_step = plan.rules[0]
             .steps
@@ -278,7 +275,7 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
             BindingNumber(Count::from(1_usize)),
             StepNumber::from(r1_h_step),
         )];
-        let h_cols = ryo_operators::prepare::service::shape(&prepared, r0_h_node).as_ref();
+        let h_cols = PreparedNode::from((&prepared, r0_h_node)).shape.as_ref();
         assert_eq!(
             h_cols.len(),
             2,
@@ -289,9 +286,9 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
             "wrapper shape must not expose widened column `span` to literal-fallback consumer"
         );
         assert_eq!(
-            ryo_operators::prepare::service::inputs(&prepared, r0_h_node),
+            PreparedNode::from((&prepared, r0_h_node)).inputs,
             &[r1_h_node],
             "rule 0's wrapper must read the shared widened scan"
         );
-    });
+    }
 }

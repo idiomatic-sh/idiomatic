@@ -8,12 +8,17 @@ use crate::expansion::concepts::state::types::{
 };
 use crate::expansion::constants::POINT_BUILD_FRAGMENT_SCOPE;
 use crate::expansion::types::ExpandedFailure;
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 
 use instrumentation::Instruments;
-use ryo_operators::{ParameterName, PlanConstant};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{Argument, ArgumentValue, FragmentProgram, QuerySourceId, QueryView};
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::operands::types::ParameterName;
+use ryo_ryoql::program::types::FragmentProgram;
+use ryo_ryoql::query_syntax::types::Argument;
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QueryView;
 use std::collections::BTreeMap;
 
 /// Find the last argument with `arg_name`, if present.
@@ -24,7 +29,7 @@ fn find_named_arg<'a>(
     arguments
         .iter()
         .rev()
-        .find(|arg| ArgKeyRef(ryo_ql_syntax::argument_name_text(&arg.name).into()) == arg_name)
+        .find(|arg| ArgKeyRef(arg.name.as_ref()) == arg_name)
         .map(|arg| &arg.value)
 }
 
@@ -97,8 +102,7 @@ impl<I: Instruments, C: SelectConditionsServicePort, S: StateServicePort>
     ) -> Result<Vec<PlanConstant>, ExpandedFailure> {
         let mut values = Vec::with_capacity(fragment.parameters.len());
         for declared in &fragment.parameters {
-            let param_name =
-                ArgKeyRef(ryo_ql_syntax::written_parameter_text(&declared.parameter).into());
+            let param_name = ArgKeyRef(declared.parameter.as_ref());
             let value = match find_named_arg(arguments, param_name) {
                 Some(arg) => self
                     .conditions
@@ -120,14 +124,12 @@ impl<I: Instruments, C: SelectConditionsServicePort, S: StateServicePort>
         self.instruments.measure(point, || {
             let mut inner_scope = self.scopes.import_scope(&fragment.imports);
             for (input, &step_num) in fragment.inputs.iter().zip(&instance.inputs) {
-                let _prev = inner_scope.steps.insert(
-                    StepBinding(ryo_ql_syntax::written_name_text(&input.name).into()),
-                    step_num,
-                );
+                let _prev = inner_scope
+                    .steps
+                    .insert(StepBinding(input.name.as_ref()), step_num);
             }
             for (declared, value) in fragment.parameters.iter().zip(&instance.values) {
-                let spelling: &str =
-                    ryo_ql_syntax::written_parameter_text(&declared.parameter).into();
+                let spelling: &str = declared.parameter.as_ref();
                 drop(
                     inner_scope
                         .parameters

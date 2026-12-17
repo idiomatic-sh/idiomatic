@@ -5,24 +5,45 @@ use crate::expansion::concepts::state::types::{
     ResolvedRelation, ShapeSlot, StepBinding, UnboundStepKind,
 };
 use crate::expansion::types::ExpandedFailure;
-use crate::lower::types::{
-    ContextObservation, ContextTable, PlanLoweringError, PlanRelation, RelationSource, RuleContext,
-    WrittenText,
-};
+use crate::expansion::types::PlanRelation;
+use crate::expansion::types::RelationSource;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
+use crate::lower::types::ContextObservation;
+use crate::lower::types::ContextTable;
+use crate::lower::types::RuleContext;
 use crate::partition::types::BaseUse;
 use instrumentation::Instruments;
-use ryo_operators::{
-    ConstantRow, CountMark, ExpressionColumn, HostedNumber, LiteralText, ObservationBindingId,
-    OperatorCall, PlanExpression, ProbeMark, RelationInput, RowCondition, RowsArguments,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SharedRows, SourceAlias,
-    StepNumber,
-};
-use ryo_relations::catalog::interface::Catalog;
-use ryo_relations::catalog::types::{NameRef, Relation, RelationLookup};
-use ryo_relations::description::types::{HostedRelation, RelationName};
-use ryo_ryoql::check::service as check;
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::ConstantRow;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::RowsArguments;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::SharedRows;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::ObservationBindingId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::catalog::types::NameRef;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::RelationLookup;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::RelationName;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::ShapeColumn;
 
 /// Intern a resolved relation descriptor into `expander.relations`.
 fn intern_relation(
@@ -71,7 +92,7 @@ fn describe_declared_or_bound(
         .iter()
         .enumerate()
         .find(|(_, item)| {
-            let binding: &str = check::observation_binding_name_text(&item.name).into();
+            let binding: &str = item.name.as_ref();
             binding == name.0
         })
     {
@@ -101,7 +122,7 @@ pub(super) struct RelationsService<C, I> {
     /// Shared with the expansion service.
     instruments: I,
 }
-impl<C: Catalog, I: Instruments> RelationsService<C, I> {
+impl<C: CatalogServicePort, I: Instruments> RelationsService<C, I> {
     /// Bind base resolution to the same catalog as inventory discovery.
     pub(super) const fn new(catalog: C, instruments: I) -> Self {
         Self {
@@ -188,7 +209,9 @@ impl<C: Catalog, I: Instruments> RelationsService<C, I> {
     }
 }
 
-impl<C: Catalog + Send + Sync, I: Instruments> RelationsServicePort for RelationsService<C, I> {
+impl<C: CatalogServicePort + Send + Sync, I: Instruments> RelationsServicePort
+    for RelationsService<C, I>
+{
     /// Classify a step binding missing from local scope against bound and rule observations.
     fn classify_unbound_step<'a>(
         &self,
@@ -197,7 +220,7 @@ impl<C: Catalog + Send + Sync, I: Instruments> RelationsServicePort for Relation
         name: StepBinding<'_>,
     ) -> UnboundStepKind<'a> {
         if expander.bound_observations.iter().any(|item| {
-            let binding: &str = check::observation_binding_name_text(&item.name).into();
+            let binding: &str = item.name.as_ref();
             binding == name.0
         }) {
             return UnboundStepKind::BoundObservation;
@@ -209,7 +232,7 @@ impl<C: Catalog + Send + Sync, I: Instruments> RelationsServicePort for Relation
             .observations
             .iter()
             .find(|obs| {
-                let obs_name: &str = check::observation_name_text(&obs.name).into();
+                let obs_name: &str = obs.name.as_ref();
                 obs_name == name.0
             })
             .map_or(UnboundStepKind::Unknown, UnboundStepKind::RuleObservation)

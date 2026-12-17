@@ -1,7 +1,7 @@
 //! Parse capture bindings for source matching.
 use crate::arguments::types::GivenArgs;
-use crate::lower::types::PlanLoweringError;
-use ryo_operators::CapturedText;
+use crate::lower::errors::PlanLoweringError;
+use ryo_operators::operands::types::CapturedText;
 /// Parse capture bindings for source matching.
 pub trait CapturesServicePort: Send + Sync {
     /// Take `source-matches`'s optional `capture-texts` map.

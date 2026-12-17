@@ -1,20 +1,28 @@
 //! Unit tests for standalone checked-query judgment and plan identifier conversions.
+use super::interface::JudgeServicePort;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
-use crate::lower::concepts::judge::service::QueryPacks;
+use ryo_operators::compare::types::{PlanNumber, WholeNumber};
+
+use crate::cases;
+use crate::cases_test::lower_fixture;
 use crate::lower::constants::PlanPoint;
+use crate::lower::errors::WrittenText;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{RuleId, WrittenText};
-use crate::{cases, lower_fixture};
+use crate::lower::schema::RuleId;
 use instrumentation::{Off, PointName};
-use ryo_operators::{ParameterName, PlanConstant};
-use ryo_ryoql::{NamedRelationSchema, ParameterType, PlanParameter};
-use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::operands::types::ParameterName;
+use ryo_ryoql::check::types::NamedRelationSchema;
+use ryo_ryoql::check::types::PlanParameter;
+use ryo_ryoql::ryo_ql_syntax::types::ParameterType;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ShapeColumn;
 
 #[test]
 fn judge_query_accepts_valid_query_and_validates_rule_ids() {
     let checked = cases::check_query(ALPHA_ROOT_QUERY);
     let log = TestEventLog::default();
-    let owner = QueryPacks::new(log.clone());
+    let owner = super::factory::new(log.clone());
     let point = "ryo_plan::lower::concepts::judge::service::build_judge_pack";
     assert_eq!(count_enters(&log.events(), point), 0);
     let judge_pack = owner.build_judge_pack(&checked);
@@ -44,6 +52,11 @@ fn build_judge_pack_keeps_source_and_declared_columns_and_binds_the_flag() {
         name: flag.clone(),
         kind: ParameterType::Flag,
     });
+    let number = ParameterName::from(String::from("count"));
+    checked.parameters.push(PlanParameter {
+        name: number.clone(),
+        kind: ParameterType::Number,
+    });
     checked.named.push(NamedRelationSchema {
         name: String::from("declared").into(),
         columns: vec![ShapeColumn {
@@ -51,7 +64,7 @@ fn build_judge_pack_keeps_source_and_declared_columns_and_binds_the_flag() {
             kind: CellKind::File,
         }],
     });
-    let built = QueryPacks::new(Off).build_judge_pack(&checked);
+    let built = super::factory::new(Off).build_judge_pack(&checked);
     let [rule] = built.pack.rules.as_slice() else {
         panic!("expected one rule")
     };
@@ -60,6 +73,10 @@ fn build_judge_pack_keeps_source_and_declared_columns_and_binds_the_flag() {
     assert_eq!(
         rule.context.parameters[&rule.rule][&flag],
         PlanConstant::Text(String::from("true").into())
+    );
+    assert_eq!(
+        rule.context.parameters[&rule.rule][&number],
+        PlanConstant::Number(PlanNumber::Whole(WholeNumber::from(0_i64)))
     );
     let [declared] = built.declared.as_slice() else {
         panic!("expected one declaration")

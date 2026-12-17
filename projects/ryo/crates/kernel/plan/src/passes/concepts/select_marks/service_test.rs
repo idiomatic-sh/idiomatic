@@ -1,16 +1,17 @@
 //! Unit tests for semijoin, count, and scalar predicate pushdown select marks.
+
 use super::interface::SelectMarksServicePort;
 use crate::cases::{LogEvent, TestEventLog};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service as expansion;
-use crate::lower_fixture;
 use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort as _;
 use crate::passes::concepts::plan_expressions::types::MarkCount;
 use crate::passes::concepts::{plan_expressions, reachability};
 
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, ProbeMark};
-use ryo_relations::CatalogService;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operator_catalog::types::OperatorCall;
 
 #[test]
 fn select_marks_marks_semijoin_and_pushdown() {
@@ -30,8 +31,8 @@ fn check(owner: &impl SelectMarksServicePort, log: &TestEventLog) {
                  let p = project(from=j, columns=[\"id\", \"file\", \"span\"]);\n\
                  emit p subject \"file\" key(\"span\");";
     let pack = lower_fixture::single_pack("r0", query);
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let mut expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let mut expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
@@ -52,7 +53,7 @@ fn check(owner: &impl SelectMarksServicePort, log: &TestEventLog) {
             .0,
         0
     );
-    assert!(expansion::calls(&expanded.steps).iter().any(|call| matches!(
+    assert!(expanded.steps[..].iter().any(|call| matches!(
         call,
         OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Probed(side) if usize::from(side) == 1)
     )));
@@ -67,8 +68,8 @@ fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
                  let f = select aid as id, file, span from j where aid = bid and kind = \"call\";\n\
                  emit f subject \"file\" key(\"span\");";
     let pack = lower_fixture::single_pack("r0", query);
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let mut expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let mut expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
@@ -86,14 +87,10 @@ fn select_marks_pushes_consumer_filter_and_cross_equality_into_multikey_join() {
     assert_eq!(filters.mark_pushdowns(&mut expanded.steps).0, 1);
     assert_eq!(crate::cases::count_enters(&filter_log.events(), point), 1);
     assert_eq!(crate::cases::count_leaves(&filter_log.events(), point), 1);
-    assert!(
-        expansion::calls(&expanded.steps)
-            .iter()
-            .any(|call| matches!(
-                call,
-                OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Filtered(_))
-            ))
-    );
+    assert!(expanded.steps[..].iter().any(|call| matches!(
+        call,
+        OperatorCall::Select(select) if matches!(select.probe, ProbeMark::Filtered(_))
+    )));
 }
 
 #[test]
@@ -106,8 +103,8 @@ fn flatten_unions_collapses_single_consumer_chains_and_deduplicates_inputs() {
                  let u2 = union(left=u1, right=a);\n\
                  emit u2 subject \"file\" key(\"span\");";
     let pack = lower_fixture::single_pack("r0", query);
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let mut expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let mut expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
@@ -117,7 +114,7 @@ fn flatten_unions_collapses_single_consumer_chains_and_deduplicates_inputs() {
     let analysis = reachability::factory::new(Off, expressions);
     let marks = super::factory::new(Off, analysis);
     assert!(marks.flatten_unions(&mut expanded.steps).0 >= 2);
-    let top_union = expansion::calls(&expanded.steps)
+    let top_union = expanded.steps[..]
         .iter()
         .rev()
         .find_map(|call| {

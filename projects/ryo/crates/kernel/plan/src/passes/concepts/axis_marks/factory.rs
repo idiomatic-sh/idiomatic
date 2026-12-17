@@ -6,7 +6,7 @@ use crate::passes::concepts::reachability::interface::ReachabilityServicePort;
 use instrumentation::Instruments;
 
 /// Bind the caller's recorder and immediate dependencies.
-pub(crate) fn new(
+pub fn new(
     instruments: impl Instruments,
     expressions: impl PlanExpressionsServicePort,
     analysis: impl ReachabilityServicePort,

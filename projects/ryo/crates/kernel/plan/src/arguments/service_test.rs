@@ -4,20 +4,25 @@ use crate::arguments::types::{
     ArgKey, ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
 };
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::cases_test::lower_fixture;
 use crate::deduplication::interface::DeduplicationServicePort;
-use crate::lower::types::{PlanLoweringError, WrittenText};
-use crate::lower_fixture;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use instrumentation::Off;
-use ryo_operators::{
-    CaptureSeparator, LiteralText, OptionalColumn, PlanConstant, PlanNumber, StepNumber,
-    WholeNumber,
-};
-use ryo_ryoql::{Expression, RuleProgram};
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::CaptureSeparator;
+use ryo_operators::operands::types::OptionalColumn;
+use ryo_operators::steps::types::StepNumber;
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::query_syntax::types::Expression;
 use ryo_table::table::types::ColumnName;
 
 #[test]
 fn argument_consumers_extract_step_text_column_and_whole() {
-    let owner = crate::factory::new(Off).arguments();
+    let owner = ryo_plan::arguments::factory::new(Off);
     let mut args = GivenArgs {
         operator: OperatorSpelling("test-op"),
         arguments: vec![
@@ -81,7 +86,7 @@ fn last_value_replaces_the_first_argument_without_changing_its_position() {
         panic!("expected projection")
     };
     let log = TestEventLog::default();
-    let owner = crate::factory::new(log.clone()).arguments();
+    let owner = ryo_plan::arguments::factory::new(log.clone());
     let point = "ryo_plan::expansion::concepts::arguments::service::deduplicate_args";
     assert_eq!(count_enters(&log.events(), point), 0);
     assert_eq!(

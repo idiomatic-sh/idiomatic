@@ -1,18 +1,25 @@
 //! Unit tests for pass expression and column-mention walks.
+
 use super::interface::PlanExpressionsServicePort;
 use super::types::{ColumnTarget, MarkCount, Mention, ReadAlias};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service as expansion;
 use crate::expansion::types::Steps;
-use crate::lower_fixture;
 use hashbrown::HashSet;
 use instrumentation::Off;
-use ryo_operators::{
-    AliasName, ExpressionColumn, ExpressionPair, LiteralText, OperatorCall, OperatorCatalogService,
-    OperatorItems, PlanConstant, PlanExpression, SourceAlias, SpanBoundsArguments, StepInputs,
-    StepNumber,
-};
-use ryo_relations::CatalogService;
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SpanBoundsArguments;
+use ryo_operators::steps::types::StepNumber;
+
 use ryo_table::table::types::ColumnName;
 use ryo_tree::tree_read::types::Presence;
 
@@ -105,7 +112,7 @@ fn check(service: &impl PlanExpressionsServicePort) {
     );
 
     let mut steps = filtered_join();
-    let selects: Vec<_> = expansion::calls(&steps)
+    let selects: Vec<_> = steps[..]
         .iter()
         .enumerate()
         .filter(|(_, call)| matches!(call, OperatorCall::Select(_)))
@@ -129,8 +136,8 @@ let j = select a.id as id, a.file as file, a.span as span, b.kind as kind from a
 let f = select id, file, span from j where kind = "call";
 emit f subject file key(span);"#;
     let pack = lower_fixture::single_pack("filter", query);
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    lower_fixture::expansion(CatalogService, ops, Off)
+    let ops = setup::operators(Off);
+    setup::expansion(setup::relations(Off), ops, Off)
         .expand(ExpandRequest {
             pack: &pack,
             hosted: &[],

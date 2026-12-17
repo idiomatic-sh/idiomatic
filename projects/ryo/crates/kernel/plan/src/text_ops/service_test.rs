@@ -2,18 +2,22 @@
 
 use crate::arguments::types::{ArgKey, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling};
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use crate::text_ops::interface::TextOpsServicePort;
-use ryo_operators::{
-    LiteralText, OperatorCall, OperatorName, PlanConstant, SpanBoundsArguments, StepNumber,
-};
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::SpanBoundsArguments;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::types::ColumnName;
 
 #[test]
 fn build_text_and_tree_call_lowers_span_bounds() {
     let log = TestEventLog::default();
-    let arguments = crate::factory::new(log.clone()).arguments();
-    let parsers = crate::factory::new((arguments.clone(), log.clone())).parsers();
+    let arguments = ryo_plan::arguments::factory::new(log.clone());
+    let parsers = ryo_plan::parsers::factory::new(arguments.clone(), log.clone());
     check(
         &super::factory::new(arguments, parsers, TestEventLog::clone(&log)),
         &log,

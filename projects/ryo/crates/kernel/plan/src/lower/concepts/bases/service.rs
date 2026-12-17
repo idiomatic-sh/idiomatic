@@ -1,23 +1,37 @@
 //! Base resolution, native column projection, and logical program assembly helpers.
-use crate::lower::concepts::bases::types::{
-    CatalogBaseInfo, LogicalEmitRecord, LogicalSubjectRecord, MergedNode, NodeCall,
-    OwnedDeclaration, OwnedInput, ResolvedWorkerBase, WorkerBaseLookup,
-};
-use crate::lower::constants::{EDGES_COLUMNS, PLACES_COLUMNS, TOKEN_LINKS_COLUMNS};
-use crate::lower::types::{Plan, PlanRelation, RelationSource, WorkerRule};
+
+use super::interface::BasesServicePort;
+use crate::expansion::types::PlanRelation;
+use crate::expansion::types::RelationSource;
+use crate::lower::concepts::bases::types::CatalogBaseInfo;
+use crate::lower::concepts::bases::types::NodeCall;
+use crate::lower::concepts::bases::types::OwnedInput;
+use crate::lower::concepts::bases::types::ResolvedWorkerBase;
+use crate::lower::concepts::bases::types::WorkerBaseLookup;
+use crate::lower::constants::EDGES_COLUMNS;
+use crate::lower::constants::PLACES_COLUMNS;
+use crate::lower::constants::TOKEN_LINKS_COLUMNS;
+use crate::lower::types::Plan;
+use crate::lower::types::WorkerRule;
 use instrumentation::Instruments;
-use ryo_operators::prepare::types::LogicalCapacity;
-use ryo_operators::{
-    BoundObservationPlace, FrontierPlace, InputNumber, LogicalNode, LogicalProgram, OperatorCall,
-    PlanInput, PlanInputList, RelationInput, TreeForm, TreeInput,
-};
-use ryo_relations::catalog::interface::Catalog;
-use ryo_relations::catalog::types::{NameRef, Relation, TreeReading};
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{Count, NameText};
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::BoundObservationPlace;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::prepare::types::TreeInput;
+use ryo_operators::steps::types::RelationInput;
+use ryo_relations::catalog::interface::CatalogServicePort;
+use ryo_relations::catalog::types::NameRef;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::TreeReading;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::NameText;
 
 /// Build the [`OwnedInput`] for a catalog relation from pre-resolved [`CatalogBaseInfo`].
-pub(crate) fn catalog_owned_input(
+fn catalog_owned_input(
     rel_input: RelationInput,
     rel: Relation,
     shape: &Shape,
@@ -61,7 +75,7 @@ pub(crate) fn catalog_owned_input(
 }
 
 /// Resolve one non-catalog or supplied `Base(rel_input)`, or identify the catalog [`Relation`] to look up.
-pub(crate) fn resolve_non_catalog_base(
+fn resolve_non_catalog_base(
     plan: &Plan,
     worker_rule: &WorkerRule,
     rel_input: RelationInput,
@@ -137,128 +151,99 @@ fn project_named_columns(native: &[NameText<'_>], target: &Shape) -> Vec<ColumnN
 }
 
 /// Borrow an [`OwnedInput`] as a [`PlanInput`].
-pub(crate) fn borrow_input(owned: &OwnedInput) -> PlanInput<'_> {
-    match owned {
-        OwnedInput::Frontier { rule, input } => PlanInput::Frontier(FrontierPlace {
-            rule: *rule,
-            input: *input,
-        }),
-        OwnedInput::Hosted(host) => PlanInput::Hosted(*host),
-        OwnedInput::Supplied(idx) => PlanInput::Supplied(*idx),
-        OwnedInput::Node(id) => PlanInput::Node(*id),
-        OwnedInput::Observation { rule, input } => PlanInput::Observation(BoundObservationPlace {
-            rule: *rule,
-            input: *input,
-        }),
-        OwnedInput::Relation(rel) => PlanInput::Relation(*rel),
-        OwnedInput::Catalog {
-            input,
-            relation,
-            slot,
-        } => PlanInput::Catalog {
-            input: *input,
-            relation: *relation,
-            slot: *slot,
-        },
-        OwnedInput::Tree {
-            relation,
-            catalog,
-            slot,
-            form,
-            columns,
-        } => PlanInput::Tree(TreeInput {
-            relation: *relation,
-            catalog: *catalog,
-            slot: *slot,
-            form: *form,
-            columns: columns.as_slice(),
-        }),
-    }
-}
-
-/// Borrow the underlying [`OperatorCall`] from a [`NodeCall`].
-pub(crate) fn node_call_ref<'a>(call: &'a NodeCall<'_>) -> &'a OperatorCall {
-    match call {
-        NodeCall::Borrowed(borrowed) => borrowed,
-        NodeCall::Owned(owned) => owned,
-    }
-}
-
-/// Materialize a borrowed [`LogicalProgram`] from prepared logical slices.
-pub(crate) fn assemble_logical_program<'a>(
-    declarations: &'a [OwnedDeclaration],
-    nodes: &'a [MergedNode<'_>],
-    borrowed_lists: &'a [Vec<PlanInput<'a>>],
-    subjects: &[LogicalSubjectRecord],
-    emits: &[LogicalEmitRecord],
-) -> LogicalProgram<'a> {
-    let mut program = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::reserve_logical(
-        &mut program,
-        LogicalCapacity {
-            sources: Count::from(declarations.len()),
-            nodes: Count::from(nodes.len()),
-            emits: Count::from(emits.len()),
-        },
-    );
-    for decl in declarations {
-        ryo_operators::prepare::service::input(
-            &mut program,
-            borrow_input(&decl.input),
-            decl.shape.clone(),
-        );
-    }
-    for (merged, inputs) in nodes.iter().zip(borrowed_lists) {
-        let _id = ryo_operators::prepare::service::node(
-            &mut program,
-            LogicalNode {
-                call: node_call_ref(&merged.call),
-                inputs: PlanInputList(inputs.as_slice()),
-                scope: merged.scope,
+impl<'a> From<&'a OwnedInput> for PlanInput<'a> {
+    fn from(owned: &'a OwnedInput) -> Self {
+        match owned {
+            OwnedInput::Frontier { rule, input } => PlanInput::Frontier(FrontierPlace {
+                rule: *rule,
+                input: *input,
+            }),
+            OwnedInput::Hosted(host) => PlanInput::Hosted(*host),
+            OwnedInput::Supplied(idx) => PlanInput::Supplied(*idx),
+            OwnedInput::Node(id) => PlanInput::Node(*id),
+            OwnedInput::Observation { rule, input } => {
+                PlanInput::Observation(BoundObservationPlace {
+                    rule: *rule,
+                    input: *input,
+                })
+            }
+            OwnedInput::Relation(rel) => PlanInput::Relation(*rel),
+            OwnedInput::Catalog {
+                input,
+                relation,
+                slot,
+            } => PlanInput::Catalog {
+                input: *input,
+                relation: *relation,
+                slot: *slot,
             },
-        );
+            OwnedInput::Tree {
+                relation,
+                catalog,
+                slot,
+                form,
+                columns,
+            } => PlanInput::Tree(TreeInput {
+                relation: *relation,
+                catalog: *catalog,
+                slot: *slot,
+                form: *form,
+                columns: columns.as_slice(),
+            }),
+        }
     }
-    for subject_rec in subjects {
-        ryo_operators::prepare::service::subject(
-            &mut program,
-            subject_rec.node,
-            subject_rec.subject,
-        );
-    }
-    for emit_rec in emits {
-        ryo_operators::prepare::service::emit(
-            &mut program,
-            emit_rec.rule,
-            emit_rec.node,
-            emit_rec.subject_column,
-        );
-    }
-    program
 }
-
+/// Borrow the underlying [`OperatorCall`] from a [`NodeCall`].
+impl AsRef<OperatorCall> for NodeCall<'_> {
+    fn as_ref(&self) -> &OperatorCall {
+        let call = self;
+        match call {
+            NodeCall::Borrowed(borrowed) => borrowed,
+            NodeCall::Owned(owned) => owned,
+        }
+    }
+}
 /// Resolve native relation keys and inputs using the injected catalog.
 #[derive(Debug)]
-pub(crate) struct BaseInputs<'i, C, I> {
-    /// Catalog describing the physical representation of relations.
-    catalog: &'i C,
+pub(super) struct BasesService<C, I> {
+    /// CatalogServicePort describing the physical representation of relations.
+    catalog: C,
     /// Shared with the lowering service.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, C: Catalog, I: Instruments> BaseInputs<'i, C, I> {
+impl<C: CatalogServicePort, I: Instruments> BasesService<C, I> {
     /// Bind the catalog and its measuring adapter once.
-    pub(crate) const fn new(catalog: &'i C, instruments: &'i I) -> Self {
+    pub(super) const fn new(catalog: C, instruments: I) -> Self {
         Self {
             catalog,
             instruments,
         }
     }
 
+    /// Look up catalog base metadata for one built-in relation.
+    fn catalog_base_info(&self, relation: Relation) -> CatalogBaseInfo {
+        let reading = self.catalog.tree_reading(relation);
+        let node_columns = if reading == TreeReading::Nodes {
+            self.catalog
+                .columns(relation)
+                .iter()
+                .map(|&col| self.catalog.column_name(col))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        CatalogBaseInfo {
+            slot: self.catalog.number_of(relation),
+            reading,
+            node_columns,
+        }
+    }
+}
+
+impl<C: CatalogServicePort, I: Instruments> BasesServicePort for BasesService<C, I> {
     /// Look up native unique key column names for each relation in `relations`.
-    pub(crate) fn collect_unique_keys(
-        &self,
-        relations: &[PlanRelation],
-    ) -> Vec<Option<NameText<'static>>> {
+    fn collect_unique_keys(&self, relations: &[PlanRelation]) -> Vec<Option<NameText<'static>>> {
         let point = concat!(module_path!(), stringify!(::collect_unique_keys)).into();
         self.instruments.measure(point, || {
             relations
@@ -280,28 +265,8 @@ impl<'i, C: Catalog, I: Instruments> BaseInputs<'i, C, I> {
                 .collect()
         })
     }
-
-    /// Look up catalog base metadata for one built-in relation.
-    fn catalog_base_info(&self, relation: Relation) -> CatalogBaseInfo {
-        let reading = self.catalog.tree_reading(relation);
-        let node_columns = if reading == TreeReading::Nodes {
-            self.catalog
-                .columns(relation)
-                .iter()
-                .map(|&col| self.catalog.column_name(col))
-                .collect()
-        } else {
-            Vec::new()
-        };
-        CatalogBaseInfo {
-            slot: self.catalog.number_of(relation),
-            reading,
-            node_columns,
-        }
-    }
-
     /// Resolve one `Base(rel_input)` for `worker_rule` into its [`ResolvedWorkerBase`].
-    pub(crate) fn resolve_worker_base(
+    fn resolve_worker_base(
         &self,
         plan: &Plan,
         worker_rule: &WorkerRule,

@@ -1,16 +1,22 @@
 //! Unit tests for scalar expression, filter, and projection lowering.
 use super::interface::SelectConditionsServicePort;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::lower::types::{PlanLoweringError, WrittenText};
-use crate::lower_fixture;
+use crate::cases_test::lower_fixture;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use hashbrown::HashMap;
 use instrumentation::Off;
-use ryo_operators::PlanExpression;
+use ryo_operators::compare::types::PlanExpression;
 
-use ryo_operators::{PlanConstant, RowCondition, SelectedColumns};
-use ryo_ryoql::Joining;
-use ryo_ryoql::{ArgumentValue, Columns, Renaming};
-use ryo_ryoql::{Expression, RuleProgram};
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_syntax::types::Columns;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_syntax::types::Joining;
+use ryo_ryoql::query_syntax::types::Renaming;
 
 #[test]
 fn joined_select_conjoins_keys_and_an_unfiltered_source_matches_every_row() {

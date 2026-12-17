@@ -1,6 +1,7 @@
 //! Keep a recorder and its chosen statement builder for repeated query checks.
 
-use crate::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
+use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort;
+use crate::typing_sessions::interface::TypingSessionsServicePort;
 use instrumentation::Instruments;
 
 /// Bind each fresh statement check to the same recorder as the enclosing query.
@@ -21,10 +22,11 @@ impl<I: Instruments, F> TypingSessionsService<I, F> {
     }
 }
 
-impl<I, F> TypingSessionsServicePort for TypingSessionsService<I, F>
+impl<I, F, S> TypingSessionsServicePort for TypingSessionsService<I, F>
 where
     I: Instruments,
-    F: for<'i> TypingSessionsEnv<'i, I>,
+    F: Fn(I) -> S + Send + Sync,
+    S: StatementTypingServicePort,
 {
     type Instruments = I;
 
@@ -35,23 +37,6 @@ where
     fn session(&self) -> impl StatementTypingServicePort {
         let point = concat!(module_path!(), stringify!(::), stringify!(session)).into();
         self.instruments
-            .measure(point, || (self.statements)(self.instruments()))
+            .measure(point, || (self.statements)(self.instruments.clone()))
     }
-}
-
-/// Determine the chosen session's checker type for each possible recorder borrow.
-pub(crate) trait TypingSessionsEnv<'i, I: Instruments>:
-    Send + Sync + Fn(&'i I) -> Self::Checker
-{
-    /// Checker borrowing the recorder for this query.
-    type Checker: StatementTypingServicePort;
-}
-
-impl<'i, I, F, S> TypingSessionsEnv<'i, I> for F
-where
-    I: Instruments,
-    F: Fn(&'i I) -> S + Send + Sync,
-    S: StatementTypingServicePort,
-{
-    type Checker = S;
 }

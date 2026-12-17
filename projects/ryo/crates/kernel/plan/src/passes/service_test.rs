@@ -1,22 +1,28 @@
 //! Unit tests for marking passes (`axes`, `counts`, `semijoins`, `joins`, and seam injection).
+use crate::cases;
 use crate::cases::{LogEvent, TestEventLog};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service as expansion;
-use crate::expansion::service::emitted;
+use crate::expansion::types::Emitted;
+use crate::expansion::types::Readers;
+use crate::expansion::types::RuleEmit;
+use crate::expansion::types::RuleRole;
 use crate::expansion::types::Steps;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{LowerRequest, PackPrograms, RuleEmit, RuleRole};
+use crate::lower::types::LowerRequest;
+use crate::lower::types::PackPrograms;
 use crate::passes::concepts::plan_expressions::types::MarkCount;
 use crate::passes::concepts::select_marks::interface::SelectMarksServicePort;
 use crate::passes::concepts::{axis_marks, plan_expressions, reachability};
 use crate::passes::interface::PassesServicePort;
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{
-    CountMark, OperatorCall, OperatorCatalogService, OperatorItems, ProbeMark, RuleOrdinal,
-    StepNumber,
-};
-use ryo_relations::CatalogService;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::StepNumber;
+
 use ryo_tree::tree_read::types::Presence;
 use std::sync::{Arc, Mutex};
 
@@ -43,16 +49,16 @@ struct InspectingPasses<P> {
 impl<P: PassesServicePort> PassesServicePort for InspectingPasses<P> {
     fn mark(&self, steps: &mut Steps) {
         self.inner.mark(steps);
-        let emit_step = match expansion::emit(steps, RuleOrdinal::from(0_u32)) {
+        let emit_step = match &steps[RuleOrdinal::from(0_u32)] {
             RuleEmit::Written(entry) => entry.step,
             RuleEmit::Unwritten => StepNumber::from(0_usize),
         };
-        let is_emitted = matches!(emitted(steps, emit_step), Presence::Present);
-        let has_shape = !expansion::shape(steps, emit_step).as_ref().is_empty();
-        let reader_count = expansion::readers(steps, emit_step).len();
+        let is_emitted = matches!(steps[Emitted(emit_step)], Presence::Present);
+        let has_shape = !steps[emit_step].as_ref().is_empty();
+        let reader_count = steps[Readers(emit_step)].len();
         let mut guard = self.snapshot.lock().expect("lock");
         *guard = Some(PassSnapshot {
-            steps: expansion::calls(steps).len(),
+            steps: steps[..].len(),
             is_emitted,
             has_shape,
             readers: reader_count,
@@ -149,11 +155,11 @@ emit j subject \"file\" key(\"span\");";
         marked_plan.unplanned
     );
 
-    let noop_service = lower_fixture::lower_with(
+    let noop_service = setup::lower_with(
         Off,
-        crate::factory::new(&Off).canonical(),
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
         NoopPasses,
-        crate::factory::new(Off).partition(),
+        setup::partition(Off),
     );
     let unmarked_plan = noop_service.lower(LowerRequest {
         packs: &[lower_fixture::single_pack("join-noop", query)],
@@ -191,14 +197,14 @@ emit filtered subject \"file\" key(\"span\");";
     };
     let log = TestEventLog::default();
     let snapshot = Arc::new(Mutex::new(None));
-    let service = lower_fixture::lower_with(
+    let service = setup::lower_with(
         Off,
-        crate::factory::new(&Off).canonical(),
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
         InspectingPasses {
-            inner: crate::factory::new(log.clone()).passes(),
+            inner: setup::passes(log.clone()),
             snapshot: Arc::clone(&snapshot),
         },
-        crate::factory::new(Off).partition(),
+        setup::partition(Off),
     );
     let plan = service.lower(LowerRequest {
         packs: &[pack],
@@ -290,8 +296,8 @@ fn check(service: &impl PassesServicePort, trace: &SelectTrace) {
         "select",
         "let n = select id, file, span from \"syntax-tree\"; emit n subject file key(span);",
     );
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let mut expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let mut expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

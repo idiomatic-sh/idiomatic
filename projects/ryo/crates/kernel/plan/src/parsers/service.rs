@@ -11,14 +11,23 @@ use crate::arguments::constants::{
 use crate::arguments::interface::ArgumentsServicePort;
 use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
 use crate::captures::interface::CapturesServicePort;
-use crate::lower::types::PlanLoweringError;
+use crate::lower::errors::PlanLoweringError;
 use crate::parsers::interface::ParsersServicePort;
 use instrumentation::Instruments;
-use ryo_operators::{
-    AsOfBound, CapturedText, ConstantRow, Direction, EdgeArguments, EdgeKeys, ExtendedValue,
-    GroupOrderArguments, OrderComparison, OrderKind, OutputColumn, PlanConstant, Side,
-    SortDirection,
-};
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::operands::types::AsOfBound;
+use ryo_operators::operands::types::CapturedText;
+use ryo_operators::operands::types::ConstantRow;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::EdgeKeys;
+use ryo_operators::operands::types::ExtendedValue;
+use ryo_operators::operands::types::OrderComparison;
+use ryo_operators::operands::types::OrderKind;
+use ryo_operators::operands::types::OutputColumn;
+use ryo_operators::operands::types::Side;
+use ryo_operators::operands::types::SortDirection;
+use ryo_operators::operator_catalog::types::EdgeArguments;
+use ryo_operators::operator_catalog::types::GroupOrderArguments;
 use ryo_table::table::types::ColumnName;
 
 /// Decode structured operator arguments from primitive values.

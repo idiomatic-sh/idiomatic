@@ -2,10 +2,11 @@
 
 use crate::typing::errors::TypingError;
 use crate::typing::types::{TypedStep, TypingState};
-use ryo_ryoql::{Call, StepName};
+use ryo_ryoql::query_syntax::types::Call;
+use ryo_ryoql::query_tokens::types::StepName;
 
 /// Validate patterns and infer the columns produced by matching and replacement.
-pub(crate) trait PatternsServicePort {
+pub trait PatternTypingServicePort {
     /// Type `replace`, validating literal regex syntax.
     fn type_replace(
         &self,

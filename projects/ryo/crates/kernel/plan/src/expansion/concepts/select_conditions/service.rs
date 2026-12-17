@@ -2,19 +2,41 @@
 use super::interface::SelectConditionsServicePort;
 use crate::expansion::constants::POINT_LOWER_SELECT_CONDITION;
 use crate::expansion::constants::{MISSING_ALTERNATIVE, MISSING_NEGATED_CONDITION, TRUTH_WORDS};
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use hashbrown::HashMap;
 use instrumentation::Instruments;
-use ryo_operators::{
-    Comparator, ConstantEntry, ConstantEntryKey, ExpressionColumn, ExpressionPair, Function,
-    FunctionCall, LiteralText, ParameterName, PlanConstant, PlanExpression, PlanNumber,
-    RowComparison, RowCondition, SelectItem, SelectedColumns, SourceAlias, WholeNumber,
-};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    ArgumentValue, ColumnReference, Columns, Condition, Filter, Joining, Renaming, Select,
-    SelectedValue, WrittenApplied, WrittenFunction, WrittenOperand, WrittenTest,
-};
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ConstantEntry;
+use ryo_operators::compare::types::ConstantEntryKey;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::FunctionCall;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_syntax::types::ColumnReference;
+use ryo_ryoql::query_syntax::types::Columns;
+use ryo_ryoql::query_syntax::types::Condition;
+use ryo_ryoql::query_syntax::types::Filter;
+use ryo_ryoql::query_syntax::types::Joining;
+use ryo_ryoql::query_syntax::types::Renaming;
+use ryo_ryoql::query_syntax::types::Select;
+use ryo_ryoql::query_syntax::types::SelectedValue;
+use ryo_ryoql::query_syntax::types::WrittenApplied;
+use ryo_ryoql::query_syntax::types::WrittenFunction;
+use ryo_ryoql::query_syntax::types::WrittenOperand;
+use ryo_ryoql::query_syntax::types::WrittenTest;
 
 /// Lower join keys and scalar filters into a single row condition.
 #[derive(Debug, Clone)]
@@ -158,15 +180,13 @@ fn lower_operand(
         }
         WrittenOperand::Parameter(name) => {
             let value = lookup_param(
-                &ParameterName::from(
-                    <&str>::from(ryo_ql_syntax::written_parameter_text(name)).to_owned(),
-                ),
+                &ParameterName::from(<&str>::from(name.as_ref()).to_owned()),
                 parameters,
             )?;
             Ok(constant_to_expr(value))
         }
         WrittenOperand::Text(text) => {
-            let literal: &str = ryo_ql_syntax::written_literal_text(text).into();
+            let literal: &str = text.as_ref();
             Ok(PlanExpression::Literal(PlanConstant::Text(
                 LiteralText::from(literal.to_owned()),
             )))
@@ -282,24 +302,22 @@ impl<I: Instruments> SelectConditionsServicePort for SelectConditionsService<I> 
     ) -> Result<PlanConstant, PlanLoweringError> {
         match value {
             ArgumentValue::Text(text) => {
-                let literal: &str = ryo_ql_syntax::written_literal_text(text).into();
+                let literal: &str = text.as_ref();
                 Ok(PlanConstant::Text(LiteralText::from(literal.to_owned())))
             }
             ArgumentValue::Number(number) => Ok(PlanConstant::Number(PlanNumber::Whole(
                 WholeNumber::from(i64::from(*number)),
             ))),
             ArgumentValue::Word(word) => {
-                let text: &str = ryo_ql_syntax::word_text_text(word).into();
+                let text: &str = word.as_ref();
                 Ok(PlanConstant::Text(LiteralText::from(text.to_owned())))
             }
             ArgumentValue::Step(step) => {
-                let text: &str = ryo_ql_syntax::step_spelling_text(&step.0).into();
+                let text: &str = step.0.as_ref();
                 Ok(PlanConstant::Text(LiteralText::from(text.to_owned())))
             }
             ArgumentValue::Parameter(name) => lookup_param(
-                &ParameterName::from(
-                    <&str>::from(ryo_ql_syntax::written_parameter_text(name)).to_owned(),
-                ),
+                &ParameterName::from(<&str>::from(name.as_ref()).to_owned()),
                 parameters,
             ),
             ArgumentValue::List(items) => {
@@ -312,7 +330,7 @@ impl<I: Instruments> SelectConditionsServicePort for SelectConditionsService<I> 
             ArgumentValue::Map(arguments) => {
                 let mut entries: Vec<ConstantEntry> = Vec::new();
                 for arg in arguments {
-                    let key_text: &str = ryo_ql_syntax::argument_name_text(&arg.name).into();
+                    let key_text: &str = arg.name.as_ref();
                     let key = ConstantEntryKey::from(key_text.to_owned());
                     let val = self.lower_constant(&arg.value, parameters)?;
                     if let Some(existing) = entries.iter_mut().find(|entry| entry.key == key) {

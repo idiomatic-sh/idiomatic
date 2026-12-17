@@ -1,10 +1,11 @@
 //! Data types for multiplicity blindness and semijoin source analysis.
 
-use ryo_operators::{SourceOrdinal, StepNumber};
+use ryo_operators::steps::types::SourceOrdinal;
+use ryo_operators::steps::types::StepNumber;
 
 /// Memoization state for graph reachability predicates over steps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Worked {
+pub enum Worked {
     /// Not yet evaluated.
     Open,
     /// Predicate holds.
@@ -28,7 +29,7 @@ pub(super) enum InputRole {
 
 /// Whether a step processes each input row independently.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RowBehavior {
+pub enum RowBehavior {
     /// Each `from` row passes through independently.
     RowWise,
     /// Multi-row, set, or graph operator.
@@ -46,7 +47,7 @@ pub(super) enum Distinctness {
 
 /// Whether consumers of a step can observe duplicate rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MultiplicityView {
+pub enum MultiplicityView {
     /// No consumer can observe duplicate rows.
     Blind,
     /// At least one consumer can observe duplicate rows.
@@ -55,7 +56,7 @@ pub(crate) enum MultiplicityView {
 
 /// Whether `kept_source` requires a cross-source join condition.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum JoinTestPolicy {
+pub enum JoinTestPolicy {
     /// Require at least one conjunct reading both aliases.
     Required,
     /// Allow unconditional two-source selects.
@@ -64,7 +65,7 @@ pub(crate) enum JoinTestPolicy {
 
 /// Which source of a two-source select supplies all projected columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KeptSource {
+pub enum KeptSource {
     /// Source at position 0.
     First,
     /// Source at position 1.
@@ -73,7 +74,7 @@ pub(crate) enum KeptSource {
 
 /// Planned probe mark computed before mutating `Steps`.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) struct ProbePatch {
+pub struct ProbePatch {
     /// Step to mark.
     pub step: StepNumber,
     /// Source ordinal to probe.

@@ -1,16 +1,33 @@
-//! Construct a merge service borrowing a planner's catalog, operators and recorder.
+//! Bind the caller's graph sharing and normalization policies.
+use super::interface::{MergePasses, MergeServicePort};
 use super::service::MergeService;
-use crate::lower::interface::{CanonicalServicePort, MergeServicePort};
+use crate::expansion::concepts::state::interface::StateServicePort;
+use crate::lower::concepts::bases::interface::BasesServicePort;
+use crate::lower::concepts::canonical::interface::CanonicalServicePort;
+use crate::lower::concepts::cse::interface::CseServicePort;
+use crate::lower::concepts::intern::interface::InternServicePort;
+use crate::lower::concepts::split::interface::SplitServicePort;
+use crate::lower::concepts::unfold::interface::UnfoldServicePort;
 use instrumentation::Instruments;
-use ryo_operators::OperatorCatalog;
-use ryo_relations::catalog::interface::Catalog;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 
-/// Bind the normalization contracts selected by the planner.
-pub(crate) fn new<'i>(
-    catalog: &'i impl Catalog,
-    operators: &'i impl OperatorCatalog,
-    instruments: &'i impl Instruments,
-    normalization: impl CanonicalServicePort + Clone,
-) -> impl MergeServicePort {
-    MergeService::new(catalog, operators, instruments, normalization)
+/// Retain the chosen passes for all merges through this planner.
+pub fn new<B, W, A, U, S, O, I, N>(
+    state: impl StateServicePort,
+    passes: MergePasses<B, W, A, U, S>,
+    operators: O,
+    instruments: I,
+    normalization: N,
+) -> impl MergeServicePort
+where
+    B: BasesServicePort,
+    W: CseServicePort,
+    A: InternServicePort,
+    U: UnfoldServicePort,
+    S: SplitServicePort,
+    O: OperatorCatalogServicePort,
+    I: Instruments,
+    N: CanonicalServicePort,
+{
+    MergeService::new(state, passes, operators, instruments, normalization)
 }

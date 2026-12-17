@@ -2,10 +2,13 @@
 use super::types::{ColumnTarget, MarkCount, Mention, ReadAlias};
 use crate::expansion::types::Steps;
 use hashbrown::HashSet;
-use ryo_operators::{OperatorCall, PlanExpression, StepInputs, StepNumber};
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::steps::types::StepNumber;
 use ryo_tree::tree_read::types::Presence;
 /// Inspect expression reads and push total predicates across joins.
-pub(crate) trait PlanExpressionsServicePort: Send + Sync {
+pub trait PlanExpressionsServicePort: Send + Sync {
     /// Return the recorded input step ordinals referenced by `step` inside `steps`.
     fn step_inputs(&self, steps: &Steps, step: StepNumber) -> StepInputs;
     /// Collect the distinct aliases read by `expr`.

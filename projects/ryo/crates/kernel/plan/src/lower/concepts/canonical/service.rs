@@ -3,21 +3,35 @@ use super::types::{
     ColTextDisjunct, ColTextGroup, ColumnRewrite, ColumnScope, ConstantRank, ExpressionRank,
     UnwrittenMode,
 };
-use crate::lower::interface::{
-    CanonicalServicePort, MergeKeyServicePort, ProjectionColumnsServicePort,
-    ScanConditionServicePort, SelectNormalizationServicePort,
-};
+use crate::lower::concepts::canonical::interface::CanonicalServicePort;
+use crate::lower::concepts::canonical::interface::MergeKeyServicePort;
+use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort;
+use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
+use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
 use crate::lower::types::ProjectedColumns;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
-use ryo_operators::operator_catalog::service as operator_catalog;
-use ryo_operators::{
-    AliasName, Comparator, ConstantEntry, ExpressionColumn, ExpressionPair, FunctionCall,
-    PlanConstant, PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition,
-    SelectArguments, SelectItem, SelectedColumns, SourceAlias, StepNumber,
-};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ConstantEntry;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::FunctionCall;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::ShapeColumn;
 use ryo_tree::tree_read::types::Presence;
 use std::cmp::Ordering;
 
@@ -608,7 +622,8 @@ fn map_expr_columns(expr: &PlanExpression, rewrite: &ColumnRewrite<'_>) -> PlanE
 fn all_select_columns(select: &SelectArguments, scope: &ColumnScope<'_>) -> Presence {
     let cols_ok = match &select.columns {
         SelectedColumns::All => true,
-        SelectedColumns::Items(shared) => operator_catalog::items(shared)
+        SelectedColumns::Items(shared) => shared
+            .as_ref()
             .iter()
             .all(|item| all_expr_columns(&item.value, scope) == Presence::Present),
     };
@@ -630,7 +645,8 @@ fn all_select_columns(select: &SelectArguments, scope: &ColumnScope<'_>) -> Pres
 /// Rewrite aliases across `select`'s items, condition, and probe, canonicalizing predicate trees.
 fn rewrite_select_body(select: &mut SelectArguments, rewrite: &ColumnRewrite<'_>) {
     if let SelectedColumns::Items(shared) = &select.columns {
-        let items: Vec<SelectItem> = operator_catalog::items(shared)
+        let items: Vec<SelectItem> = shared
+            .as_ref()
             .iter()
             .map(|item| SelectItem {
                 name: item.name.clone(),
@@ -707,19 +723,19 @@ fn canonicalize_select_in_place(select: &mut SelectArguments, mode: UnwrittenMod
 
 /// Resolve unwritten source aliases and normalize predicates before interning.
 #[derive(Clone, Debug)]
-pub(super) struct CanonicalService<'i, I> {
+pub(super) struct CanonicalService<I> {
     /// Shared with the step interner.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I: Instruments> CanonicalService<'i, I> {
+impl<I: Instruments> CanonicalService<I> {
     /// Bind the measuring adapter.
-    pub(super) const fn new(instruments: &'i I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> SelectNormalizationServicePort for CanonicalService<'_, I> {
+impl<I: Instruments> SelectNormalizationServicePort for CanonicalService<I> {
     /// Normalize each select against the shape of its sole source when available.
     fn normalize_select(&self, select: &mut SelectArguments, shapes: &[Shape]) {
         let point = concat!(module_path!(), stringify!(::normalize_select)).into();
@@ -736,7 +752,7 @@ impl<I: Instruments> SelectNormalizationServicePort for CanonicalService<'_, I> 
     }
 }
 
-impl<I: Instruments> MergeKeyServicePort for CanonicalService<'_, I> {
+impl<I: Instruments> MergeKeyServicePort for CanonicalService<I> {
     fn normalize_key(&self, select: &mut SelectArguments) {
         if select_has_canonical_aliases(select) == Presence::Absent {
             canonicalize_select_in_place(select, UnwrittenMode::NormalizeForKey);
@@ -752,7 +768,7 @@ impl<I: Instruments> MergeKeyServicePort for CanonicalService<'_, I> {
     }
 }
 
-impl<I: Instruments> ProjectionColumnsServicePort for CanonicalService<'_, I> {
+impl<I: Instruments> ProjectionColumnsServicePort for CanonicalService<I> {
     fn projected_columns(&self, select: &SelectArguments, columns: &ProjectedColumns) -> Presence {
         let [source] = select.sources.as_slice() else {
             return Presence::Absent;
@@ -769,7 +785,7 @@ impl<I: Instruments> ProjectionColumnsServicePort for CanonicalService<'_, I> {
     }
 }
 
-impl<I: Instruments> ScanConditionServicePort for CanonicalService<'_, I> {
+impl<I: Instruments> ScanConditionServicePort for CanonicalService<I> {
     fn scan_alias(&self) -> SourceAlias {
         canonical_alias(Count::from(0_usize))
     }
@@ -810,4 +826,4 @@ impl<I: Instruments> ScanConditionServicePort for CanonicalService<'_, I> {
     }
 }
 
-impl<I: Instruments> CanonicalServicePort for CanonicalService<'_, I> {}
+impl<I: Instruments> CanonicalServicePort for CanonicalService<I> {}

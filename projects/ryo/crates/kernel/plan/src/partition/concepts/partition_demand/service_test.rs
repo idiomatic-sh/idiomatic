@@ -1,22 +1,26 @@
 //! Unit tests for unified keyed crossing demand proofs across selects and hierarchy axes.
+
+use crate::cases;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service::calls;
 use crate::lower::interface::LowerServicePort as _;
 use crate::lower::types::LowerRequest;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::{Locality, StepReach};
-use crate::partition::concepts::demand::interface::DemandServicePort;
-use crate::partition::concepts::demand::service::collect_ancestor_domains;
 use crate::partition::concepts::locality::interface::LocalityServicePort as _;
+use crate::partition::concepts::partition_demand::interface::PartitionDemandServicePort;
+
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{
-    AxisArguments, Direction, ExistsMark, OperatorCall, OperatorCatalogService, OperatorItems,
-    RuleOrdinal, StepNumber,
-};
-use ryo_relations::CatalogService;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::ExistsMark;
+use ryo_operators::operator_catalog::types::AxisArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::StepNumber;
+
 use ryo_table::table::schema::ColumnNumber;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeSet;
@@ -24,40 +28,39 @@ use std::collections::BTreeSet;
 #[test]
 fn demand_collectors_return_empty_when_no_crossing_inputs_exist() {
     let log = TestEventLog::default();
-    let point = "ryo_plan::partition::concepts::demand::service::collect_keyed_domains";
+    let point = "ryo_plan::partition::concepts::partition_demand::service::collect_keyed_domains";
     assert_eq!(count_enters(&log.events(), point), 0);
     check(&super::factory::new(
+        setup::columns(log.clone()),
         log.clone(),
-        crate::partition::concepts::origin::factory::new(log.clone()),
+        setup::origin(log.clone()),
     ));
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
 }
 
-fn check(service: &impl DemandServicePort) {
+fn check(service: &impl PartitionDemandServicePort) {
     let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
         bound_observations: &[],
     });
     let rule = RuleOrdinal::from(0_u32);
-    let local = crate::factory::locality(Off).compute_local_steps(
-        &expanded.steps,
-        rule,
-        AnchorMode::Ordinary,
-        &[],
-    );
-    let reached = vec![StepReach::Reached; calls(&expanded.steps).len()];
+    let local =
+        setup::locality(Off).compute_local_steps(&expanded.steps, rule, AnchorMode::Ordinary, &[]);
+    let reached = vec![StepReach::Reached; expanded.steps[..].len()];
     let empty_cut = BTreeSet::new();
     assert_eq!(
         service.collect_keyed_domains(&expanded.steps, rule, &local, &reached, &empty_cut),
         std::collections::BTreeMap::new()
     );
     assert!(
-        collect_ancestor_domains(&expanded.steps, rule, &local, &reached, &empty_cut).is_empty()
+        setup::partition_demand(Off)
+            .collect_ancestor_domains(&expanded.steps, rule, &local, &reached, &empty_cut)
+            .is_empty()
     );
     assert_eq!(
         service.collect_reach_domains(&expanded.steps, rule, &local, &reached, &empty_cut),
@@ -178,8 +181,8 @@ fn axis_from_equal_to_source_is_refused() {
         "r0",
         "let e = select parent, child from \"syntax-child\";\nemit e subject \"parent\" key(\"child\");",
     );
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let mut expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let mut expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
@@ -207,7 +210,7 @@ fn axis_from_equal_to_source_is_refused() {
     let reached = vec![StepReach::Reached; inner.calls.len()];
     let mut inputs = BTreeSet::new();
     let _ins = inputs.insert(base_step);
-    let keyed = crate::factory::demand(Off).collect_keyed_domains(
+    let keyed = setup::partition_demand(Off).collect_keyed_domains(
         &expanded.steps,
         RuleOrdinal::from(99_u32),
         &local,

@@ -3,14 +3,17 @@ use super::constants::POINT_DEDUPLICATE_ARGS;
 use crate::arguments::interface::ArgumentsServicePort;
 use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArgValue};
 use crate::deduplication::interface::DeduplicationServicePort;
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use instrumentation::Instruments;
-use ryo_operators::{
-    CaptureSeparator, LiteralText, OptionalColumn, PlanConstant, PlanNumber, StepNumber,
-    WholeNumber,
-};
-use ryo_ryoql::Argument;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::CaptureSeparator;
+use ryo_operators::operands::types::OptionalColumn;
+use ryo_operators::steps::types::StepNumber;
+use ryo_ryoql::query_syntax::types::Argument;
 use ryo_table::table::types::ColumnName;
 
 /// Resolve repeated arguments and consume typed values by name.
@@ -35,10 +38,11 @@ impl<I: Instruments> DeduplicationServicePort for ArgumentsService<I> {
         self.instruments.measure(point, || {
             let mut kept: Vec<&Argument> = Vec::with_capacity(arguments.len());
             for arg in arguments {
-                let arg_name = ArgKeyRef(ryo_ql_syntax::argument_name_text(&arg.name).into());
-                if let Some(existing) = kept.iter_mut().find(|earlier| {
-                    ArgKeyRef(ryo_ql_syntax::argument_name_text(&earlier.name).into()) == arg_name
-                }) {
+                let arg_name = ArgKeyRef(arg.name.as_ref());
+                if let Some(existing) = kept
+                    .iter_mut()
+                    .find(|earlier| ArgKeyRef(earlier.name.as_ref()) == arg_name)
+                {
                     *existing = arg;
                 } else {
                     kept.push(arg);

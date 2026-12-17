@@ -3,10 +3,12 @@
 use crate::typing::errors::TypingError;
 use crate::typing::types::{JoinSideAlias, OperandKind, SideColumn, TypingState};
 use ryo_relations::description::types::ColumnDescription;
-use ryo_ryoql::{Condition, WrittenApplied, WrittenOperand};
+use ryo_ryoql::query_syntax::types::Condition;
+use ryo_ryoql::query_syntax::types::WrittenApplied;
+use ryo_ryoql::query_syntax::types::WrittenOperand;
 
 /// Validate filters and infer scalar operand kinds.
-pub(crate) trait ConditionsServicePort {
+pub trait ConditionTypingServicePort {
     /// Type every condition in a `where` clause (preserving `NegatedCondition` on judge).
     fn check_conditions(
         &self,

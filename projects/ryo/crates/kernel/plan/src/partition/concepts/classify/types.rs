@@ -3,13 +3,13 @@
 use crate::expansion::types::Steps;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::columns::types::Locality;
-use ryo_operators::StepNumber;
+use ryo_operators::steps::types::StepNumber;
 use ryo_relations::catalog::types::Relation;
 use std::collections::BTreeSet;
 
 /// Whether a step mixes file-local inputs with source-independent literal relations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LiteralMix {
+pub enum LiteralMix {
     /// Combines file-local inputs with constant literal inputs.
     LocalWithLiterals,
     /// Does not qualify as a local-plus-literals combination.
@@ -18,7 +18,7 @@ pub(crate) enum LiteralMix {
 
 /// Candidate local `subtree-class` step allowed to classify as file-local.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum LocalClassCandidate {
+pub enum LocalClassCandidate {
     /// No `subtree-class` step is eligible for local promotion.
     Absent,
     /// The single `subtree-class` step at this ordinal may classify as local.
@@ -26,7 +26,7 @@ pub(crate) enum LocalClassCandidate {
 }
 
 /// Shared classification state for `classify_step`.
-pub(crate) struct ClassifyContext<'a> {
+pub struct ClassifyContext<'a> {
     /// Expanded step table.
     pub steps: &'a Steps,
     /// Anchoring mode.

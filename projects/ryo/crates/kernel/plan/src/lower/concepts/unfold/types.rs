@@ -1,7 +1,8 @@
 //! Internal records for 1-to-1 base-projection unfolding.
 use crate::lower::types::ProjectedColumns;
-use ryo_operators::StepNumber;
-use ryo_table::table::types::{Count, NameText};
+use ryo_operators::steps::types::StepNumber;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::Presence;
 
 /// Unfolded base-projection summary recorded for one unfiltered `Select(Base, ..., Every)` step.

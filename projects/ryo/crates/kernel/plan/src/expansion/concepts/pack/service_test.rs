@@ -1,27 +1,32 @@
 //! Unit tests for two-pass pack expansion and deferred observer lowering.
+
 use super::interface::ObserverAction;
 use super::interface::PackServicePort;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::concepts::state;
 use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, RelationLen, RollbackMark, StepLen,
 };
 use crate::expansion::concepts::state::types::{ProgramScope, StepBinding};
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service::calls;
+use crate::expansion::types::EmitSubject;
 use crate::expansion::types::ExpandedFailure;
+use crate::expansion::types::PlanEmit;
+use crate::expansion::types::RuleEmit;
+use crate::expansion::types::RuleRole;
 use crate::expansion::types::{ExpandedRule, ExpandedUnplanned};
-use crate::lower::types::{ContextObservation, RuleContext, RuleRole};
-use crate::lower::types::{EmitSubject, PlanEmit, WrittenText};
-use crate::lower::types::{PlanLoweringError, RuleEmit};
-use crate::lower_fixture;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
+use crate::lower::types::ContextObservation;
+use crate::lower::types::RuleContext;
 use instrumentation::Off;
-use ryo_operators::RuleOrdinal;
-use ryo_operators::StepNumber;
-use ryo_operators::{OperatorCatalogService, OperatorItems};
-use ryo_relations::CatalogService;
-use ryo_ryoql::ObservationName;
-use ryo_ryoql::RuleProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::StepNumber;
+
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::query_tokens::types::ObservationName;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::ColumnName;
 use ryo_tree::tree_read::types::Presence;
@@ -36,11 +41,11 @@ fn expand_pack_inner_expands_rule_and_records_emitted_step() {
         bound_observations: &[],
     };
     let empty = super::factory::new(Off, state::factory::new(Off)).begin_pack(&request, None);
-    assert_eq!(calls(&empty.steps), []);
+    assert_eq!(&empty.steps[..], []);
 
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let ops = setup::operators(Off);
     let log = TestEventLog::default();
-    let owner = lower_fixture::expansion(CatalogService, ops, log.clone());
+    let owner = setup::expansion(setup::relations(Off), ops, log.clone());
     let point = "ryo_plan::expansion::concepts::pack::service::finish_written_program";
     assert_eq!(count_enters(&log.events(), point), 0);
     let expanded = owner.expand(request);
@@ -52,7 +57,7 @@ fn expand_pack_inner_expands_rule_and_records_emitted_step() {
     assert_eq!(u32::from(emit.subject_column), 1);
     assert_eq!(expanded.unplanned, []);
     assert_eq!(expanded.rules.len(), 1);
-    assert_ne!(calls(&expanded.steps), []);
+    assert_ne!(&expanded.steps[..], []);
 }
 
 #[test]
@@ -62,11 +67,7 @@ fn finish_written_program_reports_the_unresolved_emit_and_closes_the_measurement
         "let n = select id, file, span from \"syntax-tree\";\nemit missing subject file key(span);",
     );
     let log = TestEventLog::default();
-    let owner = lower_fixture::expansion(
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        log.clone(),
-    );
+    let owner = setup::expansion(setup::relations(Off), setup::operators(Off), log.clone());
     let expanded = owner.expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
@@ -111,8 +112,8 @@ fn check(service: &impl PackServicePort) {
         service.finish_written_program(&mut graph, &scope, rule, parsed.as_ref()),
         Err(error.clone())
     );
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
-    graph.steps = lower_fixture::expansion(CatalogService, catalog, Off)
+    let catalog = setup::operators(Off);
+    graph.steps = setup::expansion(setup::relations(Off), catalog, Off)
         .expand(request)
         .steps;
     let _previous = scope
@@ -170,20 +171,20 @@ fn check(service: &impl PackServicePort) {
         service.defer_observer(&mut graph, &mark, &context, &absent),
         ObserverAction::Record
     );
-    assert_eq!(calls(&graph.steps).len(), 2);
+    assert_eq!(graph.steps[..].len(), 2);
     let missing = WrittenText::from(String::from("seen"));
     graph.observations_open = ObservationVisibility::Open;
     assert_eq!(
         service.defer_observer(&mut graph, &mark, &context, &missing),
         ObserverAction::Record
     );
-    assert_eq!(calls(&graph.steps).len(), 2);
+    assert_eq!(graph.steps[..].len(), 2);
     graph.observations_open = ObservationVisibility::Closed;
     assert_eq!(
         service.defer_observer(&mut graph, &mark, &context, &missing),
         ObserverAction::Retry
     );
-    assert_eq!(calls(&graph.steps), []);
+    assert_eq!(&graph.steps[..], []);
 }
 
 #[test]
@@ -192,8 +193,8 @@ fn emit_subject_column_uses_its_zero_based_shape_slot() {
         "subject",
         r#"let n = select id, span, file from "syntax-tree"; emit n subject file key(span);"#,
     );
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let expanded = lower_fixture::expansion(CatalogService, catalog, Off).expand(ExpandRequest {
+    let catalog = setup::operators(Off);
+    let expanded = setup::expansion(setup::relations(Off), catalog, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

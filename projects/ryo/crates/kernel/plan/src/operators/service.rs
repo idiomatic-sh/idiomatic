@@ -12,19 +12,39 @@ use crate::arguments::interface::ArgumentsServicePort;
 use crate::arguments::types::{
     ArgKeyRef, GivenArgPresence, GivenArgs, LoweredArg, OperatorSpelling,
 };
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use crate::operators::interface::OperatorsServicePort;
 use crate::parsers::interface::ParsersServicePort;
 use crate::text_ops::interface::TextOpsServicePort;
 use instrumentation::Instruments;
-use ryo_operators::{
-    AntijoinArguments, AsOfArguments, AxisArguments, CountedRows, CyclesArguments, ExistsMark,
-    ExtendArguments, GroupCountArguments, GroupDigestArguments, GroupOrdinalArguments,
-    OperatorCall, OperatorLookup, OperatorName, OptionalColumn, OrderArguments,
-    OrderedDfsArguments, OrderedMatchArguments, ProjectArguments, RankArguments, RowsArguments,
-    SetArguments, SharedRows, StepInputs, StepNumber, UnionArguments, WordsArguments,
-    WorklistArguments,
-};
+use ryo_operators::operands::types::CountedRows;
+use ryo_operators::operands::types::ExistsMark;
+use ryo_operators::operands::types::OptionalColumn;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::AntijoinArguments;
+use ryo_operators::operator_catalog::types::AsOfArguments;
+use ryo_operators::operator_catalog::types::AxisArguments;
+use ryo_operators::operator_catalog::types::CyclesArguments;
+use ryo_operators::operator_catalog::types::ExtendArguments;
+use ryo_operators::operator_catalog::types::GroupCountArguments;
+use ryo_operators::operator_catalog::types::GroupDigestArguments;
+use ryo_operators::operator_catalog::types::GroupOrdinalArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorLookup;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::OrderArguments;
+use ryo_operators::operator_catalog::types::OrderedDfsArguments;
+use ryo_operators::operator_catalog::types::OrderedMatchArguments;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::operator_catalog::types::RankArguments;
+use ryo_operators::operator_catalog::types::RowsArguments;
+use ryo_operators::operator_catalog::types::SetArguments;
+use ryo_operators::operator_catalog::types::SharedRows;
+use ryo_operators::operator_catalog::types::UnionArguments;
+use ryo_operators::operator_catalog::types::WordsArguments;
+use ryo_operators::operator_catalog::types::WorklistArguments;
+use ryo_operators::steps::types::StepNumber;
 
 /// Build typed operator calls and reject unconsumed arguments.
 #[derive(Debug)]

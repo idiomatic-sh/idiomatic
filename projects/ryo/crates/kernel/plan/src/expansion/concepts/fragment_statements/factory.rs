@@ -6,7 +6,7 @@ use crate::expansion::concepts::state::interface::StateServicePort;
 use instrumentation::Instruments;
 
 /// Bind the caller’s recorder and selected collaborators.
-pub(crate) fn new(
+pub fn new(
     instruments: impl Instruments,
     conditions: impl SelectConditionsServicePort + Clone,
     scopes: impl StateServicePort + Clone,

@@ -1,21 +1,21 @@
 //! Crate-private types for syntax kind checking.
 
-use crate::lower::types::UnknownKind;
-use ryo_operators::Function;
+use crate::lower::errors::UnknownKind;
+use ryo_operators::compare::types::Function;
 use ryo_relations::description::types::KindWord;
 
 /// How a query compares a syntax node's `kind` column against a literal word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum KindTest {
+pub enum KindTest {
     /// Exact equality, inequality, or membership.
     Exact,
-    /// Pattern or affix comparison bound through [`ryo_operators::CompareServicePort`].
+    /// Pattern or affix comparison bound through [`ryo_operators::compare::interface::CompareServicePort`].
     Pattern(Function),
 }
 
 /// One asked kind word paired with its comparison mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct AskedKind {
+pub struct AskedKind {
     /// How the word is matched against vocabulary entries.
     pub test: KindTest,
     /// The written word or pattern.

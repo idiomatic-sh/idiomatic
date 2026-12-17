@@ -1,16 +1,22 @@
 //! Scope helpers, view extractors, and hash-consed step appending for pack expansion.
 use super::interface::StateServicePort;
+use super::types::StepRemap;
 use crate::expansion::concepts::state::types::{
     FragmentAlias, ModuleRef, PackExpander, ProgramScope, StepBinding, StepLookup,
 };
 use crate::expansion::types::{ExpandedFailure, InternedStep, SharedSteps, StepHash};
-use crate::lower::types::{PackRule, PlanLoweringError, WrittenText};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
+use crate::lower::types::PackRule;
 use crate::partition::types::BaseUse;
 use hashbrown::{DefaultHashBuilder, HashMap};
 use instrumentation::Instruments;
-use ryo_operators::{OperatorCall, ParameterName, StepInputs, StepNumber};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{ImportDeclaration, WrittenProgram};
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::steps::types::StepNumber;
+use ryo_ryoql::program::types::ImportDeclaration;
+use ryo_ryoql::program::types::WrittenProgram;
 use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::types::Presence;
 use std::hash::{BuildHasher as _, Hash as _, Hasher};
@@ -20,124 +26,6 @@ fn hash_call(hasher: &DefaultHashBuilder, call: &OperatorCall) -> StepHash {
     let mut state = hasher.build_hasher();
     call.hash(&mut state);
     StepHash(Hasher::finish(&state))
-}
-
-/// Intern one call into [`SharedSteps`] after remapping its input step ordinals.
-pub(crate) fn append_shared(
-    shared: &mut SharedSteps,
-    call: &OperatorCall,
-    map: impl Fn(StepNumber) -> StepNumber,
-) -> StepNumber {
-    let mapped = remap_call(call, map);
-    intern_shared(shared, mapped)
-}
-
-/// Hash-cons `call` into `shared`, returning its dense [`StepNumber`].
-pub(crate) fn intern_shared(shared: &mut SharedSteps, call: OperatorCall) -> StepNumber {
-    let hash = hash_call(&shared.hasher, &call);
-    if let Some(entry) = shared.numbers.find(hash.0, |candidate| {
-        shared
-            .steps
-            .get(usize::from(candidate.step))
-            .is_some_and(|existing| *existing == call)
-    }) {
-        return entry.step;
-    }
-    let step = StepNumber::from(shared.steps.len());
-    shared.steps.push(call);
-    let _entry = shared
-        .numbers
-        .insert_unique(hash.0, InternedStep { hash, step }, |entry| entry.hash.0);
-    step
-}
-
-/// Remap every input [`StepNumber`] inside an [`OperatorCall`].
-pub(crate) fn remap_call(
-    call: &OperatorCall,
-    map: impl Fn(StepNumber) -> StepNumber,
-) -> OperatorCall {
-    let mut out = call.clone();
-    match &mut out {
-        OperatorCall::Base(_) | OperatorCall::Rows(_) => {}
-        OperatorCall::Select(select) => {
-            for source in &mut select.sources {
-                source.step = map(source.step);
-            }
-        }
-        OperatorCall::Union(args) => {
-            args.left = map(args.left);
-            args.right = map(args.right);
-            for extra in &mut args.extra {
-                *extra = map(*extra);
-            }
-        }
-        OperatorCall::Antijoin(args) => {
-            args.left = map(args.left);
-            args.right = map(args.right);
-        }
-        OperatorCall::AsOf(args) => {
-            args.left = map(args.left);
-            args.right = map(args.right);
-        }
-        OperatorCall::OrderedMatch(args) => {
-            args.left = map(args.left);
-            args.right = map(args.right);
-        }
-        OperatorCall::Axis(args) => {
-            args.from = map(args.from);
-            args.relation = map(args.relation);
-            args.domain = map(args.domain);
-        }
-        OperatorCall::Closure(args) | OperatorCall::Follow(args) => {
-            args.edges = map(args.edges);
-        }
-        OperatorCall::Cycles(args) => {
-            args.edges = map(args.edges);
-        }
-        OperatorCall::OrderedDfs(args) => {
-            args.from = map(args.from);
-            args.edges = map(args.edges);
-        }
-        OperatorCall::Worklist(args) => {
-            args.from = map(args.from);
-            args.edges = map(args.edges);
-            args.lattice = map(args.lattice);
-            for input in &mut args.written_inputs.0 {
-                *input = map(*input);
-            }
-        }
-        OperatorCall::Difference(args) | OperatorCall::Intersection(args) => {
-            args.left = map(args.left);
-            args.right = map(args.right);
-            for input in &mut args.written_inputs.0 {
-                *input = map(*input);
-            }
-        }
-        OperatorCall::GroupCount(args) => args.from = map(args.from),
-        OperatorCall::GroupDigest(args) => args.from = map(args.from),
-        OperatorCall::GroupMin(args) | OperatorCall::GroupMax(args) => args.from = map(args.from),
-        OperatorCall::GroupOrdinal(args) => args.from = map(args.from),
-        OperatorCall::Order(args) => args.from = map(args.from),
-        OperatorCall::Project(args) => args.from = map(args.from),
-        OperatorCall::Extend(args) => args.from = map(args.from),
-        OperatorCall::Rank(args) => args.from = map(args.from),
-        OperatorCall::Words(args) => args.from = map(args.from),
-        OperatorCall::SpanBounds(args) => args.from = map(args.from),
-        OperatorCall::SpanBetween(args) => args.from = map(args.from),
-        OperatorCall::Replace(args) => args.from = map(args.from),
-        OperatorCall::SourceMatches(args) => args.from = map(args.from),
-        OperatorCall::Capture(args) => args.from = map(args.from),
-        OperatorCall::FitsRendered(args) => args.from = map(args.from),
-        OperatorCall::RenderSyntax(args) => args.from = map(args.from),
-        OperatorCall::Prefixes(args) => args.from = map(args.from),
-        OperatorCall::SubtreeClass(args) => {
-            args.from = map(args.from);
-            args.relation = map(args.relation);
-            args.labels = map(args.labels);
-            args.leaves = map(args.leaves);
-        }
-    }
-    out
 }
 
 /// Construct the import and parameter bindings for each rule.
@@ -154,14 +42,145 @@ impl<I: Instruments> StateService<I> {
 }
 
 impl<I: Instruments> StateServicePort for StateService<I> {
+    fn remap_call(&self, call: &OperatorCall, mapping: StepRemap<'_>) -> OperatorCall {
+        let map = |src: StepNumber| match mapping {
+            StepRemap::Compact(numbers) => numbers
+                .get(usize::from(src))
+                .copied()
+                .unwrap_or_else(|| StepNumber::from(0_usize)),
+            StepRemap::Erased => StepNumber::from(0_usize),
+            StepRemap::Rebuilt(numbers) => {
+                let resolved = numbers.get(usize::from(src)).copied();
+                debug_assert!(
+                    resolved.is_some(),
+                    "topologically validated step input must already be remapped"
+                );
+                resolved.unwrap_or(src)
+            }
+        };
+
+        let mut out = call.clone();
+        match &mut out {
+            OperatorCall::Base(_) | OperatorCall::Rows(_) => {}
+            OperatorCall::Select(select) => {
+                for source in &mut select.sources {
+                    source.step = map(source.step);
+                }
+            }
+            OperatorCall::Union(args) => {
+                args.left = map(args.left);
+                args.right = map(args.right);
+                for extra in &mut args.extra {
+                    *extra = map(*extra);
+                }
+            }
+            OperatorCall::Antijoin(args) => {
+                args.left = map(args.left);
+                args.right = map(args.right);
+            }
+            OperatorCall::AsOf(args) => {
+                args.left = map(args.left);
+                args.right = map(args.right);
+            }
+            OperatorCall::OrderedMatch(args) => {
+                args.left = map(args.left);
+                args.right = map(args.right);
+            }
+            OperatorCall::Axis(args) => {
+                args.from = map(args.from);
+                args.relation = map(args.relation);
+                args.domain = map(args.domain);
+            }
+            OperatorCall::Closure(args) | OperatorCall::Follow(args) => {
+                args.edges = map(args.edges);
+            }
+            OperatorCall::Cycles(args) => {
+                args.edges = map(args.edges);
+            }
+            OperatorCall::OrderedDfs(args) => {
+                args.from = map(args.from);
+                args.edges = map(args.edges);
+            }
+            OperatorCall::Worklist(args) => {
+                args.from = map(args.from);
+                args.edges = map(args.edges);
+                args.lattice = map(args.lattice);
+                for input in &mut args.written_inputs.0 {
+                    *input = map(*input);
+                }
+            }
+            OperatorCall::Difference(args) | OperatorCall::Intersection(args) => {
+                args.left = map(args.left);
+                args.right = map(args.right);
+                for input in &mut args.written_inputs.0 {
+                    *input = map(*input);
+                }
+            }
+            OperatorCall::GroupCount(args) => args.from = map(args.from),
+            OperatorCall::GroupDigest(args) => args.from = map(args.from),
+            OperatorCall::GroupMin(args) | OperatorCall::GroupMax(args) => {
+                args.from = map(args.from)
+            }
+            OperatorCall::GroupOrdinal(args) => args.from = map(args.from),
+            OperatorCall::Order(args) => args.from = map(args.from),
+            OperatorCall::Project(args) => args.from = map(args.from),
+            OperatorCall::Extend(args) => args.from = map(args.from),
+            OperatorCall::Rank(args) => args.from = map(args.from),
+            OperatorCall::Words(args) => args.from = map(args.from),
+            OperatorCall::SpanBounds(args) => args.from = map(args.from),
+            OperatorCall::SpanBetween(args) => args.from = map(args.from),
+            OperatorCall::Replace(args) => args.from = map(args.from),
+            OperatorCall::SourceMatches(args) => args.from = map(args.from),
+            OperatorCall::Capture(args) => args.from = map(args.from),
+            OperatorCall::FitsRendered(args) => args.from = map(args.from),
+            OperatorCall::RenderSyntax(args) => args.from = map(args.from),
+            OperatorCall::Prefixes(args) => args.from = map(args.from),
+            OperatorCall::SubtreeClass(args) => {
+                args.from = map(args.from);
+                args.relation = map(args.relation);
+                args.labels = map(args.labels);
+                args.leaves = map(args.leaves);
+            }
+        }
+        out
+    }
+
+    fn intern_shared(&self, shared: &mut SharedSteps, call: OperatorCall) -> StepNumber {
+        let hash = hash_call(&shared.hasher, &call);
+        if let Some(entry) = shared.numbers.find(hash.0, |candidate| {
+            shared
+                .steps
+                .get(usize::from(candidate.step))
+                .is_some_and(|existing| *existing == call)
+        }) {
+            return entry.step;
+        }
+        let step = StepNumber::from(shared.steps.len());
+        shared.steps.push(call);
+        let _entry = shared
+            .numbers
+            .insert_unique(hash.0, InternedStep { hash, step }, |entry| entry.hash.0);
+        step
+    }
+
+    fn append_shared(
+        &self,
+        shared: &mut SharedSteps,
+        call: &OperatorCall,
+        mapping: StepRemap<'_>,
+    ) -> StepNumber {
+        let mapped = self.remap_call(call, mapping);
+        self.intern_shared(shared, mapped)
+    }
+
     /// Build an import alias -> module id map from a document's imports.
     fn import_scope<'p>(&self, imports: &'p [ImportDeclaration]) -> ProgramScope<'p> {
         let imports = imports
             .iter()
             .map(|import| {
                 (
-                    FragmentAlias(ryo_ql_syntax::written_name_text(&import.alias).into()),
-                    ModuleRef(ryo_ql_syntax::written_literal_text(&import.module).into()),
+                    FragmentAlias(import.alias.as_ref()),
+                    ModuleRef(import.module.as_ref()),
                 )
             })
             .collect();
@@ -245,7 +264,7 @@ impl<I: Instruments> StateServicePort for StateService<I> {
             let mut scope = self.import_scope(&program.imports);
             let given_params = rule.context.parameters.get(&rule.rule);
             for decl in &program.parameters {
-                let spelling: &str = ryo_ql_syntax::written_parameter_text(&decl.parameter).into();
+                let spelling: &str = decl.parameter.as_ref();
                 let param = ParameterName::from(spelling.to_owned());
                 let value = given_params
                     .and_then(|map| map.get(&param))

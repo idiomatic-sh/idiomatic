@@ -1,28 +1,31 @@
 //! Types for cross-rule multi-query CSE (scan widening plans and reuse modes).
 
-use crate::lower::concepts::bases::types::{OwnedInput, ResolvedWorkerBase};
+use crate::lower::concepts::bases::types::OwnedInput;
+use crate::lower::concepts::bases::types::ResolvedWorkerBase;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::{OperatorCall, PlanExpression, StepNumber, TreeForm};
-use ryo_table::table::{
-    schema::{ColumnNumber, Shape},
-    types::ColumnName,
-};
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::steps::types::StepNumber;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ColumnName;
 
 /// Cost-isolation bitmask keeping expensive native columns (such as `Elements.text`) in separate widening groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct CostBucket(pub u8);
+pub struct CostBucket(pub u8);
 
 /// Index into the `rules` slice passed to `build_logical_plan`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RuleIndex(pub usize);
+pub struct RuleIndex(pub usize);
 
 /// Index into [`WidenPlan::groups`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct WidenGroupIndex(pub usize);
+pub struct WidenGroupIndex(pub usize);
 
 /// Composite key identifying one step within one worker rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RuleStepKey {
+pub struct RuleStepKey {
     /// Index into the worker `rules` slice.
     pub rule: RuleIndex,
     /// Step number inside that rule's `PlannedRule.steps`.
@@ -31,7 +34,7 @@ pub(crate) struct RuleStepKey {
 
 /// One projected `(output_name, source_column)` pair in authored projection order.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ProjectedPair {
+pub struct ProjectedPair {
     /// Output column name emitted by the `Select`.
     pub output: ColumnName,
     /// Underlying column name read from the base relation.
@@ -40,11 +43,11 @@ pub(crate) struct ProjectedPair {
 
 /// Ordered projection signature distinguishing two scans over the same filtered base.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct ProjectionSignature(pub Vec<ProjectedPair>);
+pub struct ProjectionSignature(pub Vec<ProjectedPair>);
 
 /// Native tree form and physical column ordinal resolved for one logical base column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TreeColumnInfo {
+pub struct TreeColumnInfo {
     /// Native tree traversal form.
     pub form: TreeForm,
     /// Physical column ordinal in that tree form.
@@ -53,7 +56,7 @@ pub(crate) struct TreeColumnInfo {
 
 /// Precomputed per-rule consumer adjacency and resolved base metadata for `super::service::build_widen_plan`.
 #[derive(Debug, Default)]
-pub(crate) struct WidenedRuleMeta {
+pub struct WidenedRuleMeta {
     /// For each step index, the downstream consumer steps that read it.
     pub consumers: Vec<Vec<StepNumber>>,
     /// Resolved base input and schema for each `OperatorCall::Base` step.
@@ -62,7 +65,7 @@ pub(crate) struct WidenedRuleMeta {
 
 /// Grouping key identifying a family of single-source filtered base scans eligible for widening.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct WidenGroupKey {
+pub struct WidenGroupKey {
     /// Resolved base relation input (`OwnedInput::Tree` or `OwnedInput::Catalog`).
     pub base: OwnedInput,
     /// Alpha-normalized (`$0`) and predicate-canonicalized filter condition.
@@ -73,7 +76,7 @@ pub(crate) struct WidenGroupKey {
 
 /// How one rule's eligible base scan consumes its group's widened scan node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum WidenReuse {
+pub enum WidenReuse {
     /// Reuse the widened scan `PlanNodeId` directly without a wrapper projection.
     Direct,
     /// Emit a lightweight `Select(widened, orig_items, Every)` projection over the widened scan.
@@ -82,7 +85,7 @@ pub(crate) enum WidenReuse {
 
 /// One candidate base scan step discovered during pre-merge analysis.
 #[derive(Clone, Debug)]
-pub(crate) struct WidenCandidate {
+pub struct WidenCandidate {
     /// Rule index in the `rules` slice passed to `build_logical_plan`.
     pub rule_index: RuleIndex,
     /// Local step number of the `Select` inside that rule's `PlannedRule.steps`.
@@ -99,14 +102,14 @@ pub(crate) struct WidenCandidate {
 
 /// Synthesized widened scan recipe shared across all rules in one group.
 #[derive(Clone, Debug)]
-pub(crate) struct WidenedGroupPlan {
+pub struct WidenedGroupPlan {
     /// Widened `Select` operator call projecting the union of source columns under canonical names.
     pub widened_call: OperatorCall,
 }
 
 /// Per-(rule, step) lookup action applied during `merge_worker_rule`.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct WidenStepAction {
+pub struct WidenStepAction {
     /// Index into [`WidenPlan::groups`].
     pub group_index: WidenGroupIndex,
     /// Local step index of the `Base` source step.
@@ -117,7 +120,7 @@ pub(crate) struct WidenStepAction {
 
 /// Precomputed cross-rule projection-widening plan for one `build_logical_plan` call.
 #[derive(Debug, Default)]
-pub(crate) struct WidenPlan {
+pub struct WidenPlan {
     /// Active widened scan groups (only groups with at least two distinct projections).
     pub groups: Vec<WidenedGroupPlan>,
     /// Lookup from `(rule_index, step_index)` to its widening action.

@@ -1,34 +1,57 @@
 //! Unit tests for `LowerService`: lowering, splitting, logical merging, judging, and observations.
+use crate::cases;
 use crate::cases::{ALPHA_ROOT_QUERY, LogEvent, TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::expansion::types::RuleRole;
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort;
-use crate::lower::types::{
-    BindingNumber, BindingSlice, ContextObservation, LowerRequest, ObservationProducer,
-    PackPrograms, RuleContext, RuleRole, StepNodes,
-};
+use crate::lower::types::BindingNumber;
+use crate::lower::types::BindingSlice;
+use crate::lower::types::ContextObservation;
+use crate::lower::types::LowerRequest;
+use crate::lower::types::ObservationProducer;
+use crate::lower::types::PackPrograms;
+use crate::lower::types::RuleContext;
+use crate::lower::types::StepNodes;
 use crate::partition::types::{RuleCut, RuleSlice};
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, PlanNodeId, RuleOrdinal, StepNumber, StepScope};
-use ryo_relations::description::types::{
-    HostColumnName, HostKind, HostRelationName, HostedColumn, HostedRelation, KindVocabularies,
-};
-use ryo_ryoql::{
-    BoundObservationInput, ObservationBindingName, ObservationColumn, ObservationName,
-};
-use ryo_table::table::types::{CellKind, ColumnName, Count};
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::StepNumber;
+use ryo_relations::description::types::HostColumnName;
+use ryo_relations::description::types::HostKind;
+use ryo_relations::description::types::HostRelationName;
+use ryo_relations::description::types::HostedColumn;
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_ryoql::check::types::BoundObservationInput;
+use ryo_ryoql::check::types::ObservationBindingName;
+use ryo_ryoql::check::types::ObservationColumn;
+use ryo_ryoql::query_tokens::types::ObservationName;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
 
 #[test]
 fn lower_judge_and_merge_a_single_syntax_selection() {
     check(&super::factory::new(
-        lower_fixture::lower_parts(
+        Off,
+        setup::lower_parts(
             Off,
-            crate::factory::new(&Off).canonical(),
-            crate::factory::new(Off).passes(),
-            crate::factory::new(Off).partition(),
+            setup::merge(
+                setup::relations(Off),
+                setup::operators(Off),
+                Off,
+                crate::lower::concepts::canonical::factory::new(Off),
+            ),
+            setup::passes(Off),
+            setup::partition(Off),
         ),
-        crate::factory::pushdown(Off),
+        setup::stages(Off, crate::lower::concepts::canonical::factory::new(Off)),
     ));
 }
 
@@ -59,20 +82,20 @@ fn check(service: &impl LowerServicePort) {
     );
     assert!(plan.unplanned.is_empty(), "{:?}", plan.unplanned);
     assert_eq!(
-        service.logical(&plan, &[], |_, nodes| nodes
+        StepNodes::from(service.logical(&plan, &[]))
             .as_ref()
             .keys()
             .copied()
-            .collect::<Vec<_>>()),
+            .collect::<Vec<_>>(),
         Vec::<BindingNumber>::new()
     );
     let rules = [cases::worker_rule(0, 0, None, BindingSlice::Ordinary)];
     assert_eq!(
-        service.logical(&plan, &rules, |_, nodes| nodes
+        StepNodes::from(service.logical(&plan, &rules))
             .as_ref()
             .keys()
             .copied()
-            .collect::<Vec<_>>()),
+            .collect::<Vec<_>>(),
         vec![BindingNumber(Count::from(0_usize))]
     );
     let query = cases::check_query(ALPHA_ROOT_QUERY);
@@ -80,7 +103,7 @@ fn check(service: &impl LowerServicePort) {
         service.judge(&query, &kinds),
         Ok(crate::lower::types::JudgedQuery {
             // The runnable plan reads the syntax tree and then projects the selected fields.
-            steps: ryo_operators::StepCount::from(2_u64),
+            steps: ryo_operators::run::types::StepCount::from(2_u64),
             headings: ["id", "file", "span"]
                 .map(|name| ColumnName::from(name.to_owned()))
                 .to_vec()
@@ -92,7 +115,7 @@ fn check(service: &impl LowerServicePort) {
     assert_eq!(
         service.judge(&reversed, &kinds),
         Ok(crate::lower::types::JudgedQuery {
-            steps: ryo_operators::StepCount::from(2_u64),
+            steps: ryo_operators::run::types::StepCount::from(2_u64),
             headings: ["span", "file"]
                 .map(|name| ColumnName::from(name.to_owned()))
                 .to_vec()
@@ -103,7 +126,7 @@ fn check(service: &impl LowerServicePort) {
     );
     assert_eq!(
         service.judge(&unsupported, &kinds),
-        Err(PlanError::UnknownKind(crate::lower::types::UnknownKind {
+        Err(PlanError::UnknownKind(crate::lower::errors::UnknownKind {
             word: ryo_relations::description::types::KindWord::from("gamma-root".to_owned()),
             languages: ["alpha", "beta"]
                 .map(|name| ryo_relations::description::types::LanguageName::from(name.to_owned()))
@@ -169,7 +192,7 @@ emit n subject \"file\" key(\"span\");";
         cases::worker_rule(0, 0, Some((base_rel, 7)), BindingSlice::Ordinary),
         cases::worker_rule(1, 1, Some((base_rel, 7)), BindingSlice::Ordinary),
     ];
-    let merged_same = service.logical(&plan, &same_alias, |_prog, slots| slots);
+    let merged_same = StepNodes::from(service.logical(&plan, &same_alias));
     assert_eq!(
         merged_same[(b0, StepNumber::from(0_usize))],
         merged_same[(b1, StepNumber::from(0_usize))]
@@ -179,7 +202,7 @@ emit n subject \"file\" key(\"span\");";
         cases::worker_rule(0, 0, Some((base_rel, 1)), BindingSlice::Ordinary),
         cases::worker_rule(1, 1, Some((base_rel, 2)), BindingSlice::Ordinary),
     ];
-    let merged_diff = service.logical(&plan, &diff_alias, |_prog, slots| slots);
+    let merged_diff = StepNodes::from(service.logical(&plan, &diff_alias));
     assert_ne!(
         merged_diff[(b0, StepNumber::from(0_usize))],
         merged_diff[(b1, StepNumber::from(0_usize))]
@@ -475,8 +498,7 @@ emit j subject \"file\" key(\"span\");";
         ),
         cases::worker_rule(1, u32::from(slice_plan.rules[0].rule), None, chosen_slice),
     ];
-    let slots =
-        lower_fixture::lower_service().logical(&slice_plan, &bindings, |_prog, nodes| nodes);
+    let slots = StepNodes::from(lower_fixture::lower_service().logical(&slice_plan, &bindings));
     let base = StepNumber::from(0_usize);
     assert_eq!(
         slots[(BindingNumber(Count::from(1_usize)), base)],
@@ -521,7 +543,7 @@ emit result subject "file" key("span");"#;
     assert_eq!(union.right, StepNumber::from(2_usize));
     assert_eq!(union.extra, [StepNumber::from(3_usize)]);
     assert!(
-        matches!(&rule.emit, crate::lower::types::RuleEmit::Written(emit) if usize::from(emit.step) == 4)
+        matches!(&rule.emit, crate::expansion::types::RuleEmit::Written(emit) if usize::from(emit.step) == 4)
     );
     let verdict = service
         .judge(&cases::check_query(query), &kinds)

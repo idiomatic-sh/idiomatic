@@ -7,7 +7,7 @@ use crate::text_ops::interface::TextOpsServicePort;
 use instrumentation::Instruments;
 
 /// Bind the caller’s recorder and selected collaborators.
-pub(crate) fn new(
+pub fn new(
     arguments: impl ArgumentsServicePort,
     parsers: impl ParsersServicePort,
     text: impl TextOpsServicePort,

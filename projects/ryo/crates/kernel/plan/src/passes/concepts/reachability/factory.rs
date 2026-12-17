@@ -5,7 +5,7 @@ use crate::passes::concepts::plan_expressions::interface::PlanExpressionsService
 use instrumentation::Instruments;
 
 /// Bind the caller's recorder and immediate dependencies.
-pub(crate) fn new(
+pub fn new(
     instruments: impl Instruments,
     expressions: impl PlanExpressionsServicePort + Clone,
 ) -> impl ReachabilityServicePort + Clone {

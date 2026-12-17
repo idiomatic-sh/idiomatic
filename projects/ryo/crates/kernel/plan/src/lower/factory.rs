@@ -1,39 +1,40 @@
-//! Bind the caller's complete lowering graph behind the lowerer contract.
-use super::service::{CutPolicies, LowerService};
+//! Bind the complete caller-selected plan graph.
+use super::service::LowerService;
 use crate::expansion::interface::ExpansionServicePort;
-use crate::kind_check::interface::KindCheck;
-use crate::lower::interface::{LowerServicePort, MergeSessionsServicePort};
+use crate::kind_check::interface::KindCheckServicePort;
+use crate::lower::concepts::intern::interface::InternServicePort;
+use crate::lower::concepts::judge::interface::JudgeServicePort;
+use crate::lower::concepts::merge::interface::MergeServicePort;
+use crate::lower::concepts::split::interface::SplitServicePort;
+use crate::lower::interface::LowerServicePort;
+use crate::lower::interface::LowerStages;
 use crate::lower::types::LowerParts;
 use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::interface::PartitionServicePort;
 use crate::passes::interface::PassesServicePort;
 use crate::typing::interface::TypingServicePort;
 use instrumentation::Instruments;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
 
-/// Infer the service environment directly from the chosen collaborators.
-pub(crate) fn new<S, X, K, T, P, R, I>(
-    parts: LowerParts<S, X, K, T, P, R, I>,
-    cut_filters: impl PushdownServicePort,
+/// Construct a planner without choosing any collaborators.
+pub fn new<S, X, K, T, P, R, I, F, H, J, A, L>(
+    instruments: I,
+    parts: LowerParts<S, X, K, T, P, R>,
+    stages: LowerStages<F, H, J, A, L>,
 ) -> impl LowerServicePort
 where
-    S: MergeSessionsServicePort,
+    S: MergeServicePort + Send + Sync,
     X: ExpansionServicePort,
-    K: KindCheck,
+    K: KindCheckServicePort,
     T: TypingServicePort,
     P: PassesServicePort,
     R: PartitionServicePort,
     I: Instruments,
+    F: PushdownServicePort,
+    H: SplitServicePort + Send + Sync,
+    J: JudgeServicePort + Send + Sync,
+    A: InternServicePort + Send + Sync,
+    L: LogicalProgramServicePort + Send + Sync,
 {
-    LowerService::<(LowerParts<S, X, K, T, P, R, I>, _)>::new(
-        parts.sessions,
-        parts.expand,
-        parts.kind_check,
-        parts.typing,
-        parts.passes,
-        CutPolicies {
-            partition: parts.partition,
-            cut_filters,
-        },
-        parts.instruments,
-    )
+    LowerService::new(instruments, parts, stages)
 }

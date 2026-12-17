@@ -4,6 +4,6 @@ use super::service::ColumnsService;
 use instrumentation::Instruments;
 
 /// Bind the supplied recorder and direct collaborators.
-pub(crate) fn new(instruments: impl Instruments) -> impl ColumnsServicePort {
+pub fn new(instruments: impl Instruments) -> impl ColumnsServicePort {
     ColumnsService::new(instruments)
 }

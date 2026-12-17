@@ -1,6 +1,6 @@
 //! Input roles, multiplicity blindness, and semijoin source analysis.
 use super::interface::ReachabilityServicePort;
-use crate::expansion::service as expansion;
+use crate::expansion::types::Readers;
 use crate::expansion::types::Steps;
 use crate::passes::concepts::plan_expressions::interface::PlanExpressionsServicePort;
 use crate::passes::concepts::plan_expressions::types::ReadAlias;
@@ -10,11 +10,13 @@ use crate::passes::concepts::reachability::types::{
 };
 use hashbrown::HashSet;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service as operator_catalog;
-use ryo_operators::{
-    CountedRows, OperatorCall, RowCondition, SelectArguments, SelectedColumns, SourceOrdinal,
-    StepNumber,
-};
+use ryo_operators::operands::types::CountedRows;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::SourceOrdinal;
+use ryo_operators::steps::types::StepNumber;
 
 /// Return every input role under which `step` consumes `input`.
 fn input_roles(
@@ -202,9 +204,9 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
             Some(Worked::Fails) => return MultiplicityView::Observing,
             Some(Worked::Open) | None => {}
         }
-        let all_calls = expansion::calls(steps);
+        let all_calls = &steps[..];
         let mut view = MultiplicityView::Blind;
-        for &reader in expansion::readers(steps, step) {
+        for &reader in &steps[Readers(step)] {
             let Some(read_step) = all_calls.get(usize::from(reader)) else {
                 continue;
             };
@@ -308,7 +310,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
             return None;
         }
         let mut read: HashSet<ReadAlias> = HashSet::new();
-        for item in operator_catalog::items(items) {
+        for item in items.as_ref() {
             read.extend(self.expressions.aliases_read(&item.value));
         }
         if policy == JoinTestPolicy::Required {
@@ -338,7 +340,7 @@ impl<I: Instruments, E: PlanExpressionsServicePort> ReachabilityServicePort
     fn find_probes(&self, steps: &Steps) -> Vec<ProbePatch> {
         let point = concat!(module_path!(), stringify!(::find_probes)).into();
         self.instruments.measure(point, || {
-            let all_calls = expansion::calls(steps);
+            let all_calls = &steps[..];
             let mut memo = vec![Worked::Open; all_calls.len()];
             all_calls
                 .iter()

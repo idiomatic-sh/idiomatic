@@ -3,13 +3,15 @@ use crate::arguments::types::ArgKeyRef;
 use crate::expansion::concepts::state::types::ModuleRef;
 use crate::expansion::concepts::state::types::{FragmentInstance, ProgramScope};
 use crate::expansion::types::ExpandedFailure;
-use ryo_operators::PlanConstant;
-use ryo_ryoql::FragmentProgram;
-use ryo_ryoql::{Argument, ArgumentValue, QuerySourceId};
+use ryo_operators::compare::types::PlanConstant;
+use ryo_ryoql::program::types::FragmentProgram;
+use ryo_ryoql::query_syntax::types::Argument;
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
 use std::collections::BTreeMap;
 
 /// Statement lowering helpers: named arguments, fragment lookup, and fragment scoping.
-pub(crate) trait FragmentStatementsServicePort: Send + Sync {
+pub trait FragmentStatementsServicePort: Send + Sync {
     /// Find the last argument with `arg_name` or return a `NotGiven` lowering failure.
     fn require_named_arg<'a>(
         &self,

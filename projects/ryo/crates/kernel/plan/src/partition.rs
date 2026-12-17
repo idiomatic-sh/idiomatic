@@ -1,12 +1,12 @@
 //! File-local and cross-file cut analysis.
 
-pub(crate) mod concepts;
+pub mod concepts;
 pub(crate) mod constants;
-pub(crate) mod factory;
+pub mod factory;
 /// Public [`interface::PartitionServicePort`] seam.
 pub mod interface;
 /// Helpers for cut and key data.
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 /// Public cut, crossing, demand, and slice types.

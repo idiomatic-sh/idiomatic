@@ -1,16 +1,22 @@
 //! Unit tests for relational, graph, and grouping operator call builders.
 use crate::arguments::types::{ArgKey, LoweredArg, LoweredArgValue, OperatorSpelling};
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::cases_test::graph as setup;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use crate::operators::interface::OperatorsServicePort;
-use ryo_operators::{OperatorCall, OperatorLookup, OperatorName, StepNumber, UnionArguments};
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorLookup;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::UnionArguments;
+use ryo_operators::steps::types::StepNumber;
 
 #[test]
 fn build_operator_call_builds_union_and_refuses_unknown_operator() {
     let log = TestEventLog::default();
-    let arguments = crate::factory::new(log.clone()).arguments();
-    let parsers = crate::factory::new((arguments.clone(), log.clone())).parsers();
-    let text = crate::factory::new((arguments.clone(), parsers.clone(), log.clone())).text_ops();
+    let arguments = ryo_plan::arguments::factory::new(log.clone());
+    let parsers = ryo_plan::parsers::factory::new(arguments.clone(), log.clone());
+    let text = ryo_plan::text_ops::factory::new(arguments.clone(), parsers.clone(), log.clone());
     check(
         &super::factory::new(arguments, parsers, text, TestEventLog::clone(&log)),
         &log,
@@ -64,10 +70,7 @@ fn check(owner: &impl OperatorsServicePort, log: &TestEventLog) {
 #[test]
 fn project_requires_a_list_of_column_names() {
     let log = TestEventLog::default();
-    let owner = crate::lower_fixture::operator_calls(
-        crate::factory::new(log.clone()).arguments(),
-        log.clone(),
-    );
+    let owner = setup::operator_calls(ryo_plan::arguments::factory::new(log.clone()), log.clone());
     let args = vec![LoweredArg {
         name: ArgKey("from".to_owned()),
         value: LoweredArgValue::Step(StepNumber::from(2_usize)),

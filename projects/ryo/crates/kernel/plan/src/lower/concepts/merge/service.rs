@@ -1,33 +1,52 @@
 //! Merge worker rules into one logical graph, interning nodes and recording emits.
-use crate::expansion::concepts::state::service as state;
+
+use super::interface::MergePasses;
+use crate::expansion::concepts::state::interface::StateServicePort;
+use crate::expansion::concepts::state::types::StepRemap;
+use crate::expansion::types::RuleEmit;
 use crate::expansion::types::Steps;
-use crate::lower::concepts::bases::service::BaseInputs;
-use crate::lower::concepts::bases::types::{
-    LogicalEmitRecord, LogicalSubjectRecord, MergedNode, NodeCall, OwnedDeclaration, OwnedInput,
-    ResolvedWorkerBase,
-};
-use crate::lower::concepts::cse::service as cse;
-use crate::lower::concepts::cse::service::ScanWidening;
-use crate::lower::concepts::cse::types::{
-    RuleIndex, RuleStepKey, WidenPlan, WidenReuse, WidenedRuleMeta,
-};
-use crate::lower::concepts::intern::service::StepInterner;
-use crate::lower::concepts::merge::types::{LogicalBuilder, MergedNodeKey};
-use crate::lower::concepts::split::service as split;
-use crate::lower::concepts::unfold::service::BaseProjections;
-use crate::lower::interface::{CanonicalServicePort, MergeServicePort};
-use crate::lower::types::{
-    BindingSlice, MergeKeys, Plan, PlannedRule, PreparedLogical, RuleEmit, SharedPlanData,
-    SplitRuleSteps, WorkerRule,
-};
-use crate::partition::types::{RuleCut, RuleSlice};
+use crate::lower::concepts::bases::interface::BasesServicePort;
+use crate::lower::concepts::bases::types::LogicalEmitRecord;
+use crate::lower::concepts::bases::types::LogicalSubjectRecord;
+use crate::lower::concepts::bases::types::MergedNode;
+use crate::lower::concepts::bases::types::NodeCall;
+use crate::lower::concepts::bases::types::OwnedDeclaration;
+use crate::lower::concepts::bases::types::OwnedInput;
+use crate::lower::concepts::bases::types::ResolvedWorkerBase;
+use crate::lower::concepts::canonical::interface::CanonicalServicePort;
+use crate::lower::concepts::cse::interface::CseServicePort;
+use crate::lower::concepts::cse::types::RuleIndex;
+use crate::lower::concepts::cse::types::RuleStepKey;
+use crate::lower::concepts::cse::types::WidenPlan;
+use crate::lower::concepts::cse::types::WidenReuse;
+use crate::lower::concepts::cse::types::WidenedRuleMeta;
+use crate::lower::concepts::intern::interface::InternServicePort;
+use crate::lower::concepts::merge::interface::MergeServicePort;
+use crate::lower::concepts::merge::types::LogicalBuilder;
+use crate::lower::concepts::merge::types::MergedNodeKey;
+use crate::lower::concepts::split::interface::SplitServicePort;
+use crate::lower::concepts::unfold::interface::UnfoldServicePort;
+use crate::lower::types::BindingSlice;
+use crate::lower::types::MergeKeys;
+use crate::lower::types::Plan;
+use crate::lower::types::PlannedRule;
+use crate::lower::types::PreparedLogical;
+use crate::lower::types::SharedPlanData;
+use crate::lower::types::SplitRuleSteps;
+use crate::lower::types::WorkerRule;
+use crate::partition::types::RuleCut;
+use crate::partition::types::RuleSlice;
 use instrumentation::Instruments;
-use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::{
-    InputNumber, OperatorCall, OperatorCatalog, PlanNodeId, RowCondition, RuleOrdinal, StepNumber,
-    StepScope,
-};
-use ryo_relations::catalog::interface::Catalog;
+use rustc_hash::FxHashMap;
+use rustc_hash::FxHashSet;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::BTreeMap;
@@ -107,50 +126,48 @@ fn finish_logical_builder(builder: LogicalBuilder<'_>) -> PreparedLogical<'_> {
     }
 }
 
-/// Merge all worker bindings against a single catalog and operator set.
+/// Merge selected worker bindings into one logical graph.
 #[derive(Debug)]
-pub(super) struct MergeService<'i, C, O, I, N> {
-    /// Unfold one-to-one projections before interning each batch of steps.
-    projections: BaseProjections<'i, I, N>,
-    /// Intern literals and normalize select aliases for a batch of steps.
-    interner: StepInterner<'i, I, N>,
-    /// Shared source of native base information during lowering and merging.
-    bases: BaseInputs<'i, C, I>,
-    /// Determine the inputs of each operator call.
-    operators: &'i O,
-    /// Find compatible scans before assigning node ids.
-    widening: ScanWidening<'i, I, N>,
-    /// Derive normalized merge keys and executable predicates.
+pub(super) struct MergeService<B, W, A, U, S, O, I, N, State> {
+    /// Apply the selected step mapping.
+    state: State,
+    /// The caller's selected graph transformations.
+    passes: MergePasses<B, W, A, U, S>,
+    /// Operator input lookup.
+    operators: O,
+    /// Predicate and alias normalization.
     normalization: N,
-    /// Shared with the lowering service.
-    instruments: &'i I,
+    /// Session instrumentation.
+    instruments: I,
 }
-
-impl<'i, C: Catalog, O: OperatorCatalog, I: Instruments, N> MergeService<'i, C, O, I, N>
+impl<B, W, A, U, S, O, I, N, State> MergeService<B, W, A, U, S, O, I, N, State>
 where
+    State: StateServicePort,
+    B: BasesServicePort,
+    W: CseServicePort,
+    A: InternServicePort,
+    U: UnfoldServicePort,
+    S: SplitServicePort,
+    O: OperatorCatalogServicePort,
+    I: Instruments,
     N: CanonicalServicePort,
 {
-    /// Use the same normalization rules throughout a merge.
+    /// Retain the services selected for this planner.
     pub(super) fn new(
-        catalog: &'i C,
-        operators: &'i O,
-        instruments: &'i I,
+        state: State,
+        passes: MergePasses<B, W, A, U, S>,
+        operators: O,
+        instruments: I,
         normalization: N,
-    ) -> Self
-    where
-        N: Clone,
-    {
+    ) -> Self {
         Self {
-            widening: ScanWidening::new(instruments, normalization.clone()),
-            projections: BaseProjections::new(instruments, normalization.clone()),
-            interner: StepInterner::new(instruments, normalization.clone()),
-            bases: BaseInputs::new(catalog, instruments),
+            state,
+            passes,
             operators,
-            normalization,
             instruments,
+            normalization,
         }
     }
-
     /// Intern one borrowed merged node into `builder`, upgrading its scope to `PerFile` if any binding needs it.
     fn intern_merged_node<'p>(
         &self,
@@ -230,10 +247,12 @@ where
         keys: &[Option<NameText<'static>>],
         shared: &mut SharedPlanData,
     ) {
-        self.projections
+        self.passes
+            .projections
             .unfold_base_projections(steps, &plan.relations, keys);
         let inner = steps.as_mut();
-        self.interner
+        self.passes
+            .interner
             .intern_steps(shared, &mut inner.calls, &inner.shapes);
     }
 
@@ -258,9 +277,10 @@ where
             for (step_pos, step_call) in planned.steps.iter().enumerate() {
                 let step_num = StepNumber::from(step_pos);
                 if let OperatorCall::Base(rel_input) = step_call {
-                    let resolved = self
-                        .bases
-                        .resolve_worker_base(plan, worker_rule, *rel_input);
+                    let resolved =
+                        self.passes
+                            .bases
+                            .resolve_worker_base(plan, worker_rule, *rel_input);
                     let _prev = bases.insert(step_num, resolved);
                     continue;
                 }
@@ -340,7 +360,8 @@ where
                     WidenReuse::Direct => widened_id,
                     WidenReuse::Project => {
                         if let OperatorCall::Select(orig_select) = call
-                            && let Some(wrapper) = cse::build_wrapper_projection(orig_select)
+                            && let Some(wrapper) =
+                                self.passes.widening.build_wrapper_projection(orig_select)
                         {
                             self.intern_merged_node_owned(
                                 builder,
@@ -361,7 +382,8 @@ where
                     .as_deref_mut()
                     .and_then(|bases| bases.remove(&StepNumber::from(step_idx)))
                     .unwrap_or_else(|| {
-                        self.bases
+                        self.passes
+                            .bases
                             .resolve_worker_base(plan, worker_rule, *rel_input)
                     });
                 if builder.declared_set.insert(resolved.owned.clone()) {
@@ -392,7 +414,7 @@ where
 
     /// Build an alpha-normalized, predicate-canonicalized [`OperatorCall`] for [`MergedNodeKey`].
     fn canonicalize_call_for_key(&self, call: &OperatorCall) -> OperatorCall {
-        let mut remapped = state::remap_call(call, |_| StepNumber::from(0_usize));
+        let mut remapped = self.state.remap_call(call, StepRemap::Erased);
         let OperatorCall::Select(select) = &mut remapped else {
             return remapped;
         };
@@ -423,9 +445,16 @@ where
     }
 }
 
-impl<C: Catalog, O: OperatorCatalog, I: Instruments, N> MergeServicePort
-    for MergeService<'_, C, O, I, N>
+impl<B, W, A, U, S, O, I, N, State> MergeServicePort for MergeService<B, W, A, U, S, O, I, N, State>
 where
+    State: StateServicePort,
+    B: BasesServicePort,
+    W: CseServicePort,
+    A: InternServicePort,
+    U: UnfoldServicePort,
+    S: SplitServicePort,
+    O: OperatorCatalogServicePort,
+    I: Instruments,
     N: CanonicalServicePort,
 {
     /// Normalize the marked pack and retain its keys for any later rule rewrites.
@@ -435,7 +464,7 @@ where
         plan: &Plan,
         shared: &mut SharedPlanData,
     ) -> MergeKeys {
-        let keys = self.bases.collect_unique_keys(&plan.relations);
+        let keys = self.passes.bases.collect_unique_keys(&plan.relations);
         self.normalize_steps(steps, plan, &keys, shared);
         MergeKeys(keys)
     }
@@ -450,7 +479,7 @@ where
         emit: &RuleEmit,
     ) -> SplitRuleSteps {
         self.normalize_steps(steps, plan, &keys.0, shared);
-        split::split_rule_steps(steps, ordinal, emit)
+        self.passes.split.split_rule_steps(steps, ordinal, emit)
     }
 
     /// Build the merged logical graph for `rules` over `plan`.
@@ -460,7 +489,7 @@ where
             let (mut rule_metas, widen_plan) =
                 if Self::has_multiple_selects(plan, rules) == Presence::Present {
                     let metas = self.collect_widened_rule_metas(plan, rules);
-                    let widen = self.widening.build_widen_plan(plan, rules, &metas);
+                    let widen = self.passes.widening.build_widen_plan(plan, rules, &metas);
                     (metas, widen)
                 } else {
                     (Vec::new(), WidenPlan::default())

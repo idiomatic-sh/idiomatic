@@ -2,10 +2,11 @@
 
 use crate::typing::errors::TypingError;
 use crate::typing::types::{TypedStep, TypingState};
-use ryo_ryoql::{Call, StepName};
+use ryo_ryoql::query_syntax::types::Call;
+use ryo_ryoql::query_tokens::types::StepName;
 
 /// Dispatch operator calls and report their output columns.
-pub(crate) trait CallsServicePort {
+pub trait CallsServicePort {
     /// Type an operator [`Call`] statement.
     fn type_call(
         &self,

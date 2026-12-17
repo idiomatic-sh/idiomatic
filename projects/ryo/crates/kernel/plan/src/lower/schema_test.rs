@@ -1,6 +1,7 @@
 //! Checked rule identifiers retain their spelling and reject blank input.
 use super::errors::RuleIdSchemaError;
-use super::types::{RuleId, WrittenText};
+use crate::lower::errors::WrittenText;
+use crate::lower::schema::RuleId;
 
 #[test]
 fn rule_ids_require_a_nonblank_spelling() {

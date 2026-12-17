@@ -1,18 +1,21 @@
 //! Unit tests for per-operator step locality classification.
-use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
-use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service as expansion;
-use crate::lower_fixture;
+use crate::partition::types::BaseUse;
+use ryo_relations::catalog::types::RowScope;
+
+use crate::cases::ALPHA_ROOT_QUERY;
+use crate::cases::TestEventLog;
+use crate::cases::count_enters;
+use crate::cases::count_leaves;
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::expansion::interface::ExpandRequest;
+use crate::expansion::interface::ExpansionServicePort as _;
 use crate::partition::concepts::anchors::types::AnchorMode;
 use crate::partition::concepts::classify::interface::ClassifyServicePort;
-use crate::partition::concepts::classify::service::classify_step;
-use crate::partition::concepts::classify::types::{
-    ClassifyContext, LiteralMix, LocalClassCandidate,
-};
+use crate::partition::concepts::classify::types::LocalClassCandidate;
 use crate::partition::concepts::columns::types::Locality;
 use instrumentation::Off;
-use ryo_operators::{OperatorCatalogService, OperatorItems, StepNumber};
-use ryo_relations::CatalogService;
+use ryo_operators::steps::types::StepNumber;
 use std::collections::BTreeSet;
 
 #[test]
@@ -20,15 +23,20 @@ fn classify_step_marks_file_scoped_base_as_local() {
     let log = TestEventLog::default();
     let point = "ryo_plan::partition::concepts::classify::service::classify";
     assert_eq!(count_enters(&log.events(), point), 0);
-    check(&super::factory::new(log.clone()));
-    assert_eq!(count_enters(&log.events(), point), 1);
-    assert_eq!(count_leaves(&log.events(), point), 1);
+    check(&super::factory::new(
+        setup::anchors(log.clone()),
+        setup::columns(log.clone()),
+        setup::subtree(log.clone()),
+        log.clone(),
+    ));
+    assert_eq!(count_enters(&log.events(), point), 2);
+    assert_eq!(count_leaves(&log.events(), point), 2);
 }
 
 fn check(service: &impl ClassifyServicePort) {
     let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let mut expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
@@ -45,18 +53,18 @@ fn check(service: &impl ClassifyServicePort) {
         ),
         [Locality::Local; 2]
     );
-    let local = Vec::new();
-    let ctx = ClassifyContext {
-        steps: &expanded.steps,
-        mode: AnchorMode::Ordinary,
-        sliced_held: &[],
-        excluded: &excluded,
-        local_class: LocalClassCandidate::Absent,
-        local: &local,
+    let BaseUse::Catalog { scope, .. } = &mut expanded.steps.as_mut().bases[0][0] else {
+        panic!("expected native base")
     };
-    let first = &expansion::calls(&expanded.steps)[0];
+    *scope = RowScope::Project;
     assert_eq!(
-        classify_step(&ctx, StepNumber::from(0_usize), first, LiteralMix::Other),
-        Locality::Local
+        service.classify(
+            &expanded.steps,
+            AnchorMode::Ordinary,
+            &[],
+            &BTreeSet::from([StepNumber::from(0_usize)]),
+            LocalClassCandidate::Absent
+        )[0],
+        Locality::Wide
     );
 }

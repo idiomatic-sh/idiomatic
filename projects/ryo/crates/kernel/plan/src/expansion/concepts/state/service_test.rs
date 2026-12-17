@@ -2,18 +2,21 @@
 use super::interface::StateServicePort;
 use super::types::{FragmentAlias, ModuleRef};
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::cases_test::lower_fixture;
 use crate::expansion::concepts::pack;
 use crate::expansion::concepts::pack::interface::PackServicePort as _;
 use crate::expansion::concepts::state::types::{ProgramScope, StepBinding, StepLookup};
 use crate::expansion::interface::ExpandRequest;
 use crate::expansion::types::ExpandedFailure;
 use crate::expansion::types::StepHash;
-use crate::lower::types::PlanLoweringError;
-use crate::lower::types::WrittenText;
-use crate::lower_fixture;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, RelationInput, StepInputs, StepNumber};
-use ryo_ryoql::RuleProgram;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_ryoql::parse::types::RuleProgram;
 use ryo_table::table::schema::Shape;
 use std::hash::BuildHasher as _;
 

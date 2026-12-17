@@ -1,21 +1,27 @@
 //! Check statement dependencies, fragment contracts and output columns in source order.
+use crate::typing::concepts::resolve::interface::ResolveServicePort;
+
 use crate::typing::concepts::calls::interface::CallsServicePort;
 use crate::typing::concepts::checks::interface::ChecksServicePort;
-use crate::typing::concepts::resolve::service as resolve;
+
 use crate::typing::concepts::select::interface::SelectServicePort;
+use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort;
 use crate::typing::errors::TypingError;
 use crate::typing::types::{LocatedFault, PreparedTyping, TypedQuery, TypingRefusal, TypingState};
-use crate::typing_sessions::interface::StatementTypingServicePort;
 use instrumentation::Instruments;
-use ryo_operators::StepCount;
-use ryo_ryoql::{Attribution, Expression};
+use ryo_operators::run::types::StepCount;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_tokens::types::Attribution;
 use ryo_table::table::types::ColumnName;
 
 /// Validate expressions, fragment boundaries and the emitted columns for one program.
 #[derive(Debug)]
-pub(super) struct StatementTypingService<'i, I, S, C, H> {
+pub(super) struct StatementTypingService<I, S, C, H, ResolveOps> {
+    /// Selected resolve operations.
+    resolve: ResolveOps,
+
     /// Borrow the recorder chosen for the enclosing query.
-    instruments: &'i I,
+    instruments: I,
     /// Select expressions and fragment contracts.
     selects: S,
     /// Operator expressions.
@@ -24,12 +30,24 @@ pub(super) struct StatementTypingService<'i, I, S, C, H> {
     checks: H,
 }
 
-impl<'i, I: Instruments, S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort>
-    StatementTypingService<'i, I, S, C, H>
+impl<
+    ResolveOps: ResolveServicePort,
+    I: Instruments,
+    S: SelectServicePort,
+    C: CallsServicePort,
+    H: ChecksServicePort,
+> StatementTypingService<I, S, C, H, ResolveOps>
 {
     /// Bind the statement and output checks.
-    pub(super) const fn new(instruments: &'i I, selects: S, calls: C, checks: H) -> Self {
+    pub(super) const fn new(
+        resolve: ResolveOps,
+        instruments: I,
+        selects: S,
+        calls: C,
+        checks: H,
+    ) -> Self {
         Self {
+            resolve,
             instruments,
             selects,
             calls,
@@ -44,7 +62,7 @@ impl<'i, I: Instruments, S: SelectServicePort, C: CallsServicePort, H: ChecksSer
     ) -> Result<Vec<ColumnName>, Box<LocatedFault>> {
         let program = &state.query.linked;
         for let_step in &program.steps {
-            let identity = resolve::step_identity(&let_step.name);
+            let identity = self.resolve.step_identity(&let_step.name).ok();
             for contract in program
                 .fragment_contracts
                 .iter()
@@ -79,10 +97,14 @@ impl<'i, I: Instruments, S: SelectServicePort, C: CallsServicePort, H: ChecksSer
 
         state.span = program.emit.span;
         let emit_origin = program.emit_origin.clone();
-        let emit_step = resolve::find_step(state, &program.emit.step)
+        let emit_step = self
+            .resolve
+            .find_step(state, &program.emit.step)
             .map_err(|error| box_fault(emit_origin.clone(), error))?;
         for obs in &program.observations {
-            let _obs_step = resolve::find_step(state, &obs.step)
+            let _obs_step = self
+                .resolve
+                .find_step(state, &obs.step)
                 .map_err(|error| box_fault(obs.origin.clone(), error))?;
         }
         self.checks
@@ -96,8 +118,13 @@ impl<'i, I: Instruments, S: SelectServicePort, C: CallsServicePort, H: ChecksSer
     }
 }
 
-impl<I: Instruments, S: SelectServicePort, C: CallsServicePort, H: ChecksServicePort>
-    StatementTypingServicePort for StatementTypingService<'_, I, S, C, H>
+impl<
+    ResolveOps: ResolveServicePort,
+    I: Instruments,
+    S: SelectServicePort,
+    C: CallsServicePort,
+    H: ChecksServicePort,
+> StatementTypingServicePort for StatementTypingService<I, S, C, H, ResolveOps>
 {
     fn run_typing(&self, prepared: PreparedTyping<'_>) -> Result<TypedQuery, TypingRefusal> {
         let point = concat!(module_path!(), stringify!(::), stringify!(run_typing)).into();

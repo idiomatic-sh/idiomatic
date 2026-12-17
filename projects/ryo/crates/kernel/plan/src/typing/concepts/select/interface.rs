@@ -2,10 +2,12 @@
 
 use crate::typing::errors::TypingError;
 use crate::typing::types::{TypedStep, TypingState};
-use ryo_ryoql::{FragmentContract, Select, StepName};
+use ryo_ryoql::program::types::FragmentContract;
+use ryo_ryoql::query_syntax::types::Select;
+use ryo_ryoql::query_tokens::types::StepName;
 
 /// Validate selects and the schemas at fragment boundaries.
-pub(crate) trait SelectServicePort {
+pub trait SelectServicePort {
     /// Type a `Select` expression (single source or 2-way `Join`).
     fn type_select(
         &self,

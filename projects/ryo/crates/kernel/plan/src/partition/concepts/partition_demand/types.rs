@@ -5,7 +5,7 @@ use ryo_table::table::schema::ColumnNumber;
 
 /// Keyed node demand proved for a crossing step.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct KeyedDemand {
+pub struct KeyedDemand {
     /// Source column carrying the demanded node key.
     pub column: ColumnNumber,
     /// Over-approximation of demanded node values.

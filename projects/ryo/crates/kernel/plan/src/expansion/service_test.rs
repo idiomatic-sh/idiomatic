@@ -1,31 +1,53 @@
 //! Unit tests for expansion: operator vocabulary coverage and constant `rows` parameters.
+
 use super::concepts::{fragment_statements, join, pack, relations, select_conditions, state};
 use super::interface::ExpansionParts;
 use crate::arguments::interface::ArgumentsServicePort;
 use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
 use crate::captures::interface::CapturesServicePort;
+use crate::cases;
 use crate::cases::{ALPHA_ROOT_QUERY, LogEvent, TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort};
-use crate::expansion::service as expansion;
 use crate::expansion::types::ExpandedFailure;
+use crate::expansion::types::PlanRelation;
+use crate::expansion::types::RelationSource;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{DeclaredShape, PlanRelation, RelationSource};
-use crate::lower::types::{
-    LowerRequest, PackPrograms, PlanLoweringError, RuleContext, RuleId, WrittenText,
-};
+use crate::lower::schema::RuleId;
+use crate::lower::types::DeclaredShape;
+use crate::lower::types::LowerRequest;
+use crate::lower::types::PackPrograms;
+use crate::lower::types::RuleContext;
 use crate::parsers::interface::ParsersServicePort;
-use crate::{cases, lower_fixture};
 use instrumentation::{Instruments as _, Off};
-use ryo_operators::{
-    AsOfBound, CaptureSeparator, CapturedText, ConstantEntry, ConstantEntryKey, ConstantRow,
-    Direction, EdgeArguments, ExtendedValue, GroupOrderArguments, LiteralText, OperatorCall,
-    OperatorCatalogService, OperatorItems, OptionalColumn, OrderComparison, OutputColumn,
-    ParameterName, PlanConstant, StepNumber, WholeNumber,
-};
-use ryo_relations::CatalogService;
+use ryo_operators::compare::types::ConstantEntry;
+use ryo_operators::compare::types::ConstantEntryKey;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::AsOfBound;
+use ryo_operators::operands::types::CaptureSeparator;
+use ryo_operators::operands::types::CapturedText;
+use ryo_operators::operands::types::ConstantRow;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::ExtendedValue;
+use ryo_operators::operands::types::OptionalColumn;
+use ryo_operators::operands::types::OrderComparison;
+use ryo_operators::operands::types::OutputColumn;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::operator_catalog::types::EdgeArguments;
+use ryo_operators::operator_catalog::types::GroupOrderArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::steps::types::StepNumber;
+
 use ryo_relations::description::types::RelationName;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::ShapeColumn;
 use std::collections::BTreeMap;
 
 fn pack_with_param(
@@ -171,7 +193,7 @@ emit r subject \"b\" key(\"a\");";
         .iter()
         .find_map(|call| {
             if let OperatorCall::Rows(args) = call {
-                Some(ryo_operators::operator_catalog::service::arguments(args))
+                Some(args.as_ref())
             } else {
                 None
             }
@@ -204,7 +226,7 @@ emit r subject \"b\" key(\"a\");";
         .iter()
         .find_map(|call| {
             if let OperatorCall::Rows(args) = call {
-                Some(ryo_operators::operator_catalog::service::arguments(args))
+                Some(args.as_ref())
             } else {
                 None
             }
@@ -283,11 +305,7 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
         fragments: lower_fixture::parse_modules(&[]),
     };
     let log = TestEventLog::default();
-    let service = lower_fixture::expansion(
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        log.clone(),
-    );
+    let service = setup::expansion(setup::relations(Off), setup::operators(Off), log.clone());
     let expanded = service.expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
@@ -306,7 +324,7 @@ fn expand_records_one_pack_and_preserves_the_ordinal_of_a_refused_root() {
         refused.failure,
         ExpandedFailure::Lowering(PlanLoweringError::Unread(_))
     ));
-    assert_eq!(crate::expansion::service::calls(&expanded.steps).len(), 2);
+    assert_eq!(expanded.steps[..].len(), 2);
     let scope = "ryo_plan::expansion::concepts::state::service::prepare_rule_scope";
     let relation = "ryo_plan::expansion::concepts::relations::service::resolve_relation";
     let condition = "ryo_plan::expansion::concepts::filters::service::lower_select_condition";
@@ -501,26 +519,29 @@ let sm = source-matches(from=a, span="span", pattern="(?P<name>todo)", output="h
 emit sm subject "file" key("span");"#,
     );
     let log = TestEventLog::default();
-    let arguments = crate::factory::new(log.clone()).arguments();
-    let parsers = crate::factory::new((arguments.clone(), log.clone())).parsers();
+    let arguments = ryo_plan::arguments::factory::new(log.clone());
+    let parsers = ryo_plan::parsers::factory::new(arguments.clone(), log.clone());
     let captures = Observed {
         inner: parsers.clone(),
         log: log.clone(),
     };
-    let text = crate::factory::new((
+    let text = ryo_plan::text_ops::factory::new(
         Observed {
             inner: arguments.clone(),
             log: log.clone(),
         },
         captures,
         log.clone(),
-    ))
-    .text_ops();
-    let builders =
-        crate::factory::new((arguments.clone(), parsers, text, log.clone())).operator_calls();
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), log.clone());
-    let service = crate::factory::new((CatalogService, catalog, arguments, builders, log.clone()))
-        .expansion();
+    );
+    let builders = ryo_plan::operators::factory::new(arguments.clone(), parsers, text, log.clone());
+    let catalog = setup::operators(log.clone());
+    let service = setup::expand(
+        setup::relations(Off),
+        catalog,
+        arguments,
+        builders,
+        log.clone(),
+    );
     let expanded = service.expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
@@ -528,7 +549,7 @@ emit sm subject "file" key("span");"#,
         bound_observations: &[],
     });
     assert!(expanded.unplanned.is_empty(), "{:?}", expanded.unplanned);
-    let Some(OperatorCall::SourceMatches(result)) = expansion::calls(&expanded.steps).last() else {
+    let Some(OperatorCall::SourceMatches(result)) = expanded.steps[..].last() else {
         panic!("expected the source-matches call")
     };
     let [capture] = result.capture_texts.as_slice() else {
@@ -551,21 +572,26 @@ emit sm subject "file" key("span");"#,
 #[test]
 fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
     let log = TestEventLog::default();
-    let arguments = crate::factory::new(log.clone()).arguments();
+    let arguments = ryo_plan::arguments::factory::new(log.clone());
     let reader = Observed {
         inner: arguments.clone(),
         log: log.clone(),
     };
-    let parsers = crate::factory::new((reader.clone(), log.clone())).parsers();
-    let text = crate::factory::new((reader.clone(), parsers.clone(), log.clone())).text_ops();
+    let parsers = ryo_plan::parsers::factory::new(reader.clone(), log.clone());
+    let text = ryo_plan::text_ops::factory::new(reader.clone(), parsers.clone(), log.clone());
     let structured = Observed {
         inner: parsers,
         log: log.clone(),
     };
-    let builders = crate::factory::new((reader, structured, text, log.clone())).operator_calls();
-    let catalog = OperatorCatalogService::new(OperatorItems::all(), log.clone());
-    let service = crate::factory::new((CatalogService, catalog, arguments, builders, log.clone()))
-        .expansion();
+    let builders = ryo_plan::operators::factory::new(reader, structured, text, log.clone());
+    let catalog = setup::operators(log.clone());
+    let service = setup::expand(
+        setup::relations(Off),
+        catalog,
+        arguments,
+        builders,
+        log.clone(),
+    );
     let pack = PackPrograms {
         rules: vec![
             lower_fixture::pack_rule(
@@ -587,10 +613,10 @@ fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
         declared: &[],
         bound_observations: &[],
     });
-    let [OperatorCall::Rows(rows)] = expansion::calls(&expanded.steps) else {
+    let [OperatorCall::Rows(rows)] = &expanded.steps[..] else {
         panic!("expected one admitted rows call")
     };
-    let result = ryo_operators::operator_catalog::service::arguments(rows);
+    let result = rows.as_ref();
     assert_eq!(
         result
             .columns
@@ -626,14 +652,14 @@ fn expansion_uses_selected_readers_and_row_parser_on_success_and_refusal() {
 
 #[test]
 fn expansion_separates_planned_rules_from_refused_ones() {
-    let arguments = crate::factory::new(Off).arguments();
-    let calls = lower_fixture::operator_calls(arguments.clone(), Off);
-    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let arguments = ryo_plan::arguments::factory::new(Off);
+    let calls = setup::operator_calls(arguments.clone(), Off);
+    let operators = setup::operators(Off);
     let conditions = select_conditions::factory::new(Off);
     let scopes = state::factory::new(Off);
     let fragments = fragment_statements::factory::new(Off, conditions.clone(), scopes.clone());
     let parts = ExpansionParts {
-        relations: relations::factory::new(CatalogService, Off),
+        relations: relations::factory::new(setup::relations(Off), Off),
         pack: pack::factory::new(Off, scopes.clone()),
         fragments: fragments.clone(),
         joins: join::factory::new(Off, conditions.clone(), fragments),

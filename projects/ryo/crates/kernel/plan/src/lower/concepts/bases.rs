@@ -1,6 +1,9 @@
 //! Base resolution, native column projection, and logical program assembly.
 
-pub(crate) mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
-pub(crate) mod types;
+pub mod types;
+
+pub mod factory;
+pub mod interface;

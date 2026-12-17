@@ -1,17 +1,20 @@
 //! Unit tests for partition column lookup and shape matching helpers.
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::lower_fixture;
 use crate::partition::concepts::columns::interface::ColumnsServicePort;
-use crate::partition::concepts::columns::service::{
-    find_column_index, find_column_kind, same_column_names, shape_column,
-};
+
 use crate::partition::concepts::columns::types::{ShapeMatch, SubjectUse};
 use instrumentation::Off;
-use ryo_operators::{OperatorCatalogService, OperatorItems, RuleOrdinal};
-use ryo_relations::CatalogService;
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, ColumnName, NameText, ShapeColumn};
+use ryo_operators::prepare::types::RuleOrdinal;
+
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::NameText;
+use ryo_table::table::types::ShapeColumn;
 use std::collections::BTreeSet;
 
 #[test]
@@ -27,18 +30,28 @@ fn column_lookup_and_shape_matching_resolve_by_name() {
         },
     ]);
     assert_eq!(
-        find_column_index(&shape, NameText::from("file")),
+        setup::columns(Off)
+            .find_column_index(&shape, NameText::from("file"))
+            .ok(),
         Some(ColumnNumber::from(1_u32))
     );
     assert_eq!(
-        find_column_kind(&shape, NameText::from("id")),
+        setup::columns(Off)
+            .find_column_kind(&shape, NameText::from("id"))
+            .ok(),
         Some(CellKind::Node)
     );
     assert_eq!(
-        shape_column(&shape, ColumnNumber::from(0_u32)).map(|col| col.kind),
+        setup::columns(Off)
+            .shape_column(&shape, ColumnNumber::from(0_u32))
+            .ok()
+            .map(|col| col.kind),
         Some(CellKind::Node)
     );
-    assert_eq!(same_column_names(&shape, &shape), ShapeMatch::Same);
+    assert_eq!(
+        setup::columns(Off).same_column_names(&shape, &shape),
+        ShapeMatch::Same
+    );
 }
 
 #[test]
@@ -53,8 +66,8 @@ fn propagate_file_subject_back_to_the_input() {
 
 fn check(service: &impl ColumnsServicePort) {
     let pack = lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY);
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],

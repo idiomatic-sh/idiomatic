@@ -1,19 +1,27 @@
 //! Unit tests for regex-backed `source-matches` and `replace` typing.
-use super::interface::PatternsServicePort;
+use super::interface::PatternTypingServicePort;
+use crate::cases;
 use crate::cases::TestEventLog;
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::service_test;
 use crate::typing::service_test::missing_input;
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_ryoql::Expression;
-use ryo_table::table::types::CellKind::{File, Span, Symbol};
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_table::table::types::CellKind::File;
+use ryo_table::table::types::CellKind::Span;
+use ryo_table::table::types::CellKind::Symbol;
 
 #[test]
 fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let log = TestEventLog::default();
-    let owner = super::factory::new(&log);
-    let point = "ryo_plan::typing::concepts::patterns::service::type_replace";
+    let owner = super::factory::new(
+        setup::checks(log.clone()),
+        setup::resolve(log.clone()),
+        log.clone(),
+    );
+    let point = "ryo_plan::typing::concepts::pattern_typing::service::type_replace";
     let ok = cases::check_query(
         "let n = select id, text, file, span from \"syntax-tree\";\n\
          let r = replace(from=n, text=\"text\", pattern=\"a+\", replacement=\"b\", output=\"out\");\n\
@@ -23,7 +31,7 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let Expression::Select(select) = &ok.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let first = crate::factory::select(&Off)
+    let first = setup::select(Off.clone())
         .type_select(&ok_state, &ok.linked.steps[0].name, select)
         .expect("select");
     ok_state.steps.push(first);
@@ -43,7 +51,7 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
     let Expression::Select(bad_select) = &bad.linked.steps[0].expression else {
         panic!("expected select");
     };
-    let bad_first = crate::factory::select(&Off)
+    let bad_first = setup::select(Off.clone())
         .type_select(&bad_state, &bad.linked.steps[0].name, bad_select)
         .expect("select");
     bad_state.steps.push(bad_first);
@@ -63,10 +71,14 @@ fn type_replace_accepts_valid_regex_and_refuses_invalid_regex() {
 
 #[test]
 fn patterns_contract() {
-    check(&super::factory::new(&Off));
+    check(&super::factory::new(
+        setup::checks(Off),
+        setup::resolve(Off),
+        Off,
+    ));
 }
 
-fn check(service: &impl PatternsServicePort) {
+fn check(service: &impl PatternTypingServicePort) {
     let replace_query = service_test::operator_query(
         r#"replace(from=n, text="text", pattern="a", replacement="b", output="out")"#,
     );

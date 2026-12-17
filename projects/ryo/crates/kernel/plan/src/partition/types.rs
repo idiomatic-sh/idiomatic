@@ -1,13 +1,18 @@
 //! Partitioning types: rule cuts, crossings, node demands, and file slices.
 
-use ryo_operators::{
-    ColumnSet, HostedNumber, ObservationBindingId, StepNumber, StepScope, SubjectScope,
-};
-use ryo_relations::{
-    catalog::types::{FactForm, NodeExtent, Relation, RowScope},
-    description::types::RelationName,
-};
-use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::ObservationBindingId;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::SubjectScope;
+use ryo_operators::steps::types::StepNumber;
+use ryo_relations::catalog::types::FactForm;
+use ryo_relations::catalog::types::NodeExtent;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::catalog::types::RowScope;
+use ryo_relations::description::types::RelationName;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
 
 /// Where a rule runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -99,7 +104,7 @@ pub struct CrossingKey {
 
 /// Private backing storage for [`KeyBytes`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct KeyStorage(Box<[u8]>);
+pub struct KeyStorage(Box<[u8]>);
 
 impl From<Box<[u8]>> for KeyStorage {
     fn from(value: Box<[u8]>) -> Self {
@@ -174,7 +179,7 @@ pub enum BaseUse {
 
 /// Private backing storage for [`PartitionedRule`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct PartitionedRuleData {
+pub struct PartitionedRuleData {
     /// Where the rule runs and what crosses.
     pub cut: RuleCut,
     /// Whether its held relations can be sliced per file.

@@ -1,18 +1,26 @@
 //! Unit tests for typed query checking via `LowerServicePort::judge` (`domain/plan/tests.tsv` typing rows).
 use super::interface::TypingServicePort;
+use crate::cases;
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::lower::errors::PlanError;
+use crate::lower::errors::WrittenText;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::WrittenText;
 use crate::typing::errors::TypingError;
 use crate::typing::types::{LocatedFault, NativeEdges, TypedQuery, TypedStep, TypingState};
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{StepCount, StepScope};
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::run::types::StepCount;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::terms::types::Vocabulary;
-use ryo_ryoql::{Call, CheckError, CheckedQuery, Expression, StepName};
-use ryo_table::table::types::{CellKind, ColumnName};
+use ryo_ryoql::check::errors::CheckError;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::query_syntax::types::Call;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_tokens::types::StepName;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
 
 fn assert_refused(source: &str, expected_substring: &str) {
     let checked = cases::check_query(source);
@@ -254,14 +262,15 @@ emit walk subject \"file\" key(\"pos\");";
 
 #[test]
 fn typing_service_accepts_a_query_with_select_and_call() {
-    let catalog = ryo_relations::factory::new(Off).catalog();
+    let catalog = setup::relations(Off);
     let description = catalog.description();
     let terms = catalog.terms();
     check(&super::factory::new(
         catalog,
         description,
         terms,
-        crate::factory::new(Off).sessions(),
+        setup::sessions(Off),
+        Off,
     ));
 }
 

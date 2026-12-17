@@ -1,5 +1,6 @@
 //! Call arguments shared by the reader, parser and operator builder.
-use ryo_operators::{PlanConstant, StepNumber};
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::steps::types::StepNumber;
 
 /// Owned call argument name stored in a lowered argument bag.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

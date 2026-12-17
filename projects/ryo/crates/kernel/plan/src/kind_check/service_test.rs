@@ -1,9 +1,10 @@
 //! Unit tests for syntax kind vocabulary validation (`domain/plan/tests.tsv` `kind_check` rows).
+use crate::cases;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::cases_test::lower_fixture;
 use crate::lower::errors::PlanError;
 use crate::lower::interface::LowerServicePort;
 use crate::lower::types::LowerRequest;
-use crate::{cases, lower_fixture};
 use ryo_relations::description::types::KindVocabularies;
 
 #[test]

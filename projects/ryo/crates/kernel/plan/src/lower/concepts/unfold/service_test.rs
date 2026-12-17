@@ -1,12 +1,19 @@
 //! Unit tests for 1-to-1 base-projection unfolding.
+use super::interface::UnfoldServicePort;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::expansion::types::{Steps, StepsInner};
-use crate::lower::concepts::unfold::service::BaseProjections;
+use ryo_plan::lower::types::StepNodes;
+
+use crate::cases;
+use crate::cases_test::lower_fixture;
+use crate::cases_test::lower_fixture::pack_rule;
+use crate::expansion::types::RuleEmit;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms, RuleEmit};
-use crate::lower_fixture::pack_rule;
-use crate::{cases, lower_fixture};
-use ryo_operators::StepNumber;
+use crate::lower::types::BindingNumber;
+use crate::lower::types::BindingSlice;
+use crate::lower::types::LowerRequest;
+use crate::lower::types::PackPrograms;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::Count;
 use std::collections::HashMap;
@@ -35,7 +42,8 @@ fn unfold_base_projections_merges_helper_projected_and_direct_syntax_scans() {
         cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
         cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
-    service.logical(&plan, &rules, |_program, step_map| {
+    {
+        let step_map = StepNodes::from(service.logical(&plan, &rules));
         let r0_emit = step_map[(
             BindingNumber(Count::from(0_usize)),
             match &plan.rules[0].emit {
@@ -54,7 +62,7 @@ fn unfold_base_projections_merges_helper_projected_and_direct_syntax_scans() {
             r0_emit, r1_emit,
             "unfolded helper-projected scan must merge identically with direct-base scan"
         );
-    });
+    };
 }
 
 #[test]
@@ -72,7 +80,10 @@ fn unfold_base_projections_no_ops_on_empty_steps() {
         file_inventory: None,
     });
     let log = TestEventLog::default();
-    let owner = BaseProjections::new(&log, crate::lower::concepts::canonical::factory::new(&log));
+    let owner = super::factory::new(
+        log.clone(),
+        crate::lower::concepts::canonical::factory::new(log.clone()),
+    );
     let point = "ryo_plan::lower::concepts::unfold::service::unfold_base_projections";
     assert_eq!(count_enters(&log.events(), point), 0);
     owner.unfold_base_projections(&mut empty, &[], &[]);

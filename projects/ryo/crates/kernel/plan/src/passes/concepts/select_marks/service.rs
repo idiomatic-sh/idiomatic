@@ -1,16 +1,23 @@
 //! Semijoin and count marking passes over select steps.
 use super::interface::SelectMarksServicePort;
-use crate::expansion::service as expansion;
+use crate::expansion::types::Emitted;
+use crate::expansion::types::Readers;
+use crate::expansion::types::StepReplacement;
 use crate::expansion::types::Steps;
-use crate::lower::constants::{PlanCount, PlanPoint};
+use crate::lower::constants::PlanCount;
+use crate::lower::constants::PlanPoint;
 use crate::passes::concepts::plan_expressions::types::MarkCount;
 use crate::passes::concepts::reachability::interface::ReachabilityServicePort;
 use crate::passes::concepts::reachability::types::{JoinTestPolicy, ProbePatch};
 use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashSet;
-use ryo_operators::{
-    CountMark, CountedRows, OperatorCall, ProbeMark, StepInputs, StepNumber, UnionArguments,
-};
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::CountedRows;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::UnionArguments;
+use ryo_operators::steps::types::StepNumber;
 use ryo_tree::tree_read::types::Presence;
 
 impl From<MarkCount> for MeasurementCount {
@@ -45,12 +52,12 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
 {
     /// Flatten associative single-consumer `Union` chains into N-ary unions and deduplicate inputs.
     fn flatten_unions(&self, steps: &mut Steps) -> MarkCount {
-        let total = expansion::calls(steps).len();
+        let total = steps[..].len();
         let mut flattened = 0_usize;
         for place in 0..total {
             let step_number = StepNumber::from(place);
             let orig = {
-                let Some(OperatorCall::Union(args)) = expansion::calls(steps).get(place) else {
+                let Some(OperatorCall::Union(args)) = steps[..].get(place) else {
                     continue;
                 };
                 let mut list = Vec::with_capacity(2 + args.extra.len());
@@ -64,13 +71,12 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
             let mut changed = false;
             for src in orig {
                 let can_flatten = matches!(
-                    expansion::calls(steps).get(usize::from(src)),
+                    steps[..].get(usize::from(src)),
                     Some(OperatorCall::Union(_))
-                ) && expansion::emitted(steps, src) == Presence::Absent
-                    && expansion::readers(steps, src) == [step_number];
+                ) && steps[Emitted(src)] == Presence::Absent
+                    && &steps[Readers(src)] == [step_number];
                 if can_flatten
-                    && let Some(OperatorCall::Union(child)) =
-                        expansion::calls(steps).get(usize::from(src))
+                    && let Some(OperatorCall::Union(child)) = steps[..].get(usize::from(src))
                 {
                     changed = true;
                     for grand in std::iter::once(child.left)
@@ -109,7 +115,11 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
                 ),
                 [] => continue,
             };
-            expansion::replace(steps, step_number, call, inputs);
+            steps.extend([StepReplacement {
+                step: step_number,
+                call: call,
+                inputs: inputs,
+            }]);
             flattened += 1;
         }
         MarkCount(flattened)
@@ -124,7 +134,7 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
     }
     /// Mark every eligible select feeding a non-distinct `group-count` as counted.
     fn mark_counts(&self, steps: &mut Steps) -> MarkCount {
-        let all_calls = expansion::calls(steps);
+        let all_calls = &steps[..];
         let patches: Vec<ProbePatch> = all_calls
             .iter()
             .enumerate()
@@ -133,10 +143,10 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
                     return None;
                 };
                 let step_number = StepNumber::from(place);
-                if expansion::emitted(steps, step_number) == Presence::Present {
+                if steps[Emitted(step_number)] == Presence::Present {
                     return None;
                 }
-                let [reader] = expansion::readers(steps, step_number) else {
+                let [reader] = &steps[Readers(step_number)] else {
                     return None;
                 };
                 if let OperatorCall::GroupCount(count) = all_calls.get(usize::from(*reader))?
@@ -166,9 +176,7 @@ impl<I: Instruments, R: ReachabilityServicePort> SelectMarksServicePort
 /// Mark the selected side and preserve the original input edges.
 fn apply_probes(steps: &mut Steps, patches: &[ProbePatch], count: CountMark) {
     for patch in patches {
-        if let Some(OperatorCall::Select(select)) =
-            expansion::calls(steps).get(usize::from(patch.step))
-        {
+        if let Some(OperatorCall::Select(select)) = steps[..].get(usize::from(patch.step)) {
             let mut next = select.clone();
             next.probe = ProbeMark::Probed(patch.probed);
             if count == CountMark::Counted {
@@ -183,7 +191,11 @@ fn apply_probes(steps: &mut Steps, patches: &[ProbePatch], count: CountMark) {
                     .cloned()
                     .unwrap_or_default(),
             );
-            expansion::replace(steps, patch.step, call, next_inputs);
+            steps.extend([StepReplacement {
+                step: patch.step,
+                call: call,
+                inputs: next_inputs,
+            }]);
         }
     }
 }

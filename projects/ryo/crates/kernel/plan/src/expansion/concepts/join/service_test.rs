@@ -1,25 +1,39 @@
 //! Unit tests for lowering `join(...)` sugar calls into two-source `Select` steps.
+
 use super::interface::JoinServicePort;
 use crate::arguments::types::OperatorSpelling;
+use crate::cases;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::concepts::state;
 use crate::expansion::concepts::state::types::ProgramScope;
 use crate::expansion::concepts::{fragment_statements, select_conditions};
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service::calls;
 use crate::expansion::types::ExpandedFailure;
-use crate::lower::types::PlanLoweringError;
-use crate::lower::types::WrittenText;
-use crate::{cases, lower_fixture};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use instrumentation::Off;
-use ryo_operators::{
-    AliasName, Comparator, CountMark, ExpressionColumn, ExpressionPair, PlanExpression, ProbeMark,
-    RowComparison, RowCondition, SelectArguments, SelectItem, SelectSource, SelectedColumns,
-    SourceAlias,
-};
-use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, StepNumber};
-use ryo_relations::CatalogService;
-use ryo_ryoql::{Argument, Expression, RuleProgram};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::StepNumber;
+
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::query_syntax::types::Argument;
+use ryo_ryoql::query_syntax::types::Expression;
 use ryo_table::table::types::ColumnName;
 
 #[test]
@@ -60,15 +74,15 @@ fn lower_join_call_lowers_two_relation_inputs_into_select() {
     ));
 
     let pack = lower_fixture::single_pack("join-rule", source);
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
         bound_observations: &[],
     });
     assert!(expanded.unplanned.is_empty(), "{:?}", expanded.unplanned);
-    assert!(calls(&expanded.steps).iter().any(|step_call| matches!(
+    assert!(expanded.steps[..].iter().any(|step_call| matches!(
         step_call,
         OperatorCall::Select(select) if select.sources.len() == 2
     )));

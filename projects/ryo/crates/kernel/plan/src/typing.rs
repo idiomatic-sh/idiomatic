@@ -1,12 +1,12 @@
 //! Typed checking run by `LowerServicePort::judge`.
 
-pub(crate) mod concepts;
+pub mod concepts;
 pub(crate) mod constants;
 /// Typed refusal errors produced by typing.
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
-pub(crate) mod factory;
+pub mod factory;
 /// Typing interface.
 pub mod interface;
 mod service;

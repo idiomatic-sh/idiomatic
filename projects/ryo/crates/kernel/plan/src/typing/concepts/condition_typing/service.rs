@@ -1,8 +1,10 @@
 //! Filter conditions, scalar operand typing, function arity, and closed vocabulary checks.
-use super::interface::ConditionsServicePort;
+use crate::typing::concepts::checks::interface::ChecksServicePort;
+
+use super::interface::ConditionTypingServicePort;
 use crate::expansion::constants::TRUTH_WORDS;
-use crate::lower::types::WrittenText;
-use crate::typing::concepts::checks::service as checks;
+use crate::lower::errors::WrittenText;
+
 use crate::typing::constants::{
     ARITY_AT_LEAST_TWO, ARITY_ONE, ARTICLE_A, ARTICLE_AN, FN_CAMEL, FN_CONCAT, FN_KEBAB, FN_LOWER,
     FN_PASCAL, FN_SNAKE, SEP_COMMA_SPACE, TEST_MATCHES,
@@ -13,26 +15,36 @@ use crate::typing::types::{
     TypingState,
 };
 use instrumentation::Instruments;
-use ryo_operators::SourceAlias;
+use ryo_operators::compare::types::SourceAlias;
 use ryo_relations::description::types::ColumnDescription;
 use ryo_relations::terms::types::Vocabulary;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    Condition, Filter, ParameterType, WrittenApplied, WrittenFunction, WrittenOperand, WrittenTest,
-};
-use ryo_table::table::types::{CellKind, Count};
+use ryo_ryoql::query_syntax::types::Condition;
+use ryo_ryoql::query_syntax::types::Filter;
+use ryo_ryoql::query_syntax::types::WrittenApplied;
+use ryo_ryoql::query_syntax::types::WrittenFunction;
+use ryo_ryoql::query_syntax::types::WrittenOperand;
+use ryo_ryoql::query_syntax::types::WrittenTest;
+use ryo_ryoql::ryo_ql_syntax::types::ParameterType;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::Count;
 
 /// Validate filters and infer scalar operand kinds.
 #[derive(Debug)]
-pub(super) struct ConditionTypingService<'i, I> {
+pub(super) struct ConditionTypingService<I, ChecksOps> {
+    /// Selected checks operations.
+    checks: ChecksOps,
+
     /// Shared with the typing service.
-    instruments: &'i I,
+    instruments: I,
 }
 
-impl<'i, I: Instruments> ConditionTypingService<'i, I> {
+impl<ChecksOps: ChecksServicePort, I: Instruments> ConditionTypingService<I, ChecksOps> {
     /// Bind the query's recorder and direct dependencies.
-    pub(super) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(checks: ChecksOps, instruments: I) -> Self {
+        Self {
+            checks,
+            instruments,
+        }
     }
 
     /// Check a conjunction, recursively handling alternatives within the same observation.
@@ -128,12 +140,12 @@ impl<'i, I: Instruments> ConditionTypingService<'i, I> {
             return Err(TypingError::KindMismatch { span: filter.span });
         }
         if matches!(filter.test, WrittenTest::Equal | WrittenTest::NotEqual) {
-            check_closed_word(state, filter, fields, sides, known_aliases)?;
+            self.check_closed_word(state, filter, fields, sides, known_aliases)?;
         }
         if filter.test == WrittenTest::Matches
             && let WrittenOperand::Text(pattern) = &filter.right
         {
-            let pat: &str = ryo_ql_syntax::written_literal_text(pattern).into();
+            let pat: &str = pattern.as_ref();
             drop(regex_automata::util::syntax::parse(pat).map_err(|err| {
                 TypingError::InvalidRegex {
                     reason: WrittenText::from(err.to_string()),
@@ -145,7 +157,9 @@ impl<'i, I: Instruments> ConditionTypingService<'i, I> {
     }
 }
 
-impl<I: Instruments> ConditionsServicePort for ConditionTypingService<'_, I> {
+impl<ChecksOps: ChecksServicePort, I: Instruments> ConditionTypingServicePort
+    for ConditionTypingService<I, ChecksOps>
+{
     /// Type every condition in a `where` clause (preserving `NegatedCondition` on judge).
     fn check_conditions(
         &self,
@@ -180,12 +194,17 @@ impl<I: Instruments> ConditionsServicePort for ConditionTypingService<'_, I> {
                 {
                     return Ok(OperandKind::Text);
                 }
-                let column =
-                    checks::resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)?;
+                let column = self.checks.resolve_col_ref(
+                    state.span,
+                    col_ref,
+                    fields,
+                    sides,
+                    known_aliases,
+                )?;
                 Ok(OperandKind::Column(column.kind))
             }
             WrittenOperand::Parameter(param) => {
-                let param_name: &str = ryo_ql_syntax::written_parameter_text(param).into();
+                let param_name: &str = param.as_ref();
                 let declared = state
                     .query
                     .parameters
@@ -245,53 +264,6 @@ impl<I: Instruments> ConditionsServicePort for ConditionTypingService<'_, I> {
     }
 }
 
-/// Check closed vocabulary membership for `col = "word"` or `"word" = col`.
-fn check_closed_word(
-    state: &TypingState<'_>,
-    filter: &Filter,
-    fields: &[ColumnDescription],
-    sides: &[SideColumn<'_>],
-    known_aliases: &[JoinSideAlias<'_>],
-) -> Result<(), TypingError> {
-    let (col_ref, word) = match (&filter.left, &filter.right) {
-        (WrittenOperand::Column(col_item), WrittenOperand::Text(text_lit))
-        | (WrittenOperand::Text(text_lit), WrittenOperand::Column(col_item)) => {
-            let text: &str = ryo_ql_syntax::written_literal_text(text_lit).into();
-            (col_item, text)
-        }
-        _ => return Ok(()),
-    };
-    let Ok(column) = checks::resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)
-    else {
-        return Ok(());
-    };
-    let Vocabulary::Closed(block) = column.words else {
-        return Ok(());
-    };
-    let Some(closed) = state.closed_words.get(&block) else {
-        return Ok(());
-    };
-    if closed.words.iter().any(|&each| <&str>::from(each) == word) {
-        return Ok(());
-    }
-    let owner: &str = closed.owner.into();
-    let words = closed
-        .words
-        .iter()
-        .map(|&each| <&str>::from(each))
-        .collect::<Vec<_>>()
-        .join(SEP_COMMA_SPACE);
-    let col_name = column.name.as_ref();
-    let article = indefinite_article(ColumnKey(col_name));
-    Err(TypingError::UnknownWord {
-        message: WrittenText::from(format!(
-            "`{word}` is not {} {col_name} of {owner}; the {col_name}s are {words}",
-            article.0
-        )),
-        span: filter.span,
-    })
-}
-
 /// Report whether an operand kind is text-compatible.
 const fn is_text_operand(kind: OperandKind) -> OperandMatch {
     if matches!(
@@ -326,7 +298,7 @@ fn is_flag_literal_pair(side: OperandKind, other: &WrittenOperand) -> OperandMat
         && matches!(
             other,
             WrittenOperand::Text(lit) if {
-                let text: &str = ryo_ryoql::ryo_ql_syntax::service::written_literal_text(lit).into();
+                let text: &str = lit.as_ref();
                 TRUTH_WORDS.contains(&text)
             }
         );
@@ -393,5 +365,57 @@ fn indefinite_article(word: ColumnKey<'_>) -> Article {
         Article(ARTICLE_AN)
     } else {
         Article(ARTICLE_A)
+    }
+}
+
+impl<ChecksOps: ChecksServicePort, I: Instruments> ConditionTypingService<I, ChecksOps> {
+    /// Check closed vocabulary membership for `col = "word"` or `"word" = col`.
+    fn check_closed_word(
+        &self,
+        state: &TypingState<'_>,
+        filter: &Filter,
+        fields: &[ColumnDescription],
+        sides: &[SideColumn<'_>],
+        known_aliases: &[JoinSideAlias<'_>],
+    ) -> Result<(), TypingError> {
+        let (col_ref, word) = match (&filter.left, &filter.right) {
+            (WrittenOperand::Column(col_item), WrittenOperand::Text(text_lit))
+            | (WrittenOperand::Text(text_lit), WrittenOperand::Column(col_item)) => {
+                let text: &str = text_lit.as_ref();
+                (col_item, text)
+            }
+            _ => return Ok(()),
+        };
+        let Ok(column) =
+            self.checks
+                .resolve_col_ref(state.span, col_ref, fields, sides, known_aliases)
+        else {
+            return Ok(());
+        };
+        let Vocabulary::Closed(block) = column.words else {
+            return Ok(());
+        };
+        let Some(closed) = state.closed_words.get(&block) else {
+            return Ok(());
+        };
+        if closed.words.iter().any(|&each| <&str>::from(each) == word) {
+            return Ok(());
+        }
+        let owner: &str = closed.owner.into();
+        let words = closed
+            .words
+            .iter()
+            .map(|&each| <&str>::from(each))
+            .collect::<Vec<_>>()
+            .join(SEP_COMMA_SPACE);
+        let col_name = column.name.as_ref();
+        let article = indefinite_article(ColumnKey(col_name));
+        Err(TypingError::UnknownWord {
+            message: WrittenText::from(format!(
+                "`{word}` is not {} {col_name} of {owner}; the {col_name}s are {words}",
+                article.0
+            )),
+            span: filter.span,
+        })
     }
 }

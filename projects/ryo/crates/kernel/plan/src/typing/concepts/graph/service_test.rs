@@ -1,19 +1,28 @@
 //! Unit tests for graph and tree axis operator typing.
 use super::interface::GraphServicePort;
+use crate::cases;
 use crate::cases::TestEventLog;
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
 use crate::typing::service_test;
 use crate::typing::service_test::missing_input;
 use crate::typing::types::OpName;
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_ryoql::Expression;
-use ryo_table::table::types::CellKind::{File, Node, Number, Symbol};
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_table::table::types::CellKind::File;
+use ryo_table::table::types::CellKind::Node;
+use ryo_table::table::types::CellKind::Number;
+use ryo_table::table::types::CellKind::Symbol;
 
 #[test]
 fn type_axis_produces_related_column_for_ancestor_axis() {
     let log = TestEventLog::default();
-    let owner = super::factory::new(&log);
+    let owner = super::factory::new(
+        setup::checks(log.clone()),
+        setup::resolve(log.clone()),
+        log.clone(),
+    );
     let point = "ryo_plan::typing::concepts::graph::service::type_axis";
     let checked = cases::check_query(
         "let nodes = select id, file, span from \"syntax-tree\";\n\
@@ -26,7 +35,7 @@ fn type_axis_produces_related_column_for_ancestor_axis() {
         let Expression::Select(select) = &step.expression else {
             panic!("expected select");
         };
-        let typed = crate::factory::select(&Off)
+        let typed = setup::select(Off.clone())
             .type_select(&state, &step.name, select)
             .expect("select");
         state.steps.push(typed);
@@ -50,7 +59,11 @@ fn type_axis_produces_related_column_for_ancestor_axis() {
 
 #[test]
 fn graph_contract() {
-    check(&super::factory::new(&Off));
+    check(&super::factory::new(
+        setup::checks(Off),
+        setup::resolve(Off),
+        Off,
+    ));
 }
 
 fn check(service: &impl GraphServicePort) {

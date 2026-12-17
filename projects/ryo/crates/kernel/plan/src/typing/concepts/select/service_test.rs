@@ -1,15 +1,29 @@
 //! Unit tests for `select`, `join`, and fragment relation contract typing.
+
 use super::interface::SelectServicePort;
-use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog};
-use crate::lower::types::WrittenText;
+use crate::cases;
+use crate::cases::ALPHA_ROOT_QUERY;
+use crate::cases::TestEventLog;
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::lower::errors::WrittenText;
+use crate::typing::concepts::condition_typing;
+use crate::typing::concepts::resolve;
 use crate::typing::concepts::resolve::interface::ResolveServicePort;
-use crate::typing::concepts::{conditions, resolve};
+use crate::typing::concepts::resolve::interface::UnresolvedResolve;
 use crate::typing::errors::TypingError;
 use crate::typing::service_test;
-use crate::typing::types::{TypedStep, TypingState};
-use crate::{cases, lower_fixture};
+use crate::typing::types::RelationLookupKey;
+use crate::typing::types::SlotName;
+use crate::typing::types::TypedStep;
+use crate::typing::types::TypingState;
 use instrumentation::Off;
-use ryo_ryoql::{Expression, QuerySource};
+use ryo_ryoql::query_syntax::types::Call;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_syntax::types::QuerySource;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_ryoql::query_tokens::types::StepIdentity;
+use ryo_ryoql::query_tokens::types::StepName;
 use ryo_table::table::types::CellKind;
 
 #[test]
@@ -21,7 +35,7 @@ fn type_select_produces_projected_columns_in_order() {
         panic!("expected select expression");
     };
     let log = TestEventLog::default();
-    let owner = crate::factory::select(&log);
+    let owner = setup::select(log.clone());
     let point = "ryo_plan::typing::concepts::select::service::type_select";
     assert_eq!(cases::count_enters(&log.events(), point), 0);
     let typed = owner
@@ -38,6 +52,36 @@ fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
     struct RefusingResolver;
 
     impl ResolveServicePort for RefusingResolver {
+        fn find_step<'s>(
+            &self,
+            state: &'s TypingState<'_>,
+            name: &StepName,
+        ) -> Result<&'s TypedStep, TypingError> {
+            setup::resolve(Off).find_step(state, name)
+        }
+        /// Resolve a relation name against catalog, named declarations, hosted tables, or observations.
+        fn resolve_relation_step(
+            &self,
+            state: &TypingState<'_>,
+            name: RelationLookupKey<'_>,
+            span: QuerySpan,
+        ) -> Result<TypedStep, TypingError> {
+            setup::resolve(Off).resolve_relation_step(state, name, span)
+        }
+        /// Resolve a relation-valued call argument into its [`TypedStep`].
+        fn call_input(
+            &self,
+            state: &TypingState<'_>,
+            call: &Call,
+            slot: SlotName,
+        ) -> Result<TypedStep, TypingError> {
+            setup::resolve(Off).call_input(state, call, slot)
+        }
+        /// Extract a step's assigned [`StepIdentity`], if any.
+        fn step_identity(&self, name: &StepName) -> Result<StepIdentity, UnresolvedResolve> {
+            setup::resolve(Off).step_identity(name)
+        }
+
         fn resolve_source(
             &self,
             state: &TypingState<'_>,
@@ -58,7 +102,12 @@ fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
         panic!("expected select expression");
     };
     let log = TestEventLog::default();
-    let owner = super::factory::new(&log, RefusingResolver, conditions::factory::new(&log));
+    let owner = super::factory::new(
+        setup::checks(log.clone()),
+        log.clone(),
+        RefusingResolver,
+        setup::condition_typing(log.clone()),
+    );
     let refusal = owner
         .type_select(&state, &step.name, select)
         .expect_err("hidden source");
@@ -73,7 +122,7 @@ fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
     assert_eq!(
         cases::count_enters(
             &log.events(),
-            "ryo_plan::typing::concepts::conditions::service::check_conditions"
+            "ryo_plan::typing::concepts::condition_typing::service::check_conditions"
         ),
         0
     );
@@ -83,9 +132,10 @@ fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
 fn select_contract() {
     let kit = &Off;
     check(&super::factory::new(
-        kit,
-        resolve::factory::new(kit),
-        conditions::factory::new(kit),
+        setup::checks(kit.clone()),
+        kit.clone(),
+        setup::resolve(kit.clone()),
+        setup::condition_typing(kit.clone()),
     ));
 }
 

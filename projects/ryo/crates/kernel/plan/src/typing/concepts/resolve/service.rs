@@ -1,24 +1,112 @@
 //! Resolution of steps, catalog/named/hosted/observation relations, and relation-valued call inputs.
+use super::interface::UnresolvedResolve;
+use crate::typing::concepts::checks::interface::ChecksServicePort;
+
 use super::interface::ResolveServicePort;
-use crate::lower::types::WrittenText;
-use crate::typing::concepts::checks::service as checks;
+use crate::lower::errors::WrittenText;
+
 use crate::typing::errors::TypingError;
 use crate::typing::types::{
     ArgumentFault, NativeEdges, RelationLookupKey, SlotName, TypedStep, TypingState,
 };
 use instrumentation::Instruments;
-use ryo_operators::StepScope;
-use ryo_relations::description::types::{ColumnDescription, RelationName};
+use ryo_operators::prepare::types::StepScope;
+use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::description::types::RelationName;
 use ryo_relations::terms::types::Vocabulary;
-use ryo_ryoql::check::service as check;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    ArgumentValue, Call, QuerySource, QuerySpan, SourceReference, StepIdentified, StepIdentity,
-    StepName,
-};
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_syntax::types::Call;
+use ryo_ryoql::query_syntax::types::QuerySource;
+use ryo_ryoql::query_syntax::types::SourceReference;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_ryoql::query_tokens::types::StepIdentified;
+use ryo_ryoql::query_tokens::types::StepIdentity;
+use ryo_ryoql::query_tokens::types::StepName;
+
+/// Resolve a select source to its typed schema.
+#[derive(Debug)]
+pub(super) struct ResolveService<I, ChecksOps> {
+    /// Selected checks operations.
+    checks: ChecksOps,
+
+    /// Shared with the typing service.
+    instruments: I,
+}
+
+impl<ChecksOps: ChecksServicePort, I: Instruments> ResolveService<I, ChecksOps> {
+    /// Bind the query's recorder and direct dependencies.
+    pub(super) const fn new(checks: ChecksOps, instruments: I) -> Self {
+        Self {
+            checks,
+            instruments,
+        }
+    }
+}
+
+impl<ChecksOps: ChecksServicePort, I: Instruments> ResolveServicePort
+    for ResolveService<I, ChecksOps>
+{
+    fn find_step<'s>(
+        &self,
+        state: &'s TypingState<'_>,
+        name: &StepName,
+    ) -> Result<&'s TypedStep, TypingError> {
+        find_step(state, name)
+    }
+    fn resolve_relation_step(
+        &self,
+        state: &TypingState<'_>,
+        name: RelationLookupKey<'_>,
+        span: QuerySpan,
+    ) -> Result<TypedStep, TypingError> {
+        resolve_relation_step(state, name, span)
+    }
+    fn call_input(
+        &self,
+        state: &TypingState<'_>,
+        call: &Call,
+        slot: SlotName,
+    ) -> Result<TypedStep, TypingError> {
+        self.call_input(state, call, slot)
+    }
+    fn step_identity(&self, name: &StepName) -> Result<StepIdentity, UnresolvedResolve> {
+        step_identity(name).ok_or(UnresolvedResolve)
+    }
+
+    /// Resolve a [`QuerySource`] into a [`TypedStep`].
+    fn resolve_source(
+        &self,
+        state: &TypingState<'_>,
+        source: &QuerySource,
+    ) -> Result<TypedStep, TypingError> {
+        let point = concat!(module_path!(), stringify!(::resolve_source)).into();
+        self.instruments.measure(point, || match &source.reference {
+            SourceReference::Relation(rel) => {
+                let rel_name: &str = rel.as_ref();
+                resolve_relation_step(state, RelationLookupKey(rel_name), source.span)
+            }
+            SourceReference::Step(name) => {
+                if let Ok(step) = find_step(state, name) {
+                    return Ok(step.clone());
+                }
+                let spelling: &str = name.0.as_ref();
+                if state.query.observations.iter().any(|obs| {
+                    let obs_name: &str = obs.name.as_ref();
+                    obs_name == spelling
+                }) {
+                    return resolve_relation_step(state, RelationLookupKey(spelling), source.span);
+                }
+                Err(TypingError::UnknownStep {
+                    name: WrittenText::from(spelling.to_owned()),
+                    span: state.span,
+                })
+            }
+        })
+    }
+}
 
 /// Look up a previously defined step by [`StepName`].
-pub(crate) fn find_step<'s>(
+fn find_step<'s>(
     state: &'s TypingState<'_>,
     name: &StepName,
 ) -> Result<&'s TypedStep, TypingError> {
@@ -31,14 +119,14 @@ pub(crate) fn find_step<'s>(
     {
         return Ok(step);
     }
-    let spelling: &str = ryo_ql_syntax::step_spelling_text(&name.0).into();
+    let spelling: &str = name.0.as_ref();
     state
         .steps
         .iter()
         .rev()
         .find(|step| {
             step.name.as_ref().is_some_and(|step_name| {
-                let candidate: &str = ryo_ql_syntax::step_spelling_text(&step_name.0).into();
+                let candidate: &str = step_name.0.as_ref();
                 candidate == spelling
             })
         })
@@ -49,7 +137,7 @@ pub(crate) fn find_step<'s>(
 }
 
 /// Resolve a relation name against catalog, named declarations, hosted tables, or observations.
-pub(crate) fn resolve_relation_step(
+fn resolve_relation_step(
     state: &TypingState<'_>,
     name: RelationLookupKey<'_>,
     span: QuerySpan,
@@ -90,7 +178,7 @@ pub(crate) fn resolve_relation_step(
         return Ok(hosted_step.clone());
     }
     if let Some(obs) = state.query.observations.iter().find(|item| {
-        let obs_name: &str = check::observation_binding_name_text(&item.name).into();
+        let obs_name: &str = item.name.as_ref();
         obs_name == name.0
     }) {
         let fields = obs
@@ -115,113 +203,73 @@ pub(crate) fn resolve_relation_step(
     })
 }
 
-/// Resolve a select source to its typed schema.
-#[derive(Debug)]
-pub(super) struct ResolveService<'i, I> {
-    /// Shared with the typing service.
-    instruments: &'i I,
-}
-
-impl<'i, I: Instruments> ResolveService<'i, I> {
-    /// Bind the query's recorder and direct dependencies.
-    pub(super) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+/// Extract a step's assigned [`StepIdentity`], if any.
+const fn step_identity(name: &StepName) -> Option<StepIdentity> {
+    match name.1 {
+        StepIdentified::Assigned(id) => Some(id),
+        StepIdentified::Unassigned => None,
     }
 }
 
-impl<I: Instruments> ResolveServicePort for ResolveService<'_, I> {
-    /// Resolve a [`QuerySource`] into a [`TypedStep`].
-    fn resolve_source(
+impl<ChecksOps: ChecksServicePort, I: Instruments> ResolveService<I, ChecksOps> {
+    /// Resolve a relation-valued call argument into its [`TypedStep`].
+    fn call_input(
         &self,
         state: &TypingState<'_>,
-        source: &QuerySource,
+        call: &Call,
+        slot: SlotName,
     ) -> Result<TypedStep, TypingError> {
-        let point = concat!(module_path!(), stringify!(::resolve_source)).into();
-        self.instruments.measure(point, || match &source.reference {
-            SourceReference::Relation(rel) => {
-                let rel_name: &str = ryo_ql_syntax::written_relation_text(rel).into();
-                resolve_relation_step(state, RelationLookupKey(rel_name), source.span)
+        let arg = self.checks.find_arg(call, slot)?;
+        match &arg.value {
+            ArgumentValue::Text(rel) => {
+                let rel_name: &str = rel.as_ref();
+                resolve_relation_step(state, RelationLookupKey(rel_name), call.span)
             }
-            SourceReference::Step(name) => {
-                if let Ok(step) = find_step(state, name) {
-                    return Ok(step.clone());
+            ArgumentValue::Step(step) => {
+                if let Ok(found) = find_step(state, step) {
+                    return Ok(found.clone());
                 }
-                let spelling: &str = ryo_ql_syntax::step_spelling_text(&name.0).into();
+                let spelling: &str = step.0.as_ref();
                 if state.query.observations.iter().any(|obs| {
-                    let obs_name: &str = check::observation_binding_name_text(&obs.name).into();
+                    let obs_name: &str = obs.name.as_ref();
                     obs_name == spelling
                 }) {
-                    return resolve_relation_step(state, RelationLookupKey(spelling), source.span);
+                    return resolve_relation_step(state, RelationLookupKey(spelling), call.span);
                 }
                 Err(TypingError::UnknownStep {
                     name: WrittenText::from(spelling.to_owned()),
                     span: state.span,
                 })
             }
-        })
-    }
-}
-
-/// Resolve a relation-valued call argument into its [`TypedStep`].
-pub(crate) fn call_input(
-    state: &TypingState<'_>,
-    call: &Call,
-    slot: SlotName,
-) -> Result<TypedStep, TypingError> {
-    let arg = checks::find_arg(call, slot)?;
-    match &arg.value {
-        ArgumentValue::Text(rel) => {
-            let rel_name: &str = ryo_ql_syntax::written_literal_text(rel).into();
-            resolve_relation_step(state, RelationLookupKey(rel_name), call.span)
-        }
-        ArgumentValue::Step(step) => {
-            if let Ok(found) = find_step(state, step) {
-                return Ok(found.clone());
-            }
-            let spelling: &str = ryo_ql_syntax::step_spelling_text(&step.0).into();
-            if state.query.observations.iter().any(|obs| {
-                let obs_name: &str = check::observation_binding_name_text(&obs.name).into();
-                obs_name == spelling
-            }) {
-                return resolve_relation_step(state, RelationLookupKey(spelling), call.span);
-            }
-            Err(TypingError::UnknownStep {
-                name: WrittenText::from(spelling.to_owned()),
-                span: state.span,
-            })
-        }
-        ArgumentValue::Word(word) => {
-            let spelling: &str = ryo_ql_syntax::word_text_text(word).into();
-            if let Some(found) = state.steps.iter().rev().find(|step| {
-                step.name.as_ref().is_some_and(|step_name| {
-                    let candidate: &str = ryo_ql_syntax::step_spelling_text(&step_name.0).into();
-                    candidate == spelling
+            ArgumentValue::Word(word) => {
+                let spelling: &str = word.as_ref();
+                if let Some(found) = state.steps.iter().rev().find(|step| {
+                    step.name.as_ref().is_some_and(|step_name| {
+                        let candidate: &str = step_name.0.as_ref();
+                        candidate == spelling
+                    })
+                }) {
+                    return Ok(found.clone());
+                }
+                if state.query.observations.iter().any(|obs| {
+                    let obs_name: &str = obs.name.as_ref();
+                    obs_name == spelling
+                }) {
+                    return resolve_relation_step(state, RelationLookupKey(spelling), call.span);
+                }
+                Err(TypingError::UnknownStep {
+                    name: WrittenText::from(spelling.to_owned()),
+                    span: state.span,
                 })
-            }) {
-                return Ok(found.clone());
             }
-            if state.query.observations.iter().any(|obs| {
-                let obs_name: &str = check::observation_binding_name_text(&obs.name).into();
-                obs_name == spelling
-            }) {
-                return resolve_relation_step(state, RelationLookupKey(spelling), call.span);
+            ArgumentValue::Number(_)
+            | ArgumentValue::Parameter(_)
+            | ArgumentValue::List(_)
+            | ArgumentValue::Map(_) => {
+                Err(self
+                    .checks
+                    .bad_arg(call, slot, ArgumentFault::ExpectedInput))
             }
-            Err(TypingError::UnknownStep {
-                name: WrittenText::from(spelling.to_owned()),
-                span: state.span,
-            })
         }
-        ArgumentValue::Number(_)
-        | ArgumentValue::Parameter(_)
-        | ArgumentValue::List(_)
-        | ArgumentValue::Map(_) => Err(checks::bad_arg(call, slot, ArgumentFault::ExpectedInput)),
-    }
-}
-
-/// Extract a step's assigned [`StepIdentity`], if any.
-pub(crate) const fn step_identity(name: &StepName) -> Option<StepIdentity> {
-    match name.1 {
-        StepIdentified::Assigned(id) => Some(id),
-        StepIdentified::Unassigned => None,
     }
 }

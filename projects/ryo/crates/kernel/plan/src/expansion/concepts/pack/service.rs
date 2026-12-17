@@ -5,18 +5,22 @@ use crate::expansion::concepts::state::types::{
     ObservationVisibility, ObservedOutputKey, PackExpander, ProgramScope, RollbackMark, StepBinding,
 };
 use crate::expansion::interface::ExpandRequest;
+use crate::expansion::types::EmitSubject;
+use crate::expansion::types::PlanEmit;
+use crate::expansion::types::RuleEmit;
+use crate::expansion::types::RuleRole;
 use crate::expansion::types::{
     ExpandedFailure, ExpandedRule, ExpandedUnplanned, Steps, StepsInner,
 };
-use crate::lower::types::{EmitSubject, PackRule, PlanEmit, RuleEmit, RuleRole};
-use crate::lower::types::{RuleContext, WrittenText};
+use crate::lower::errors::WrittenText;
+use crate::lower::types::PackRule;
+use crate::lower::types::RuleContext;
 use hashbrown::{DefaultHashBuilder, HashMap as HashbrownHashMap, HashTable};
 use instrumentation::Instruments;
 use ryo_relations::catalog::types::Relation;
-use ryo_ryoql::WrittenProgram;
-use ryo_ryoql::check::service as check;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_ryoql::program::types::WrittenProgram;
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::HashMap;
 
@@ -140,7 +144,7 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
     ) -> ObserverAction {
         if expander.observations_open == ObservationVisibility::Closed
             && context.observations.iter().any(|obs| {
-                let name: &str = check::observation_name_text(&obs.name).into();
+                let name: &str = obs.name.as_ref();
                 name == missing.as_ref()
             })
         {
@@ -160,7 +164,7 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
         let point = concat!(module_path!(), stringify!(::finish_written_program)).into();
         let result = self.instruments.measure(point, || {
             for obs in &program.observations {
-                let step_name = StepBinding(ryo_ql_syntax::step_spelling_text(&obs.step.0).into());
+                let step_name = StepBinding(obs.step.0.as_ref());
                 let step = self
                     .scopes
                     .lookup_step(scope, step_name)
@@ -173,8 +177,7 @@ impl<I: Instruments, S: StateServicePort> PackServicePort for PackService<I, S> 
                     step,
                 );
             }
-            let emit_name =
-                StepBinding(ryo_ql_syntax::step_spelling_text(&program.emit.step.0).into());
+            let emit_name = StepBinding(program.emit.step.0.as_ref());
             let emit_step = self
                 .scopes
                 .lookup_step(scope, emit_name)

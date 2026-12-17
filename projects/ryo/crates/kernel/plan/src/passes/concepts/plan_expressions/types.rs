@@ -1,18 +1,21 @@
 //! Data types for expression and column-mention walks across marking passes.
 
-use ryo_operators::{AliasName, PlanConstant, PlanExpression, StepNumber};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::steps::types::StepNumber;
 
 /// Number of steps marked by one pass.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct MarkCount(pub usize);
+pub struct MarkCount(pub usize);
 
 /// Borrowed column name inspected during pass analysis.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ColumnTarget<'a>(pub &'a str);
+pub struct ColumnTarget<'a>(pub &'a str);
 
 /// Whether an expression or step mentions the inspected column.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Mention {
+pub enum Mention {
     /// The column is mentioned.
     Found,
     /// The column is not mentioned.
@@ -21,7 +24,7 @@ pub(crate) enum Mention {
 
 /// Alias under which an expression reads a column during pass analysis.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum ReadAlias {
+pub enum ReadAlias {
     /// Unqualified column read.
     Unaliased,
     /// Qualified alias name.

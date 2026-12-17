@@ -2,20 +2,33 @@
 use crate::arguments::types::{ArgKey, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling};
 use crate::captures::interface::CapturesServicePort;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use crate::parsers::interface::ParsersServicePort;
 use instrumentation::Off;
-use ryo_operators::{
-    AsOfBound, CapturedText, ConstantEntry, ConstantEntryKey, ConstantRow, Direction,
-    EdgeArguments, EdgeKeys, ExtendedValue, GroupOrderArguments, LiteralText, OrderComparison,
-    OrderKind, OutputColumn, PlanConstant, Side, SortDirection,
-};
+use ryo_operators::compare::types::ConstantEntry;
+use ryo_operators::compare::types::ConstantEntryKey;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::operands::types::AsOfBound;
+use ryo_operators::operands::types::CapturedText;
+use ryo_operators::operands::types::ConstantRow;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::EdgeKeys;
+use ryo_operators::operands::types::ExtendedValue;
+use ryo_operators::operands::types::OrderComparison;
+use ryo_operators::operands::types::OrderKind;
+use ryo_operators::operands::types::OutputColumn;
+use ryo_operators::operands::types::Side;
+use ryo_operators::operands::types::SortDirection;
+use ryo_operators::operator_catalog::types::EdgeArguments;
+use ryo_operators::operator_catalog::types::GroupOrderArguments;
 use ryo_table::table::types::ColumnName;
 
 #[test]
 fn parsers_decode_axis_direction_and_bound() {
     let kit = Off;
-    let owner = crate::factory::new((crate::factory::new(kit).arguments(), kit)).parsers();
+    let owner = ryo_plan::parsers::factory::new(ryo_plan::arguments::factory::new(kit), kit);
     let mut args = GivenArgs {
         operator: OperatorSpelling("as-of"),
         arguments: vec![
@@ -47,8 +60,10 @@ fn parsers_decode_axis_direction_and_bound() {
 #[test]
 fn malformed_rows_refuse_the_from_argument_before_returning_any_cells() {
     let log = TestEventLog::default();
-    let owner =
-        crate::factory::new((crate::factory::new(log.clone()).arguments(), log.clone())).parsers();
+    let owner = ryo_plan::parsers::factory::new(
+        ryo_plan::arguments::factory::new(log.clone()),
+        log.clone(),
+    );
     let point = "ryo_plan::expansion::concepts::parsers::service::take_constant_rows";
     assert_eq!(count_enters(&log.events(), point), 0);
     let columns = [ColumnName::from("name".to_owned())];
@@ -127,7 +142,7 @@ fn refusal(key: &str) -> PlanLoweringError {
 #[test]
 fn decode_structured_arguments_and_reject_wrong_shapes() {
     check(&super::factory::new(
-        crate::factory::new(Off).arguments(),
+        ryo_plan::arguments::factory::new(Off),
         Off,
     ));
 }

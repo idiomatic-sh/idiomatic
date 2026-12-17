@@ -1,7 +1,10 @@
 //! Unit tests for relation resolution, base steps, and context tables during expansion.
+
 use super::interface::RelationsServicePort;
 use crate::cases::ALPHA_ROOT_QUERY;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::concepts::pack;
 use crate::expansion::concepts::pack::interface::PackServicePort as _;
 use crate::expansion::concepts::state;
@@ -10,33 +13,47 @@ use crate::expansion::concepts::state::types::{
 };
 use crate::expansion::concepts::state::types::{RelationKeyRef, ResolvedRelation};
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service::calls;
 use crate::expansion::types::ExpandedFailure;
-use crate::lower::types::{
-    ContextEntry, ContextObservation, ContextTable, ContextValue, ObservationProducer, RuleContext,
-};
-use crate::lower::types::{DeclaredShape, WrittenText};
-use crate::lower::types::{PlanLoweringError, RelationSource};
-use crate::lower_fixture;
+use crate::expansion::types::RelationSource;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
+use crate::lower::types::ContextEntry;
+use crate::lower::types::ContextObservation;
+use crate::lower::types::ContextTable;
+use crate::lower::types::ContextValue;
+use crate::lower::types::DeclaredShape;
+use crate::lower::types::ObservationProducer;
+use crate::lower::types::RuleContext;
 use crate::partition::types::BaseUse;
 use instrumentation::Off;
-use ryo_operators::RelationInput;
-use ryo_operators::{
-    ConstantRow, CountMark, ExpressionColumn, LiteralText, PlanExpression, ProbeMark, RowCondition,
-    RowsArguments, RuleOrdinal, SelectArguments, SelectItem, SelectSource, SelectedColumns,
-    SharedRows, SourceAlias,
-};
-use ryo_operators::{OperatorCall, OperatorCatalogService, OperatorItems, StepNumber};
-use ryo_relations::CatalogService;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::ConstantRow;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::RowsArguments;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::SharedRows;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::RelationName;
-use ryo_ryoql::ObservationName;
+use ryo_ryoql::query_tokens::types::ObservationName;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
 
 #[test]
 fn relation_resolution_records_catalog_base_steps() {
-    let projected = super::factory::new(CatalogService, Off).producer_select(
+    let projected = super::factory::new(setup::relations(Off), Off).producer_select(
         StepNumber::from(0_usize),
         &[ColumnName::from(String::from("file"))],
     );
@@ -46,8 +63,8 @@ fn relation_resolution_records_catalog_base_steps() {
         "r0",
         "let c = select id, file, span from \"comment\";\nemit c subject \"file\" key(\"span\");",
     );
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
@@ -60,7 +77,7 @@ fn relation_resolution_records_catalog_base_steps() {
         RelationSource::Catalog(_)
     ));
     assert!(
-        calls(&expanded.steps)
+        expanded.steps[..]
             .iter()
             .any(|call| matches!(call, OperatorCall::Base(_)))
     );
@@ -73,11 +90,7 @@ fn missing_relation_closes_resolution_without_interning_an_input() {
         "let hits = select id, file, span from \"missing-relation\"; emit hits subject file key(span);",
     );
     let log = TestEventLog::default();
-    let owner = lower_fixture::expansion(
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        log.clone(),
-    );
+    let owner = setup::expansion(setup::relations(Off), setup::operators(Off), log.clone());
     let point = "ryo_plan::expansion::concepts::relations::service::resolve_relation";
     assert_eq!(count_enters(&log.events(), point), 0);
     let expanded = owner.expand(ExpandRequest {
@@ -97,7 +110,7 @@ fn missing_relation_closes_resolution_without_interning_an_input() {
 
 #[test]
 fn declared_sources_are_interned_and_unknown_sources_refused() {
-    check(&super::factory::new(CatalogService, Off));
+    check(&super::factory::new(setup::relations(Off), Off));
 }
 fn check(service: &impl RelationsServicePort) {
     assert_eq!(service.file_inventory(), Some(Relation::FilesystemFile));

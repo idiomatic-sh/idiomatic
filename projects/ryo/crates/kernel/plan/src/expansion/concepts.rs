@@ -1,8 +1,8 @@
 //! Private sub-concepts implementing `expansion`.
 
-pub(crate) mod fragment_statements;
-pub(crate) mod join;
-pub(crate) mod pack;
-pub(crate) mod relations;
-pub(crate) mod select_conditions;
-pub(crate) mod state;
+pub mod fragment_statements;
+pub mod join;
+pub mod pack;
+pub mod relations;
+pub mod select_conditions;
+pub mod state;

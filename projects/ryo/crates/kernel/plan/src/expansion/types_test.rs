@@ -1,12 +1,17 @@
 //! Unit tests for [`super::types::Steps`] and [`super::types::SharedSteps`].
-use crate::expansion::concepts::state::service as state;
-use crate::expansion::service as expansion;
-use crate::expansion::service::{bases, calls, emit, emitted, readers, shape};
+use crate::expansion::concepts::state::{factory, interface::StateServicePort, types::StepRemap};
+use crate::expansion::types::BaseUses;
+use crate::expansion::types::Emitted;
+use crate::expansion::types::Readers;
+use crate::expansion::types::RuleEmit;
+use crate::expansion::types::StepReplacement;
 use crate::expansion::types::{SharedSteps, Steps, StepsInner};
-use crate::lower::types::RuleEmit;
-use ryo_operators::{
-    OperatorCall, RelationInput, RuleOrdinal, StepInputs, StepNumber, UnionArguments,
-};
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::UnionArguments;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::HashMap;
@@ -62,34 +67,32 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
         inner.bases.push(Vec::new());
     }
 
-    assert_eq!(calls(&steps).len(), 3, "three steps should be recorded");
+    assert_eq!(steps[..].len(), 3, "three steps should be recorded");
     assert_eq!(
-        readers(&steps, StepNumber::from(0_usize)),
+        &steps[Readers(StepNumber::from(0_usize))],
         &[StepNumber::from(2_usize)],
         "step 0 should be read by step 2"
     );
     assert_eq!(
-        emitted(&steps, StepNumber::from(2_usize)),
+        steps[Emitted(StepNumber::from(2_usize))],
         Presence::Present,
         "step 2 should be marked emitted"
     );
     assert_eq!(
-        emitted(&steps, StepNumber::from(99_usize)),
+        steps[Emitted(StepNumber::from(99_usize))],
         Presence::Absent,
         "out-of-range step should default to absent emit"
     );
     assert!(
-        bases(&steps, StepNumber::from(99_usize)).is_empty(),
+        steps[BaseUses(StepNumber::from(99_usize))].is_empty(),
         "out-of-range step should return empty base slice"
     );
     assert!(
-        shape(&steps, StepNumber::from(99_usize))
-            .as_ref()
-            .is_empty(),
+        steps[StepNumber::from(99_usize)].as_ref().is_empty(),
         "out-of-range step should fall back to empty shape"
     );
     assert!(
-        matches!(emit(&steps, RuleOrdinal::from(0_u32)), RuleEmit::Unwritten),
+        matches!(&steps[RuleOrdinal::from(0_u32)], RuleEmit::Unwritten),
         "unrecorded rule ordinal should fall back to unwritten emit"
     );
 
@@ -98,18 +101,17 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
         right: StepNumber::from(0_usize),
         extra: Vec::new(),
     });
-    expansion::replace(
-        &mut steps,
-        StepNumber::from(2_usize),
-        rewritten,
-        StepInputs(vec![StepNumber::from(0_usize), StepNumber::from(0_usize)]),
-    );
+    steps.extend([StepReplacement {
+        step: StepNumber::from(2_usize),
+        call: rewritten,
+        inputs: StepInputs(vec![StepNumber::from(0_usize), StepNumber::from(0_usize)]),
+    }]);
     assert!(
-        readers(&steps, StepNumber::from(1_usize)).is_empty(),
+        steps[Readers(StepNumber::from(1_usize))].is_empty(),
         "replaced step should detach old input reader edge"
     );
     assert_eq!(
-        readers(&steps, StepNumber::from(0_usize)),
+        &steps[Readers(StepNumber::from(0_usize))],
         &[StepNumber::from(2_usize)],
         "replaced step should keep deduplicated new input reader edge"
     );
@@ -124,11 +126,12 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
 
 #[test]
 fn shared_steps_hash_cons_and_remap_inputs() {
+    let state = factory::new(instrumentation::Off);
     let mut shared = SharedSteps::default();
-    let first = state::intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
+    let first = state.intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
     let duplicate =
-        state::intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
-    let second = state::intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(1_u32)));
+        state.intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
+    let second = state.intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(1_u32)));
     assert_eq!(
         first, duplicate,
         "identical calls should hash-cons to the same step"
@@ -143,21 +146,12 @@ fn shared_steps_hash_cons_and_remap_inputs() {
         right: StepNumber::from(11_usize),
         extra: Vec::new(),
     });
-    let remapped = state::remap_call(&raw_union, |step| {
-        if step == StepNumber::from(10_usize) {
-            first
-        } else {
-            second
-        }
-    });
-    let merged_one = state::append_shared(&mut shared, &raw_union, |step| {
-        if step == StepNumber::from(10_usize) {
-            first
-        } else {
-            second
-        }
-    });
-    let merged_two = state::intern_shared(&mut shared, remapped);
+    let mut ordinals = [second; 12];
+    ordinals[10] = first;
+    let mapping = StepRemap::Compact(&ordinals);
+    let remapped = state.remap_call(&raw_union, mapping);
+    let merged_one = state.append_shared(&mut shared, &raw_union, mapping);
+    let merged_two = state.intern_shared(&mut shared, remapped);
     assert_eq!(
         merged_one, merged_two,
         "append_shared should match remap_call + intern_shared"

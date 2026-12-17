@@ -1,17 +1,30 @@
 //! Expanded operator steps and internal expansion state shared with passes, partition, and lower.
-use crate::lower::types::{PlanLoweringError, PlanRelation, RuleEmit, RuleRole};
+
+use crate::lower::errors::PlanLoweringError;
 use crate::partition::types::BaseUse;
-use hashbrown::{DefaultHashBuilder, HashTable};
-use ryo_operators::{OperatorCall, OperatorFault, RuleOrdinal, StepNumber};
+use hashbrown::DefaultHashBuilder;
+use hashbrown::HashTable;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::ObservationBindingId;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
 use ryo_relations::catalog::types::Relation;
-use ryo_ryoql::{Attribution, QuerySpan};
+use ryo_relations::description::types::RelationName;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::QuerySpan;
+use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
+use ryo_table::table::types::ColumnName;
 use ryo_tree::tree_read::types::Presence;
 use std::collections::HashMap;
 
 /// Crate-internal storage behind [`Steps`].
 #[derive(Clone, Debug)]
-pub(crate) struct StepsInner {
+pub struct StepsInner {
     /// Typed operator calls in step order.
     pub calls: Vec<OperatorCall>,
     /// Direct consumer steps for each step.
@@ -30,7 +43,7 @@ pub(crate) struct StepsInner {
     pub unwritten: RuleEmit,
     /// Fallback empty shape returned for an out-of-range step.
     pub empty_shape: Shape,
-    /// File-inventory relation resolved through the injected `Catalog`, if declared.
+    /// File-inventory relation resolved through the injected `CatalogServicePort`, if declared.
     pub file_inventory: Option<Relation>,
 }
 
@@ -86,7 +99,7 @@ pub enum ExpandedFailure {
         origin: Attribution,
         /// Span of the failing step.
         span: QuerySpan,
-        /// Operator fault reported by `OperatorCatalog::shape`.
+        /// Operator fault reported by `OperatorCatalogServicePort::shape`.
         fault: OperatorFault,
     },
 }
@@ -117,7 +130,7 @@ pub struct ExpandedPack {
 
 /// Hash-consed step interning index shared by expansion, splitting, and logical merging.
 #[derive(Debug, Default)]
-pub(crate) struct SharedSteps {
+pub struct SharedSteps {
     /// Interned operator calls in dense step order.
     pub steps: Vec<OperatorCall>,
     /// Hash table mapping call hash to dense step ordinal.
@@ -128,13 +141,108 @@ pub(crate) struct SharedSteps {
 
 /// Fingerprint of an interned [`OperatorCall`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct StepHash(pub u64);
+pub struct StepHash(pub u64);
 
 /// One bucket entry in [`SharedSteps`].
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct InternedStep {
+pub struct InternedStep {
     /// Hash of the interned [`OperatorCall`].
     pub hash: StepHash,
     /// Dense ordinal of the interned step.
     pub step: StepNumber,
+}
+
+/// Whether a rule is reported or lowered solely as an observed producer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RuleRole {
+    /// Reported; its emit counts in the marking passes.
+    Emits,
+    /// Lowered only because another rule observes it; left out of marking passes.
+    Observed,
+}
+
+/// Whether a rule writes an emit statement.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuleEmit {
+    /// No emit statement written.
+    Unwritten,
+    /// Written emit metadata.
+    Written(PlanEmit),
+}
+
+/// Metadata for a rule's emit step.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanEmit {
+    /// Step number that emits findings.
+    pub step: StepNumber,
+    /// Written subject column name.
+    pub subject: EmitSubject,
+    /// Written deduplication key column names.
+    pub key: Vec<ColumnName>,
+    /// Resolved subject column position in the emit step's output shape.
+    pub subject_column: ColumnNumber,
+}
+
+/// The subject column name written on an emit statement.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EmitSubject(String);
+
+/// One relation input of a [`Plan`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlanRelation {
+    /// The relation's name as written in the rule.
+    pub name: RelationName,
+    /// Where its rows come from.
+    pub source: RelationSource,
+    /// Its columns and kinds.
+    pub shape: Shape,
+}
+
+/// Where a [`PlanRelation`]'s rows originate.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RelationSource {
+    /// A built-in catalog relation.
+    Catalog(Relation),
+    /// A relation declared by a linked language.
+    Declared,
+    /// A caller-supplied hosted relation.
+    Hosted(HostedNumber),
+    /// A rule-local observation input.
+    Observation(ObservationBindingId),
+}
+
+impl From<String> for EmitSubject {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+
+impl From<EmitSubject> for String {
+    fn from(value: EmitSubject) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<str> for EmitSubject {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Index a step to inspect readers metadata.
+pub struct Readers(pub StepNumber);
+
+/// Index a step to inspect emitted metadata.
+pub struct Emitted(pub StepNumber);
+
+/// Index a step to inspect bases metadata.
+pub struct BaseUses(pub StepNumber);
+/// A shape-preserving update to one step and its input edges.
+pub struct StepReplacement {
+    /// Position in the current graph.
+    pub step: StepNumber,
+    /// Rewritten operation.
+    pub call: OperatorCall,
+    /// Input edges of the rewritten call.
+    pub inputs: StepInputs,
 }

@@ -1,14 +1,17 @@
 //! Unit tests for call operator dispatch and set/antijoin/join typing.
 use super::interface::CallsServicePort;
+use crate::cases;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::typing::concepts::select::interface::SelectServicePort as _;
-use crate::typing::concepts::{graph, grouping, patterns, reshape};
+use crate::typing::concepts::{graph, grouping, pattern_typing, reshape};
 use crate::typing::service_test;
 use crate::typing::service_test::missing_input;
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_ryoql::Expression;
-use ryo_table::table::types::CellKind::{File, Node};
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_table::table::types::CellKind::File;
+use ryo_table::table::types::CellKind::Node;
 
 #[test]
 fn type_call_validates_union_and_antijoin_calls() {
@@ -21,13 +24,13 @@ fn type_call_validates_union_and_antijoin_calls() {
     );
     let mut state = lower_fixture::typing_state(&checked);
     let log = TestEventLog::default();
-    let owner = crate::factory::calls(&log);
+    let owner = setup::calls(log.clone());
     let point = "ryo_plan::typing::concepts::calls::service::type_call";
     assert_eq!(count_enters(&log.events(), point), 0);
     for step in &checked.linked.steps {
         let typed = match &step.expression {
             Expression::Select(select) => {
-                crate::factory::select(&Off).type_select(&state, &step.name, select)
+                setup::select(Off.clone()).type_select(&state, &step.name, select)
             }
             Expression::Call(call) => owner.type_call(&state, &step.name, call),
         }
@@ -51,7 +54,7 @@ fn project_uses_the_injected_reshape_recorder() {
     let Expression::Select(select) = &source.expression else {
         panic!("expected select");
     };
-    let first = crate::factory::select(&Off)
+    let first = setup::select(Off.clone())
         .type_select(&state, &source.name, select)
         .expect("typed source");
     state.steps.push(first);
@@ -62,11 +65,13 @@ fn project_uses_the_injected_reshape_recorder() {
     let parent = TestEventLog::default();
     let child = TestEventLog::default();
     let dispatcher = super::factory::new(
-        &parent,
-        graph::factory::new(&parent),
-        grouping::factory::new(&parent),
-        patterns::factory::new(&parent),
-        reshape::factory::new(&child),
+        setup::checks(parent.clone()),
+        setup::resolve(parent.clone()),
+        parent.clone(),
+        setup::graph(parent.clone()),
+        setup::grouping(parent.clone()),
+        setup::pattern_typing(parent.clone()),
+        setup::reshape(child.clone()),
     );
     let result = dispatcher
         .type_call(&state, &projection.name, call)
@@ -94,11 +99,13 @@ fn project_uses_the_injected_reshape_recorder() {
 fn calls_contract() {
     let kit = &Off;
     check(&super::factory::new(
-        kit,
-        graph::factory::new(kit),
-        grouping::factory::new(kit),
-        patterns::factory::new(kit),
-        reshape::factory::new(kit),
+        setup::checks(kit.clone()),
+        setup::resolve(kit.clone()),
+        kit.clone(),
+        setup::graph(kit.clone()),
+        setup::grouping(kit.clone()),
+        setup::pattern_typing(kit.clone()),
+        setup::reshape(kit.clone()),
     ));
 }
 

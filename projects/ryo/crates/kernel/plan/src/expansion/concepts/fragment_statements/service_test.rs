@@ -1,7 +1,11 @@
 //! Unit tests for statement and memoized fragment lowering.
+
 use super::interface::FragmentStatementsServicePort;
 use crate::arguments::types::ArgKeyRef;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::cases_test::lower_fixture::pack_rule;
 use crate::expansion::concepts::select_conditions;
 use crate::expansion::concepts::state;
 use crate::expansion::concepts::state::types::ModuleRef;
@@ -9,18 +13,19 @@ use crate::expansion::concepts::state::types::{
     FragmentInstance, ModuleId, ProgramScope, StepBinding,
 };
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service::calls;
 use crate::expansion::types::ExpandedFailure;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use crate::lower::types::PackPrograms;
-use crate::lower::types::{PlanLoweringError, WrittenText};
-use crate::lower_fixture;
-use crate::lower_fixture::pack_rule;
 use instrumentation::Off;
-use ryo_operators::{OperatorCatalogService, OperatorItems};
-use ryo_operators::{ParameterName, PlanConstant, StepNumber};
-use ryo_relations::CatalogService;
-use ryo_ryoql::ArgumentValue;
-use ryo_ryoql::{Expression, RuleProgram};
+
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::steps::types::StepNumber;
+
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_syntax::types::Expression;
 
 #[test]
 fn lowering_inlines_and_memoizes_imported_fragment_calls() {
@@ -47,9 +52,9 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
         rules: vec![pack_rule(0, "r0", rule)],
         fragments,
     };
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
+    let ops = setup::operators(Off);
     let log = TestEventLog::default();
-    let owner = lower_fixture::expansion(CatalogService, ops, log.clone());
+    let owner = setup::expansion(setup::relations(Off), ops, log.clone());
     let point = "ryo_plan::expansion::concepts::statements::service::build_fragment_scope";
     assert_eq!(count_enters(&log.events(), point), 0);
     let expanded = owner.expand(ExpandRequest {
@@ -65,7 +70,7 @@ fn lowering_inlines_and_memoizes_imported_fragment_calls() {
     );
     assert_eq!(count_leaves(&log.events(), point), 1);
     assert_eq!(expanded.unplanned, []);
-    assert!(calls(&expanded.steps).len() >= 3);
+    assert!(expanded.steps[..].len() >= 3);
 }
 
 #[test]

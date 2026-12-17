@@ -6,7 +6,7 @@ use crate::captures::interface::CapturesServicePort;
 use instrumentation::Instruments;
 
 /// Bind the caller’s recorder and selected collaborators.
-pub(crate) fn new(
+pub fn new(
     arguments: impl ArgumentsServicePort + Clone,
     parsers: impl CapturesServicePort + Clone,
     instruments: impl Instruments,

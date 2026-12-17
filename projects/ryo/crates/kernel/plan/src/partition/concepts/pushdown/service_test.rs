@@ -1,20 +1,27 @@
 //! Unit tests for cut-boundary single-source selection pushdown.
+
+use crate::cases;
 use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::cases_test::lower_fixture::pack_rule;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service::calls;
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{BindingNumber, BindingSlice, LowerRequest, PackPrograms};
-use crate::lower_fixture::pack_rule;
+use crate::lower::types::BindingNumber;
+use crate::lower::types::BindingSlice;
+use crate::lower::types::LowerRequest;
+use crate::lower::types::PackPrograms;
 use crate::partition::concepts::pushdown::interface::PushdownServicePort;
 use crate::partition::types::{RuleCut, RuleSlice};
 use crate::passes::interface::PassesServicePort as _;
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{
-    OperatorCall, OperatorCatalogService, OperatorItems, ProbeMark, RowCondition, RuleOrdinal,
-    StepScope,
-};
-use ryo_relations::CatalogService;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_plan::lower::types::StepNodes;
+
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
 
@@ -24,8 +31,11 @@ fn pushdown_cut_filters_is_noop_on_file_local_query() {
     let point = "ryo_plan::partition::concepts::pushdown::service::pushdown_cut_filters";
     assert_eq!(count_enters(&log.events(), point), 0);
     check(&super::factory::new(
+        crate::expansion::concepts::state::factory::new(log.clone()),
+        setup::columns(log.clone()),
+        setup::origin(log.clone()),
         log.clone(),
-        crate::factory::locality(log.clone()),
+        setup::locality(log.clone()),
     ));
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
@@ -33,17 +43,13 @@ fn pushdown_cut_filters_is_noop_on_file_local_query() {
 
 fn check(service: &impl PushdownServicePort) {
     let pack = lower_fixture::single_pack("local-only", ALPHA_ROOT_QUERY);
-    let mut expanded = lower_fixture::expansion(
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        Off,
-    )
-    .expand(ExpandRequest {
-        pack: &pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
+    let mut expanded =
+        setup::expansion(setup::relations(Off), setup::operators(Off), Off).expand(ExpandRequest {
+            pack: &pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
     let mut emit = expanded.rules[0].emit.clone();
     assert_eq!(
         service.pushdown_cut_filters(&mut expanded.steps, RuleOrdinal::from(0_u32), &mut emit),
@@ -251,7 +257,7 @@ emit j1 subject \"file\" key(\"span\");";
         cases::worker_rule(0, 0, None, BindingSlice::Ordinary),
         cases::worker_rule(1, 1, None, BindingSlice::Ordinary),
     ];
-    let merged = service.logical(&plan, &workers, |_prog, slots| slots);
+    let merged = StepNodes::from(service.logical(&plan, &workers));
     let node0 = merged[(BindingNumber(Count::from(0_usize)), cross0)];
     let node1 = merged[(BindingNumber(Count::from(1_usize)), cross1)];
     assert_eq!(
@@ -272,22 +278,16 @@ let joined = select l.id, l.file, l.span, l.kind, r.path from nodes as l join mo
 let only_roots = select id, file, span, path from joined where kind = \"alpha-root\";
 emit only_roots subject \"file\" key(\"span\");";
     let fp_pack = lower_fixture::single_pack("probe-filtered", filtered_probe_q);
-    let mut fp_expanded = lower_fixture::expansion(
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        Off,
-    )
-    .expand(ExpandRequest {
-        pack: &fp_pack,
-        hosted: &[],
-        declared: &[],
-        bound_observations: &[],
-    });
-    crate::factory::new(Off)
-        .passes()
-        .mark(&mut fp_expanded.steps);
+    let mut fp_expanded = setup::expansion(setup::relations(Off), setup::operators(Off), Off)
+        .expand(ExpandRequest {
+            pack: &fp_pack,
+            hosted: &[],
+            declared: &[],
+            bound_observations: &[],
+        });
+    setup::passes(Off).mark(&mut fp_expanded.steps);
     assert!(
-        calls(&fp_expanded.steps).iter().any(|call| matches!(
+        fp_expanded.steps[..].iter().any(|call| matches!(
             call,
             OperatorCall::Select(sel)
                 if sel.sources.len() == 2 && matches!(sel.probe, ProbeMark::Filtered(_))
@@ -296,7 +296,7 @@ emit only_roots subject \"file\" key(\"span\");";
     );
     let mut fp_emit = fp_expanded.rules[0].emit.clone();
     assert_eq!(
-        crate::factory::pushdown(Off).pushdown_cut_filters(
+        setup::pushdown(Off).pushdown_cut_filters(
             &mut fp_expanded.steps,
             RuleOrdinal::from(0_u32),
             &mut fp_emit
@@ -304,7 +304,7 @@ emit only_roots subject \"file\" key(\"span\");";
         Presence::Present
     );
     assert!(
-        calls(&fp_expanded.steps).iter().any(|call| matches!(
+        fp_expanded.steps[..].iter().any(|call| matches!(
             call,
             OperatorCall::Select(sel)
                 if sel.sources.len() == 2 && sel.probe == ProbeMark::Unmarked

@@ -1,12 +1,17 @@
 //! Internal helper types for predicate canonicalization.
 use rustc_hash::FxHashMap;
-use ryo_operators::{
-    AliasName, ExpressionColumn, LiteralText, SelectArguments, SourceAlias, StepNumber,
-};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{ColumnName, Count, ShapeColumn};
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::ShapeColumn;
 
-/// Policy governing how [`ryo_operators::SourceAlias::Unwritten`] column references are handled
+/// Policy governing how [`ryo_operators::compare::types::SourceAlias::Unwritten`] column references are handled
 /// during single-source `Select` canonicalization.
 #[derive(Clone, Copy)]
 pub(super) enum UnwrittenMode<'a> {

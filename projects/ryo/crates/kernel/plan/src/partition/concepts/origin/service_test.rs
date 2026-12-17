@@ -1,37 +1,56 @@
 //! Unit tests for backward node-origin tracing, join-equivalence origin, and cycle safety.
+
+use crate::cases;
 use crate::cases::{TestEventLog, count_enters, count_leaves};
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
 use crate::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
-use crate::expansion::service::calls;
+use crate::expansion::types::RuleEmit;
 use crate::expansion::types::{Steps, StepsInner};
 use crate::lower::interface::LowerServicePort as _;
-use crate::lower::types::{LowerRequest, RuleEmit};
+use crate::lower::types::LowerRequest;
 use crate::partition::concepts::columns::types::Locality;
 use crate::partition::concepts::origin::interface::OriginServicePort;
-use crate::partition::concepts::origin::service::{
-    axis_orientation, native_child_extent, union_demands,
-};
+
 use crate::partition::concepts::origin::types::AxisOrientation;
 use crate::partition::types::{CrossingBound, NodeDemand, RuleCut};
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_operators::{
-    AliasName, Comparator, CountMark, Direction, ExpressionColumn, OperatorCall,
-    OperatorCatalogService, OperatorItems, PlanExpression, ProbeMark, RowComparison, RowCondition,
-    SelectArguments, SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber,
-};
-use ryo_relations::CatalogService;
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, ColumnName, ShapeColumn};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::Direction;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::StepNumber;
+
+use ryo_table::table::schema::ColumnNumber;
+use ryo_table::table::schema::Shape;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::ShapeColumn;
 use std::collections::HashMap;
 
 #[test]
 fn node_origin_and_axis_orientation_classify_directions_and_demands() {
     assert_eq!(
-        axis_orientation(Direction::Ancestor),
+        setup::origin(Off)
+            .axis_orientation(Direction::Ancestor)
+            .ok(),
         Some(AxisOrientation::Ancestor)
     );
     assert_eq!(
-        axis_orientation(Direction::Descendant),
+        setup::origin(Off)
+            .axis_orientation(Direction::Descendant)
+            .ok(),
         Some(AxisOrientation::Descendant)
     );
     let single = NodeDemand::Column {
@@ -40,7 +59,7 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
         keys: Vec::new(),
     };
     assert!(matches!(
-        union_demands(vec![single]),
+        setup::origin(Off).union_demands(vec![single]),
         NodeDemand::Column { .. }
     ));
 
@@ -48,19 +67,21 @@ fn node_origin_and_axis_orientation_classify_directions_and_demands() {
         "r0",
         "let e = select parent, child from \"syntax-child\";\nemit e subject \"parent\" key(\"child\");",
     );
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let expanded = lower_fixture::expansion(CatalogService, ops, Off).expand(ExpandRequest {
+    let ops = setup::operators(Off);
+    let expanded = setup::expansion(setup::relations(Off), ops, Off).expand(ExpandRequest {
         pack: &pack,
         hosted: &[],
         declared: &[],
         bound_observations: &[],
     });
     assert_eq!(
-        native_child_extent(&expanded.steps, StepNumber::from(0_usize)),
+        setup::origin(Off)
+            .native_child_extent(&expanded.steps, StepNumber::from(0_usize))
+            .ok(),
         Some(ryo_relations::catalog::types::NodeExtent::Own)
     );
-    let local = vec![Locality::Local; calls(&expanded.steps).len()];
-    let origin = crate::partition::concepts::origin::factory::new(Off).node_origin(
+    let local = vec![Locality::Local; expanded.steps[..].len()];
+    let origin = setup::origin(Off).node_origin(
         &expanded.steps,
         &local,
         StepNumber::from(0_usize),
@@ -132,7 +153,10 @@ fn node_origin_cycle_guard_terminates_cleanly() {
     let log = TestEventLog::default();
     let point = "ryo_plan::partition::concepts::origin::service::node_origin";
     assert_eq!(count_enters(&log.events(), point), 0);
-    check(&super::factory::new(log.clone()));
+    check(&super::factory::new(
+        setup::columns(log.clone()),
+        log.clone(),
+    ));
     assert_eq!(count_enters(&log.events(), point), 1);
     assert_eq!(count_leaves(&log.events(), point), 1);
 }

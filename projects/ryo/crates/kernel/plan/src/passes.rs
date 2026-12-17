@@ -1,9 +1,9 @@
 //! Marking passes over expanded plan steps.
 
-pub(crate) mod concepts;
+pub mod concepts;
 /// Column and counter spellings owned by the marking passes.
 pub(crate) mod constants;
-pub(crate) mod factory;
+pub mod factory;
 /// The marking contract.
 pub mod interface;
 mod service;

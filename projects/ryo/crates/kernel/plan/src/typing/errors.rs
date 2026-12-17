@@ -1,6 +1,7 @@
-//! Typed refusal errors produced by `LowerServicePort::judge` and converted into `ryo_ryoql::CheckError`.
-use crate::lower::types::WrittenText;
-use ryo_ryoql::{QueryOrigin, QuerySpan};
+//! Typed refusal errors produced by `LowerServicePort::judge` and converted into `ryo_ryoql::check::errors::CheckError`.
+use crate::lower::errors::WrittenText;
+use ryo_ryoql::query_tokens::types::QueryOrigin;
+use ryo_ryoql::query_tokens::types::QuerySpan;
 use ryo_table::table::types::Count;
 
 /// A typed refusal raised during `judge`, matching historical refusal wording verbatim.

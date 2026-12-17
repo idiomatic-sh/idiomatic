@@ -12,14 +12,21 @@ use crate::arguments::constants::{
 use crate::arguments::interface::ArgumentsServicePort;
 use crate::arguments::types::{ArgKeyRef, GivenArgs};
 use crate::captures::interface::CapturesServicePort;
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use crate::text_ops::interface::TextOpsServicePort;
 use instrumentation::Instruments;
-use ryo_operators::{
-    CaptureArguments, FitsRenderedArguments, OperatorCall, OperatorName, PrefixesArguments,
-    RenderSyntaxArguments, ReplaceArguments, SourceMatchesArguments, SpanBetweenArguments,
-    SpanBoundsArguments, SubtreeClassArguments,
-};
+use ryo_operators::operator_catalog::types::CaptureArguments;
+use ryo_operators::operator_catalog::types::FitsRenderedArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::PrefixesArguments;
+use ryo_operators::operator_catalog::types::RenderSyntaxArguments;
+use ryo_operators::operator_catalog::types::ReplaceArguments;
+use ryo_operators::operator_catalog::types::SourceMatchesArguments;
+use ryo_operators::operator_catalog::types::SpanBetweenArguments;
+use ryo_operators::operator_catalog::types::SpanBoundsArguments;
+use ryo_operators::operator_catalog::types::SubtreeClassArguments;
 
 /// Build span, text and tree operator calls.
 #[derive(Clone, Debug)]

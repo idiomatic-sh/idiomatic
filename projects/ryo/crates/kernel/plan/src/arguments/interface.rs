@@ -1,10 +1,13 @@
 //! Resolve repeated arguments and consume typed values by name.
 
 use crate::arguments::types::{ArgKeyRef, GivenArgPresence, GivenArgs};
-use crate::lower::types::PlanLoweringError;
-use ryo_operators::{
-    CaptureSeparator, LiteralText, OptionalColumn, PlanConstant, StepNumber, WholeNumber,
-};
+use crate::lower::errors::PlanLoweringError;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::CaptureSeparator;
+use ryo_operators::operands::types::OptionalColumn;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::types::ColumnName;
 
 /// Read primitive arguments from the remaining named values.

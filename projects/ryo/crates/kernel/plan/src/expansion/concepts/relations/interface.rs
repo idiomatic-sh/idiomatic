@@ -2,13 +2,16 @@
 use crate::expansion::concepts::state::types::{PackExpander, RelationKeyRef, ResolvedRelation};
 use crate::expansion::concepts::state::types::{StepBinding, UnboundStepKind};
 use crate::expansion::types::ExpandedFailure;
-use crate::lower::types::{ContextObservation, ContextTable, RuleContext};
-use ryo_operators::{OperatorCall, StepNumber};
+use crate::lower::types::ContextObservation;
+use crate::lower::types::ContextTable;
+use crate::lower::types::RuleContext;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::steps::types::StepNumber;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::types::ColumnName;
 
 /// Relation lowering: context table calls, declared/bound descriptions, and interning.
-pub(crate) trait RelationsServicePort: Send + Sync {
+pub trait RelationsServicePort: Send + Sync {
     /// Classify a step binding missing from local scope against bound and rule observations.
     fn classify_unbound_step<'a>(
         &self,

@@ -1,8 +1,8 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
-pub use crate::kind_check::service::KindCheckService;
+
 #[cfg(test)]
-pub(crate) use cases_test::lower_fixture;
+extern crate self as ryo_plan;
 
 /// Primitive call-argument consumers for pack expansion.
 pub mod arguments;

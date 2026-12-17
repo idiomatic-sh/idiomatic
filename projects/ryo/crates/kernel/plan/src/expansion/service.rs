@@ -15,23 +15,51 @@ use crate::expansion::concepts::state::types::{
     UnboundStepKind,
 };
 use crate::expansion::interface::{ExpandRequest, ExpansionParts, ExpansionServicePort};
+use crate::expansion::types::BaseUses;
+use crate::expansion::types::Emitted;
+use crate::expansion::types::Readers;
+use crate::expansion::types::RuleEmit;
+use crate::expansion::types::StepReplacement;
 use crate::expansion::types::{ExpandedFailure, ExpandedPack, Steps};
-use crate::lower::constants::{PlanCount, PlanPoint};
-use crate::lower::types::{PackRule, PlanLoweringError, RuleContext, RuleEmit, WrittenText};
+use crate::lower::constants::PlanCount;
+use crate::lower::constants::PlanPoint;
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
+use crate::lower::types::PackRule;
+use crate::lower::types::RuleContext;
 use crate::operators::interface::OperatorsServicePort;
 use crate::partition::types::BaseUse;
 use instrumentation::{Instruments, MeasurementCount};
-use ryo_operators::{
-    CountMark, OperatorCall, OperatorCatalog, OperatorLookup, OperatorName, OperatorWord,
-    ProbeMark, RuleOrdinal, SelectArguments, SelectSource, StepInputs, StepNumber, UnionArguments,
-};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    Argument, ArgumentValue, Attribution, Call, Expression, FragmentProgram, Joining, LetStep,
-    QuerySource, QuerySpan, RuleProgram, Select, SourceReference, WrittenProgram,
-};
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::StepInputs;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorLookup;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::OperatorWord;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::operator_catalog::types::UnionArguments;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::StepNumber;
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::program::types::FragmentProgram;
+use ryo_ryoql::program::types::LetStep;
+use ryo_ryoql::program::types::WrittenProgram;
+use ryo_ryoql::query_syntax::types::Argument;
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_syntax::types::Call;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_syntax::types::Joining;
+use ryo_ryoql::query_syntax::types::QuerySource;
+use ryo_ryoql::query_syntax::types::Select;
+use ryo_ryoql::query_syntax::types::SourceReference;
+use ryo_ryoql::query_tokens::types::Attribution;
+use ryo_ryoql::query_tokens::types::QuerySpan;
 use ryo_table::table::schema::Shape;
 use ryo_tree::tree_read::types::Presence;
+use std::ops::{Index, RangeFull};
 
 /// Borrowed call-site details for inlining one imported fragment.
 struct FragmentCall<'p> {
@@ -47,87 +75,85 @@ struct FragmentCall<'p> {
     span: QuerySpan,
 }
 
-/// Lends typed calls in step order so a pass can inspect their payloads.
-#[must_use = "Inspecting calls without using them has no effect."]
-pub fn calls(steps: &Steps) -> &[OperatorCall] {
-    &steps.as_ref().calls
-}
-
-/// Lends the current reader list for an input so the cut can follow its consumers.
-#[must_use = "Inspecting readers without using them has no effect."]
-pub fn readers(steps: &Steps, step: StepNumber) -> &[StepNumber] {
-    steps
-        .as_ref()
-        .readers
-        .get(usize::from(step))
-        .map_or(&[], Vec::as_slice)
-}
-
-/// Lends the admitted output shape so frontiers can retain computed columns.
-#[must_use = "Inspecting shape without using it has no effect."]
-pub fn shape(steps: &Steps, step: StepNumber) -> &Shape {
-    let inner = steps.as_ref();
-    inner
-        .shapes
-        .get(usize::from(step))
-        .unwrap_or(&inner.empty_shape)
-}
-
-/// Reports emit use even for a step with readers so passes protect observable results.
-#[must_use = "Inspecting emit presence without using it has no effect."]
-pub fn emitted(steps: &Steps, step: StepNumber) -> Presence {
-    steps
-        .as_ref()
-        .emitted
-        .get(usize::from(step))
-        .copied()
-        .unwrap_or(Presence::Absent)
-}
-
-/// Lends this rule's emit to classify its locality.
-#[must_use = "Inspecting rule emit without using it has no effect."]
-pub fn emit(steps: &Steps, rule: RuleOrdinal) -> &RuleEmit {
-    let inner = steps.as_ref();
-    inner.emits.get(&rule).unwrap_or(&inner.unwritten)
-}
-
-/// Lends direct base uses in operand order so partition can distinguish their provenance.
-#[must_use = "Inspecting base uses without using them has no effect."]
-pub fn bases(steps: &Steps, step: StepNumber) -> &[BaseUse] {
-    steps
-        .as_ref()
-        .bases
-        .get(usize::from(step))
-        .map_or(&[], Vec::as_slice)
-}
-
-/// Installs a shape-preserving rewrite and updates both sides of the affected edges.
-pub fn replace(steps: &mut Steps, step: StepNumber, call: OperatorCall, inputs: StepInputs) {
-    let inner = steps.as_mut();
-    let place = usize::from(step);
-    let Some(slot) = inner.calls.get_mut(place) else {
-        return;
-    };
-    *slot = call;
-    let previous = inner
-        .inputs
-        .get_mut(place)
-        .map(|existing| std::mem::replace(existing, inputs.0.clone()))
-        .unwrap_or_default();
-    for old_input in previous {
-        if let Some(consumers) = inner.readers.get_mut(usize::from(old_input)) {
-            consumers.retain(|&reader| reader != step);
-        }
-    }
-    for new_input in inputs.0 {
-        if let Some(consumers) = inner.readers.get_mut(usize::from(new_input))
-            && !consumers.contains(&step)
-        {
-            consumers.push(step);
-        }
+impl Index<RangeFull> for Steps {
+    type Output = [OperatorCall];
+    fn index(&self, _: RangeFull) -> &Self::Output {
+        &self.as_ref().calls
     }
 }
-
+impl Index<RuleOrdinal> for Steps {
+    type Output = RuleEmit;
+    fn index(&self, rule: RuleOrdinal) -> &Self::Output {
+        let inner = self.as_ref();
+        inner.emits.get(&rule).unwrap_or(&inner.unwritten)
+    }
+}
+impl Index<StepNumber> for Steps {
+    type Output = Shape;
+    fn index(&self, step: StepNumber) -> &Self::Output {
+        let inner = self.as_ref();
+        inner
+            .shapes
+            .get(usize::from(step))
+            .unwrap_or(&inner.empty_shape)
+    }
+}
+impl Index<Readers> for Steps {
+    type Output = [StepNumber];
+    fn index(&self, Readers(step): Readers) -> &Self::Output {
+        self.as_ref()
+            .readers
+            .get(usize::from(step))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+impl Index<Emitted> for Steps {
+    type Output = Presence;
+    fn index(&self, Emitted(step): Emitted) -> &Self::Output {
+        self.as_ref()
+            .emitted
+            .get(usize::from(step))
+            .unwrap_or(&Presence::Absent)
+    }
+}
+impl Index<BaseUses> for Steps {
+    type Output = [BaseUse];
+    fn index(&self, BaseUses(step): BaseUses) -> &Self::Output {
+        self.as_ref()
+            .bases
+            .get(usize::from(step))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+impl Extend<StepReplacement> for Steps {
+    fn extend<T: IntoIterator<Item = StepReplacement>>(&mut self, updates: T) {
+        for StepReplacement { step, call, inputs } in updates {
+            let inner = self.as_mut();
+            let place = usize::from(step);
+            let Some(slot) = inner.calls.get_mut(place) else {
+                continue;
+            };
+            *slot = call;
+            let previous = inner
+                .inputs
+                .get_mut(place)
+                .map(|existing| std::mem::replace(existing, inputs.0.clone()))
+                .unwrap_or_default();
+            for old_input in previous {
+                if let Some(consumers) = inner.readers.get_mut(usize::from(old_input)) {
+                    consumers.retain(|&reader| reader != step);
+                }
+            }
+            for new_input in inputs.0 {
+                if let Some(consumers) = inner.readers.get_mut(usize::from(new_input))
+                    && !consumers.contains(&step)
+                {
+                    consumers.push(step);
+                }
+            }
+        }
+    }
+}
 /// Concrete [`ExpansionServicePort`] service backed by injected collaborators and `Instruments`.
 #[derive(Debug)]
 pub(super) struct ExpansionService<R, P, F, J, C, S, O, A, B, I> {
@@ -151,7 +177,7 @@ where
     J: JoinServicePort,
     C: SelectConditionsServicePort,
     S: StateServicePort,
-    O: OperatorCatalog,
+    O: OperatorCatalogServicePort,
     A: DeduplicationServicePort,
     B: OperatorsServicePort,
     I: Instruments,
@@ -282,7 +308,7 @@ where
             let input_shapes = step_inputs
                 .0
                 .iter()
-                .map(|&src| shape(&expander.steps, src))
+                .map(|&src| &expander.steps[src])
                 .collect::<Vec<_>>();
             self.operators
                 .shape(&call, &input_shapes)
@@ -409,7 +435,7 @@ where
             ArgumentValue::Text(relation) => self.lower_base(
                 expander,
                 context,
-                RelationKeyRef(ryo_ql_syntax::written_literal_text(relation).into()),
+                RelationKeyRef(relation.as_ref()),
                 origin,
                 span,
             ),
@@ -417,7 +443,7 @@ where
                 expander,
                 scope,
                 context,
-                StepBinding(ryo_ql_syntax::word_text_text(word).into()),
+                StepBinding(word.as_ref()),
                 origin,
                 span,
             ),
@@ -425,7 +451,7 @@ where
                 expander,
                 scope,
                 context,
-                StepBinding(ryo_ql_syntax::step_spelling_text(&name.0).into()),
+                StepBinding(name.0.as_ref()),
                 origin,
                 span,
             ),
@@ -456,7 +482,7 @@ where
                 origin,
                 step.span,
             )?;
-            let name = StepBinding(ryo_ql_syntax::step_spelling_text(&step.name.0).into());
+            let name = StepBinding(step.name.0.as_ref());
             let _prev = scope.steps.insert(name, step_num);
         }
         Ok(())
@@ -528,7 +554,7 @@ where
             SourceReference::Relation(relation) => self.lower_base(
                 expander,
                 context,
-                RelationKeyRef(ryo_ql_syntax::written_relation_text(relation).into()),
+                RelationKeyRef(relation.as_ref()),
                 origin,
                 source.span,
             )?,
@@ -536,7 +562,7 @@ where
                 expander,
                 scope,
                 context,
-                StepBinding(ryo_ql_syntax::step_spelling_text(&name.0).into()),
+                StepBinding(name.0.as_ref()),
                 origin,
                 source.span,
             )?,
@@ -556,7 +582,7 @@ where
         call: &'p Call,
         origin: &Attribution,
     ) -> Result<StepNumber, ExpandedFailure> {
-        let operator = OperatorSpelling(ryo_ql_syntax::operation_name_text(&call.name).into());
+        let operator = OperatorSpelling(call.name.as_ref());
         if let Some(&fragment_id) = scope.imports.get(&FragmentAlias(operator.0)) {
             let program = self
                 .parts
@@ -587,7 +613,7 @@ where
         let mut lowered_args = Vec::with_capacity(deduped.len());
         let mut written_inputs = Vec::new();
         for arg in deduped {
-            let name = ArgKeyRef(ryo_ql_syntax::argument_name_text(&arg.name).into());
+            let name = ArgKeyRef(arg.name.as_ref());
             let value = if RELATION_ARGUMENTS.contains(&name.0) && !(name.0 == ARG_FROM && is_rows)
             {
                 let step = self
@@ -663,7 +689,7 @@ where
         let fragment = invocation.fragment;
         let mut inputs = Vec::with_capacity(fragment.inputs.len());
         for input in &fragment.inputs {
-            let input_name = ArgKeyRef(ryo_ql_syntax::written_name_text(&input.name).into());
+            let input_name = ArgKeyRef(input.name.as_ref());
             let arg = self
                 .parts
                 .fragments
@@ -702,8 +728,7 @@ where
             &fragment.steps,
             invocation.origin,
         )?;
-        let result_name =
-            StepBinding(ryo_ql_syntax::step_spelling_text(&fragment.result.step.0).into());
+        let result_name = StepBinding(fragment.result.step.0.as_ref());
         let result_step = self
             .parts
             .scopes
@@ -725,7 +750,7 @@ where
     J: JoinServicePort,
     C: SelectConditionsServicePort,
     S: StateServicePort,
-    O: OperatorCatalog + Send + Sync,
+    O: OperatorCatalogServicePort + Send + Sync,
     A: DeduplicationServicePort,
     B: OperatorsServicePort,
     I: Instruments,

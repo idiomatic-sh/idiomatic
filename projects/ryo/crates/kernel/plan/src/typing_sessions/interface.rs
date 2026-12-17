@@ -1,6 +1,6 @@
 //! Session contracts for the owner of a borrowed statement checker.
 
-use crate::typing::types::{PreparedTyping, TypedQuery, TypingRefusal};
+use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort;
 use instrumentation::Instruments;
 
 /// Bind a fresh statement checker for a single query.
@@ -13,14 +13,4 @@ pub trait TypingSessionsServicePort: Send + Sync {
 
     /// Bind all checks to the session's recorder.
     fn session(&self) -> impl StatementTypingServicePort;
-}
-
-/// Check the program in declaration order against prepared catalog and vocabulary data.
-pub trait StatementTypingServicePort {
-    /// Check the prepared query and report its step count and output headings.
-    ///
-    /// # Errors
-    ///
-    /// Return the first fault and the number of steps typed before the refusal.
-    fn run_typing(&self, prepared: PreparedTyping<'_>) -> Result<TypedQuery, TypingRefusal>;
 }

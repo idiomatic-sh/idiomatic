@@ -1,16 +1,24 @@
 //! Unfolding of 1-to-1 unfiltered `Select(Base, ..., Every)` projections directly onto `Base`.
+use super::interface::UnfoldServicePort;
+use crate::expansion::types::PlanRelation;
 use crate::expansion::types::Steps;
+use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort;
 use crate::lower::concepts::unfold::types::BaseProj;
-use crate::lower::interface::ProjectionColumnsServicePort;
-use crate::lower::types::{PlanRelation, ProjectedColumns};
+use crate::lower::types::ProjectedColumns;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_operators::operator_catalog::service as operator_catalog;
-use ryo_operators::{
-    CountMark, OperatorCall, PlanExpression, ProbeMark, RowCondition, SelectItem, SelectedColumns,
-    SourceAlias, StepNumber,
-};
-use ryo_table::table::types::{ColumnName, Count, NameText};
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::steps::types::StepNumber;
+use ryo_table::table::types::ColumnName;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::Presence;
 
 /// Collect all 1-to-1 unfiltered `Select(Base, ..., Every)` projections eligible for unfolding.
@@ -46,7 +54,7 @@ fn collect_base_projections(
             continue;
         };
         let base_cols = plan_rel.shape.as_ref();
-        let items = operator_catalog::items(shared);
+        let items = shared.as_ref();
         let mut col_map: FxHashMap<ColumnName, ColumnName> = FxHashMap::default();
         let mut seen_src: FxHashSet<ColumnName> = FxHashSet::default();
         let mut valid = true;
@@ -108,26 +116,28 @@ fn collect_base_projections(
 
 /// Unfold one-to-one projections before interning each batch of steps.
 #[derive(Debug)]
-pub(crate) struct BaseProjections<'i, I, N> {
+pub(super) struct UnfoldService<I, N> {
     /// Shared with the lowering service.
-    instruments: &'i I,
+    instruments: I,
     /// Normalization operations required by this pass.
     normalization: N,
 }
 
-impl<'i, I: Instruments, N: ProjectionColumnsServicePort> BaseProjections<'i, I, N> {
+impl<I: Instruments, N: ProjectionColumnsServicePort> UnfoldService<I, N> {
     /// Bind the recorder and normalization contract for this pass.
-    pub(crate) const fn new(instruments: &'i I, normalization: N) -> Self {
+    pub(super) const fn new(instruments: I, normalization: N) -> Self {
         Self {
             instruments,
             normalization,
         }
     }
+}
 
+impl<I: Instruments, N: ProjectionColumnsServicePort> UnfoldServicePort for UnfoldService<I, N> {
     /// Unfold single-source `Select` steps reading an unfiltered 1-to-1 `Select(Base, ..., Every)`
     /// projection so filtered scans read `Base` directly (eliminating dead unfiltered projections and
     /// enabling cross-rule CSE across direct-base and helper-projected queries).
-    pub(crate) fn unfold_base_projections(
+    fn unfold_base_projections(
         &self,
         steps: &mut Steps,
         relations: &[PlanRelation],
@@ -162,7 +172,7 @@ impl<'i, I: Instruments, N: ProjectionColumnsServicePort> BaseProjections<'i, I,
                 let SelectedColumns::Items(shared) = &select.columns else {
                     continue;
                 };
-                let items = operator_catalog::items(shared);
+                let items = shared.as_ref();
                 let cols_valid = self.normalization.projected_columns(select, &proj.col_map);
                 if cols_valid == Presence::Absent {
                     continue;

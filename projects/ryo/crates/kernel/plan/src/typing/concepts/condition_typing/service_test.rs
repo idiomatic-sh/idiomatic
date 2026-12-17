@@ -1,24 +1,26 @@
 //! Unit tests for filter conditions, scalar operand typing, and vocabulary checks.
-use super::interface::ConditionsServicePort;
+use super::interface::ConditionTypingServicePort;
+use crate::cases;
 use crate::cases::TestEventLog;
-use crate::lower::types::WrittenText;
-use crate::typing::concepts::checks::service as checks;
+use crate::cases_test::graph as setup;
+use crate::cases_test::lower_fixture;
+use crate::lower::errors::WrittenText;
+use crate::typing::concepts::checks::interface::ChecksServicePort as _;
+
 use crate::typing::errors::TypingError;
 use crate::typing::types::{ArgWord, OperandKind};
-use crate::{cases, lower_fixture};
 use instrumentation::Off;
-use ryo_ryoql::{Condition, Expression, WrittenOperand};
+use ryo_ryoql::query_syntax::types::Condition;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_syntax::types::WrittenOperand;
 use ryo_table::table::types::CellKind;
 
 #[test]
 fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
     let log = TestEventLog::default();
-    let owner = super::factory::new(&log);
-    let point = "ryo_plan::typing::concepts::conditions::service::check_conditions";
-    let fields = vec![crate::typing::concepts::checks::service::open_col(
-        ArgWord(String::from("kind")),
-        CellKind::Symbol,
-    )];
+    let owner = super::factory::new(setup::checks(log.clone()), log.clone());
+    let point = "ryo_plan::typing::concepts::condition_typing::service::check_conditions";
+    let fields = vec![setup::checks(Off).open_col(ArgWord(String::from("kind")), CellKind::Symbol)];
     let ok = cases::check_query(
         "let n = select id, file, span from \"syntax-tree\" where kind = \"alpha-root\";\n\
          emit n subject \"file\" key(\"span\");",
@@ -53,10 +55,10 @@ fn check_conditions_accepts_text_equality_and_refuses_kind_mismatch() {
 
 #[test]
 fn conditions_contract() {
-    check(&super::factory::new(&Off));
+    check(&super::factory::new(setup::checks(Off), Off));
 }
 
-fn check(service: &impl ConditionsServicePort) {
+fn check(service: &impl ConditionTypingServicePort) {
     let query = cases::check_query(
         r#"let n = select file, span from "syntax-tree" where lower(kind) = "text";
 emit n subject file key(span);"#,
@@ -71,10 +73,7 @@ emit n subject file key(span);"#,
     let WrittenOperand::Function(applied) = &filter.left else {
         panic!("expected function")
     };
-    let fields = [checks::open_col(
-        ArgWord("kind".to_owned()),
-        CellKind::Symbol,
-    )];
+    let fields = [setup::checks(Off).open_col(ArgWord("kind".to_owned()), CellKind::Symbol)];
     let missing = TypingError::UnknownColumn {
         name: WrittenText::from("kind".to_owned()),
         span: state.span,

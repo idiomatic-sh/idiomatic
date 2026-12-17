@@ -3,14 +3,16 @@ use crate::expansion::concepts::state::types::RollbackMark;
 use crate::expansion::concepts::state::types::{PackExpander, ProgramScope};
 use crate::expansion::interface::ExpandRequest;
 use crate::expansion::types::ExpandedFailure;
+use crate::expansion::types::RuleEmit;
 use crate::expansion::types::{ExpandedRule, ExpandedUnplanned};
-use crate::lower::types::{PackRule, RuleEmit};
-use crate::lower::types::{RuleContext, WrittenText};
+use crate::lower::errors::WrittenText;
+use crate::lower::types::PackRule;
+use crate::lower::types::RuleContext;
 use ryo_relations::catalog::types::Relation;
-use ryo_ryoql::WrittenProgram;
+use ryo_ryoql::program::types::WrittenProgram;
 /// Action after the first attempt to lower an observer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ObserverAction {
+pub enum ObserverAction {
     /// Preserve the attempted rule outcome.
     Record,
     /// Discard tentative steps and retry when producers are visible.
@@ -18,7 +20,7 @@ pub(crate) enum ObserverAction {
 }
 
 /// Pack expansion: initialization, rollback, rule recording, and emit building.
-pub(crate) trait PackServicePort: Send + Sync {
+pub trait PackServicePort: Send + Sync {
     /// Construct a fresh [`PackExpander`] for one expansion pass.
     fn begin_pack<'a>(
         &self,

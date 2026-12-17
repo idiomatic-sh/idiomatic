@@ -1,9 +1,12 @@
 //! Analyze row multiplicity and semijoin candidates.
 use super::types::{JoinTestPolicy, KeptSource, MultiplicityView, ProbePatch, RowBehavior, Worked};
 use crate::expansion::types::Steps;
-use ryo_operators::{OperatorCall, SelectArguments, SourceOrdinal, StepNumber};
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::SourceOrdinal;
+use ryo_operators::steps::types::StepNumber;
 /// Analyze row multiplicity and semijoin candidates.
-pub(crate) trait ReachabilityServicePort: Send + Sync {
+pub trait ReachabilityServicePort: Send + Sync {
     /// Return the probed (non-kept) source ordinal of a two-source select.
     fn probed_source(&self, kept: KeptSource) -> SourceOrdinal;
     /// Classify whether `step` passes each row of its `from` input through independently.

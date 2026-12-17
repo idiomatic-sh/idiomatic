@@ -6,7 +6,7 @@ use crate::expansion::concepts::select_conditions::interface::SelectConditionsSe
 use instrumentation::Instruments;
 
 /// Bind the caller’s recorder and selected collaborators.
-pub(crate) fn new(
+pub fn new(
     instruments: impl Instruments,
     conditions: impl SelectConditionsServicePort,
     fragments: impl FragmentStatementsServicePort,

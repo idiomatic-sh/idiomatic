@@ -2,10 +2,11 @@
 
 use crate::typing::errors::TypingError;
 use crate::typing::types::{OpName, TypedStep, TypingState};
-use ryo_ryoql::{Call, StepName};
+use ryo_ryoql::query_syntax::types::Call;
+use ryo_ryoql::query_tokens::types::StepName;
 
 /// Infer types for grouping, ordering, rendering and span operators.
-pub(crate) trait GroupingServicePort {
+pub trait GroupingServicePort {
     /// Type `span-bounds`.
     fn type_span_bounds(
         &self,

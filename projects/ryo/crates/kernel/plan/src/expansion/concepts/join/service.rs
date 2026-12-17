@@ -7,14 +7,25 @@ use crate::expansion::concepts::select_conditions::interface::SelectConditionsSe
 use crate::expansion::concepts::state::types::{AliasText, ColumnText, ProgramScope};
 use crate::expansion::constants::{JOIN_LEFT_ALIAS, JOIN_RIGHT_ALIAS};
 use crate::expansion::types::ExpandedFailure;
-use crate::lower::types::{PlanLoweringError, WrittenText};
+use crate::lower::errors::PlanLoweringError;
+use crate::lower::errors::WrittenText;
 use instrumentation::Instruments;
-use ryo_operators::{
-    AliasName, Comparator, CountMark, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression,
-    ProbeMark, RowComparison, SelectArguments, SelectItem, SelectSource, SelectedColumns,
-    SourceAlias, StepNumber,
-};
-use ryo_ryoql::Argument;
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::StepNumber;
+use ryo_ryoql::query_syntax::types::Argument;
 use ryo_table::table::types::ColumnName;
 
 /// Translate named join arguments into two-source select expressions.

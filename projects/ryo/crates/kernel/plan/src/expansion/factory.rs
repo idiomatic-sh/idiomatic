@@ -10,12 +10,12 @@ use crate::expansion::concepts::select_conditions::interface::SelectConditionsSe
 use crate::expansion::concepts::state::interface::StateServicePort;
 use crate::operators::interface::OperatorsServicePort;
 use instrumentation::Instruments;
-use ryo_operators::OperatorCatalog;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 
 /// Bind the pack graph, operator policy and recorder.
-pub(crate) fn new<R, P, F, J, C, S>(
+pub fn new<R, P, F, J, C, S>(
     parts: ExpansionParts<R, P, F, J, C, S>,
-    operators: impl OperatorCatalog + Send + Sync,
+    operators: impl OperatorCatalogServicePort + Send + Sync,
     arguments: impl DeduplicationServicePort,
     calls: impl OperatorsServicePort,
     instruments: impl Instruments,

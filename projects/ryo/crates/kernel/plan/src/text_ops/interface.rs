@@ -1,8 +1,9 @@
 //! Build span, text and tree operator calls.
 
 use crate::arguments::types::GivenArgs;
-use crate::lower::types::PlanLoweringError;
-use ryo_operators::{OperatorCall, OperatorName};
+use crate::lower::errors::PlanLoweringError;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorName;
 
 /// Build span, text and tree operator calls.
 pub trait TextOpsServicePort: Send + Sync {

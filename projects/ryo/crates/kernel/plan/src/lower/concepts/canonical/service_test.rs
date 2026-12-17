@@ -1,17 +1,31 @@
 //! Unit tests for predicate canonicalization and alpha-equivalence.
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::lower::interface::{
-    MergeKeyServicePort, ProjectionColumnsServicePort, ScanConditionServicePort,
-    SelectNormalizationServicePort,
-};
+use crate::lower::concepts::canonical::interface::MergeKeyServicePort;
+use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort;
+use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
+use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
 use crate::lower::types::ProjectedColumns;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_operators::{
-    AliasName, Comparator, CountMark, ExpressionColumn, ExpressionPair, LiteralText, PlanConstant,
-    PlanExpression, PlanNumber, ProbeMark, RowComparison, RowCondition, SelectArguments,
-    SelectItem, SelectSource, SelectedColumns, SourceAlias, StepNumber, WholeNumber,
-};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::steps::types::StepNumber;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::ColumnName;
 use ryo_tree::tree_read::types::Presence;
@@ -45,7 +59,7 @@ fn neq_text(alias: SourceAlias, col: &str, val: &str) -> PlanExpression {
 
 #[test]
 fn predicate_canonicalization_merges_or_into_in_and_preserves_not_equal_null_semantics() {
-    let owner = super::factory::new(&Off);
+    let owner = super::factory::new(Off);
     let or_form = PlanExpression::Or(ExpressionPair {
         left: Box::new(eq_text(SourceAlias::Unwritten, "kind", "alpha-item")),
         right: Box::new(eq_text(SourceAlias::Unwritten, "kind", "alpha-root")),
@@ -86,7 +100,7 @@ fn predicate_canonicalization_merges_or_into_in_and_preserves_not_equal_null_sem
 
 #[test]
 fn alpha_equivalence_merges_distinct_source_aliases_but_not_mismatched_unknown_alias() {
-    let owner = super::factory::new(&Off);
+    let owner = super::factory::new(Off);
     let key = |src_alias: SourceAlias, col_alias: SourceAlias| {
         let mut select = SelectArguments {
             sources: vec![SelectSource {
@@ -164,7 +178,7 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
 
     let mut preserve_copy = select.clone();
     let log = TestEventLog::default();
-    let owner = super::factory::new(&log);
+    let owner = super::factory::new(log.clone());
     let point = crate::cases::NORMALIZE_SELECT;
     assert_eq!(count_enters(&log.events(), point), 0);
     owner.normalize_select(&mut select, std::slice::from_ref(&source_shape));
@@ -176,7 +190,7 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
     let SelectedColumns::Items(shared) = &select.columns else {
         panic!("expected listed columns");
     };
-    let items = ryo_operators::operator_catalog::service::items(shared);
+    let items = shared.as_ref();
     assert_eq!(items.len(), 2);
     assert_eq!(
         items[0].value,
@@ -209,7 +223,7 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
     let SelectedColumns::Items(preserved_shared) = &preserve_copy.columns else {
         panic!("expected listed columns");
     };
-    let preserved_items = ryo_operators::operator_catalog::service::items(preserved_shared);
+    let preserved_items = preserved_shared.as_ref();
     assert_eq!(preserved_items.len(), 2);
     assert_eq!(
         preserved_items[0].value,
@@ -224,7 +238,7 @@ fn single_source_canonicalization_preserves_unwritten_literal_fallback() {
 
 #[test]
 fn canonical_contract() {
-    check(&super::factory::new(&Off));
+    check(&super::factory::new(Off));
 }
 
 fn check(
@@ -274,7 +288,7 @@ fn check(
     let _previous = projection.insert(kind.clone(), ColumnName::from("category".to_owned()));
     let projection = ProjectedColumns(projection);
     assert_eq!(
-        projection.iter().collect::<Vec<_>>(),
+        projection.0.iter().collect::<Vec<_>>(),
         [(&kind, &ColumnName::from("category".to_owned()))]
     );
     assert_eq!(
@@ -310,7 +324,7 @@ fn check(
 
 #[test]
 fn helper_projection_requires_one_matching_source_in_every_reference() {
-    let service = super::factory::new(&Off);
+    let service = super::factory::new(Off);
     let alias = SourceAlias::Written(AliasName::from("helper".to_owned()));
     let second = SourceAlias::Written(AliasName::from("other".to_owned()));
     let mut columns = FxHashMap::default();
@@ -372,7 +386,7 @@ fn helper_projection_requires_one_matching_source_in_every_reference() {
 
 #[test]
 fn membership_lists_compare_by_first_difference_then_length() {
-    let service = super::factory::new(&Off);
+    let service = super::factory::new(Off);
     let has = |values: &[&str]| {
         PlanExpression::In(ExpressionPair {
             left: Box::new(col_expr(SourceAlias::Unwritten, "kind")),
@@ -394,7 +408,7 @@ fn membership_lists_compare_by_first_difference_then_length() {
 
 #[test]
 fn pure_conjunction_orders_expression_variants_and_literal_kinds() {
-    let service = super::factory::new(&Off);
+    let service = super::factory::new(Off);
     let both = |left, right| {
         PlanExpression::And(ExpressionPair {
             left: Box::new(left),

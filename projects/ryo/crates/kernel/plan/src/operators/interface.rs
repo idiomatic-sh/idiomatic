@@ -1,8 +1,10 @@
 //! Build typed operator calls and reject unconsumed arguments.
 
 use crate::arguments::types::{LoweredArg, OperatorSpelling};
-use crate::lower::types::PlanLoweringError;
-use ryo_operators::{OperatorCall, OperatorLookup, StepNumber};
+use crate::lower::errors::PlanLoweringError;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorLookup;
+use ryo_operators::steps::types::StepNumber;
 
 /// Build typed operator calls and reject unconsumed arguments.
 pub trait OperatorsServicePort: Send + Sync {

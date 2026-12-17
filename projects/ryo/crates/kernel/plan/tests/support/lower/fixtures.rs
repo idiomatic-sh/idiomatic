@@ -1,148 +1,64 @@
-//! Construct the lowering graph for the crate’s unit tests.
-use crate::arguments::interface::ArgumentsServicePort;
-use crate::cases::{TestEventLog, TestSyntaxEnv};
-use crate::expansion::interface::ExpansionServicePort;
-use crate::kind_check::interface::KindCheck;
-use crate::lower::interface::{
-    CanonicalServicePort, LowerServicePort, MergeServicePort, MergeSessionsServicePort,
-};
-use crate::lower::types::{
-    LowerParts, PackPrograms, PackRule, RuleContext, RuleId, RuleRole, WrittenText,
-};
-use crate::operators::interface::OperatorsServicePort;
-use crate::partition::interface::PartitionServicePort;
-use crate::passes::interface::PassesServicePort;
-use crate::typing::interface::TypingServicePort;
-use crate::typing::types::{ClosedWordSet, NativeEdges, TypedStep, TypingState};
-use crate::{KindCheckService, cases};
-use instrumentation::{Instruments, Off};
-use ryo_operators::{
-    CompareService, FunctionItems, OperatorCatalogService, OperatorItems, RuleOrdinal, StepScope,
-};
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::{Catalog as _, CatalogServicePort as _};
-use ryo_relations::catalog::types::{NameRef, RelationLookup, RowScope, TreeReading};
-use ryo_relations::description::interface::Description as _;
-use ryo_relations::description::types::{ColumnDescription, RelationName};
+use crate::cases::TestEventLog;
+use crate::cases_test::graph;
+use crate::expansion::types::RuleRole;
+use crate::lower::errors::WrittenText;
+use crate::lower::interface::LowerServicePort;
+use crate::lower::schema::RuleId;
+use crate::lower::types::PackPrograms;
+use crate::lower::types::PackRule;
+use crate::lower::types::RuleContext;
+use crate::typing::types::ClosedWordSet;
+use crate::typing::types::NativeEdges;
+use crate::typing::types::TypedStep;
+use crate::typing::types::TypingState;
+use instrumentation::Off;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::types::NameRef;
+use ryo_relations::catalog::types::RelationLookup;
+use ryo_relations::catalog::types::RowScope;
+use ryo_relations::catalog::types::TreeReading;
+use ryo_relations::description::interface::DescriptionServicePort as _;
+use ryo_relations::description::types::ColumnDescription;
+use ryo_relations::description::types::RelationName;
 use ryo_relations::terms::interface::TermsServicePort as _;
 use ryo_relations::terms::types::Vocabulary;
-use ryo_ryoql::check::service as check;
+use ryo_ryoql::check::types::CheckedQuery;
 use ryo_ryoql::parse::interface::ParseServicePort as _;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    ArgumentValue, CheckedQuery, Expression, Joining, ParsedModules, QuerySourceId, QueryText,
-    QueryView, RuleProgram, RuleText, RyoQlSyntaxService, SourceReference,
+use ryo_ryoql::parse::types::ParsedModules;
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::query_syntax::types::ArgumentValue;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_syntax::types::Joining;
+use ryo_ryoql::query_syntax::types::SourceReference;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QueryText;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::{
+    schema::{QueryModuleCatalog, QueryModuleSource},
+    types::ModuleText,
 };
 use ryo_table::table::types::ColumnName;
 use std::collections::HashMap;
 
-/// Components selected for one planner, shared across all its merge sessions.
-struct PlannerFixture<I, N> {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<Off>,
-    /// Recorder for the merge session itself.
-    instruments: I,
-    /// Normalization service bound at fixture construction.
-    normalization: N,
-}
-
-impl<I, N> MergeSessionsServicePort for PlannerFixture<I, N>
-where
-    I: Instruments,
-    N: CanonicalServicePort + Clone + Send + Sync,
-{
-    fn merge(&self) -> impl MergeServicePort {
-        crate::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            self.normalization.clone(),
-        ))
-        .merge()
-    }
-}
-
-/// Assemble the production lowerer with the test's selected normalization, passes and partition.
-pub(crate) fn lower_with<I, N, P, R>(
-    kit: I,
-    normalization: N,
-    passes: P,
-    partition: R,
-) -> impl LowerServicePort
-where
-    I: Instruments,
-    N: CanonicalServicePort + Clone + Send + Sync,
-    P: PassesServicePort,
-    R: PartitionServicePort,
-{
-    crate::factory::new(lower_parts(kit, normalization, passes, partition)).lower()
-}
-
-/// Select the same graph for the local contract and the public composition boundary.
-pub(crate) fn lower_parts<I, N, P, R>(
-    kit: I,
-    normalization: N,
-    passes: P,
-    partition: R,
-) -> LowerParts<
-    impl MergeSessionsServicePort,
-    impl ExpansionServicePort,
-    impl KindCheck,
-    impl TypingServicePort,
-    P,
-    R,
-    I,
->
-where
-    I: Instruments,
-    N: CanonicalServicePort + Clone + Send + Sync,
-    P: PassesServicePort,
-    R: PartitionServicePort,
-{
-    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
-    LowerParts {
-        sessions: PlannerFixture {
-            catalog: CatalogService,
-            operators: operators.clone(),
-            instruments: kit.clone(),
-            normalization,
-        },
-        expand: expansion(CatalogService, operators, kit.clone()),
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), Off),
-            kit.clone(),
-        ),
-        typing: crate::factory::new((
-            ryo_relations::factory::new(kit.clone()).catalog(),
-            crate::factory::new(kit.clone()).sessions(),
-        ))
-        .typing(),
-        passes,
-        partition,
-        instruments: kit,
-    }
-}
-
-/// Build a lowerer with real lower-layer services and `Off` instrumentation.
 pub(crate) fn lower_service() -> impl LowerServicePort {
-    lower_with(
+    graph::lower_with(
         Off,
-        crate::factory::new(&Off).canonical(),
-        crate::factory::new(Off).passes(),
-        crate::factory::new(Off).partition(),
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        graph::passes(Off),
+        graph::partition(Off),
     )
 }
 
 /// Build a lowerer recording all plan events into `log`.
 pub(crate) fn recording_lower_service(log: &TestEventLog) -> impl LowerServicePort {
-    lower_with(
+    graph::lower_with(
         log.clone(),
-        crate::factory::new(log).canonical(),
-        crate::factory::new(log.clone()).passes(),
-        crate::factory::new(log.clone()).partition(),
+        ryo_plan::lower::concepts::canonical::factory::new(log.clone()),
+        graph::passes(log.clone()),
+        graph::partition(log.clone()),
     )
 }
 
@@ -153,24 +69,18 @@ fn query_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
         match &step.expression {
             Expression::Select(select) => {
                 if let SourceReference::Relation(rel) = &select.from.reference {
-                    names.push(NameRef::from(<&str>::from(
-                        ryo_ql_syntax::written_relation_text(rel),
-                    )));
+                    names.push(NameRef::from(<&str>::from(rel.as_ref())));
                 }
                 if let Joining::Joined(join) = &select.join
                     && let SourceReference::Relation(rel) = &join.source.reference
                 {
-                    names.push(NameRef::from(<&str>::from(
-                        ryo_ql_syntax::written_relation_text(rel),
-                    )));
+                    names.push(NameRef::from(<&str>::from(rel.as_ref())));
                 }
             }
             Expression::Call(call) => {
                 for arg in &call.arguments {
                     if let ArgumentValue::Text(rel) = &arg.value {
-                        names.push(NameRef::from(<&str>::from(
-                            ryo_ql_syntax::written_literal_text(rel),
-                        )));
+                        names.push(NameRef::from(<&str>::from(rel.as_ref())));
                     }
                 }
             }
@@ -179,23 +89,19 @@ fn query_relation_names(query: &CheckedQuery) -> Vec<NameRef<'_>> {
     for contract in &query.linked.fragment_contracts {
         for input in &contract.inputs {
             if let ArgumentValue::Text(rel) = &input.value {
-                names.push(NameRef::from(<&str>::from(
-                    ryo_ql_syntax::written_literal_text(rel),
-                )));
+                names.push(NameRef::from(<&str>::from(rel.as_ref())));
             }
         }
     }
     for obs in &query.observations {
-        names.push(NameRef::from(<&str>::from(
-            check::observation_binding_name_text(&obs.name),
-        )));
+        names.push(NameRef::from(<&str>::from(obs.name.as_ref())));
     }
     names
 }
 
 /// Build a pre-resolved [`TypingState`] backed by the built-in catalog, descriptions, and terms.
 pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
-    let catalog = ryo_relations::factory::new(Off).catalog();
+    let catalog = graph::relations(Off);
     let description = catalog.description();
     let terms = catalog.terms();
     let mut steps = Vec::with_capacity(query.hosted.len() + query.linked.steps.len());
@@ -275,10 +181,7 @@ pub(crate) fn typing_state(query: &CheckedQuery) -> TypingState<'_> {
 
 /// Parse one RyoQL rule document.
 pub(crate) fn parse_rule(source: &str) -> RuleProgram {
-    let parser = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<TestSyntaxEnv>::new(cases::grammar(), Off),
-        Off,
-    );
+    let parser = ryo_ryoql::factory::new(graph::reader(Off), Off);
     let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
     parser
         .rules(&[&rule_text])
@@ -289,14 +192,19 @@ pub(crate) fn parse_rule(source: &str) -> RuleProgram {
 
 /// Parse a slice of `(module_id, source)` fragment documents.
 pub(crate) fn parse_modules(modules: &[(&str, &str)]) -> ParsedModules {
-    let parser = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<TestSyntaxEnv>::new(cases::grammar(), Off),
-        Off,
-    );
-    let catalog = ryo_ql_syntax::query_module_catalog_try_new(modules.iter().map(|&(id, src)| {
-        ryo_ql_syntax::query_module_source_try_new(id.into(), src.into())
-            .expect("valid fixture module")
-    }))
+    let parser = ryo_ryoql::factory::new(graph::reader(Off), Off);
+    let catalog = QueryModuleCatalog::try_from(
+        modules
+            .iter()
+            .map(|&(id, src)| {
+                QueryModuleSource::try_from(ModuleText {
+                    id: id.into(),
+                    text: src.into(),
+                })
+                .expect("valid fixture module")
+            })
+            .collect::<Vec<_>>(),
+    )
     .expect("distinct fixture module ids");
     parser.modules(&catalog).expect("parsed fixture modules")
 }
@@ -319,31 +227,4 @@ pub(crate) fn single_pack(id: &str, source: &str) -> PackPrograms {
         rules: vec![pack_rule(0, id, source)],
         fragments: parse_modules(&[]),
     }
-}
-
-/// Wire the row parser and text builder to the same argument policy.
-pub(crate) fn operator_calls<I>(
-    arguments: impl ArgumentsServicePort + Clone,
-    kit: I,
-) -> impl OperatorsServicePort
-where
-    I: Instruments,
-{
-    let parsers = crate::factory::new((arguments.clone(), kit.clone())).parsers();
-    let text = crate::factory::new((arguments.clone(), parsers.clone(), kit.clone())).text_ops();
-    crate::factory::new((arguments, parsers, text, kit)).operator_calls()
-}
-
-/// Build the fixture expander with the selected instruments.
-pub(crate) fn expansion<I>(
-    catalog: CatalogService,
-    operators: OperatorCatalogService<Off>,
-    kit: I,
-) -> impl ExpansionServicePort
-where
-    I: Instruments,
-{
-    let arguments = crate::factory::new(kit.clone()).arguments();
-    let calls = operator_calls(arguments.clone(), kit.clone());
-    crate::factory::new((catalog, operators, arguments, calls, kit)).expansion()
 }
