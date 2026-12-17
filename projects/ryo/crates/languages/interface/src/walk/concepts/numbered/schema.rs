@@ -2,7 +2,7 @@
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::errors::FixedNamesError;
 use crate::author::schema::CheckedNames;
-use crate::author::concepts::fixed_words::interface::FixedWordsServicePort as _;
+use crate::author::interface::AuthorServicePort as _;
 use crate::connection::concepts::fillers::interface::FillersServicePort as _;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
@@ -102,6 +102,6 @@ where
     D: Dictionaries<Instruments = I>,
 {
     fn from((words, kit, names): (&D, &I, CheckedNames<'_>)) -> Self {
-        Self(crate::author::concepts::fixed_words::factory::new(words.clone(), kit.clone()).freeze(names))
+        Self(crate::author::factory::new(words.clone(), kit.clone()).freeze(names))
     }
 }

@@ -2,7 +2,7 @@
 
 use super::service::RegistrationService;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
-use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::types::LanguageConnection;
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use crate::walk::concepts::numbered::interface::{LanguageRegistration, RegistrationServicePort};

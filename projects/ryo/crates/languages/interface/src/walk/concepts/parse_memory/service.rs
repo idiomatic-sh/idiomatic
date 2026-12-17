@@ -15,8 +15,8 @@ use crate::author::types::{
     ByteSlice, Bytes, FilePath, GivenProjectInventory, ObservedEntries, ProjectSearchScope,
     Repository, RootPath, SourcePath,
 };
-use crate::connection::concepts::language_connection::interface::NumberedReaderServicePort as NumberedReader;
-use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::interface::NumberedReaderServicePort as NumberedReader;
+use crate::connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::types::{
     ManifestFile, ManifestText, PerFileSupport, ProjectRequest,
 };
@@ -39,7 +39,7 @@ use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::FileSummary;
 
 use crate::connection::concepts::facts::interface::FileFactsServicePort;
-use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
+use crate::connection::interface::WalkEngineServicePort;
 use crate::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, NumberedConsumerServicePort, VisitServicePort as _,
 };

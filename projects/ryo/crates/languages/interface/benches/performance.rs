@@ -14,7 +14,7 @@ use ryo_language::author::concepts::{diagnostics, token_words};
 use ryo_language::author::types::{PrimaryFileRole, ProjectDependencies};
 use ryo_language::connection::concepts::fixed;
 use ryo_language::walk::concepts::bound_walk::concepts::walk_provider::interface::BoundWalkServicePort as _;
-use ryo_language::walk::concepts::fill_key::interface::FillKeyServicePort as _;
+use ryo_language::walk::interface::WalkServicePort as _;
 use ryo_language::walk::concepts::walk_dependencies::interface::WalkDependenciesServicePort;
 use ryo_relations::catalog::types::Column;
 use ryo_replay::ComponentKit;
@@ -34,7 +34,7 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
 use ryo_language::author::concepts::targets::types::WrittenTarget;
 use ryo_language::author::types::{ByteSlice, SourcePath};
-use ryo_language::project::concepts::inputs::interface::InputsServicePort as _;
+use ryo_language::project::interface::ProjectServicePort as _;
 use ryo_language::walk::concepts::numbered::types::OrdinaryRegistration;
 use ryo_replay::{ReplayError, Suite};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
@@ -669,7 +669,7 @@ where
 impl WalkRequestsKeyReplay{
 /// Select a typed key ordinal for the captured provider declaration.
 pub(crate) fn measure_key(kit: &ComponentKit, declared: &[Column], requested: Column) -> Count {
-    ryo_language::walk::concepts::fill_key::factory::new(kit).key_ordinal(declared, requested)
+    ryo_language::walk::factory::new(kit).key_ordinal(declared, requested)
 }
 
 }

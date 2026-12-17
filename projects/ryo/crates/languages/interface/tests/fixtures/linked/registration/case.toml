@@ -6,7 +6,7 @@ workload = "Install one checked language walk and its project engine as a shared
 producer = "Handwritten registration for the connection test adapter. The expected lines give the language name, build, walk kind count, ordered project manifests and shared ownership of both engines."
 
 [components]
-"language.connection.register" = "src/connection/concepts/language_connection/service.rs"
+"language.connection.register" = "src/connection/service.rs"
 
 [operations]
 "language.connection.register" = 1

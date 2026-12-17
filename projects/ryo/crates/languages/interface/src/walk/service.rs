@@ -1,5 +1,5 @@
 //! Macros expanding per-relation `Fillers` methods, `fills!` items, and `FactSource` fill arms.
-use super::interface::FillKeyServicePort;
+use super::interface::WalkServicePort;
 use crate::walk::concepts::walk_provider::interface::WalkScratchServicePort;
 use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
 use instrumentation::{Instruments, PointName};
@@ -13,19 +13,19 @@ impl WalkScratchServicePort for EmptyScratchReader {
 
 /// Select the declared fill arm for a key supplied by the reader.
 #[derive(Debug)]
-pub(super) struct FillKeyService<'i, I: Instruments> {
+pub(super) struct WalkService<'i, I: Instruments> {
     /// Worker that requested the keyed relation.
     instruments: &'i I,
 }
 
-impl<'i, I: Instruments> FillKeyService<'i, I> {
+impl<'i, I: Instruments> WalkService<'i, I> {
     /// Borrow the worker for this dispatch.
     #[must_use = "use the bound service to select a keyed fill"]
     pub(super) const fn new(instruments: &'i I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> FillKeyServicePort for FillKeyService<'_, I> {
+impl<I: Instruments> WalkServicePort for WalkService<'_, I> {
     /// Return the one-based arm ordinal for this column, or zero for an undeclared column.
     #[inline]
     #[must_use = "the ordinal selects which provider arm can fill this request"]
@@ -34,7 +34,7 @@ impl<I: Instruments> FillKeyServicePort for FillKeyService<'_, I> {
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(FillKeyService.key_ordinal)
+                stringify!(WalkService.key_ordinal)
             )),
             || {
                 Count::from(
@@ -180,7 +180,7 @@ macro_rules! fills {
         ) {
             let $worker: &Self::Instruments = $selected;
             let rows=&mut *$this.output;
-            let selected = $crate::walk::concepts::fill_key::interface::FillKeyServicePort::key_ordinal(&$crate::walk::concepts::fill_key::factory::new($worker),<Self as $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort>::KEYS, column);
+            let selected = $crate::walk::interface::WalkServicePort::key_ordinal(&$crate::walk::factory::new($worker),<Self as $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort>::KEYS, column);
             $(
                 // Resolve the selector slot and provider metrics at compile time.
                 let inventory = const {

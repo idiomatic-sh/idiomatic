@@ -42,7 +42,7 @@ use ryo_language::author::types::{
     ByteSlice, FilePath, ManifestName, NameNote, ObservedEntries, ObservedEntryState,
     PrimaryFileRole, SourcePath,
 };
-use ryo_language::project::concepts::inputs::interface::InputsServicePort as _;
+use ryo_language::project::interface::ProjectServicePort as _;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::cells::types::Flag;
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
@@ -638,7 +638,7 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
         let point = if CLEAR {
             "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
         } else if SELECT {
-            "ryo_language::project::concepts::inputs::service::InputsService.shapes"
+            "ryo_language::project::service::ProjectService.shapes"
         } else {
             "language.shapes.index"
         };

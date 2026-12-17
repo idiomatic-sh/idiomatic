@@ -1,5 +1,5 @@
 //! Bind one language dependency to the selected recorder.
-use super::interface::InputsServicePort;
+use super::interface::ProjectServicePort;
 use crate::author::concepts::decoded::interface::DecodedServicePort;
 use crate::author::concepts::files::interface::FilesServicePort;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort;
@@ -9,7 +9,7 @@ use instrumentation::{Instruments, PointName};
 /// Typed, single-use binding of a project input to its caller’s recorder.
 ///
 /// Only the observer is cloned. The selected constructor takes the original kit.
-pub(super) struct InputsService<I, F, C, S, D, Registration> {
+pub(super) struct ProjectService<I, F, C, S, D, Registration> {
     /// Recorder selected at the boundary.
     kit: I,
     /// Classifier constructor supplied by the root.
@@ -24,7 +24,7 @@ pub(super) struct InputsService<I, F, C, S, D, Registration> {
     registration: Registration,
 }
 
-impl<I, F, C, S, D, Registration> InputsService<I, F, C, S, D, Registration>
+impl<I, F, C, S, D, Registration> ProjectService<I, F, C, S, D, Registration>
 where
     I: Instruments,
 {
@@ -48,8 +48,8 @@ where
     }
 }
 
-impl<I, F, C, S, D, Registration, Binding, Files, Context, Index, Decoder> InputsServicePort
-    for InputsService<I, F, C, S, D, Registration>
+impl<I, F, C, S, D, Registration, Binding, Files, Context, Index, Decoder> ProjectServicePort
+    for ProjectService<I, F, C, S, D, Registration>
 where
     I: Instruments,
     F: FnOnce(I) -> Files,
@@ -71,7 +71,7 @@ where
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(InputsService.files)
+                stringify!(ProjectService.files)
             )),
             || (self.files)(self.kit),
         )
@@ -82,7 +82,7 @@ where
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(InputsService.context)
+                stringify!(ProjectService.context)
             )),
             || (self.context)(self.kit),
         )
@@ -93,7 +93,7 @@ where
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(InputsService.shapes)
+                stringify!(ProjectService.shapes)
             )),
             || (self.shapes)(self.kit),
         )
@@ -104,7 +104,7 @@ where
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(InputsService.decoded)
+                stringify!(ProjectService.decoded)
             )),
             || (self.decoded)(self.kit),
         )

@@ -11,7 +11,7 @@ use ryo_language::author::concepts::symbol_table::interface::SymbolTableServiceP
 use ryo_language::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use ryo_language::author::types::{ByteSlice, SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
-use ryo_language::connection::concepts::language_connection::interface::WalkEngineServicePort as _;
+use ryo_language::connection::interface::WalkEngineServicePort as _;
 use ryo_language::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as _,
 };

@@ -3,7 +3,7 @@ use super::interface::ProjectContextServicePort;
 use crate::author::concepts::files::interface::FilesServicePort as _;
 use crate::author::types::{EntryObservation, FilePath, ObservedEntries, ObservedEntryState};
 use crate::author::types::{PrimaryFileRole, ProjectDependencies, SourcePath};
-use crate::project::concepts::inputs::interface::InputsServicePort as _;
+use crate::project::interface::ProjectServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 

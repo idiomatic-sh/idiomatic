@@ -6,7 +6,7 @@ use instrumentation::Off;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::service_test as symbol_table;
 use crate::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
-use crate::author::concepts::fixed_words::service_test::completion::fixtures::LeafLog;
+use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::{ByteSlice, Bytes};
 use instrumentation::PointName;
 use ryo_relations::cells::types::{

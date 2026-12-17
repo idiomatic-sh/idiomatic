@@ -1,5 +1,5 @@
 //! Freeze validated names into the worker's shared base dictionary.
-use super::interface::FixedWordsServicePort;
+use super::interface::AuthorServicePort;
 use crate::author::schema::CheckedNames;
 use crate::author::types::{FixedWord, ManifestName, NameNote, Why};
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
@@ -8,14 +8,14 @@ use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, Poi
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount};
 /// Creates the immutable base shared by fact and named-relation dictionaries at link time.
-pub(super) struct FixedWordsService<I: Instruments, D> {
+pub(super) struct AuthorService<I: Instruments, D> {
     /// Opens the shared vocabulary layer.
     dictionaries: D,
     /// Instrument selection of the linking worker.
     instruments: I,
 }
 
-impl<I: Instruments, D: Dictionaries<Instruments = I>> FixedWordsService<I, D> {
+impl<I: Instruments, D: Dictionaries<Instruments = I>> AuthorService<I, D> {
     /// Borrows the instruments used by the linked language.
     pub(super) fn new(dictionaries: D, instruments: I) -> Self {
         Self {
@@ -24,7 +24,7 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>> FixedWordsService<I, D> {
         }
     }
 }
-impl<I, D> FixedWordsServicePort for FixedWordsService<I, D>
+impl<I, D> AuthorServicePort for AuthorService<I, D>
 where
     I: Instruments,
     D: Dictionaries<Instruments = I>,

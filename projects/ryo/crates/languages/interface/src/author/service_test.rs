@@ -28,10 +28,10 @@ use crate::author::types::{
 };
 use crate::author::types_test::author_fixture;
 
-use super::interface::FixedWordsServicePort;
+use super::interface::AuthorServicePort;
 use crate::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
 use crate::author::concepts::shapes::interface::ShapesServicePort as _;
-use crate::project::concepts::inputs::interface::InputsServicePort as _;
+use crate::project::interface::ProjectServicePort as _;
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -176,7 +176,7 @@ impl<const N: usize> PartialEq<ExpectedWords<N>> for FrozenDictionary {
     }
 }
 
-fn check(service: &impl FixedWordsServicePort) {
+fn check(service: &impl AuthorServicePort) {
     let empty = ExpectedWords([""]);
     assert_eq!(service.freeze(CheckedNames::default()), empty);
     let names = [NameText::from("zeta"), NameText::from("alpha")];

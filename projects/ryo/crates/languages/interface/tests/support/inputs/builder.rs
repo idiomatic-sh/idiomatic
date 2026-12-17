@@ -1,12 +1,12 @@
 //! Edge composition for worker fixtures.
 use instrumentation::Instruments;
 use ryo_language::author::concepts::{decoded, files, keys, project_context, shapes};
-use ryo_language::project::concepts::inputs::interface::InputsServicePort;
+use ryo_language::project::interface::ProjectServicePort;
 use ryo_language::walk::concepts::walk_dependencies;
 use ryo_language::walk::concepts::walk_dependencies::interface::WalkDependenciesServicePort;
 use ryo_language::walk::concepts::walk_dependencies::types::WalkSelection;
 /// Supply a single input policy without registration.
-pub(crate) fn new<I: Instruments>(kit: I) -> impl InputsServicePort<Registration = ()> {
+pub(crate) fn new<I: Instruments>(kit: I) -> impl ProjectServicePort<Registration = ()> {
     ryo_language::factory::new(
         kit,
         files::factory::new,
@@ -19,7 +19,7 @@ pub(crate) fn new<I: Instruments>(kit: I) -> impl InputsServicePort<Registration
 /// Bind the selected worker policies on demand.
 pub(crate) fn register<I: Instruments, P, W>(
     selection: WalkSelection<I, P, W>,
-) -> impl InputsServicePort<Registration = impl WalkDependenciesServicePort<I, Project = P, Worker = W>>
+) -> impl ProjectServicePort<Registration = impl WalkDependenciesServicePort<I, Project = P, Worker = W>>
 {
     let WalkSelection {
         instruments,

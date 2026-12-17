@@ -10,7 +10,7 @@ use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::fixed::interface::FixedServicePort as _;
-use crate::connection::concepts::language_connection::interface::WalkEngineServicePort as _;
+use crate::connection::interface::WalkEngineServicePort as _;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
@@ -19,7 +19,7 @@ use crate::connection::errors::WalkError;
 
 use crate::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
 use crate::connection::concepts::fillers::interface::{FileNotes, NamedFills};
-use crate::connection::concepts::language_connection::interface::NumberedReaderServicePort as NumberedReader;
+use crate::connection::interface::NumberedReaderServicePort as NumberedReader;
 use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
 };

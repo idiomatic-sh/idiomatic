@@ -1,5 +1,5 @@
 //! Unit tests for `WalkServicePort`, `NumberedWalk` single-parse visits, `LanguageRegistration`, and `link!`.
-use super::interface::FillKeyServicePort;
+use super::interface::WalkServicePort;
 use crate::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::Symbols;
@@ -15,7 +15,7 @@ use crate::connection::concepts::fillers::interface::FillersServicePort as Fille
 use crate::connection::concepts::fillers::interface::NamedFills;
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
-use crate::connection::concepts::language_connection::interface::WalkEngineServicePort as _;
+use crate::connection::interface::WalkEngineServicePort as _;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
@@ -44,7 +44,7 @@ use crate::walk::concepts::numbered::service_test::{DuplicateFixedWalk, EmptyFix
 use crate::walk::concepts::syntax::interface::SyntaxServicePort;
 use crate::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use crate::walk::concepts::walk_provider::interface::WalkServicePort;
+use crate::walk::concepts::walk_provider::interface::WalkServicePort as ParsedWalkServicePort;
 use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
 use crate::walk::concepts::walk_provider::types::SyntaxOutboundPort;
 use crate::walk::constants::{NO_CONFIGURATION, UNAVAILABLE_CAPABILITY};
@@ -275,7 +275,7 @@ impl<
     I: Instruments,
     D: DiagnosticsServicePort + Clone,
     V: ParsedVisitServicePort<CountingWalk<I, D>>,
-> WalkServicePort
+> ParsedWalkServicePort
     for WalkUseCaseImpl<(
         &CountingWalk<I, D>,
         &mut Tree,
@@ -1150,7 +1150,7 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
 fn ordinal_tracks_declaration_order_and_reserves_zero_for_an_absent_arm() {
     check(&super::factory::new(&Off));
 }
-fn check(selector: &impl FillKeyServicePort) {
+fn check(selector: &impl WalkServicePort) {
     let source = Column::TokenLink(TokenLinkColumn::Source);
     let target = Column::TokenLink(TokenLinkColumn::Target);
 
@@ -1224,7 +1224,7 @@ impl Instruments for KeyDispatchProbe {
         assert_eq!(
             point,
             PointName::from(
-                "ryo_language::walk::concepts::fill_key::service::FillKeyService.key_ordinal"
+                "ryo_language::walk::service::WalkService.key_ordinal"
             )
         );
         assert_eq!(self.step.fetch_add(1, Ordering::SeqCst), 0, "one dispatch");

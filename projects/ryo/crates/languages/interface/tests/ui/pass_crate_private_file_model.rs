@@ -12,7 +12,7 @@ use instrumentation::Off;
     use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
     use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
     use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
-    use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
+    use ryo_language::connection::types::LanguageConnection;
     use ryo_language::connection::concepts::manifest::types::{
         ManifestReader, ProjectRequest, Resolved, Support,
     };

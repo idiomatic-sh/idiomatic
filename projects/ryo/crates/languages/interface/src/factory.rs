@@ -1,5 +1,5 @@
 //! Bind the selected constructors without constructing an unused sibling.
-use crate::project::concepts::inputs::interface::InputsServicePort;
+use crate::project::interface::ProjectServicePort;
 
 use crate::author::concepts::decoded::interface::DecodedServicePort;
 use crate::author::concepts::files::interface::FilesServicePort;
@@ -15,7 +15,7 @@ pub fn new<I, F, C, S, D, R>(
     shapes: impl FnOnce(I) -> S,
     decoded: impl FnOnce(I) -> D,
     registration: impl FnOnce(I) -> R,
-) -> impl InputsServicePort<Registration = R>
+) -> impl ProjectServicePort<Registration = R>
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync + 'static,

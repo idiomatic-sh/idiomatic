@@ -12,11 +12,11 @@ use crate::connection::concepts::file_visit::types::NumberedVisitState;
 use crate::connection::concepts::fillers::interface::{
     FillersServicePort as Fillers, SyntaxRenderer as _,
 };
-use crate::connection::concepts::language_connection::interface::LanguageConnectionServicePort as _;
-use crate::connection::concepts::language_connection::interface::{
+use crate::connection::interface::ConnectionServicePort as _;
+use crate::connection::interface::{
     NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
 };
-use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::types::LanguageConnection;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use crate::connection::concepts::source_words::types::SourceWords;
@@ -129,7 +129,7 @@ where
 
     fn register(self) -> Self::Registered {
         let instruments = self.walk.instruments.clone();
-        crate::connection::concepts::language_connection::factory::new(
+        crate::connection::factory::new(
             self.walk,
             self.project,
             instruments,

@@ -1,7 +1,7 @@
 //! Formatting uses the worker's caller-owned buffer, including the longest fractions.
 use crate::subject::author::concepts::decoded::interface::DecodedServicePort as _;
 use crate::subject::author::concepts::decoded::types::{FloatBits, FloatBuffer};
-use crate::subject::project::concepts::inputs::interface::InputsServicePort as _;
+use crate::subject::project::interface::ProjectServicePort as _;
 use dhat::Profiler;
 use instrumentation::Off;
 use std::hint;

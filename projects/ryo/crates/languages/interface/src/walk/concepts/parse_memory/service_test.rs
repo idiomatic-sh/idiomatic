@@ -21,8 +21,8 @@ use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::interface::{FileNotes, NamedFills};
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
-use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
-use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::interface::WalkEngineServicePort;
+use crate::connection::types::LanguageConnection;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
@@ -44,7 +44,7 @@ use crate::project::concepts::provider::interface::{
 use crate::walk::constants::NO_CONFIGURATION;
 use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use crate::walk::concepts::walk_provider::interface::WalkServicePort;
-use crate::walk::concepts::fill_key::service_test::WalkLeafLog;
+use crate::walk::service_test::WalkLeafLog;
 use instrumentation::{Instruments, Off, PointName};
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};

@@ -7,7 +7,7 @@ use crate::author::concepts::targets::types::WrittenTarget;
 use crate::author::concepts::trees::interface::TreesServicePort as _;
 use crate::author::types::{ByteSlice, SourcePath};
 use crate::author::types_test::author_fixture;
-use crate::project::concepts::inputs::interface::InputsServicePort as _;
+use crate::project::interface::ProjectServicePort as _;
 use crate::{CellsService, TermsService};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;

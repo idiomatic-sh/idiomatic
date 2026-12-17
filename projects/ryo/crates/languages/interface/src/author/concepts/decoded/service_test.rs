@@ -6,7 +6,7 @@ use crate::author::types_test::author_fixture;
 
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
-use crate::author::concepts::fixed_words::service_test::completion::fixtures::LeafLog;
+use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::ByteSlice;
 use instrumentation::Off;
 use instrumentation::PointName;

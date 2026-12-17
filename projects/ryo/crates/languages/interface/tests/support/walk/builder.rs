@@ -5,7 +5,7 @@ use crate::language_capture;
 use crate::language_capture::{FixtureEvent, FixtureFile};
 use crate::numbered_fake::BatchWalkFactory;
 use instrumentation::Off;
-use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
+use ryo_language::connection::types::LanguageConnection;
 use ryo_language::walk::concepts::parse_memory::errors::{ParseMemoryError, ScratchShrinkError};
 use ryo_language::walk::concepts::parse_memory::types::{
     HeapBytes, ParseMemoryMultiplier, ParseMemoryReport, ScratchShrinkReport,
@@ -56,7 +56,7 @@ impl ReplayCase<RecordingKit> for KeyReplay {
             prepared: (
                 [column(first)?, column(second)?],
                 column(requested)?,
-                kit.at_point("ryo_language::walk::concepts::fill_key::service::FillKeyService.key_ordinal"),
+                kit.at_point("ryo_language::walk::service::WalkService.key_ordinal"),
             ),
             expected,
         })

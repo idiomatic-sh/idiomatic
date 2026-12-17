@@ -2,8 +2,8 @@
 use super::interface::ParseMemoryServicePort;
 use super::service::ParseMemoryService;
 use super::types::HeapBytes;
-use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
-use crate::connection::concepts::language_connection::types::LanguageConnection;
+use crate::connection::interface::WalkEngineServicePort;
+use crate::connection::types::LanguageConnection;
 use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::Instruments;
 /// Retain the registered engines and observer through the whole sample.

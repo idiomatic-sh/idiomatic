@@ -3,7 +3,7 @@ use crate::language_capture;
 use crate::linked_fake::MANIFEST_NAMES;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::types::{FilePath, PrimaryFileRole, ProjectDependencies, SourcePath};
-use ryo_language::project::concepts::inputs::interface::InputsServicePort as _;
+use ryo_language::project::interface::ProjectServicePort as _;
 use ryo_language::walk::concepts::walk_dependencies::types::WalkSelection;
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
@@ -44,7 +44,7 @@ impl<const MANIFEST: bool, const SELECT: bool> ReplayCase<RecordingKit>
             _ => return Err(ReplayError::new("invalid expected role")),
         };
         let point = if SELECT {
-            "ryo_language::project::concepts::inputs::service::InputsService.files"
+            "ryo_language::project::service::ProjectService.files"
         } else {
             "ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests"
         };

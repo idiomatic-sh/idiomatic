@@ -23,8 +23,8 @@ use crate::author::concepts::flow::types::{
 use crate::author::concepts::names::interface::NamesServicePort as _;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
-use crate::author::concepts::fixed_words::service_test::completion::fixtures;
-use crate::author::concepts::fixed_words::service_test::completion::fixtures::LeafLog;
+use crate::author::service_test::completion::fixtures;
+use crate::author::service_test::completion::fixtures::LeafLog;
 use crate::author::types::ByteSlice;
 use crate::author::types::SyntaxCompleteness;
 use instrumentation::Off;
