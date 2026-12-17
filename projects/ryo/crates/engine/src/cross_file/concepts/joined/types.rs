@@ -149,10 +149,6 @@ pub(crate) struct ShardPaths<'a> {
     pub extra_path_ids: FxHashMap<FilePath, FileId>,
 }
 
-/// Step-scoped cross-file syntax renderer that reports unsupported for every request in order.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PhaseRender;
-
 /// Cross-file operator inputs implementing `ryo_operators::PlanInputs<S>` with
 /// `RunPhase::AfterLastFile` and an empty syntax tree.
 pub(crate) struct PhaseInputs<'a, S, T>
@@ -186,6 +182,3 @@ pub(crate) struct PhaseResources<'a, I> {
     /// Loaded reserved absent word identity.
     pub absent: TextId,
 }
-
-/// Closed inputs already have their tables when handed to the evaluator.
-pub(crate) struct PhaseFillWriter<P, W, D>(pub P, pub W, pub D);

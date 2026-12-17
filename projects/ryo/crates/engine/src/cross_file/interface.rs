@@ -1,5 +1,6 @@
 //! Primary cross-file evaluation contract (`CrossFileServicePort`).
 
+use super::types::ProjectReach;
 use crate::cross_file::types::{ClosedPopulations, Handover, TransferVocabulary};
 
 use super::errors::CrossFileError;
@@ -8,7 +9,7 @@ use crate::scan::types::AbsentWord;
 use crate::source_read::interface::SourceReadServicePort;
 
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
-use crate::project_tables::interface::ProjectTablesServicePort as ProjectTables;
+use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::interface::CrossFileSinkServicePort;
 use instrumentation::Instruments;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
@@ -22,7 +23,7 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 /// Owns the cross-file phase and the transfer to it from each worker.
 pub trait CrossFileServicePort: Send + Sync {
     /// Project population owned for the duration of a scan.
-    type Population: ProjectTables<Self::Instruments>;
+    type Population: ProjectTablesServicePort<Self::Instruments> + PopulationReachServicePort;
     /// One worker's table implementation.
     type Store: Tables;
     /// Source of the worker's table storage.
@@ -84,4 +85,10 @@ pub trait CrossFileSessionServicePort<S: Tables> {
         handed: Handovers<S>,
         retained: &mut ClosedPopulations<S::Packed>,
     ) -> Result<CrossFileAnswers<S>, CrossFileError>;
+}
+
+/// Routing decisions retained with each selected population.
+pub trait PopulationReachServicePort {
+    /// Check whether the rule can run on a single file.
+    fn per_file(&self, rule: RuleOrdinal) -> ProjectReach;
 }

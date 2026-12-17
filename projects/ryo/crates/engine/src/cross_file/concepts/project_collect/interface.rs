@@ -1,16 +1,27 @@
-//! The `project_collect` contract.
-
+//! Closed project collection contract.
+use super::types::ActivePopulation;
 use super::types::ClosedCollectRequest;
 use crate::cross_file::types::ClosedPopulations;
-
-use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::scan::errors::FileRefusal;
+use instrumentation::Instruments;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::sync::Arc;
 
-/// Operations available to the cross-file coordinator.
+/// Selected collection policy and per-store bindings.
 pub trait ProjectCollectServicePort: Send + Sync {
+    /// Measurement adapter of the collector.
+    type Kit: Instruments;
+    /// Borrow the observer for collection measurements.
+    fn observer(&self) -> &Self::Kit;
+    /// Bind the coordinator store and project observation source.
+    type Session<'a, S, O>: From<(&'a Self, (&'a mut S, &'a O))> + CollectSessionServicePort<S>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        O: FileProject + 'a;
+}
+/// Collect a single request against the bound store and project.
+pub trait CollectSessionServicePort<S: Tables> {
     /// Collects a closed project population on a cache miss or stale hit, promotes fresh hits to
     /// MRU, and inserts only `Ok` results into `retained` (refusals are never cached).
     ///
@@ -20,13 +31,10 @@ pub trait ProjectCollectServicePort: Send + Sync {
     /// # Errors
     ///
     /// Returns [`FileRefusal`] when closed collection fails; nothing is inserted into `retained`.
-    fn ensure_closed_population<S, O>(
-        &self,
-        store: &mut S,
-        req: &ClosedCollectRequest<'_, S, O>,
+
+    fn ensure_closed_population(
+        self,
+        req: &ClosedCollectRequest<'_, S>,
         retained: &mut ClosedPopulations<S::Packed>,
-    ) -> Result<Arc<CollectedPopulation<S::Packed>>, FileRefusal>
-    where
-        S: Tables,
-        O: FileProject;
+    ) -> Result<ActivePopulation<S::Packed>, FileRefusal>;
 }

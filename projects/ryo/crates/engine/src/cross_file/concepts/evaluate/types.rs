@@ -1,5 +1,6 @@
 //! Publication request descriptor and evaluation gate enums for cross-file rule evaluation.
 
+use crate::answers::types::AnswerWords;
 use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::framing::types::{FileSource, WorkEntry};
 use crate::cross_file::concepts::joined::types::{JoinedHandovers, ShardPaths};
@@ -9,7 +10,6 @@ use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
 };
 use crate::cross_file::types::CrossFileRequest;
-use crate::scan::concepts::answers::types::{AnswerPlace, AnswerWords};
 use crate::scan::types::ScanBinding;
 use crate::scan::types::{AbsentWord, RowKeeping};
 use rustc_hash::FxHashMap;
@@ -21,14 +21,6 @@ use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
-
-/// Materialized emit table paired with its resolved source locations.
-pub(super) struct LocatedEmit<T> {
-    /// Source line/column locations parallel to the emit table's rows.
-    pub(super) places: Vec<AnswerPlace>,
-    /// Materialized emit table handle offered to the repeat memo.
-    pub(super) table: T,
-}
 
 /// Whether a finished emit table should be offered to the repeat memo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,15 +111,17 @@ where
 }
 
 /// Worker policies bound when opening a shard evaluator.
-pub(crate) struct EvaluationServices<F, Frame, Readers, Validation, Reuse> {
+pub struct EvaluationServices<F, Frame, Readers, Validation, Reuse, Answers> {
+    /// Selected answer publisher.
+    pub answers: Answers,
     /// Worker stores.
-    pub(crate) stores: Arc<F>,
+    pub stores: Arc<F>,
     /// Plan input preparation.
-    pub(crate) framing: Frame,
+    pub framing: Frame,
     /// Release of carried tables.
-    pub(crate) last_reader: Readers,
+    pub last_reader: Readers,
     /// Admission and withholding decisions.
-    pub(crate) readiness: Validation,
+    pub readiness: Validation,
     /// Repeat analysis.
-    pub(crate) repeats: Reuse,
+    pub repeats: Reuse,
 }

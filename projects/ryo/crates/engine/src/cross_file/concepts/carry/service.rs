@@ -9,7 +9,7 @@ use super::types::{
     IntakeState, PackedSuffix, SuffixEnd, WordSlot,
 };
 use crate::cross_file::concepts::carry_writer::interface::CarryWriterServicePort;
-use crate::cross_file::concepts::joined::service as joined;
+use crate::cross_file::concepts::joined::schema::CheckedFileId;
 use crate::cross_file::concepts::joined::types::{
     BlockCount, BlockKey, DispatchedRequest, FrontierSlotKey, JoinedHandovers, LanguageNotes,
     OwnedCutFrontier,
@@ -18,9 +18,11 @@ use crate::cross_file::concepts::packing::interface::{
     CarryNumbersServicePort, PackServicePort, PackingServicePort,
 };
 use crate::cross_file::concepts::packing::types::CarryBlock;
-use crate::cross_file::types::{CrossFileCount, CrossFilePoint, Handovers};
+use crate::cross_file::schema::CrossFileCount;
+use crate::cross_file::types::{CrossFilePoint, Handovers};
 use crate::cross_file::types::{Handover, TransferVocabulary};
 use crate::scan::types::AbsentWord;
+use std::sync::PoisonError;
 
 use crate::scan::concepts::crossing_origins::types::{CarrySource, CarryTable, CutFrontier};
 use crate::scan::types::BindingPlace;
@@ -115,7 +117,7 @@ impl<S: Tables> Handover<S> {
         if let Some(&existing) = self.path_ids.get(&owned) {
             return Ok(existing);
         }
-        let id = joined::checked_file_id(Count::from(self.paths.len()))?;
+        let id = CheckedFileId::try_from(Count::from(self.paths.len()))?.0;
         self.paths.push(owned.clone());
         let _prev = self.path_ids.insert(owned, id);
         Ok(id)
@@ -643,7 +645,7 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePor
                         file: rec.file,
                         block: entry.block,
                     };
-                    joined.insert_block(key, renumbered);
+                    joined.extend([(key, renumbered)]);
                     joined_blocks = joined_blocks.saturating_add(1_u64);
                 }
                 for frontier in rec.frontiers {
@@ -655,11 +657,11 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePor
                     match frontier.part {
                         OwnedCutFrontier::Empty { partial } if partial.is_empty() => {}
                         OwnedCutFrontier::SyntaxRejected => {
-                            joined.insert_frontier_arc(key, Arc::clone(&shared_rejected));
+                            joined.extend([(key, Arc::clone(&shared_rejected))]);
                         }
                         other @ (OwnedCutFrontier::Rows { .. }
                         | OwnedCutFrontier::Empty { .. }
-                        | OwnedCutFrontier::Refused(_)) => joined.insert_frontier(key, other),
+                        | OwnedCutFrontier::Refused(_)) => joined.extend([(key, Arc::new(other))]),
                     }
                 }
                 if let Some(notes) = rec.notes {
@@ -750,5 +752,38 @@ where
 impl<S: Tables, D, P> AsRef<IntakeState> for CarryService<FileHandoverWriter<'_, S, D, P>, (), ()> {
     fn as_ref(&self) -> &IntakeState {
         &self.instruments.intake
+    }
+}
+
+impl<S: Tables> JoinedHandovers<S> {
+    /// Interns `path` in the coordinator's joined file numbering and returns its ordinal.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`TableError::TooManyRows`] when the distinct path count exceeds `u32::MAX`.
+    fn intern_path(&mut self, path: SourcePath<'_>) -> Result<FileId, TableError> {
+        let owned = FilePath::from(path.as_ref().to_owned());
+        if let Some(&existing) = self.path_ids.get(&owned) {
+            return Ok(existing);
+        }
+        let id = CheckedFileId::try_from(Count::from(self.paths.len()))?.0;
+        self.paths.push(owned.clone());
+        let _prev = self.path_ids.insert(owned, id);
+        Ok(id)
+    }
+    /// Pre-reserves `blocks`, `frontiers`, and multi-worker `dispatched_requests` capacities before
+    /// coordinator handover renumbering.
+    fn reserve_for_join(&mut self, blocks: Count, frontiers: Count, dispatched: Count) {
+        self.blocks
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reserve(usize::from(blocks));
+        self.frontiers
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reserve(usize::from(frontiers));
+        if usize::from(dispatched) > 0_usize {
+            self.dispatched_requests.reserve(usize::from(dispatched));
+        }
     }
 }

@@ -3,8 +3,12 @@ use super::concepts::carry::interface::JoinServicePort;
 use super::concepts::carry::types::SeedPrefix;
 use super::concepts::population::interface::PopulationReadServicePort as _;
 use super::interface::{CrossFileSessionServicePort, ProjectSessionServicePort};
+use super::types::PopulationCollectContext;
+use crate::cross_file::concepts::evaluate::interface::ShardServicePort as _;
+use crate::cross_file::schema::CrossFileCount;
 use crate::cross_file::types::{ClosedPopulations, Handover, TransferVocabulary};
 use core::ops::Deref;
+use rustc_hash::FxHashMap;
 
 use super::concepts::framing::types::{RequestIndex, ShardData};
 use super::concepts::joined::types::JoinedHandovers;
@@ -12,16 +16,16 @@ use super::concepts::population::interface::PopulationServicePort;
 use super::concepts::population::types::{
     CollectedPopulation, CollectedRequests, InventoryInputsDigest, ProjectPopulationSlot,
 };
-use super::concepts::project_collect::service as project_collect;
+use super::concepts::project_collect::interface::CollectSessionServicePort as _;
 use super::concepts::project_collect::types::{
-    ClosedCollectRequest, DigestState, ObservationFreshness,
+    ActivePopulation, ClosedCollectRequest, ObservationFreshness,
 };
 use super::errors::CrossFileError;
 use super::interface::CrossFileServicePort;
 use super::types::CrossFileParts;
 use super::types::{
-    CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, CrossFileWorkers, Handovers,
-    ProjectAuthority, ProjectInputs, RequestDependencies, RequestUnread,
+    CrossFileAnswers, CrossFilePoint, CrossFileRun, CrossFileWorkers, Handovers, ProjectAuthority,
+    ProjectInputs, RequestDependencies, RequestUnread,
 };
 use crate::cross_file::concepts::carry::interface::CarryServicePort;
 use crate::cross_file::concepts::evaluate::interface::EvaluateServicePort;
@@ -39,7 +43,6 @@ use crate::scan::types::RuleAnswer;
 
 use crate::scan::interface::CrossFileSinkServicePort;
 use crate::scan::types::RequestPlace;
-use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_operators::prepare::types::RuleOrdinal;
@@ -54,7 +57,6 @@ use ryo_table::table::types::Count;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::sync::Arc;
 
 use super::types::CollectedRequestSlots;
 /// Whether two [`ProjectAuthority`] values denote the same repository authority.
@@ -172,27 +174,6 @@ where
     }
 }
 
-/// Mutable coordinator context passed when resolving coalesced closed-project population groups.
-struct PopulationCollectContext<'a, S, H, O, C>
-where
-    S: Tables,
-{
-    /// Collection bound to this coordinator.
-    project_collect: &'a C,
-    /// Active cross-file run holding requests.
-    run: &'a CrossFileRun<'a, H, O>,
-    /// Per-request sorted wanted relation lists.
-    per_req_wanted: &'a [Vec<Relation>],
-    /// Coordinator store used for packing newly collected project relations.
-    coord_store: &'a mut S,
-    /// Coordinator-joined handovers supplying per-file notes and manifests.
-    joined: &'a JoinedHandovers<S>,
-    /// Cross-run cache of retained closed project populations.
-    retained: &'a mut ClosedPopulations<S::Packed>,
-    /// Output accumulators for the active cross-file run.
-    slots: CollectedRequestSlots<S::Packed>,
-}
-
 impl<S: Tables, H, O: FileProject, C: ProjectCollectServicePort>
     PopulationCollectContext<'_, S, H, O, C>
 {
@@ -222,19 +203,20 @@ impl<S: Tables, H, O: FileProject, C: ProjectCollectServicePort>
         } else {
             let union_collect = ClosedCollectRequest {
                 inputs: &rep_req.inputs,
-                observe: rep_req.observe,
                 inventory_files: rep_req.inventory_files,
                 joined: self.joined,
                 wanted: &group.union_wanted,
             };
-            Some(self.project_collect.ensure_closed_population(
-                self.coord_store,
-                &union_collect,
-                self.retained,
-            ))
+            Some(
+                C::Session::<S, O>::from((
+                    self.project_collect,
+                    (&mut *self.coord_store, rep_req.observe),
+                ))
+                .ensure_closed_population(&union_collect, self.retained),
+            )
         };
         match union_outcome {
-            Some(Ok(pop))
+            Some(Ok(ActivePopulation(pop)))
                 if (!has_distinct_subsets || pop.refused.is_empty())
                     && group.members.iter().all(|&member_idx| {
                         member_idx == group.representative
@@ -243,10 +225,10 @@ impl<S: Tables, H, O: FileProject, C: ProjectCollectServicePort>
                                 .requests
                                 .get(member_idx.0)
                                 .is_some_and(|member_req| {
-                                    project_collect::check_observation_freshness(
+                                    ObservationFreshness::from((
                                         member_req.observe,
-                                        &pop.observed,
-                                    ) == ObservationFreshness::Fresh
+                                        pop.observed.as_slice(),
+                                    )) == ObservationFreshness::Fresh
                                 })
                     }) =>
             {
@@ -287,17 +269,17 @@ impl<S: Tables, H, O: FileProject, C: ProjectCollectServicePort>
             };
             let collect_req = ClosedCollectRequest {
                 inputs: &member_req.inputs,
-                observe: member_req.observe,
                 inventory_files: member_req.inventory_files,
                 joined: self.joined,
                 wanted: member_wanted,
             };
-            match self.project_collect.ensure_closed_population(
-                self.coord_store,
-                &collect_req,
-                self.retained,
-            ) {
-                Ok(pop) => {
+            match C::Session::<S, O>::from((
+                self.project_collect,
+                (&mut *self.coord_store, member_req.observe),
+            ))
+            .ensure_closed_population(&collect_req, self.retained)
+            {
+                Ok(ActivePopulation(pop)) => {
                     let slot = Count::from(self.slots.active_populations.len());
                     self.slots
                         .record_member(member_idx, member_req.request, slot, pop.as_ref());
@@ -536,7 +518,7 @@ where
                     per_req_wanted.resize_with(run.requests.len(), Vec::new);
                 }
                 let digest =
-                    DigestState::digest_inventory(&req.inputs, req.inventory_files, joined);
+                    InventoryInputsDigest::from((&req.inputs, req.inventory_files, joined));
                 let req_index = RequestIndex(req_idx);
                 if let Some(group) = groups.iter_mut().find(|group| {
                     run.requests.get(group.representative.0).is_some_and(|rep| {
@@ -666,7 +648,8 @@ where
         let collected = self.collect_request_populations(&mut coord_store, &joined, retained);
         // Release the coordinator store, LanguageNotes, and ManifestText before shard evaluation.
         drop(coord_store);
-        joined.clear_collection_inputs();
+        joined.notes = FxHashMap::default();
+        joined.manifests = FxHashMap::default();
         let work_plan = workers
             .framing
             .plan_work_groups(run, &collected.pop_slots, &joined);
@@ -687,7 +670,9 @@ where
                 tracker: &work_plan.tracker,
                 groups: &work_plan.groups,
             };
-            let runner = |ordinal, width| workers.evaluate.run_shard(&data, ordinal, width);
+            let runner = |ordinal, width| {
+                Shard::Shard::from((&workers.evaluate, &data)).run_shard(ordinal, width)
+            };
             let jobs = CrossFileJobs {
                 group_count: Count::from(work_plan.groups.len()),
                 registered_work: run.registered_work,

@@ -1,37 +1,28 @@
-//! Construct the component behind its contract.
+//! Bind closed project collection.
 use super::interface::ProjectCollectServicePort;
 use super::service::ProjectCollectService;
+use crate::cross_file::concepts::project_writing::interface::ProjectWritingServicePort;
 use crate::missing::interface::MissingServicePort;
 use instrumentation::Instruments;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
-use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_symbols::intern::interface::InternServicePort;
-use std::sync::Arc;
+use std::ops::Deref;
 
-/// Bind the selected collaborators for cross-file evaluation.
-pub(crate) fn new<L, Cat, Sym, M, I, D>(
-    language: Arc<L>,
-    catalog: Arc<Cat>,
-    symbols: Arc<Sym>,
+/// Bind language, contributor, dictionaries and selected writers.
+pub fn new<L, M, I, D, W, Lang>(
+    language: L,
     missing: M,
     instruments: I,
     dictionaries: D,
-) -> impl ProjectCollectServicePort
+    writers: W,
+) -> impl ProjectCollectServicePort<Kit = I>
 where
-    L: LanguagePort<Instruments = I>,
-    Cat: Catalog + Send + Sync,
-    Sym: SymbolTable + Send + Sync,
+    L: Deref<Target = Lang> + Send + Sync,
+    Lang: LanguagePort<Instruments = I>,
     M: MissingServicePort,
     D: InternServicePort<Instruments = I>,
+    W: ProjectWritingServicePort<Kit = I>,
     I: Instruments,
 {
-    ProjectCollectService::new(
-        language,
-        catalog,
-        symbols,
-        missing,
-        instruments,
-        dictionaries,
-    )
+    ProjectCollectService::new(language, missing, instruments, dictionaries, writers)
 }

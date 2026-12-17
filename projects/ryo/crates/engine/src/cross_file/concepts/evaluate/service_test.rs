@@ -25,7 +25,7 @@ use crate::cross_file::types::{
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::rule_budget::interface::RuleBudgetServicePort;
 use crate::rule_budget::types::BudgetCheck;
-use crate::scan::concepts::answers::types::AnswerWords;
+use crate::answers::types::AnswerWords;
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
 use crate::scan::types::{AbsentWord, RowKeeping};
 use crate::scan::types::{BindingPlace, RuleAnswer};
@@ -35,7 +35,8 @@ use crate::source_read::types::ProjectSource;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
-use crate::{CompletenessParts, HostValue};
+use crate::CompletenessParts;
+use crate::host_tables::types::HostValue;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;

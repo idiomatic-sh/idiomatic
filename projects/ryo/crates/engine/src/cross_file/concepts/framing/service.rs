@@ -1,13 +1,16 @@
 //! Work-group planning across requests, host/fact binding, inventory numbering, and per-entry
 //! input framing for cross-file evaluation.
-use super::interface::FramingServicePort;
+use super::interface::{
+    BoundFactsServicePort, BoundHostsServicePort, FrameEntryServicePort, FramingServicePort,
+};
+use super::schema::{NumberedInventory, RulePlan};
 use super::types::{
     BoundRequestFacts, CacheAdmission, FactBindInput, FileSource, FrameEntryInput, FramedEval,
     HostBindRequest, LoadIndex, RequestIndex, ShardHostKey, ShardProjectKey, ShardScratch,
     ShardTableCache, WorkEntry, WorkGroupKey, WorkPlan,
 };
 use crate::cross_file::concepts::joined::interface::JoinedServicePort;
-use crate::cross_file::concepts::joined::service as joined;
+use crate::cross_file::concepts::joined::interface::JoinedSessionServicePort as _;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use crate::cross_file::concepts::last_reader::types::ReaderItem;
@@ -18,10 +21,12 @@ use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, HostedMemoTable, ProjectMemoTable,
 };
 use crate::cross_file::constants::{MAX_SHARD_CACHED_CELLS, MAX_SHARD_CACHED_TABLES};
-use crate::cross_file::types::{CrossFileCount, CrossFilePoint, CrossFileRun, RequestFile};
+use crate::cross_file::schema::CrossFileCount;
+use crate::cross_file::types::{CrossFilePoint, CrossFileRun, RequestFile};
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
-use crate::scan::concepts::file_relations::service::HostWords;
+use crate::scan::concepts::file_relations::interface::HostFillServicePort as _;
 use crate::scan::errors::FileRefusal;
+use crate::scan::errors::ProjectRefusal;
 use crate::scan::types::ScanBinding;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -30,26 +35,22 @@ use ryo_language::author::types::SourcePath;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::InputNumber;
-use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::run::interface::RunServicePort;
+use std::ops::Deref;
 
+use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::partition::types::RuleCut;
-use ryo_programs::bind::types::BoundEmit;
 use ryo_programs::load::types::ProgramBasesView;
 use ryo_programs::load::types::ProgramCutView;
-use ryo_programs::load::types::ProgramEmitView;
-use ryo_programs::load::types::ProgramPlanView;
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::schema::FilesystemFile;
 use ryo_relations::catalog::types::{NameRef, Relation, RelationLookup, RowScope};
-use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
@@ -67,20 +68,6 @@ impl<S> ShardTableCache<S>
 where
     S: Tables,
 {
-    /// Releases every cached host and project table back through `buffers` before shard drop.
-    pub(crate) fn release_all(&mut self, buffers: &mut impl RunServicePort<S>) {
-        let host_tables = std::mem::take(&mut self.host_tables);
-        for (_key, table) in host_tables {
-            buffers.writes().release(table);
-        }
-        let project_tables = std::mem::take(&mut self.project_tables);
-        for (_key, table) in project_tables {
-            buffers.writes().release(table);
-        }
-        self.inventory_numbers.clear();
-        self.cached_cells = Count::from(0_usize);
-    }
-
     /// Charges `cells` against the shard cache budget if it fits within [`MAX_SHARD_CACHED_CELLS`].
     fn try_reserve_cells(&mut self, cells: Count) -> CacheAdmission {
         let Some(next) = usize::from(self.cached_cells).checked_add(usize::from(cells)) else {
@@ -101,43 +88,6 @@ enum LoadSourceKey {
     BindingLoad(Count),
     /// Fallback when a closed rule references an out-of-range binding index.
     Unbound(RequestIndex),
-}
-
-/// Resolves a rule's `PlanEmit` into a [`BoundEmit`] over its own prepared plan.
-#[must_use = "Pass BoundEmit to locate_emit_candidates and AnswerTable::publish."]
-fn bound_emit_for_rule(programs: &Programs, rule: RuleOrdinal) -> BoundEmit {
-    let plan = ProgramPlanView::from((programs, rule)).0;
-    let emit = ProgramEmitView::from((programs, rule)).0;
-    let node = PlanNodeId::from(u32::try_from(usize::from(emit.step)).unwrap_or(u32::MAX));
-    let shape = PreparedNode::from((plan, node)).shape;
-    let cols = Shape::as_ref(shape);
-    let mut keys = Vec::with_capacity(emit.key.len());
-    for key_name in &emit.key {
-        if let Some(pos) = cols.iter().position(|col| col.name == *key_name) {
-            keys.push(ColumnNumber::from(u32::try_from(pos).unwrap_or(u32::MAX)));
-        }
-    }
-    BoundEmit {
-        node,
-        subject: emit.subject_column,
-        key: keys.into_boxed_slice(),
-    }
-}
-
-/// Numbers a request's inventory in the shard's path table, reusing existing ordinals.
-///
-/// # Errors
-///
-/// Returns [`FileRefusal::Table`] with `TooManyRows` if the path count exceeds `u32::MAX`.
-pub(crate) fn number_inventory(
-    inventory: &[FilePath],
-    shard_paths: &mut ShardPaths<'_>,
-) -> Result<Vec<FileId>, FileRefusal> {
-    let mut numbers = Vec::with_capacity(inventory.len());
-    for inv in inventory {
-        numbers.push(shard_paths.intern_path(inv)?);
-    }
-    Ok(numbers)
 }
 
 /// Absent file IDs and source descriptors extracted from accepted request files.
@@ -162,52 +112,6 @@ fn filter_skipped_files<'a>(
         })
         .cloned()
         .collect()
-}
-
-/// Remaps `CellKind::File` cells in a bound host table using `inv_numbers` and releases `raw_table`.
-fn remap_host_file_columns<S>(
-    shape: &Shape,
-    prepared: &S::Prepared,
-    raw_table: S::Table,
-    inv_numbers: &[FileId],
-    buffers: &mut impl RunServicePort<S>,
-) -> Result<S::Table, FileRefusal>
-where
-    S: Tables,
-{
-    let cols = Shape::as_ref(shape);
-    if inv_numbers.is_empty() || !cols.iter().any(|col| col.kind == CellKind::File) {
-        return Ok(raw_table);
-    }
-    let mut remapped_filler = buffers.writes().write_filled(prepared);
-    {
-        let reader = buffers.as_ref().read(&raw_table);
-        let rc = usize::from(reader.rows());
-        for (col_idx, col) in cols.iter().enumerate() {
-            let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
-            let cursor = reader.column(cn);
-            let mut out_col = remapped_filler.take();
-            out_col.reserve(rc);
-            for row_idx in 0_usize..rc {
-                let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-                let cell = cursor.at(rn);
-                let mapped = if col.kind == CellKind::File {
-                    let idx = usize::try_from(u64::from(cell)).unwrap_or(usize::MAX);
-                    inv_numbers
-                        .get(idx)
-                        .map_or(cell, |&id| CellWord::from(u64::from(u32::from(id))))
-                } else {
-                    cell
-                };
-                out_col.push(mapped);
-            }
-            remapped_filler.column(out_col);
-        }
-    }
-    buffers.writes().release(raw_table);
-    let remapped_validated =
-        FillWriterServicePort::filled(remapped_filler).map_err(FileRefusal::Table)?;
-    Ok(buffers.as_ref().bound(&remapped_validated))
 }
 
 /// Extracts absent file IDs and source descriptors from accepted request files.
@@ -238,14 +142,11 @@ fn partition_accepted_files<'a>(
 }
 
 /// Collects bound host tables in sorted `HostedNumber` order for repeat and node-reuse memos.
-fn collect_hosted_for_memo<S>(
+fn collect_hosted_for_memo<T: Clone>(
     binding: &ScanBinding,
-    hosted: &FxHashMap<HostedNumber, S::Table>,
-) -> Vec<HostedMemoTable<S::Table>>
-where
-    S: Tables,
-{
-    let mut out: Vec<HostedMemoTable<S::Table>> = Vec::with_capacity(hosted.len());
+    hosted: &FxHashMap<HostedNumber, T>,
+) -> Vec<HostedMemoTable<T>> {
+    let mut out: Vec<HostedMemoTable<T>> = Vec::with_capacity(hosted.len());
     for &source in &binding.hosted {
         if out.iter().any(|item| item.number == source.table) {
             continue;
@@ -262,13 +163,10 @@ where
 }
 
 /// Collects joined frontier tables in sorted `InputNumber` order for repeat memo comparison.
-fn collect_carried_for_memo<S>(
-    frontiers: &FxHashMap<InputNumber, S::Table>,
-) -> Vec<CarriedMemoTable<S::Table>>
-where
-    S: Tables,
-{
-    let mut out: Vec<CarriedMemoTable<S::Table>> = frontiers
+fn collect_carried_for_memo<T: Clone>(
+    frontiers: &FxHashMap<InputNumber, T>,
+) -> Vec<CarriedMemoTable<T>> {
+    let mut out: Vec<CarriedMemoTable<T>> = frontiers
         .iter()
         .map(|(&input, table)| CarriedMemoTable {
             input,
@@ -278,135 +176,129 @@ where
     out.sort_by_key(|item| item.input);
     out
 }
-
-/// Seeds joined frontier populations for every split crossing into `buffers`, protects those
-/// carried nodes, and returns their `PlanNodeId` set.
-fn seed_carried_frontiers<S>(
-    cut: &RuleCut,
-    frontiers: &FxHashMap<InputNumber, S::Table>,
-    buffers: &mut impl RunServicePort<S>,
-) -> FxHashSet<PlanNodeId>
+impl<S> Default for ShardTableCache<S>
 where
     S: Tables,
 {
-    let mut carried_nodes = FxHashSet::default();
-    if let RuleCut::Split(split_cut) = cut {
-        for (cross_idx, crossing) in split_cut.crossing.iter().enumerate() {
-            let node =
-                PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
-            let _ins = carried_nodes.insert(node);
-            if let Some(table) = frontiers.get(&InputNumber::from(cross_idx)) {
-                buffers.seed(node, table.clone());
-            }
+    fn default() -> Self {
+        Self {
+            host_tables: BTreeMap::new(),
+            project_tables: BTreeMap::new(),
+            inventory_numbers: FxHashMap::default(),
+            cached_cells: Count::from(0_usize),
         }
     }
-    let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
-    buffers.protect(&carried_vec);
-    carried_nodes
 }
-
-/// Sub-service owning catalog, operator catalog, joined table materialization, last-reader
-/// counting, and instrumentation for work-group planning and per-entry input framing.
-#[derive(Debug)]
-pub(super) struct FramingService<Cat, J, Validation, Readers, I, D> {
+/// Framing policy or a single worker pass.
+pub(super) struct FramingService<P, B> {
+    /// Selected dependency set or the parent policy.
+    policy: P,
+    /// Active recorder or the bound worker.
+    binding: B,
+}
+impl<P, B> From<(P, B)> for FramingService<P, B> {
+    fn from((policy, binding): (P, B)) -> Self {
+        Self { policy, binding }
+    }
+}
+/// Collaborators selected for framing.
+struct FramingParts<C, J, V, R, D> {
     /// Shared relation catalog metadata.
-    catalog: Arc<Cat>,
+    catalog: C,
     /// Joined project table materialization sub-service.
     joined: J,
     /// Resolve host text in the evaluation dictionary.
-    hosts: HostWords<D>,
+    hosts: D,
     /// Readiness and closed-plan validation sub-service.
-    readiness: Validation,
+    readiness: V,
     /// Last-reader reference counting sub-service.
-    last_reader: Readers,
-    /// Measuring adapter.
-    instruments: I,
+    last_reader: R,
 }
-
-impl<Cat, J, Validation, Readers, I, D: InternServicePort>
-    FramingService<Cat, J, Validation, Readers, I, D>
+impl<K, C, J, V, R, I, D> FramingService<FramingParts<C, J, V, R, D>, I>
 where
-    Cat: Catalog,
+    C: Deref<Target = K> + Send + Sync,
+    K: Catalog,
     J: JoinedServicePort,
-    Validation: ReadinessServicePort,
-    Readers: LastReaderServicePort,
+    V: ReadinessServicePort,
+    R: LastReaderServicePort,
     I: Instruments + Clone,
+    D: FileRelationsServicePort + Send + Sync,
 {
     /// Constructs a framing service owning `catalog`, `operators`, and `instruments`.
     pub(super) fn new(
-        catalog: Arc<Cat>,
+        catalog: C,
         joined: J,
-        readiness: Validation,
-        last_reader: Readers,
-        dictionaries: D,
+        readiness: V,
+        last_reader: R,
+        hosts: D,
         instruments: I,
     ) -> Self {
         Self {
-            catalog,
-            joined,
-            hosts: HostWords(dictionaries),
-            readiness,
-            last_reader,
-            instruments,
+            policy: FramingParts {
+                catalog,
+                joined,
+                hosts,
+                readiness,
+                last_reader,
+            },
+            binding: instruments,
         }
     }
-
-    /// Resolves or caches the joined inventory numbering for `inventory_scope` while recording
-    /// `CrossFilePoint::JoinedNumber`.
-    fn resolve_inventory_numbers<S, L>(
-        &self,
-        inventory_scope: Count,
-        inventory: &[FilePath],
-        scratch: &mut ShardScratch<'_, S, L, I, impl RunServicePort<S>>,
-    ) -> Result<Arc<[FileId]>, FileRefusal>
-    where
-        S: Tables,
-    {
-        let num_start = self.instruments.enter(CrossFilePoint::JoinedNumber.into());
-        let inv_result: Result<Arc<[FileId]>, FileRefusal> =
-            if let Some(cached) = scratch.table_cache.inventory_numbers.get(&inventory_scope) {
-                Ok(Arc::clone(cached))
-            } else {
-                let computed =
-                    number_inventory(inventory, &mut scratch.paths).map(Arc::<[FileId]>::from);
-                if let Ok(numbers) = &computed
-                    && scratch.table_cache.inventory_numbers.len() < MAX_SHARD_CACHED_TABLES
-                {
-                    let _prev = scratch
-                        .table_cache
-                        .inventory_numbers
-                        .insert(inventory_scope, Arc::clone(numbers));
-                }
-                computed
-            };
-        let inv_count = inv_result.as_ref().map_or(0_usize, |slice| slice.len());
-        self.instruments.leave(
-            num_start,
-            &[MeasurementCount {
-                name: CrossFileCount::RowsIn.into(),
-                value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
-            }],
-        );
-        inv_result
-    }
 }
-
-impl<Cat, J, Validation, Readers, I, D: InternServicePort> FramingServicePort<I>
-    for FramingService<Cat, J, Validation, Readers, I, D>
+impl<K, C, J, V, R, I, D> FramingServicePort<I> for FramingService<FramingParts<C, J, V, R, D>, I>
 where
-    Cat: Catalog + Send + Sync,
+    C: Deref<Target = K> + Send + Sync,
+    K: Catalog,
     J: JoinedServicePort,
-    Validation: ReadinessServicePort,
-    Readers: LastReaderServicePort,
+    V: ReadinessServicePort,
+    R: LastReaderServicePort,
     I: Instruments + Clone,
+    D: FileRelationsServicePort + Send + Sync,
 {
+    type Joined = J;
+    type Hosts<'a, S, W, H>
+        = FramingService<&'a Self, (&'a mut W, &'a HostBindRequest<'a, H>)>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        W: RunServicePort<S> + 'a,
+        H: HostTables + 'a;
+    type Facts<'a, S, W>
+        = FramingService<&'a Self, (&'a mut W, &'a mut ShardTableCache<S>)>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        W: RunServicePort<S> + 'a;
+    type Frame<'a, 'r, 'p, S, W, H, O, L>
+        = FramingService<
+        &'a Self,
+        (
+            &'a mut ShardScratch<'p, S, L, I, W>,
+            &'a FrameEntryInput<'r, S, H, O>,
+        ),
+    >
+    where
+        Self: 'a,
+        'r: 'a,
+        'p: 'a,
+        S: Tables + 'r,
+        W: RunServicePort<S> + 'a,
+        H: HostTables + 'r,
+        O: 'r,
+        L: 'a,
+        I: 'a;
+
     fn project_relations_for_rule(&self, programs: &Programs, rule: RuleOrdinal) -> Vec<Relation> {
         let mut rels = Vec::new();
-        for base in ProgramBasesView::from((programs, rule)).0 {
+        let Ok(bases) = ProgramBasesView::from((programs, rule)).0 else {
+            return rels;
+        };
+        for base in bases {
             if let RelationLookup::Found(rel) = self
+                .policy
                 .catalog
                 .relation_named(NameRef::from(base.name.as_ref()))
-                && self.catalog.scope_of(rel) == RowScope::Project
+                && self.policy.catalog.scope_of(rel) == RowScope::Project
                 && !rels.contains(&rel)
             {
                 rels.push(rel);
@@ -452,7 +344,7 @@ where
                 let order = Count::from(raw_entries.len());
                 let reads_frontiers = matches!(
                     ProgramCutView::from((req.programs, closed_rule.rule)).0,
-                    RuleCut::Split(_)
+                    Ok(RuleCut::Split(_))
                 );
                 let pop_slot = if self
                     .project_relations_for_rule(req.programs, closed_rule.rule)
@@ -495,7 +387,7 @@ where
                 })
             })
             .collect();
-        let tracker = self.last_reader.count_readers(&reader_items, joined);
+        let tracker = self.policy.last_reader.count_readers(&reader_items, joined);
 
         let mut grouped_map: BTreeMap<WorkGroupKey, Vec<WorkEntry>> = BTreeMap::new();
         for (idx, (order, req_idx, load, closed_rule, _reads_frontiers, project_slot)) in
@@ -526,19 +418,28 @@ where
             groups: grouped_map.into_values().collect(),
         }
     }
-    fn bind_request_hosts_cached<S, H>(
-        &self,
-        req: &HostBindRequest<'_, H>,
-        buffers: &mut impl RunServicePort<S>,
+}
+impl<'a, C, J, V, R, I, D, W, H, S> BoundHostsServicePort<S>
+    for FramingService<
+        &'a FramingService<FramingParts<C, J, V, R, D>, I>,
+        (&'a mut W, &'a HostBindRequest<'a, H>),
+    >
+where
+    I: Instruments + Clone,
+    D: FileRelationsServicePort + Send + Sync,
+    S: Tables + 'a,
+    W: RunServicePort<S> + 'a,
+    H: HostTables + 'a,
+{
+    fn bind_request_hosts_cached(
+        self,
         words: &mut Dictionary,
         table_cache: &mut ShardTableCache<S>,
-    ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal>
-    where
-        S: Tables,
-        H: HostTables,
-    {
-        let start = self
-            .instruments
+    ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal> {
+        let service = self.policy;
+        let (buffers, req) = self.binding;
+        let start = service
+            .binding
             .enter(CrossFilePoint::EvaluateBindHosted.into());
         let mut bound = FxHashMap::default();
         for &source in &req.binding.hosted {
@@ -557,40 +458,69 @@ where
             let supplier_idx = usize::from(source.supplier);
             let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
             let Some(host) = req.hosted_suppliers.get(supplier_idx) else {
-                self.instruments.leave(start, &[]);
+                service.binding.leave(start, &[]);
                 return Err(FileRefusal::Operator(OperatorFault::MissingInput));
             };
             let Some(shape) = host.shapes().get(table_idx) else {
-                self.instruments.leave(start, &[]);
+                service.binding.leave(start, &[]);
                 return Err(FileRefusal::Operator(OperatorFault::MissingInput));
             };
             let prepared = buffers.writes().prepare(shape);
             let mut filler = buffers.writes().write_filled(&prepared);
-            if let Err(err) = self
-                .hosts
-                .fill_host(host.columns(source.table), words, &mut filler)
+            if let Err(err) = D::Host::from((&service.policy.hosts, &mut filler))
+                .fill_host(host.columns(source.table), words)
             {
-                self.instruments.leave(start, &[]);
+                service.binding.leave(start, &[]);
                 return Err(err);
             }
             let validated = match FillWriterServicePort::filled(filler) {
                 Ok(filled_table) => filled_table,
                 Err(err) => {
-                    self.instruments.leave(start, &[]);
+                    service.binding.leave(start, &[]);
                     return Err(FileRefusal::Table(err));
                 }
             };
             let raw_table = buffers.as_ref().bound(&validated);
-            let table = match remap_host_file_columns(
-                shape,
-                &prepared,
-                raw_table,
-                req.inv_numbers,
-                buffers,
-            ) {
+            let table = match (|| {
+                let inv_numbers = req.inv_numbers;
+                let prepared = &prepared;
+                let cols = Shape::as_ref(shape);
+                if inv_numbers.is_empty() || !cols.iter().any(|col| col.kind == CellKind::File) {
+                    return Ok(raw_table);
+                }
+                let mut remapped_filler = buffers.writes().write_filled(prepared);
+                {
+                    let reader = buffers.as_ref().read(&raw_table);
+                    let rc = usize::from(reader.rows());
+                    for (col_idx, col) in cols.iter().enumerate() {
+                        let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
+                        let cursor = reader.column(cn);
+                        let mut out_col = remapped_filler.take();
+                        out_col.reserve(rc);
+                        for row_idx in 0_usize..rc {
+                            let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                            let cell = cursor.at(rn);
+                            let mapped = if col.kind == CellKind::File {
+                                let idx = usize::try_from(u64::from(cell)).unwrap_or(usize::MAX);
+                                inv_numbers
+                                    .get(idx)
+                                    .map_or(cell, |&id| CellWord::from(u64::from(u32::from(id))))
+                            } else {
+                                cell
+                            };
+                            out_col.push(mapped);
+                        }
+                        remapped_filler.column(out_col);
+                    }
+                }
+                buffers.writes().release(raw_table);
+                let remapped_validated =
+                    FillWriterServicePort::filled(remapped_filler).map_err(FileRefusal::Table)?;
+                Ok(buffers.as_ref().bound(&remapped_validated))
+            })() {
                 Ok(table) => table,
                 Err(err) => {
-                    self.instruments.leave(start, &[]);
+                    service.binding.leave(start, &[]);
                     return Err(err);
                 }
             };
@@ -608,42 +538,65 @@ where
             }
             let _prev = bound.insert(source.table, table);
         }
-        self.instruments.leave(start, &[]);
+        service.binding.leave(start, &[]);
         Ok(bound)
     }
-    fn bind_request_facts<S>(
-        &self,
+}
+impl<'a, K, C, J, V, R, I, D, W, S> BoundFactsServicePort<S>
+    for FramingService<
+        &'a FramingService<FramingParts<C, J, V, R, D>, I>,
+        (&'a mut W, &'a mut ShardTableCache<S>),
+    >
+where
+    C: Deref<Target = K> + Send + Sync,
+    K: Catalog,
+    J: JoinedServicePort,
+    V: ReadinessServicePort,
+    R: LastReaderServicePort,
+    I: Instruments + Clone,
+    D: FileRelationsServicePort + Send + Sync,
+    S: Tables + 'a,
+    W: RunServicePort<S> + 'a,
+{
+    fn bind_request_facts(
+        self,
         input: &FactBindInput<'_, S>,
         shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
-        buffers: &mut impl RunServicePort<S>,
-        table_cache: &mut ShardTableCache<S>,
-    ) -> Result<BoundRequestFacts<S::Table>, FileRefusal>
-    where
-        S: Tables,
-    {
+    ) -> Result<BoundRequestFacts<S::Table>, FileRefusal> {
+        let service = self.policy;
+        let (buffers, table_cache) = self.binding;
         let mut facts: FxHashMap<RelationInput, S::Table> = FxHashMap::default();
         let mut project_for_memo: Vec<ProjectMemoTable<S::Table>> = Vec::new();
-        let fs_name: &str = self.catalog.name(FilesystemFile::relation()).into();
-        for base in ProgramBasesView::from((input.programs, input.rule)).0 {
+        let fs_name: &str = service
+            .policy
+            .catalog
+            .name(FilesystemFile::relation())
+            .into();
+        for base in ProgramBasesView::from((input.programs, input.rule))
+            .0
+            .map_err(|error| FileRefusal::Project(ProjectRefusal::from(error.to_string())))?
+        {
             let rel_input = base.input;
             if facts.contains_key(&rel_input) {
                 continue;
             }
             if base.name.as_ref() == fs_name {
-                let inv_table = joined::build_inventory_table(
-                    input.admitted_files,
-                    input.missing_ids,
-                    input.inventory_state,
-                    buffers,
-                )?;
+                let inv_table =
+                    J::Session::<S, _>::from((&service.policy.joined, &mut *buffers, ()))
+                        .build_inventory_table(
+                            input.admitted_files,
+                            input.missing_ids,
+                            input.inventory_state,
+                        )?;
                 let _prev = facts.insert(rel_input, inv_table);
                 continue;
             }
-            if let RelationLookup::Found(rel) = self
+            if let RelationLookup::Found(rel) = service
+                .policy
                 .catalog
                 .relation_named(NameRef::from(base.name.as_ref()))
-                && self.catalog.scope_of(rel) == RowScope::Project
+                && service.policy.catalog.scope_of(rel) == RowScope::Project
                 && let Some(pop) = input.population
                 && let Some(packed) = pop.tables.get(&rel)
             {
@@ -658,14 +611,9 @@ where
                 {
                     cached.clone()
                 } else {
-                    let built = self.joined.materialize_project_table(
-                        rel,
-                        pop,
-                        packed,
-                        shard_paths,
-                        words,
-                        buffers,
-                    )?;
+                    let built =
+                        J::Session::<S, _>::from((&service.policy.joined, &mut *buffers, ()))
+                            .materialize_project_table(rel, pop, packed, shard_paths, words)?;
                     let packed = PackTablesServicePort::packed(buffers.as_ref(), packed);
                     let cells = Count::from(
                         usize::from(packed.rows())
@@ -691,28 +639,71 @@ where
             project_for_memo,
         })
     }
-    fn frame_ready_entry<'a, S, H, O, L>(
-        &self,
-        input: &FrameEntryInput<'a, S, H, O>,
-        scratch: &mut ShardScratch<'_, S, L, I, impl RunServicePort<S>>,
-    ) -> Result<FramedEval<'a, S>, FileRefusal>
-    where
-        S: Tables,
-        H: HostTables,
-    {
-        let inv_numbers = self.resolve_inventory_numbers(
-            input.entry.scope.inventory,
-            input.req.inputs.inventory,
-            scratch,
-        )?;
-        let filtered_accepted: Vec<RequestFile<'a>>;
-        let accepted: &[RequestFile<'a>] = if input.skipped.is_empty() {
+}
+impl<'a, 'r, 'p, K, C, J, V, R, I, D, W, H, O, L, S> FrameEntryServicePort<'r, S>
+    for FramingService<
+        &'a FramingService<FramingParts<C, J, V, R, D>, I>,
+        (
+            &'a mut ShardScratch<'p, S, L, I, W>,
+            &'a FrameEntryInput<'r, S, H, O>,
+        ),
+    >
+where
+    C: Deref<Target = K> + Send + Sync,
+    K: Catalog,
+    J: JoinedServicePort,
+    V: ReadinessServicePort,
+    R: LastReaderServicePort,
+    I: Instruments + Clone,
+    D: FileRelationsServicePort + Send + Sync,
+    'r: 'a,
+    'p: 'a,
+    S: Tables + 'r,
+    W: RunServicePort<S> + 'a,
+    H: HostTables + 'r,
+    O: 'r,
+    L: 'a,
+    I: 'a,
+{
+    fn frame_ready_entry(self) -> Result<FramedEval<'r, S>, FileRefusal> {
+        let service = self.policy;
+        let (scratch, input) = self.binding;
+        let inventory = input.req.inputs.inventory;
+        let inventory_scope = input.entry.scope.inventory;
+        let num_start = service.binding.enter(CrossFilePoint::JoinedNumber.into());
+        let inv_result: Result<Arc<[FileId]>, FileRefusal> =
+            if let Some(cached) = scratch.table_cache.inventory_numbers.get(&inventory_scope) {
+                Ok(Arc::clone(cached))
+            } else {
+                let computed = NumberedInventory::try_from((inventory, &mut scratch.paths))
+                    .map(|numbered| Arc::<[FileId]>::from(numbered.0));
+                if let Ok(numbers) = &computed
+                    && scratch.table_cache.inventory_numbers.len() < MAX_SHARD_CACHED_TABLES
+                {
+                    let _prev = scratch
+                        .table_cache
+                        .inventory_numbers
+                        .insert(inventory_scope, Arc::clone(numbers));
+                }
+                computed
+            };
+        let inv_count = inv_result.as_ref().map_or(0_usize, |slice| slice.len());
+        service.binding.leave(
+            num_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
+            }],
+        );
+        let inv_numbers = inv_result?;
+        let filtered_accepted: Vec<RequestFile<'r>>;
+        let accepted: &[RequestFile<'r>] = if input.skipped.is_empty() {
             input.req.files
         } else {
             filtered_accepted = filter_skipped_files(input.req.files, input.skipped);
             &filtered_accepted
         };
-        let admitted_files = self.readiness.resolve_admitted_paths(
+        let admitted_files = service.policy.readiness.resolve_admitted_paths(
             accepted,
             input.req.inputs.inventory,
             &inv_numbers,
@@ -723,33 +714,45 @@ where
             hosted_suppliers: input.req.hosted,
             inv_numbers: &inv_numbers,
         };
-        let hosted = self.bind_request_hosts_cached(
-            &host_req,
-            &mut scratch.buffers,
-            &mut scratch.words,
-            &mut scratch.table_cache,
-        )?;
+        let hosted = FramingService::from((service, (&mut scratch.buffers, &host_req)))
+            .bind_request_hosts_cached(&mut scratch.words, &mut scratch.table_cache)?;
         let frontiers = match input.cut {
             RuleCut::Split(split_cut) => {
                 let file_ids: Vec<FileId> = accepted.iter().map(AsRef::as_ref).copied().collect();
-                joined::build_joined_frontiers(
-                    split_cut,
-                    &file_ids,
-                    input.entry.binding,
-                    input.entry.request,
-                    input.joined,
-                    &mut scratch.buffers,
-                )?
+                J::Session::<S, _>::from((&service.policy.joined, &mut scratch.buffers, ()))
+                    .build_joined_frontiers(
+                        split_cut,
+                        &file_ids,
+                        input.entry.binding,
+                        input.entry.request,
+                        input.joined,
+                    )?
             }
             RuleCut::FileLocal | RuleCut::ProjectOnly => FxHashMap::default(),
         };
 
-        let setup_start = self.instruments.enter(CrossFilePoint::EvaluateSetup.into());
-        let plan = ProgramPlanView::from((input.req.programs, input.entry.rule)).0;
-        let emit = bound_emit_for_rule(input.req.programs, input.entry.rule);
-        let carried_nodes = seed_carried_frontiers(input.cut, &frontiers, &mut scratch.buffers);
-        self.readiness
-            .validate_closed_plan(plan, emit.node, &carried_nodes, input.incomplete)?;
+        let setup_start = service.binding.enter(CrossFilePoint::EvaluateSetup.into());
+        let RulePlan { plan, emit } = RulePlan::try_from((input.req.programs, input.entry.rule))?;
+        let mut carried_nodes = FxHashSet::default();
+        if let RuleCut::Split(split_cut) = input.cut {
+            for (cross_idx, crossing) in split_cut.crossing.iter().enumerate() {
+                let node =
+                    PlanNodeId::from(u32::try_from(usize::from(crossing.step)).unwrap_or(u32::MAX));
+                let _ins = carried_nodes.insert(node);
+                if let Some(table) = frontiers.get(&InputNumber::from(cross_idx)) {
+                    scratch.buffers.seed(node, table.clone());
+                }
+            }
+        }
+        let carried_vec: Vec<PlanNodeId> = carried_nodes.iter().copied().collect();
+        scratch.buffers.protect(&carried_vec);
+
+        service.policy.readiness.validate_closed_plan(
+            plan,
+            emit.node,
+            &carried_nodes,
+            input.incomplete,
+        )?;
 
         let accepted_slices = partition_accepted_files(accepted, &admitted_files);
         let inventory_state = if input.req.inputs.inventory.is_empty() {
@@ -770,17 +773,13 @@ where
             population_slot,
             population: input.population,
         };
-        let bound_facts = self.bind_request_facts(
-            &fact_input,
-            &mut scratch.paths,
-            &mut scratch.words,
-            &mut scratch.buffers,
-            &mut scratch.table_cache,
-        )?;
-        self.instruments.leave(setup_start, &[]);
+        let bound_facts =
+            FramingService::from((service, (&mut scratch.buffers, &mut scratch.table_cache)))
+                .bind_request_facts(&fact_input, &mut scratch.paths, &mut scratch.words)?;
+        service.binding.leave(setup_start, &[]);
 
-        let carried_for_memo = collect_carried_for_memo::<S>(&frontiers);
-        let hosted_for_memo = collect_hosted_for_memo::<S>(input.binding, &hosted);
+        let carried_for_memo = collect_carried_for_memo(&frontiers);
+        let hosted_for_memo = collect_hosted_for_memo(input.binding, &hosted);
 
         Ok(FramedEval {
             plan,

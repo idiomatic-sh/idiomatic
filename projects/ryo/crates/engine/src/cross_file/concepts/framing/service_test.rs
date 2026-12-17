@@ -2,12 +2,12 @@
 use super::interface::FramingServicePort;
 use super::service;
 use super::types::{FactBindInput, HostBindRequest, RequestIndex, ShardTableCache, WorkEntry};
-use crate::HostValue;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::{joined, last_reader, readiness};
 use crate::cross_file::types::{
     ClosedRule, CrossFileRequest, CrossFileRun, ProjectAuthority, ProjectInputs, ProjectRoot,
 };
+use crate::host_tables::types::HostValue;
 use crate::scan::types::RowKeeping;
 
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
@@ -255,20 +255,7 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     );
 }
 
-#[test]
-fn number_inventory_assigns_and_reuses_path_ordinals() {
-    let base_ids = FxHashMap::default();
-    let mut paths = ShardPaths::borrowing(&[], &base_ids);
-    let inv = [
-        FilePath::from("a.txt".to_owned()),
-        FilePath::from("b.txt".to_owned()),
-    ];
-    let n1 = service::number_inventory(&inv, &mut paths).expect("n1 ok");
-    let n2 = service::number_inventory(&inv, &mut paths).expect("n2 ok");
-    assert_eq!(n1, vec![FileId::from(0_u32), FileId::from(1_u32)]);
-    assert_eq!(n2, vec![FileId::from(0_u32), FileId::from(1_u32)]);
-    assert_eq!(Count::from(&paths), Count::from(2_usize));
-}
+
 
 struct EmptyHost;
 

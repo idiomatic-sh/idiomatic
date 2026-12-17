@@ -1,6 +1,7 @@
 //! Typed `RowWriter` collector staging emitted rows and partials, digest types, and collection
 //! request descriptors.
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
+use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::types::{ProjectInputs, RequestFile};
 use crate::scan::errors::PartialCause;
 use ryo_language::connection::concepts::language_port::types::FileNote;
@@ -12,6 +13,7 @@ use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::Missing;
 use ryo_table::table::types::CellKind;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::sync::Arc;
 
 /// Internal 128-bit digest accumulator for closed project input fingerprinting.
 pub(crate) struct DigestState(pub [u64; 2]);
@@ -62,7 +64,7 @@ pub(crate) enum ReceiptCheck {
 }
 
 /// Open store writer paired with its catalog column kinds.
-pub(crate) struct RelationWriter<W> {
+pub(crate) struct OpenRelation<W> {
     /// Column cell kinds in declared catalog order.
     pub kinds: &'static [CellKind],
     /// Active table writer receiving staged rows.
@@ -111,14 +113,12 @@ pub(crate) struct ProjectRowCollector {
 }
 
 /// Inputs describing one closed project population collection or cache lookup.
-pub(crate) struct ClosedCollectRequest<'a, S, O>
+pub(crate) struct ClosedCollectRequest<'a, S>
 where
     S: Tables,
 {
     /// Project authority, root check, inventory, scope, and observer.
     pub inputs: &'a ProjectInputs<'a>,
-    /// Observation for the representative request.
-    pub observe: &'a O,
     /// Independent read outcome for each full inventory slot.
     pub inventory_files: &'a [RequestFile<'a>],
     /// Coordinator-joined handovers holding per-file notes and manifests.
@@ -143,4 +143,19 @@ pub(super) struct ValidatedProject {
     pub answer: ProjectAnswer,
     /// Rows and partial reports in their original emission order.
     pub collector: ProjectRowCollector,
+}
+
+/// Active population kept live even after an eviction from the retained collection.
+pub struct ActivePopulation<K: Send + Sync + 'static>(pub(crate) Arc<CollectedPopulation<K>>);
+
+/// Staging destination bound to the selected relation projector during a live visit.
+pub(super) struct ProjectedRows<P>(pub(super) P, pub(super) ProjectRowCollector);
+
+/// A speculative per-file projection was not possible and requires whole-project execution.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum SliceFailure {
+    /// A requested relation has no open writer.
+    MissingWriter,
+    /// Could not construct a valid per-file table.
+    Unpackable,
 }

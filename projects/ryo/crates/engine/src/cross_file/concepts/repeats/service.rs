@@ -12,7 +12,8 @@ use crate::cross_file::constants::{
     ANSWER_ROW_LIMIT, ENTRY_CELL_LIMIT, REUSE_ENTRY_LIMIT, REUSE_NODE_CELL_LIMIT,
     SESSION_CELL_LIMIT,
 };
-use crate::cross_file::types::CrossFileCount;
+use crate::cross_file::schema::CrossFileCount;
+
 use crate::scan::types::BindingPlace;
 
 use core::ops::BitOr;
@@ -29,7 +30,6 @@ use ryo_programs::load::types::ProgramBasesView;
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::schema::FilesystemFile;
-use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::{Count, PopulationEquality, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;

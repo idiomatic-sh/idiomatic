@@ -1,5 +1,6 @@
 //! Work-entry grouping, shard data/scratch, fact binding, and framed evaluation input types.
 
+use crate::answers::types::AnswerWords;
 use crate::completeness::types::IncompleteRead;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::types::{
@@ -11,7 +12,6 @@ use crate::cross_file::concepts::repeats::types::{
     CarriedMemoTable, EvaluatedMemo, HostedMemoTable, NodeReuseMemo, ProjectMemoTable,
 };
 use crate::cross_file::types::{CrossFileRequest, CrossFileRun};
-use crate::scan::concepts::answers::types::AnswerWords;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::RowKeeping;
 
@@ -160,20 +160,6 @@ where
     pub inventory_numbers: FxHashMap<Count, Arc<[FileId]>>,
     /// Cumulative cell count (`rows * width`) currently retained in `host_tables` and `project_tables`.
     pub cached_cells: Count,
-}
-
-impl<S> Default for ShardTableCache<S>
-where
-    S: Tables,
-{
-    fn default() -> Self {
-        Self {
-            host_tables: BTreeMap::new(),
-            project_tables: BTreeMap::new(),
-            inventory_numbers: FxHashMap::default(),
-            cached_cells: Count::from(0_usize),
-        }
-    }
 }
 
 /// Mutable per-shard scratch buffers, dictionary, path tables, and locator cache reused across

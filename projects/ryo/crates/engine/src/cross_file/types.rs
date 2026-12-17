@@ -2,8 +2,10 @@
 
 use super::concepts::carry::types::{FileHandoverRecord, FinalizeState, PackedSuffix, WordSlot};
 use super::concepts::joined::types::DispatchedRequest;
+use super::concepts::joined::types::JoinedHandovers;
 use super::concepts::population::types::CachedPopulation;
 use super::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
+use ryo_relations::catalog::types::Relation;
 use std::sync::Arc;
 
 use crate::scan::types::AbsentWord;
@@ -96,15 +98,6 @@ pub(crate) enum CrossFilePoint {
     LocateNextFile,
 }
 
-/// Closed vocabulary of cross-file measurement count names mapped to `instrumentation::CountName`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum CrossFileCount {
-    /// Input rows, blocks, or inventory entries.
-    RowsIn,
-    /// Output rows, blocks, or per-file rules.
-    RowsOut,
-}
-
 /// Closed vocabulary of cross-file budget check outcomes mapped to `instrumentation::OutcomeName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum CrossFileOutcome {
@@ -178,7 +171,7 @@ pub enum ProjectRoot {
 /// Whether a rule may read the project per file or only in the cross-file phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ProjectReach {
-    /// Each file's visit reads its slice via `ProjectTables`.
+    /// Each file's visit reads its slice via `ProjectTablesServicePort`.
     PerFile,
     /// The rule reads the project only in `CrossFileServicePort::cross_file`.
     WholeProject,
@@ -433,4 +426,24 @@ where
     pub(super) dependencies_by_req: Vec<Option<RequestDependencies>>,
     /// Per-request unread file lists in original request order.
     pub(super) unread_by_req: Vec<Option<RequestUnread>>,
+}
+/// Mutable coordinator context passed when resolving coalesced closed-project population groups.
+pub(super) struct PopulationCollectContext<'a, S, H, O, C>
+where
+    S: Tables,
+{
+    /// Collection bound to this coordinator.
+    pub(super) project_collect: &'a C,
+    /// Active cross-file run holding requests.
+    pub(super) run: &'a CrossFileRun<'a, H, O>,
+    /// Per-request sorted wanted relation lists.
+    pub(super) per_req_wanted: &'a [Vec<Relation>],
+    /// Coordinator store used for packing newly collected project relations.
+    pub(super) coord_store: &'a mut S,
+    /// Coordinator-joined handovers supplying per-file notes and manifests.
+    pub(super) joined: &'a JoinedHandovers<S>,
+    /// Cross-run cache of retained closed project populations.
+    pub(super) retained: &'a mut ClosedPopulations<S::Packed>,
+    /// Output accumulators for the active cross-file run.
+    pub(super) slots: CollectedRequestSlots<S::Packed>,
 }

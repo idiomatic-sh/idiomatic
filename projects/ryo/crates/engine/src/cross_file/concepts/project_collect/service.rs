@@ -1,39 +1,50 @@
-//! Closed project population key construction, caching, provider collection, row staging,
-//! symbol decoding, observation batching, and packed slice writing.
+//! Closed project population key construction, caching, provider collection and row staging.
+use super::interface::CollectSessionServicePort;
 use super::interface::ProjectCollectServicePort;
-use super::types::{
-    ClosedCollectRequest, DigestState, DigestTag, InventoryInputs, ObservationFreshness,
-    ProjectRowCollector, RawWord, ReceiptCheck, RelationWriter, RowWidth, StagedPartial,
-    StagedRowSpan, ValidatedProject,
-};
+use super::types::ActivePopulation;
+use super::types::ClosedCollectRequest;
+use super::types::DigestState;
+use super::types::DigestTag;
+use super::types::InventoryInputs;
+use super::types::ObservationFreshness;
+use super::types::ProjectRowCollector;
+use super::types::ProjectedRows;
+use super::types::RawWord;
+use super::types::ReceiptCheck;
+use super::types::RowWidth;
+use super::types::StagedPartial;
+use super::types::StagedRowSpan;
+use super::types::ValidatedProject;
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
-use crate::cross_file::concepts::population::types::{
-    ClosedPopulationKey, CollectedPartial, CollectedPopulation, InventoryInputsDigest,
-    OwnedAuthority, VisitDrainTarget,
-};
-use crate::cross_file::constants::{
-    MSG_RECEIPT_DIFFERS, MSG_UNBOUND_PARTIAL_FILE, MSG_UNBOUND_PROJECT_FILE_PREFIX,
-    MSG_UNREQUESTED_RELATION_PREFIX, NULL_WORD,
-};
+use crate::cross_file::concepts::population::types::CachedPopulation;
+use crate::cross_file::concepts::population::types::ClosedPopulationKey;
+use crate::cross_file::concepts::population::types::CollectedPopulation;
+use crate::cross_file::concepts::population::types::InventoryInputsDigest;
+use crate::cross_file::concepts::population::types::OwnedAuthority;
+use crate::cross_file::concepts::project_writing::interface::ProjectTablesWriterServicePort as _;
+use crate::cross_file::concepts::project_writing::interface::ProjectWritingServicePort;
+use crate::cross_file::constants::CLOSED_POPULATION_LIMIT;
+use crate::cross_file::constants::MSG_RECEIPT_DIFFERS;
+use crate::cross_file::schema::CrossFileCount;
 use crate::cross_file::types::ClosedPopulations;
-use crate::cross_file::types::{
-    CrossFileCount, CrossFilePoint, PartialPlace, ProjectAuthority, ProjectInputs, ProjectRoot,
-    RequestFile,
-};
+use crate::cross_file::types::CrossFilePoint;
+use crate::cross_file::types::ProjectAuthority;
+use crate::cross_file::types::ProjectInputs;
+use crate::cross_file::types::ProjectRoot;
+use crate::cross_file::types::RequestFile;
 use crate::missing::interface::MissingServicePort;
-use crate::scan::types::PartialRead;
-
-use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
-use instrumentation::{CountAmount, Instruments, MeasurementCount};
+use crate::scan::errors::FileRefusal;
+use crate::scan::errors::PartialCause;
+use crate::scan::errors::ProjectRefusal;
+use instrumentation::CountAmount;
+use instrumentation::Instruments;
+use instrumentation::MeasurementCount;
 use rustc_hash::FxHashMap;
-use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
-use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::EntryObservation;
 use ryo_language::author::types::FilePath;
 use ryo_language::author::types::ObservedEntries;
-use ryo_language::author::types::ProjectEntries;
 use ryo_language::author::types::Repository;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
@@ -45,34 +56,28 @@ use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use ryo_language::connection::concepts::manifest::types::Refused;
 use ryo_language::connection::concepts::project_rows::types::Delivery;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
-use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::types::Relation;
-use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::row_writer::types::{Missing, ReportScope, ReportText};
+use ryo_relations::form::interface::FormServicePort;
+use ryo_relations::form::schema::{EncodedEntry, TypedEntry};
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::row_writer::types::PartialReport;
+use ryo_relations::row_writer::types::ReportScope;
+use ryo_relations::row_writer::types::ReportText;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
-use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::interface::InternServicePort;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
-use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
-use ryo_table::table::errors::TableError;
-use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{
-    CellKind, CellWord, ColumnName, Count, PackedColumn, RowCount, RowNumber, ShapeColumn,
-};
-use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
-use ryo_table::table_write::interface::TableWriteServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
+use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-use std::collections::BTreeMap;
+use std::ops::Deref;
 use std::sync::Arc;
-
-impl DigestState {
+impl Default for DigestState {
     /// Starts a new deterministic 128-bit digest state.
-    pub(crate) const fn new() -> Self {
+    fn default() -> Self {
         Self([0xCBF2_9CE4_8422_2325_u64, 0x8422_2325_CBF2_9CE4_u64])
     }
-
+}
+impl DigestState {
     /// Mixes one domain-tagged byte slice with length-prefixing into the digest state.
     fn mix(&mut self, tag: DigestTag, bytes: ByteSlice<'_>) {
         const P0: u64 = 0x9E37_79B9_7F4A_7C15_u64;
@@ -105,16 +110,19 @@ impl DigestState {
             self.0[1] = (self.0[1].rotate_left(7_u32) ^ u64::from(byte)).wrapping_mul(P1);
         }
     }
+}
 
-    /// Computes a deterministic 128-bit digest over inventory read state, notes, and manifests.
-    pub(crate) fn digest_inventory<S>(
-        inputs: &ProjectInputs<'_>,
-        inventory_files: &[RequestFile<'_>],
-        joined: &JoinedHandovers<S>,
-    ) -> InventoryInputsDigest
-    where
-        S: Tables,
-    {
+impl<S: Tables> From<(&ProjectInputs<'_>, &[RequestFile<'_>], &JoinedHandovers<S>)>
+    for InventoryInputsDigest
+{
+    fn from(
+        (inputs, inventory_files, joined): (
+            &ProjectInputs<'_>,
+            &[RequestFile<'_>],
+            &JoinedHandovers<S>,
+        ),
+    ) -> Self {
+        let mut state = DigestState::default();
         let mut state = Self::new();
         for (idx, inv_path) in inputs.inventory.iter().enumerate() {
             state.mix(
@@ -207,6 +215,12 @@ impl ProjectRowCollector {
 macro_rules! impl_collector_rows {
     ( $( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
         $( $(
+
+impl<P:FormServicePort> Rows<::ryo_relations::catalog::schema::$row> for ProjectedRows<&P>{
+ fn write(&mut self,row: ::ryo_relations::catalog::schema::$row){self.append(TypedEntry::$item(row));}
+ fn partial(&mut self,report:ReportText<'_>,missing:Missing){self.append(TypedEntry::Partial{relation:Relation::$item,scope:ReportScope::Project,report,missing});}
+ fn partial_at(&mut self,file:FileId,report:ReportText<'_>,missing:Missing){self.append(TypedEntry::Partial{relation:Relation::$item,scope:ReportScope::File(file),report,missing});}
+}
             impl Rows<::ryo_relations::catalog::schema::$row> for ProjectRowCollector {
                 fn write(&mut self, row: ::ryo_relations::catalog::schema::$row) {
                     let words = ::ryo_relations::catalog::schema::$item::words(row);
@@ -221,568 +235,207 @@ macro_rules! impl_collector_rows {
                     self.report(Relation::$item, ReportScope::File(file), report, missing);
                 }
             }
-        )* )*
+
+)* )*
+impl<P:FormServicePort> ProjectedRows<&P>{
+ fn append(&mut self,row:TypedEntry<'_>){
+ for encoded in self.0.project_rows([row]){
+ match encoded{
+ $( $(EncodedEntry::$item(words)=>self.1.words(Relation::$item,words.as_ref()),)* )*
+ EncodedEntry::Partial(rel,PartialReport::Project(text,missing))=>self.1.report(rel,ReportScope::Project,text,missing),
+ EncodedEntry::Partial(rel,PartialReport::File(file,text,missing))=>self.1.report(rel,ReportScope::File(file),text,missing),
+ }
+ }
+ }
+}
     };
 }
 
 ryo_relations::each_relation!(impl_collector_rows);
 
-/// Sub-service owning the injected symbol table for decoding language symbols into store
-/// dictionaries during project population collection and in-visit row draining.
-#[derive(Debug)]
-pub(crate) struct SymbolInterner<Sym, D> {
-    /// Shared language symbol table reader.
-    symbols: Arc<Sym>,
-    /// Resolve project spelling IDs.
-    dictionaries: D,
+impl From<(&ObservedEntries, &[EntryObservation])> for ReceiptCheck {
+    fn from((observed, receipt): (&ObservedEntries, &[EntryObservation])) -> Self {
+        if observed.as_ref() == receipt {
+            ReceiptCheck::Matches
+        } else {
+            ReceiptCheck::Mismatched
+        }
+    }
 }
-
-impl<Sym, D: InternServicePort> SymbolInterner<Sym, D>
+impl From<&ProjectInputs<'_>> for Repository {
+    fn from(inputs: &ProjectInputs<'_>) -> Self {
+        match inputs.authority {
+            ProjectAuthority::Given => Repository::Given,
+            ProjectAuthority::Disk(_) => Repository::Disk,
+        }
+    }
+}
+impl<P: FileProject + ?Sized> From<(&P, &[EntryObservation])> for ObservationFreshness {
+    fn from((observe, observed): (&P, &[EntryObservation])) -> Self {
+        if observed.is_empty() {
+            return ObservationFreshness::Fresh;
+        }
+        let paths: Vec<FilePath> = observed.iter().map(|item| item.path.clone()).collect();
+        if observe.entries(&paths).as_ref() == observed {
+            ObservationFreshness::Fresh
+        } else {
+            ObservationFreshness::Stale
+        }
+    }
+}
+impl<S: Tables> From<&ClosedCollectRequest<'_, S>> for ClosedPopulationKey {
+    fn from(req: &ClosedCollectRequest<'_, S>) -> Self {
+        let inputs = req.inputs;
+        let wanted = req.wanted;
+        let mut sorted_wanted = wanted.to_vec();
+        sorted_wanted.sort_unstable();
+        sorted_wanted.dedup();
+        ClosedPopulationKey {
+            root: inputs.root.clone(),
+            authority: OwnedAuthority::from(inputs.authority),
+            root_check: inputs.root_check.clone(),
+            scope: inputs.scope.clone(),
+            given_inventory: inputs.given_inventory.clone(),
+            inventory: inputs.inventory.to_vec(),
+            wanted: sorted_wanted,
+            inputs_digest: InventoryInputsDigest::from((inputs, req.inventory_files, req.joined)),
+        }
+    }
+}
+impl<K> ClosedPopulations<K>
 where
-    Sym: SymbolTable,
+    K: Send + Sync + 'static,
 {
-    /// Writes one precollected packed block into a `TableFill` sink, replacing `File` cells with
-    /// `target_file` and interning `Symbol` cells into `words`.
-    pub(crate) fn write_packed_slice<K, W>(
-        &self,
-        packed: Option<&K>,
-        kinds: &[CellKind],
-        source_words: &FrozenDictionary,
-        target_file: FileId,
-        words: &mut Dictionary,
-        sink: &mut W,
-    ) -> Count
-    where
-        K: StoredRead,
-        W: TableFill,
-    {
-        let row_count = packed.map_or(0_usize, |block| usize::from(block.rows()));
-        let file_word = CellWord::from(u64::from(u32::from(target_file)));
-        let null_cell = CellWord::from(NULL_WORD);
-        for (col_idx, &kind) in kinds.iter().enumerate() {
-            let mut column_cells = sink.take();
-            column_cells.clear();
-            column_cells.reserve(row_count);
-            if let Some(block) = packed {
-                let col_num = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
-                for row_idx in 0_usize..row_count {
-                    let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-                    let raw = block.cell(row_num, col_num);
-                    let out_cell = match kind {
-                        CellKind::File if u64::from(raw) == NULL_WORD => null_cell,
-                        CellKind::File => file_word,
-                        CellKind::Symbol => {
-                            if u64::from(raw) == NULL_WORD {
-                                null_cell
-                            } else if let Ok(id) = u32::try_from(u64::from(raw)) {
-                                let bytes = TextBytes::from(&source_words[TextId::from(id)]);
-                                let mapped = self.dictionaries.intern(words, bytes);
-                                CellWord::from(u64::from(u32::from(mapped)))
-                            } else {
-                                null_cell
-                            }
-                        }
-                        CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => raw,
-                    };
-                    column_cells.push(out_cell);
-                }
-            }
-            sink.column(column_cells);
-        }
-        Count::from(row_count)
-    }
-
-    /// Constructs a symbol interner owning `symbols`.
-    pub(crate) const fn new(symbols: Arc<Sym>, dictionaries: D) -> Self {
-        Self {
-            symbols,
-            dictionaries,
-        }
-    }
-
-    /// Decodes one language `Symbol` from `symbols` into the destination `Dictionary`.
-    fn intern_language_symbol(
-        &self,
-        symbols: &Symbols,
-        raw_word: CellWord,
-        words: &mut Dictionary,
-    ) -> CellWord {
-        let raw = u64::from(raw_word);
-        if raw == NULL_WORD {
-            return CellWord::from(NULL_WORD);
-        }
-        let Ok(sym_u32) = u32::try_from(raw) else {
-            return CellWord::from(NULL_WORD);
-        };
-        let sym = Symbol::from(sym_u32);
-        if sym == Symbol::NO_SYMBOL {
-            return CellWord::from(NULL_WORD);
-        }
-        match self.symbols.text_of(symbols, ByteSlice::default(), sym) {
-            SymbolText::Text(name) => {
-                let text_str: &str = name.into();
-                let id = self
-                    .dictionaries
-                    .intern(words, TextBytes::from(text_str.as_bytes()));
-                CellWord::from(u64::from(u32::from(id)))
-            }
-            SymbolText::NoBytes | SymbolText::NotUtf8 => CellWord::from(NULL_WORD),
-        }
-    }
-
-    /// Drains a validated `ProjectFileRows` collector into the `target.visit_indices` slots of `fills`.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal::Project`] when the provider emitted an unrequested relation.
-    pub(crate) fn drain_visit_rows<W>(
-        &self,
-        collector: ProjectRowCollector,
-        target: &VisitDrainTarget<'_>,
-        words: &mut Dictionary,
-        fills: &mut [W],
-        partials_out: &mut Vec<PartialRead>,
-    ) -> Result<Count, FileRefusal>
-    where
-        W: TableFill,
-    {
-        let at_u64 = u64::from(u32::from(target.inventory_at));
-        let no_file_raw = u64::from(u32::from(FileId::NO_FILE));
-        let target_raw = u64::from(u32::from(target.target_file));
-        let mut staged_cols: Vec<Vec<Vec<u64>>> = target
-            .visit_rels
+    /// Looks up a previously collected population matching `key` without changing recency.
+    fn find(&self, key: &ClosedPopulationKey) -> Option<&CollectedPopulation<K>> {
+        self.entries
             .iter()
-            .map(|&rel| vec![Vec::new(); target.catalog.kinds(rel).len()])
-            .collect();
-        let mut written_rows = 0_usize;
-        let mut word_offset = 0_usize;
-        let mut kept = Vec::new();
+            .find(|entry| &entry.key == key)
+            .map(|entry| entry.population.as_ref())
+    }
 
-        'rows: for row in collector.rows {
-            let width = row.width.0;
-            let row_end = word_offset.saturating_add(width);
-            let row_words = collector.words.get(word_offset..row_end).unwrap_or(&[]);
-            word_offset = row_end;
-            let Some(pos) = target
-                .visit_rels
-                .iter()
-                .position(|&rel| rel == row.relation)
-            else {
-                let name: &str = target.catalog.name(row.relation).into();
-                return Err(FileRefusal::Project(ProjectRefusal::from(format!(
-                    "{MSG_UNREQUESTED_RELATION_PREFIX}{name}"
-                ))));
-            };
-            let kinds = target.catalog.kinds(row.relation);
-            kept.clear();
-            for (&kind, &raw_word) in kinds.iter().zip(row_words.iter()) {
-                let raw = raw_word.0;
-                let val = match kind {
-                    CellKind::Symbol => u64::from(self.intern_language_symbol(
-                        target.symbols,
-                        CellWord::from(raw),
-                        words,
-                    )),
-                    CellKind::File if raw == no_file_raw || raw == NULL_WORD => NULL_WORD,
-                    CellKind::File if raw != at_u64 => continue 'rows,
-                    CellKind::File => target_raw,
-                    CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => raw,
-                };
-                kept.push(val);
-            }
-            if let Some(cols_for_rel) = staged_cols.get_mut(pos) {
-                for (col_buf, &val) in cols_for_rel.iter_mut().zip(kept.iter()) {
-                    col_buf.push(val);
-                }
-            }
-            written_rows = written_rows.saturating_add(1_usize);
+    /// Looks up a previously collected population matching `key`, promoting it to most-recently-used.
+    fn find_and_promote(
+        &mut self,
+        key: &ClosedPopulationKey,
+    ) -> Option<Arc<CollectedPopulation<K>>> {
+        let pos = self.entries.iter().position(|entry| &entry.key == key)?;
+        if let Some(tail) = self.entries.get_mut(pos..) {
+            tail.rotate_left(1_usize);
         }
+        self.entries
+            .last()
+            .map(|entry| Arc::clone(&entry.population))
+    }
 
-        for (cols, &fill_idx) in staged_cols.into_iter().zip(target.visit_indices) {
-            if let Some(sink) = fills.get_mut(usize::from(fill_idx)) {
-                for raw_col in cols {
-                    let mut buf = sink.take();
-                    buf.clear();
-                    buf.reserve(raw_col.len());
-                    for val in raw_col {
-                        buf.push(CellWord::from(val));
-                    }
-                    sink.column(buf);
-                }
-            }
+    /// Stores or replaces a successfully collected population under `key`, evicting the least
+    /// recently used entry whenever capacity exceeds [`CLOSED_POPULATION_LIMIT`].
+    fn insert(&mut self, key: ClosedPopulationKey, population: Arc<CollectedPopulation<K>>) {
+        if let Some(pos) = self.entries.iter().position(|entry| entry.key == key) {
+            let _removed = self.entries.remove(pos);
         }
-
-        for partial in collector.partials {
-            match partial.file {
-                None => partials_out.push(PartialRead::catalog(
-                    partial.relation,
-                    partial.cause,
-                    partial.missing,
-                )),
-                Some(file_id) if file_id == target.inventory_at => {
-                    partials_out.push(PartialRead::catalog(
-                        partial.relation,
-                        partial.cause,
-                        partial.missing,
-                    ));
-                }
-                Some(_) => {}
-            }
-        }
-        Ok(Count::from(written_rows))
-    }
-}
-
-/// Observes a sorted, deduplicated candidate path batch in a single `observe.entries` call.
-pub(crate) fn observe_sorted_entries<P>(
-    observe: &P,
-    entries: &mut ProjectEntries,
-) -> ObservedEntries
-where
-    P: FileProject + ?Sized,
-{
-    entries.0.sort_unstable();
-    entries.0.dedup();
-    if entries.0.is_empty() {
-        return ObservedEntries::default();
-    }
-    observe.entries(&entries.0)
-}
-
-/// Checks whether a provider's observation receipt matches the observed input batch in order.
-#[must_use = "Refuse the project read when the observation receipt differs from its input."]
-pub(crate) fn receipt_matches(
-    observed: &ObservedEntries,
-    receipt: &[EntryObservation],
-) -> ReceiptCheck {
-    if observed.as_ref() == receipt {
-        ReceiptCheck::Matches
-    } else {
-        ReceiptCheck::Mismatched
-    }
-}
-
-/// Converts [`ProjectAuthority`] into [`Repository`].
-#[must_use = "Pass the repository kind to ProjectRequest or ProjectToRead."]
-pub(crate) const fn repository_kind(inputs: &ProjectInputs<'_>) -> Repository {
-    match inputs.authority {
-        ProjectAuthority::Given => Repository::Given,
-        ProjectAuthority::Disk(_) => Repository::Disk,
-    }
-}
-
-/// Packs one store table with all original columns preserved.
-///
-/// # Errors
-///
-/// Propagates [`TableError`] if packing fails.
-pub(crate) fn pack_whole_table<S>(
-    store: &mut S,
-    table: &S::Table,
-    width: Count,
-) -> Result<S::Packed, TableError>
-where
-    S: Tables,
-{
-    let count = usize::from(width);
-    let mut cols = Vec::with_capacity(count);
-    cols.resize_with(count, || PackedColumn::Original);
-    store.pack(table, CellWord::from(0_u64), cols)
-}
-
-/// Writes an empty table of `kinds.len()` columns into a `TableFill` sink.
-pub(crate) fn write_empty_fill<W>(kinds: &[CellKind], sink: &mut W)
-where
-    W: TableFill,
-{
-    for _ in kinds {
-        let mut buf = sink.take();
-        buf.clear();
-        sink.column(buf);
-    }
-}
-
-/// Finishes and releases every open writer in `relations` order so store pools are reclaimed on refusal.
-pub(crate) fn release_writers<S>(
-    store: &mut S,
-    writers: &mut FxHashMap<Relation, RelationWriter<S::Writer>>,
-    relations: &[Relation],
-) where
-    S: Tables,
-{
-    for &rel in relations {
-        if let Some(entry) = writers.remove(&rel) {
-            let table = entry.writer.finish();
-            store.release(table);
-        }
-    }
-}
-
-/// Sub-service owning the injected catalog and symbol table for opening and draining project
-/// relation writers.
-#[derive(Debug)]
-pub(crate) struct ProjectWriterService<Cat, Sym, D> {
-    /// Shared relation catalog metadata.
-    catalog: Arc<Cat>,
-    /// Shared language symbol interner.
-    interner: SymbolInterner<Sym, D>,
-}
-
-impl<Cat, Sym, D: InternServicePort> ProjectWriterService<Cat, Sym, D>
-where
-    Cat: Catalog,
-    Sym: SymbolTable,
-{
-    /// Constructs a project writer service owning `catalog` and `symbols`.
-    pub(crate) const fn new(catalog: Arc<Cat>, symbols: Arc<Sym>, dictionaries: D) -> Self {
-        Self {
-            catalog,
-            interner: SymbolInterner::new(symbols, dictionaries),
+        self.entries.push(CachedPopulation { key, population });
+        while self.entries.len() > CLOSED_POPULATION_LIMIT {
+            let _evicted = self.entries.remove(0_usize);
         }
     }
 
-    /// Builds the table [`Shape`] of a catalog relation from the injected catalog.
-    fn catalog_shape(&self, relation: Relation) -> Shape {
-        let columns = self
-            .catalog
-            .columns(relation)
-            .iter()
-            .map(|&col| ShapeColumn {
-                name: ColumnName::from(<&str>::from(self.catalog.column_name(col)).to_owned()),
-                kind: self.catalog.kind(col),
-            })
-            .collect::<Vec<_>>();
-        Shape::from(columns)
-    }
-
-    /// Opens an empty writer for `relation` in `store` using the injected catalog metadata.
-    pub(crate) fn open_relation_writer<S>(
-        &self,
-        store: &mut S,
-        relation: Relation,
-    ) -> RelationWriter<S::Writer>
-    where
-        S: Tables,
-    {
-        let shape = self.catalog_shape(relation);
-        let prepared = store.prepare(&shape);
-        let writer = store.write(&prepared, RowCount::from(0_usize));
-        RelationWriter {
-            kinds: self.catalog.kinds(relation),
-            writer,
+    /// Evicts any cached entry matching `key` (for example, after a failed freshness check).
+    fn remove(&mut self, key: &ClosedPopulationKey) {
+        if let Some(pos) = self.entries.iter().position(|entry| &entry.key == key) {
+            let _removed = self.entries.remove(pos);
         }
     }
 
-    /// Materializes staged rows from `collector` into store writers and validates file bounds.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal::Project`] on unrequested relations or unbound file references.
-    pub(crate) fn drain_into_writers<S>(
-        &self,
-        collector: ProjectRowCollector,
-        symbols: &Symbols,
-        paths: &[FilePath],
-        words: &mut Dictionary,
-        writers: &mut FxHashMap<Relation, RelationWriter<S::Writer>>,
-        partials_out: &mut Vec<CollectedPartial>,
-    ) -> Result<(), FileRefusal>
-    where
-        S: Tables,
-    {
-        let no_file_raw = u64::from(u32::from(FileId::NO_FILE));
-        let mut word_offset = 0_usize;
-        let mut cells = Vec::new();
-        for staged in collector.rows {
-            let width = staged.width.0;
-            let row_end = word_offset.saturating_add(width);
-            let row_words = collector.words.get(word_offset..row_end).unwrap_or(&[]);
-            word_offset = row_end;
-            let Some(entry) = writers.get_mut(&staged.relation) else {
-                let name: &str = self.catalog.name(staged.relation).into();
-                return Err(FileRefusal::Project(ProjectRefusal::from(format!(
-                    "{MSG_UNREQUESTED_RELATION_PREFIX}{name}"
-                ))));
-            };
-            cells.clear();
-            for (&kind, &raw_word) in entry.kinds.iter().zip(row_words.iter()) {
-                let raw = raw_word.0;
-                let translated = match kind {
-                    CellKind::Symbol => {
-                        self.interner
-                            .intern_language_symbol(symbols, CellWord::from(raw), words)
-                    }
-                    CellKind::File if raw == no_file_raw || raw == NULL_WORD => {
-                        CellWord::from(NULL_WORD)
-                    }
-                    CellKind::File => {
-                        let idx = usize::try_from(raw).unwrap_or(usize::MAX);
-                        if idx >= paths.len() {
-                            let name: &str = self.catalog.name(staged.relation).into();
-                            return Err(FileRefusal::Project(ProjectRefusal::from(format!(
-                                "{MSG_UNBOUND_PROJECT_FILE_PREFIX}{name}"
-                            ))));
-                        }
-                        CellWord::from(raw)
-                    }
-                    CellKind::Node | CellKind::Span | CellKind::Number | CellKind::Flag => {
-                        CellWord::from(raw)
-                    }
-                };
-                cells.push(translated);
-            }
-            entry.writer.row(&cells);
-        }
-        for partial in collector.partials {
-            let place = match partial.file {
-                None => PartialPlace::Repository,
-                Some(file_id) => {
-                    let idx = usize::try_from(u32::from(file_id)).unwrap_or(usize::MAX);
-                    let Some(path) = paths.get(idx) else {
-                        return Err(FileRefusal::Project(ProjectRefusal::from(
-                            MSG_UNBOUND_PARTIAL_FILE.to_owned(),
-                        )));
-                    };
-                    PartialPlace::File(path.clone())
-                }
-            };
-            partials_out.push(CollectedPartial {
-                relation: partial.relation,
-                at: place,
-                cause: partial.cause,
-                lacking: partial.missing,
-            });
-        }
-        Ok(())
+    /// Returns the number of retained closed collections.
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> Count {
+        Count::from(self.entries.len())
     }
 }
 
-/// Verifies whether a cached population's recorded entry observations still match live state.
-pub(crate) fn check_observation_freshness<P>(
-    observe: &P,
-    observed: &[EntryObservation],
-) -> ObservationFreshness
-where
-    P: FileProject + ?Sized,
-{
-    if observed.is_empty() {
-        return ObservationFreshness::Fresh;
-    }
-    let paths: Vec<FilePath> = observed.iter().map(|item| item.path.clone()).collect();
-    if observe.entries(&paths).as_ref() == observed {
-        ObservationFreshness::Fresh
-    } else {
-        ObservationFreshness::Stale
+/// Reusable selection or a collection bound to one store and observer.
+pub(super) struct ProjectCollectService<P, B> {
+    /// Collection policy.
+    policy: P,
+    /// Selected instrumentation or a borrowing session.
+    binding: B,
+}
+impl<P, B> From<(P, B)> for ProjectCollectService<P, B> {
+    fn from((policy, binding): (P, B)) -> Self {
+        Self { policy, binding }
     }
 }
-
-/// Builds the full cache key for closed project collection including root check and input digest.
-#[must_use = "Pass ClosedPopulationKey to ClosedPopulations::find or ProjectCollectService::ensure_closed_population."]
-fn closed_population_key<S>(
-    inputs: &ProjectInputs<'_>,
-    inventory_files: &[RequestFile<'_>],
-    joined: &JoinedHandovers<S>,
-    wanted: &[Relation],
-) -> ClosedPopulationKey
-where
-    S: Tables,
-{
-    let mut sorted_wanted = wanted.to_vec();
-    sorted_wanted.sort_unstable();
-    sorted_wanted.dedup();
-    ClosedPopulationKey {
-        root: inputs.root.clone(),
-        authority: OwnedAuthority::from(inputs.authority),
-        root_check: inputs.root_check.clone(),
-        scope: inputs.scope.clone(),
-        given_inventory: inputs.given_inventory.clone(),
-        inventory: inputs.inventory.to_vec(),
-        wanted: sorted_wanted,
-        inputs_digest: DigestState::digest_inventory(inputs, inventory_files, joined),
-    }
-}
-
-/// Finishes and packs all collected relation writers, releasing every remaining writer on error.
-fn pack_collected_writers<S>(
-    store: &mut S,
-    writers: &mut FxHashMap<Relation, RelationWriter<S::Writer>>,
-    wanted: &[Relation],
-) -> Result<BTreeMap<Relation, S::Packed>, FileRefusal>
-where
-    S: Tables,
-{
-    let mut packed_tables = BTreeMap::new();
-    for &rel in wanted {
-        if let Some(entry) = writers.remove(&rel) {
-            let table = entry.writer.finish();
-            let packed = match pack_whole_table(store, &table, Count::from(entry.kinds.len())) {
-                Ok(packed) => packed,
-                Err(err) => {
-                    store.release(table);
-                    release_writers(store, writers, wanted);
-                    return Err(FileRefusal::Table(err));
-                }
-            };
-            store.release(table);
-            let _prev = packed_tables.insert(rel, packed);
-        }
-    }
-    Ok(packed_tables)
-}
-
-/// Sub-service owning language, catalog, symbol table, missing-contribution lookup, and
-/// instrumentation for closed project population collection and caching.
-#[derive(Debug)]
-pub(super) struct ProjectCollectService<L, Cat, Sym, M, I, D> {
-    /// Shared linked-language port.
-    language: Arc<L>,
-    /// Writer service owning the shared catalog and symbol table.
-    writers: ProjectWriterService<Cat, Sym, D>,
-    /// Missing-contribution error provider.
+/// Collaborators selected for every closed collection.
+struct CollectPolicy<L, M, D, W> {
+    language: L,
     missing: M,
-    /// Measuring adapter for `cross_file.population.*` points.
-    instruments: I,
-    /// Creates worker dictionaries from frozen words.
     dictionaries: D,
+    writers: W,
 }
-
-impl<L, Cat, Sym, M, I, D> ProjectCollectService<L, Cat, Sym, M, I, D>
+impl<L, M, I, D, W, Lang> ProjectCollectService<CollectPolicy<L, M, D, W>, I>
 where
-    L: LanguagePort<Instruments = I>,
-    Cat: Catalog,
-    Sym: SymbolTable,
+    L: Deref<Target = Lang> + Send + Sync,
+    Lang: LanguagePort<Instruments = I>,
     M: MissingServicePort,
     D: InternServicePort<Instruments = I>,
+    W: ProjectWritingServicePort<Kit = I>,
     I: Instruments,
 {
-    /// Constructs a closed project collection service owning its collaborators.
+    /// Select the dependencies once for all collection sessions.
     pub(super) fn new(
-        language: Arc<L>,
-        catalog: Arc<Cat>,
-        symbols: Arc<Sym>,
+        language: L,
         missing: M,
         instruments: I,
         dictionaries: D,
+        writers: W,
     ) -> Self {
         Self {
-            language,
-            writers: ProjectWriterService::new(catalog, symbols, dictionaries.clone()),
-            missing,
-            instruments,
-            dictionaries,
+            policy: CollectPolicy {
+                language,
+                missing,
+                dictionaries,
+                writers,
+            },
+            binding: instruments,
         }
     }
-
-    /// Collects per-file notes, manifests, and missing-file refusals for a closed project read.
-    fn collect_inventory_inputs<S, O>(
-        &self,
-        req: &ClosedCollectRequest<'_, S, O>,
-    ) -> InventoryInputs
+}
+impl<L, M, I, D, W, Lang> ProjectCollectServicePort
+    for ProjectCollectService<CollectPolicy<L, M, D, W>, I>
+where
+    L: Deref<Target = Lang> + Send + Sync,
+    Lang: LanguagePort<Instruments = I>,
+    M: MissingServicePort,
+    D: InternServicePort<Instruments = I>,
+    W: ProjectWritingServicePort<Kit = I>,
+    I: Instruments,
+{
+    type Kit = I;
+    fn observer(&self) -> &Self::Kit {
+        &self.binding
+    }
+    type Session<'a, S: Tables + 'a, O: FileProject + 'a>
+        = ProjectCollectService<&'a Self, (&'a mut S, &'a O)>
     where
-        S: Tables,
-    {
+        Self: 'a;
+}
+impl<L, M, I, D, W, Lang, S: Tables, O: FileProject>
+    ProjectCollectService<&ProjectCollectService<CollectPolicy<L, M, D, W>, I>, (&mut S, &O)>
+where
+    L: Deref<Target = Lang> + Send + Sync,
+    Lang: LanguagePort<Instruments = I>,
+    M: MissingServicePort,
+    D: InternServicePort<Instruments = I>,
+    W: ProjectWritingServicePort<Kit = I>,
+    I: Instruments,
+{
+    /// Collects per-file notes, manifests, and missing-file refusals for a closed project read.
+    fn collect_inventory_inputs(&self, req: &ClosedCollectRequest<'_, S>) -> InventoryInputs
+where {
         let files_start = self
-            .instruments
+            .policy
+            .observer()
             .enter(CrossFilePoint::PopulationFiles.into());
         let mut notes = Vec::with_capacity(req.inputs.inventory.len());
         let mut manifests = Vec::new();
@@ -811,7 +464,11 @@ where
                 }
                 Some(RequestFile::Absent { .. }) | None => {
                     notes.push(FileNote::Unwritten);
-                    let reason = self.missing.missing_contribution(req.inputs.root, inv_path);
+                    let reason = self
+                        .policy
+                        .policy
+                        .missing
+                        .missing_contribution(req.inputs.root, inv_path);
                     extra_refused.push(Refused {
                         path: inv_path.clone(),
                         reason,
@@ -819,7 +476,7 @@ where
                 }
             }
         }
-        self.instruments.leave(
+        self.policy.observer().leave(
             files_start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),
@@ -836,22 +493,19 @@ where
     }
 
     /// Probes candidate entries and observes their live entry states for one closed collection pass.
-    fn probe_and_observe_entries<S, O>(
+    fn probe_and_observe_entries(
         &self,
-        req: &ClosedCollectRequest<'_, S, O>,
+        req: &ClosedCollectRequest<'_, S>,
         inv_inputs: &InventoryInputs,
         wanted: &[Relation],
-    ) -> ObservedEntries
-    where
-        S: Tables,
-        O: FileProject,
-    {
+    ) -> ObservedEntries {
         let entries_start = self
-            .instruments
+            .policy
+            .observer()
             .enter(CrossFilePoint::PopulationEntries.into());
         let probe = ProjectToRead {
             root: req.inputs.root,
-            repository: repository_kind(req.inputs),
+            repository: Repository::from(req.inputs),
             search_scope: req.inputs.scope,
             given_inventory: req.inputs.given_inventory,
             observed_entries: &ObservedEntries::default(),
@@ -860,8 +514,8 @@ where
             notes: &inv_inputs.notes,
             wanted,
         };
-        let mut entries = self.language.project_entries(&probe);
-        self.instruments.leave(
+        let mut entries = self.policy.policy.language.project_entries(&probe);
+        self.policy.observer().leave(
             entries_start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),
@@ -870,10 +524,17 @@ where
         );
 
         let observe_start = self
-            .instruments
+            .policy
+            .observer()
             .enter(CrossFilePoint::PopulationObserve.into());
-        let observed = observe_sorted_entries(req.observe, &mut entries);
-        self.instruments.leave(observe_start, &[]);
+        entries.0.sort_unstable();
+        entries.0.dedup();
+        let observed = if entries.0.is_empty() {
+            ObservedEntries::default()
+        } else {
+            self.binding.1.entries(&entries.0)
+        };
+        self.policy.observer().leave(observe_start, &[]);
         observed
     }
 
@@ -885,28 +546,26 @@ where
         rows: ProjectFileRows,
     ) -> Result<ValidatedProject, ProjectRefusal> {
         let answer = result.map_err(|error| ProjectRefusal::from(error.to_string()))?;
-        if receipt_matches(observed, &answer.observed_entries) == ReceiptCheck::Mismatched {
+        if ReceiptCheck::from((observed, answer.observed_entries.as_slice()))
+            == ReceiptCheck::Mismatched
+        {
             return Err(ProjectRefusal::from(MSG_RECEIPT_DIFFERS.to_owned()));
         }
         let collect_start = self
-            .instruments
+            .policy
+            .observer()
             .enter(CrossFilePoint::PopulationCollect.into());
         let collector = ProjectRowCollector::from(rows);
-        self.instruments.leave(collect_start, &[]);
+        self.policy.observer().leave(collect_start, &[]);
         Ok(ValidatedProject { answer, collector })
     }
 
     /// Executes one closed project collection pass over the full inventory.
-    fn collect_closed_once<S, O>(
-        &self,
-        store: &mut S,
-        req: &ClosedCollectRequest<'_, S, O>,
+    fn collect_closed_once(
+        self,
+        req: &ClosedCollectRequest<'_, S>,
         wanted: &[Relation],
-    ) -> Result<CollectedPopulation<S::Packed>, FileRefusal>
-    where
-        S: Tables,
-        O: FileProject,
-    {
+    ) -> Result<CollectedPopulation<S::Packed>, FileRefusal> {
         if let ProjectRoot::Refused(msg) = &req.inputs.root_check {
             return Err(FileRefusal::Project(ProjectRefusal::from(
                 msg.as_ref().to_owned(),
@@ -917,13 +576,16 @@ where
         let observed = self.probe_and_observe_entries(req, &inv_inputs, wanted);
 
         let numbers_start = self
-            .instruments
+            .policy
+            .observer()
             .enter(CrossFilePoint::PopulationNumbers.into());
-        let mut writers: FxHashMap<Relation, RelationWriter<S::Writer>> = FxHashMap::default();
-        for &rel in wanted {
-            let _prev = writers.insert(rel, self.writers.open_relation_writer(store, rel));
-        }
-        self.instruments.leave(
+
+        let mut writers = W::Tables::<S>::from((
+            &self.policy.policy.writers,
+            (&mut *self.binding.0, FxHashMap::default()),
+        ));
+        writers.open(wanted);
+        self.policy.policy.writers.observer().leave(
             numbers_start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),
@@ -934,11 +596,12 @@ where
         );
 
         let provider_start = self
-            .instruments
+            .policy
+            .observer()
             .enter(CrossFilePoint::PopulationProvider.into());
         let read_req = ProjectToRead {
             root: req.inputs.root,
-            repository: repository_kind(req.inputs),
+            repository: Repository::from(req.inputs),
             search_scope: req.inputs.scope,
             given_inventory: req.inputs.given_inventory,
             observed_entries: &observed,
@@ -949,7 +612,11 @@ where
         };
         let mut symbols = Symbols::default();
         let mut rows = ProjectFileRows::default();
-        let answer_res = self.language.project(&read_req, &mut symbols, &mut rows);
+        let answer_res = self
+            .policy
+            .policy
+            .language
+            .project(&read_req, &mut symbols, &mut rows);
         // Drop cloned notes and manifests immediately after provider resolution finishes so
         // they never coexist with writer draining and table packing.
         let InventoryInputs {
@@ -960,31 +627,30 @@ where
         drop(inv_notes);
         drop(inv_manifests);
         let collected = self.collect_validated(answer_res, &observed, rows);
-        self.instruments.leave(provider_start, &[]);
+        self.policy.observer().leave(provider_start, &[]);
         let ValidatedProject { answer, collector } = collected.map_err(|reason| {
-            release_writers(store, &mut writers, wanted);
+            writers.release(wanted);
             FileRefusal::Project(reason)
         })?;
 
         let mut all_paths = req.inputs.inventory.to_vec();
         all_paths.extend(answer.unlisted);
 
-        let mut words = self.dictionaries.layer(&FrozenDictionary::default());
+        let mut words = self
+            .policy
+            .policy
+            .dictionaries
+            .layer(&FrozenDictionary::default());
         let mut partials = Vec::new();
-        if let Err(err) = self.writers.drain_into_writers::<S>(
-            collector,
-            &symbols,
-            &all_paths,
-            &mut words,
-            &mut writers,
-            &mut partials,
-        ) {
-            release_writers(store, &mut writers, wanted);
+        if let Err(err) =
+            writers.drain_into_writers(collector, &symbols, &all_paths, &mut words, &mut partials)
+        {
+            writers.release(wanted);
             return Err(err);
         }
         drop(symbols);
 
-        let packed_tables = pack_collected_writers(store, &mut writers, wanted)?;
+        let packed_tables = writers.pack(wanted)?;
 
         let mut refused: Vec<Refused> = answer
             .refused
@@ -998,7 +664,7 @@ where
 
         Ok(CollectedPopulation {
             tables: packed_tables,
-            words: self.dictionaries.freeze(words),
+            words: self.policy.policy.dictionaries.freeze(words),
             paths: all_paths,
             partials,
             refused,
@@ -1008,39 +674,43 @@ where
     }
 }
 
-impl<L, Cat, Sym, M, I, D> ProjectCollectServicePort for ProjectCollectService<L, Cat, Sym, M, I, D>
+impl<L, M, I, D, W, Lang, S: Tables, O: FileProject> CollectSessionServicePort<S>
+    for ProjectCollectService<&ProjectCollectService<CollectPolicy<L, M, D, W>, I>, (&mut S, &O)>
 where
-    L: LanguagePort<Instruments = I>,
-    Cat: Catalog + Send + Sync,
-    Sym: SymbolTable + Send + Sync,
+    L: Deref<Target = Lang> + Send + Sync,
+    Lang: LanguagePort<Instruments = I>,
     M: MissingServicePort,
     D: InternServicePort<Instruments = I>,
+    W: ProjectWritingServicePort<Kit = I>,
     I: Instruments,
 {
-    fn ensure_closed_population<S, O>(
-        &self,
-        store: &mut S,
-        req: &ClosedCollectRequest<'_, S, O>,
+    fn ensure_closed_population(
+        self,
+        req: &ClosedCollectRequest<'_, S>,
         retained: &mut ClosedPopulations<S::Packed>,
-    ) -> Result<Arc<CollectedPopulation<S::Packed>>, FileRefusal>
-    where
-        S: Tables,
-        O: FileProject,
-    {
-        let key = closed_population_key(req.inputs, req.inventory_files, req.joined, req.wanted);
+    ) -> Result<ActivePopulation<S::Packed>, FileRefusal> {
+        let key = ClosedPopulationKey::from(req);
         if let Some(cached) = retained.find(&key) {
-            if check_observation_freshness(req.observe, &cached.observed)
+            if ObservationFreshness::from((self.binding.1, cached.observed.as_slice()))
                 == ObservationFreshness::Fresh
             {
                 if let Some(promoted) = retained.find_and_promote(&key) {
-                    return Ok(promoted);
+                    return Ok(ActivePopulation(promoted));
                 }
             } else {
                 retained.remove(&key);
             }
         }
-        let collected = Arc::new(self.collect_closed_once(store, req, &key.wanted)?);
+        let collected = Arc::new(self.collect_closed_once(req, &key.wanted)?);
         retained.insert(key, Arc::clone(&collected));
-        Ok(collected)
+        Ok(ActivePopulation(collected))
+    }
+}
+
+impl<P: FormServicePort> From<(&P, ProjectFileRows)> for ProjectRowCollector {
+    fn from((projector, mut rows): (&P, ProjectFileRows)) -> Self {
+        let mut collector = ProjectedRows(projector, ProjectRowCollector::default());
+        let _delivery = Delivery::from((&mut rows, &mut collector));
+        collector.1
     }
 }

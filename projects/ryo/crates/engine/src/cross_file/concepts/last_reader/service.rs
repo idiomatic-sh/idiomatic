@@ -4,7 +4,8 @@ use super::types::{ReaderItem, ReaderTracker, ReaderUsage, RepeatEligibility, Wo
 use crate::cross_file::concepts::joined::types::{
     BlockKey, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
-use crate::cross_file::types::{CrossFileCount, CrossFilePoint};
+use crate::cross_file::schema::CrossFileCount;
+use crate::cross_file::types::CrossFilePoint;
 use crate::scan::concepts::crossing_origins::types::CarriedInput;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
@@ -252,5 +253,44 @@ where
             self.release_after_reader(tracker, Count::from(work_index), joined);
         }
         joined.clear_unvisited();
+    }
+}
+
+impl<S: Tables> JoinedHandovers<S> {
+    /// Releases a batch of frontier slots under a single write lock.
+    fn release_frontiers_batch(&self, keys: &[FrontierSlotKey]) {
+        if keys.is_empty() {
+            return;
+        }
+        let mut guard = self
+            .frontiers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        for &key in keys {
+            let _removed = guard.remove(&key);
+        }
+    }
+
+    /// Releases a batch of carried blocks under a single write lock.
+    fn release_blocks_batch(&self, keys: &[BlockKey]) {
+        if keys.is_empty() {
+            return;
+        }
+        let mut guard = self.blocks.write().unwrap_or_else(PoisonError::into_inner);
+        for &key in keys {
+            let _removed = guard.remove(&key);
+        }
+    }
+
+    /// Drops any remaining unvisited carried blocks and frontiers during final cleanup.
+    fn clear_unvisited(&self) {
+        self.frontiers
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+        self.blocks
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
     }
 }

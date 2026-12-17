@@ -1,12 +1,10 @@
 //! Owned project population types (`ProjectPopulation`, `ClosedPopulations`) and internal keys.
 use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
-use crate::cross_file::types::ClosedPopulations;
-use crate::cross_file::types::{
-    PartialPlace, ProjectAuthority, ProjectRoot, RequestDependencies, RequestUnread,
-};
+use crate::cross_file::types::ProjectReach;
+use crate::cross_file::types::{PartialPlace, ProjectRoot, RequestDependencies, RequestUnread};
 use crate::scan::errors::{FileRefusal, PartialCause};
 use crate::scan::types::FileLanguage;
-use core::fmt::{Debug, Formatter, Result as FmtResult};
+
 use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::Bytes;
@@ -38,15 +36,6 @@ pub(crate) enum OwnedAuthority {
     Given,
     /// Native disk base path.
     Disk(PathBuf),
-}
-
-impl From<ProjectAuthority<'_>> for OwnedAuthority {
-    fn from(authority: ProjectAuthority<'_>) -> Self {
-        match authority {
-            ProjectAuthority::Given => Self::Given,
-            ProjectAuthority::Disk(path) => Self::Disk(path.to_path_buf()),
-        }
-    }
 }
 
 /// Deterministic 128-bit digest of inventory read states, per-file notes, and manifests.
@@ -128,18 +117,6 @@ where
     pub observed: Vec<EntryObservation>,
 }
 
-impl<K> Debug for CollectedPopulation<K>
-where
-    K: Send + Sync + 'static,
-{
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(CollectedPopulation))
-            .field(stringify!(tables), &self.tables.len())
-            .field(stringify!(paths), &self.paths.len())
-            .finish_non_exhaustive()
-    }
-}
-
 /// One cached closed project population entry keyed by [`ClosedPopulationKey`].
 pub(crate) struct CachedPopulation<K>
 where
@@ -158,28 +135,6 @@ pub(crate) enum PartSource {
     Precollected,
     /// Read live from `ProjectEngine::file_rows` during file visits.
     InVisit,
-}
-
-impl<K> Debug for ClosedPopulations<K>
-where
-    K: Send + Sync + 'static,
-{
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(ClosedPopulations))
-            .field(stringify!(entries), &self.entries.len())
-            .finish()
-    }
-}
-
-impl<K> Default for ClosedPopulations<K>
-where
-    K: Send + Sync + 'static,
-{
-    fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-        }
-    }
 }
 
 /// Shared request inputs and linked language connections retained for per-file `in_visit` reads.
@@ -201,14 +156,12 @@ pub(crate) struct VisitContext<Link> {
     pub connections: Vec<Arc<Link>>,
 }
 
-/// Per-file in-visit project read parameters passed to [`super::service::ProjectPopulation::read_visit_tables`].
-pub(crate) struct VisitReadRequest<'a, O> {
+/// Per-file in-visit project read parameters passed to the live project reader.
+pub(crate) struct VisitReadRequest<'a> {
     /// Target file identifier in the active scan.
     pub file: FileId,
     /// Repository-relative path of the visited file.
     pub path: SourcePath<'a>,
-    /// Live entry observer for candidate project files.
-    pub observe: &'a O,
     /// Per-file notes produced by the claiming language.
     pub notes: &'a Bytes,
     /// Language claiming the visited file (or unclaimed).
@@ -328,4 +281,28 @@ pub struct PopulationParts<L, F, Cat, Desc, Sym, I, P, D> {
     pub description: Desc,
     /// Typed row projector.
     pub projector: P,
+}
+
+/// Owned per-file project population returned by `CrossFileServicePort::project_population` and lent to
+/// per-file scanning through `ProjectTablesServicePort`.
+pub struct ProjectPopulation<F, I, P, Link, K>
+where
+    K: Send + Sync + 'static,
+{
+    /// Read shared blocks without allocating a new worker.
+    pub(crate) stores: Arc<F>,
+    /// Per-rule reachability decision (`PerFile` vs `WholeProject`).
+    pub(crate) reach: FxHashMap<RuleOrdinal, ProjectReach>,
+    /// Relation parts across all per-file-eligible selected layouts.
+    pub(crate) parts: FxHashMap<Relation, PopulationPart<K>>,
+    /// Frozen symbol dictionary decoding `Symbol` cells stored in precollected packed blocks.
+    pub(crate) words: FrozenDictionary,
+    /// Present when at least one eligible part reads live notes during file visits.
+    pub(crate) visit: Option<VisitContext<Link>>,
+    /// Snapshot of relation names and column kinds captured from the injected catalog.
+    pub(crate) catalog: PopulationCatalog,
+    /// Encoder bound once for all live typed batches on this population.
+    pub(crate) projector: P,
+    /// Measuring adapter retained for `ProjectTablesServicePort::file_tables`.
+    pub(crate) instruments: I,
 }

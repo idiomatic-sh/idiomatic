@@ -30,9 +30,11 @@ use crate::scan::interface::CrossFileSinkServicePort as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanBinding};
 use crate::selection::interface::SelectionServicePort as _;
-use crate::{
-    CompletenessParts, HostValue, PopulationParts, PopulationServicePort, ProjectSourceParts,
-};
+use crate::CompletenessParts;
+use crate::host_tables::types::HostValue;
+use crate::PopulationParts;
+use crate::PopulationServicePort;
+use crate::ProjectSourceParts;
 use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_language::SymbolTableService;

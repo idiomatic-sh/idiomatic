@@ -9,5 +9,6 @@ pub mod last_reader;
 pub mod packing;
 pub mod population;
 pub mod project_collect;
+pub mod project_writing;
 pub mod readiness;
 pub mod repeats;

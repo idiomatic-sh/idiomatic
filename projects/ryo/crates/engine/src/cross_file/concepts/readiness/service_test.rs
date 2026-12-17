@@ -7,7 +7,8 @@ use crate::cross_file::concepts::joined::types::{
     FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
 use crate::cross_file::constants::{MSG_ABSENT_FILE, MSG_WITHHELD_SKIPPED};
-use crate::cross_file::types::{CrossFileCount, CrossFilePoint, PartialPlace, RequestFile};
+use crate::cross_file::schema::CrossFileCount;
+use crate::cross_file::types::{CrossFilePoint, PartialPlace, RequestFile};
 use crate::scan::types::BindingPlace;
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;

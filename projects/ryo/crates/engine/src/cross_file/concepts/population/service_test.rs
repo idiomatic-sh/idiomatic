@@ -1,4 +1,4 @@
-//! Unit tests for `PopulationService`, `ProjectTables`, and `read_visit_tables`.
+//! Unit tests for `PopulationService`, `ProjectTablesServicePort`, and `read_visit_tables`.
 use super::interface::PopulationServicePort;
 use super::service::ProjectPopulation;
 use super::types::PopulationParts;
@@ -6,8 +6,9 @@ use super::types::{PopulationCatalog, VisitContext, VisitReadRequest};
 use crate::ProjectSourceParts;
 use crate::cross_file::concepts::project_collect::service::SymbolInterner;
 use crate::cross_file::types::{ProjectAuthority, ProjectInputs, ProjectReach, ProjectRoot};
-use crate::project_tables::interface::ProjectTablesServicePort as ProjectTables;
-use crate::scan::concepts::crossing_origins::types::{ProjectFileRead, WitnessAvailability};
+use crate::project_tables::interface::ProjectTablesServicePort as ProjectTablesServicePort;
+use crate::project_tables::types::ProjectFileRead;
+use crate::project_tables::types::WitnessAvailability;
 use crate::scan::errors::FileRefusal;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;
@@ -164,7 +165,7 @@ impl FileProject for EmptyObs {
 /// Unavailable roots and empty inventory must never start in-visit reads.
 fn refused_population<P>(svc: &impl PopulationServicePort<Instruments = Off, Population = P>) -> P
 where
-    P: ProjectTables<Off>,
+    P: ProjectTablesServicePort<Off>,
 {
     assert_eq!(
         svc.supports_in_visit(&[], &[Relation::ProjectNamespaceMembership]),

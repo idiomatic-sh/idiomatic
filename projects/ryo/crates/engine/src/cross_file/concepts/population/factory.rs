@@ -2,6 +2,7 @@
 use super::interface::PopulationServicePort;
 use super::service::PopulationService;
 use super::types::{PopulationParts, ProjectSourceParts};
+use crate::cross_file::concepts::project_writing::interface::ProjectWritingServicePort;
 use instrumentation::Instruments;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
@@ -12,8 +13,9 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 
 /// Bind the shared catalog, writer and selected project reader.
-pub fn new<L, F, Cat, Desc, Sym, I, P, D>(
+pub fn new<L, F, Cat, Desc, Sym, I, P, D, R>(
     inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>,
+    writers: R,
 ) -> impl PopulationServicePort<Instruments = I, Sources = ProjectSourceParts<L, F, Cat, Sym, I, D>>
 + Send
 + Sync
@@ -25,7 +27,9 @@ where
     Sym: SymbolTable + Send + Sync,
     P: FormServicePort + Send + Sync + Clone,
     D: InternServicePort<Instruments = I>,
+    R: ProjectWritingServicePort<Kit = I>,
     I: Instruments + Clone,
 {
-    PopulationService::new(inputs)
+    let kit = inputs.sources.instruments.clone();
+    PopulationService::new(inputs, writers, kit)
 }

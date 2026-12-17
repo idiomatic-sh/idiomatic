@@ -2,6 +2,7 @@
 use super::interface::EvaluateServicePort;
 use super::service::EvaluateService;
 use super::types::EvaluationServices;
+use crate::answers::interface::AnswersServicePort;
 use crate::completeness::interface::CompletenessServicePort;
 use crate::completeness::types::CompletenessParts;
 use crate::cross_file::concepts::framing::interface::FramingServicePort;
@@ -16,12 +17,12 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
 use ryo_tree::trees::interface::TreesServicePort;
-use std::sync::Arc;
+use std::ops::Deref;
 
 /// Bind the selected collaborators for cross-file evaluation.
-pub(crate) fn new<F, Frame, Readers, Validation, Reuse, R, W, Policy, Op, L, B, I, T, D>(
-    services: EvaluationServices<F, Frame, Readers, Validation, Reuse>,
-    completeness: CompletenessParts<R, Policy, Arc<Op>>,
+pub fn new<Answers, F, Frame, Readers, Validation, Reuse, R, W, Policy, Op, A, L, B, I, T, D>(
+    services: EvaluationServices<F, Frame, Readers, Validation, Reuse, Answers>,
+    completeness: CompletenessParts<R, Policy, A>,
     locate: L,
     budget: B,
     instruments: I,
@@ -30,12 +31,14 @@ pub(crate) fn new<F, Frame, Readers, Validation, Reuse, R, W, Policy, Op, L, B, 
 ) -> impl EvaluateServicePort<F>
 where
     F: StoreFactory + Send + Sync,
+    Answers: AnswersServicePort + Send + Sync,
     Frame: FramingServicePort<I>,
     Readers: LastReaderServicePort,
     Validation: ReadinessServicePort,
     Reuse: RepeatsServicePort,
     Policy: CompletenessServicePort + Send + Sync,
-    Op: OperatorCatalog + Send + Sync,
+    Op: OperatorCatalog,
+    A: Deref<Target = Op> + Send + Sync,
     R: Fn(F::Store) -> W + Send + Sync,
     W: RunServicePort<F::Store>,
     L: Locate + Clone + Send + Sync,

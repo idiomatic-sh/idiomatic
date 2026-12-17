@@ -1,4 +1,5 @@
 //! Cross-file view projections and measurement vocabulary.
+use super::concepts::population::types::{CollectedPopulation, OwnedAuthority};
 use super::constants::{
     COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_BUDGET_CHECK, POINT_CARRY_JOIN, POINT_CROSS_FILE,
     POINT_EVALUATE_BIND_HOSTED, POINT_EVALUATE_FRAME, POINT_EVALUATE_MEMO_HIT,
@@ -10,9 +11,8 @@ use super::constants::{
     POINT_REPEATS_PRIOR, POINT_SHARE, POINT_SPREAD, POINT_SPREAD_JOB, WIRE_OUTCOME_EXCEEDS,
     WIRE_OUTCOME_FITS, WIRE_OUTCOME_READ_ERROR,
 };
-use super::types::{
-    CrossFileAnswers, CrossFileCount, CrossFilePoint, CrossFileRun, Handovers, ProjectInputs,
-};
+use super::types::{ClosedPopulations, ProjectAuthority};
+use super::types::{CrossFileAnswers, CrossFilePoint, CrossFileRun, Handovers, ProjectInputs};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -217,5 +217,56 @@ where
             .field(stringify!(dependencies), &self.dependencies.len())
             .field(stringify!(unread), &self.unread.len())
             .finish()
+    }
+}
+/// Closed vocabulary of cross-file measurement count names mapped to `instrumentation::CountName`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum CrossFileCount {
+    /// Input rows, blocks, or inventory entries.
+    RowsIn,
+    /// Output rows, blocks, or per-file rules.
+    RowsOut,
+}
+
+impl From<ProjectAuthority<'_>> for OwnedAuthority {
+    fn from(authority: ProjectAuthority<'_>) -> Self {
+        match authority {
+            ProjectAuthority::Given => Self::Given,
+            ProjectAuthority::Disk(path) => Self::Disk(path.to_path_buf()),
+        }
+    }
+}
+
+impl<K> Debug for CollectedPopulation<K>
+where
+    K: Send + Sync + 'static,
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(CollectedPopulation))
+            .field(stringify!(tables), &self.tables.len())
+            .field(stringify!(paths), &self.paths.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl<K> Debug for ClosedPopulations<K>
+where
+    K: Send + Sync + 'static,
+{
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ClosedPopulations))
+            .field(stringify!(entries), &self.entries.len())
+            .finish()
+    }
+}
+
+impl<K> Default for ClosedPopulations<K>
+where
+    K: Send + Sync + 'static,
+{
+    fn default() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
     }
 }

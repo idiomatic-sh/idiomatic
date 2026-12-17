@@ -2,7 +2,7 @@
 use super::types::{MemoAdmissionGate, PublishRequest};
 use crate::cross_file::concepts::joined::types::ShardPaths;
 use crate::cross_file::concepts::last_reader::types::WorkScope;
-use crate::scan::concepts::answers::types::AnswerWords;
+use crate::answers::types::AnswerWords;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::{AbsentWord, RowKeeping};
 

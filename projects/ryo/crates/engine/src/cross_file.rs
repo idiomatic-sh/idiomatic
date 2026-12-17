@@ -8,7 +8,9 @@ pub mod errors;
 mod errors_test;
 pub mod factory;
 pub mod interface;
-mod schema;
+pub(crate) mod schema;
+#[cfg(test)]
+mod schema_test;
 mod service;
 #[cfg(test)]
 pub(crate) mod service_test;

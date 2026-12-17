@@ -1,6 +1,7 @@
 //! Construct per-file project tables from the selected rules and available language support.
+use crate::cross_file::interface::PopulationReachServicePort;
 use crate::cross_file::types::ProjectInputs;
-use crate::project_tables::interface::ProjectTablesServicePort as ProjectTables;
+use crate::project_tables::interface::ProjectTablesServicePort;
 use instrumentation::Instruments;
 use ryo_language::author::types::FilePath;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
@@ -16,7 +17,7 @@ pub trait PopulationServicePort {
     /// Lend the exact sources used by this population service.
     fn sources(&self) -> &Self::Sources;
     /// Tables retained for the file visits of this run.
-    type Population: ProjectTables<Self::Instruments>;
+    type Population: ProjectTablesServicePort<Self::Instruments> + PopulationReachServicePort;
     /// Instruments used by the population and its dictionaries.
     type Instruments: Instruments;
 

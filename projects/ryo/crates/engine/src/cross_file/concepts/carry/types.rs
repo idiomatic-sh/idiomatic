@@ -8,10 +8,9 @@ use crate::scan::types::BindingPlace;
 use crate::scan::types::RequestPlace;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::Bytes;
-use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
 use ryo_relations::cells::types::FileId;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
+use ryo_symbols::lookup::types::FrozenDictionary;
 
 use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;

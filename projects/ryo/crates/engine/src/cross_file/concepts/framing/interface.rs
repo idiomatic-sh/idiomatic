@@ -8,6 +8,7 @@ use super::types::HostBindRequest;
 use super::types::ShardScratch;
 use super::types::ShardTableCache;
 use super::types::WorkPlan;
+use crate::cross_file::concepts::joined::interface::JoinedServicePort;
 use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::joined::types::ShardPaths;
 use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
@@ -27,6 +28,8 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Operations available to the cross-file coordinator.
 pub trait FramingServicePort<I: Instruments>: Send + Sync {
+    /// Selected table and operator input bindings.
+    type Joined: JoinedServicePort;
     /// Collects project-scope catalog relations read by `rule` in `programs`.
     fn project_relations_for_rule(&self, programs: &Programs, rule: RuleOrdinal) -> Vec<Relation>;
     /// Gathers flat work entries, counts frontier/block readers, and groups deterministically by
@@ -39,48 +42,74 @@ pub trait FramingServicePort<I: Instruments>: Send + Sync {
     ) -> WorkPlan
     where
         S: Tables;
+    /// Bind one hosts pass to the worker.
+    type Hosts<'a, S, W, H>: From<(&'a Self, (&'a mut W, &'a HostBindRequest<'a, H>))>
+        + BoundHostsServicePort<S>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        W: RunServicePort<S> + 'a,
+        H: HostTables + 'a;
+    /// Bind one facts pass to the worker.
+    type Facts<'a, S, W>: From<(&'a Self, (&'a mut W, &'a mut ShardTableCache<S>))>
+        + BoundFactsServicePort<S>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        W: RunServicePort<S> + 'a;
+    /// Bind one frame pass to the worker.
+    type Frame<'a, 'r, 'p, S, W, H, O, L>: From<(
+            &'a Self,
+            (
+                &'a mut ShardScratch<'p, S, L, I, W>,
+                &'a FrameEntryInput<'r, S, H, O>,
+            ),
+        )> + FrameEntryServicePort<'r, S>
+    where
+        Self: 'a,
+        'r: 'a,
+        'p: 'a,
+        S: Tables + 'r,
+        W: RunServicePort<S> + 'a,
+        H: HostTables + 'r,
+        O: 'r,
+        L: 'a,
+        I: 'a;
+}
+/// Execute the selected worker pass.
+pub trait BoundHostsServicePort<S: Tables> {
     /// Fills every host table referenced by `req.binding.hosted` from `req.hosted_suppliers` into `buffers`,
     /// reusing shard-cached immutable host tables (and their lazy column indexes) when available.
     ///
     /// # Errors
     ///
     /// Preserves any original host [`FileRefusal`] or table validation error.
-    fn bind_request_hosts_cached<S, H>(
-        &self,
-        req: &HostBindRequest<'_, H>,
-        buffers: &mut impl RunServicePort<S>,
+    fn bind_request_hosts_cached(
+        self,
         words: &mut Dictionary,
         table_cache: &mut ShardTableCache<S>,
-    ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal>
-    where
-        S: Tables,
-        H: HostTables;
+    ) -> Result<FxHashMap<HostedNumber, S::Table>, FileRefusal>;
+}
+/// Execute the selected worker pass.
+pub trait BoundFactsServicePort<S: Tables> {
     /// Pre-binds `filesystem.file` and project relations for a cross-file rule evaluation.
     ///
     /// # Errors
     ///
     /// Returns [`FileRefusal`] if inventory synthesis or path interning fails.
-    fn bind_request_facts<S>(
-        &self,
+    fn bind_request_facts(
+        self,
         input: &FactBindInput<'_, S>,
         shard_paths: &mut ShardPaths<'_>,
         words: &mut Dictionary,
-        buffers: &mut impl RunServicePort<S>,
-        table_cache: &mut ShardTableCache<S>,
-    ) -> Result<BoundRequestFacts<S::Table>, FileRefusal>
-    where
-        S: Tables;
+    ) -> Result<BoundRequestFacts<S::Table>, FileRefusal>;
+}
+/// Execute the selected worker pass.
+pub trait FrameEntryServicePort<'r, S: Tables> {
     /// Numbers inventory, validates admitted paths, binds hosts/frontiers/facts, and validates plan.
     ///
     /// # Errors
     ///
     /// Returns [`FileRefusal`] if path validation, host/frontier/fact binding, or plan verification fails.
-    fn frame_ready_entry<'a, S, H, O, L>(
-        &self,
-        input: &FrameEntryInput<'a, S, H, O>,
-        scratch: &mut ShardScratch<'_, S, L, I, impl RunServicePort<S>>,
-    ) -> Result<FramedEval<'a, S>, FileRefusal>
-    where
-        S: Tables,
-        H: HostTables;
+    fn frame_ready_entry(self) -> Result<FramedEval<'r, S>, FileRefusal>;
 }

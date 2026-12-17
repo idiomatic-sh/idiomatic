@@ -2,9 +2,8 @@
 use super::interface::{DispatchServicePort, SpreadServicePort};
 use super::types::{CrossFileJobs, JobAnswers};
 use crate::cross_file::errors::CrossFileError;
-use crate::cross_file::types::{
-    CrossFileAnswer, CrossFileCount, CrossFilePoint, ShardCount, ShardOrdinal,
-};
+use crate::cross_file::schema::CrossFileCount;
+use crate::cross_file::types::{CrossFileAnswer, CrossFilePoint, ShardCount, ShardOrdinal};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use core::ops::AddAssign;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
