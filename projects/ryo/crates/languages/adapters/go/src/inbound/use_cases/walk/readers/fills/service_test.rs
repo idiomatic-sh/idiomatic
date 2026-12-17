@@ -77,12 +77,12 @@ fn succeeds() {
         fields: crate::domain::fields::factory::new(QuietKit),
         scopes: crate::domain::scope_lookup::factory::new(
             QuietKit,
-            ryo_replay::provider::cells(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
         signatures: crate::domain::signature_lookup::factory::new(QuietKit),
         specs: crate::domain::spec_lookup::factory::new(
             QuietKit,
-            ryo_replay::provider::cells(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
     };
     let readers = crate::factory::build_readers(
@@ -90,22 +90,22 @@ fn succeeds() {
             worker: QuietKit,
             projection: QuietKit,
         },
-        ryo_replay::provider::dictionaries(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
         GoStringReaders {
             tokens: &crate::domain::string_token::factory::new(QuietKit),
             literals: crate::domain::literals::factory::new(QuietKit),
         },
-        ryo_replay::provider::terms(QuietKit),
+        ryo_provider_fixtures::terms(QuietKit),
         crate::domain::file_view::factory::new(
             QuietKit,
-            ryo_replay::provider::cells(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
             Cells::node_id,
         ),
         traversal,
         ryo_language::author::concepts::diagnostics::factory::new(
             QuietKit,
-            ryo_replay::provider::dictionaries(QuietKit),
-            ryo_replay::provider::cells(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
     );
     check(&super::factory::new(QuietKit, readers));
@@ -158,13 +158,13 @@ fn measured_rows(input: &str) -> [usize; 7] {
 
     let reader = |kit| {
         Reader::new(
-            ryo_replay::provider::dictionaries(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
             crate::fixtures::contracts::selected(
                 crate::domain::language::factory::new,
                 crate::domain::string_token::factory::new,
                 kit,
             ),
-            ryo_replay::provider::trees(QuietKit),
+            ryo_provider_fixtures::trees(QuietKit),
         )
     };
     let scope_reader = reader(scopes.worker());

@@ -290,7 +290,7 @@ fn check_catalog_coverage(
     let project = linked.as_ref().project.as_ref();
     let mut walk_answered = 0_usize;
     let mut project_answered = 0_usize;
-    for &rel in ryo_replay::provider::catalog(QuietKit).all() {
+    for &rel in ryo_provider_fixtures::catalog(QuietKit).all() {
         let walk_cov = walk.coverage(rel);
         let project_cov = project.coverage(rel);
         if walk_cov == Coverage::Answers {
@@ -734,7 +734,7 @@ fn check_corpus_suite_and_spelled(
 ) -> Result<(), String> {
     let walk = linked.as_ref().walk.as_ref();
     let vocabulary = walk.vocabulary();
-    let answered: Vec<Relation> = ryo_replay::provider::catalog(QuietKit)
+    let answered: Vec<Relation> = ryo_provider_fixtures::catalog(QuietKit)
         .all()
         .iter()
         .copied()
@@ -873,7 +873,7 @@ pub(super) fn load_replay_manifest(
 ryo_replay::decoded_manifest_rows!(
     LoadedManifestCase,
     contract::decoded_collected_with_bytes,
-    ryo_replay::provider::collect
+    ryo_provider_fixtures::collect
 );
 
 /// Inputs and observations for a single decode visit.
@@ -940,7 +940,7 @@ impl CheckFile for Decode<'_> {
             *actual_rows = Some(project_tree_relation(kind, &view));
         } else {
             sink.recycle();
-            let kinds = ryo_replay::provider::catalog(QuietKit).kinds(relation);
+            let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(relation);
             let demand = contract::all_columns(kinds.len());
             let answer = super::tables_fake::fill(facts, relation, &demand, file.fact_words, sink);
             let shape = ryo_replay::rows::validate_fill(
@@ -997,7 +997,7 @@ impl CheckFile for Corpus<'_> {
         for &relation in answered {
             sink.recycle();
             let demand = contract::all_columns(
-                ryo_replay::provider::catalog(QuietKit)
+                ryo_provider_fixtures::catalog(QuietKit)
                     .kinds(relation)
                     .len(),
             );

@@ -112,7 +112,7 @@ fn non_tree_answered(
     linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
 ) -> Vec<Relation> {
     let walk = linked.as_ref().walk.as_ref();
-    ryo_replay::provider::catalog(QuietKit)
+    ryo_provider_fixtures::catalog(QuietKit)
         .all()
         .iter()
         .copied()
@@ -211,7 +211,7 @@ fn paired_allocation_comparison(
     let walk = linked.as_ref().walk.as_ref();
     let mut reader = walk.open();
 
-    let mut ref_tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut ref_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let mut symbols = Symbols::default();
     let kind_count = walk.kind_count();
     let mut parser = Parser::new();
@@ -343,7 +343,7 @@ where
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    let demand = contract::all_columns(ryo_replay::provider::catalog(QuietKit).kinds(rel).len());
+    let demand = contract::all_columns(ryo_provider_fixtures::catalog(QuietKit).kinds(rel).len());
     let mut rows = 0_usize;
     let mut fill_blocks = 0_u64;
     let mut fill_retained = 0_usize;
@@ -378,7 +378,7 @@ where
     R: NumberedReader,
 {
     let demand = contract::all_columns(
-        ryo_replay::provider::catalog(QuietKit)
+        ryo_provider_fixtures::catalog(QuietKit)
             .kinds(Relation::Function)
             .len(),
     );
@@ -520,7 +520,7 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
 
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
-    let expected_cols = ryo_replay::provider::catalog(QuietKit)
+    let expected_cols = ryo_provider_fixtures::catalog(QuietKit)
         .kinds(Relation::Function)
         .len();
     let (row_count, _, _) = fill_one_relation(
@@ -787,7 +787,7 @@ impl CheckFile for Batch<'_> {
         for &rel in answered {
             sink.recycle();
             let demand =
-                contract::all_columns(ryo_replay::provider::catalog(QuietKit).kinds(rel).len());
+                contract::all_columns(ryo_provider_fixtures::catalog(QuietKit).kinds(rel).len());
             let answer = super::tables_fake::fill(facts, rel, &demand, file.fact_words, sink);
             assert!(
                 !matches!(answer, FactAnswer::Refused(_)),

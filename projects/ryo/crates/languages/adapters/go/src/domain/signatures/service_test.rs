@@ -53,7 +53,7 @@ fn subject(source: Input) -> Value {
     let tree = reading::walked(table.as_ref(), source);
 
     let mut dictionary = Dictionaries::layer(
-        &ryo_replay::provider::dictionaries(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut scratch = GoFillScratch::default();

@@ -44,7 +44,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Only the complete import has a decodable path and original spelling.
 fn check(service: &impl FactNotesServicePort) {
     let source = br#""f\x6dt" 0"#;
-    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
     out.enter(Kind::Node(Node::ImportSpec), Offset::from(0_u32));

@@ -297,10 +297,10 @@ fn link_provider(workload: Workload<'_, '_>) {
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
     let registrar = BenchRegistration(
         ryo_language::author::concepts::token_words::factory::new(fixture::table(kit), kit),
-        ryo_replay::provider::trees(kit),
+        ryo_provider_fixtures::trees(kit),
     );
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(registrar.trees()).clone();
@@ -308,24 +308,24 @@ fn link_provider(workload: Workload<'_, '_>) {
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_replay::provider::cells(observer),
+            cells: ryo_provider_fixtures::cells(observer),
             source: fixture::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
-                ryo_replay::provider::cells(observer),
+                ryo_provider_fixtures::cells(observer),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
-    let catalog = ryo_replay::provider::catalog(kit);
+    let catalog = ryo_provider_fixtures::catalog(kit);
     let requests = planned(&catalog);
     let registration = ryo_go::factory::new(
         selected,
         dictionaries,
-        ryo_replay::provider::cells(kit),
+        ryo_provider_fixtures::cells(kit),
         catalog,
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::description(kit),
         &registrar,
     );
     assert!(

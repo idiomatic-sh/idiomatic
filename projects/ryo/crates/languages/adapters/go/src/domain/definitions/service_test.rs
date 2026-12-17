@@ -48,7 +48,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(service: &impl DefinitionsServicePort, node: Input) -> Value {
-    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
     out.enter(Kind::Node(node), Offset::from(0_u32));
@@ -74,7 +74,7 @@ fn definitions(
             crate::domain::string_token::factory::new(QuietKit),
             crate::domain::scope_lookup::factory::new(
                 QuietKit,
-                ryo_replay::provider::cells(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
         ),
         DeclarationReaders {
@@ -83,7 +83,7 @@ fn definitions(
             signatures: crate::domain::signature_lookup::factory::new(QuietKit),
             specs: crate::domain::spec_lookup::factory::new(
                 QuietKit,
-                ryo_replay::provider::cells(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
         },
     )
@@ -93,7 +93,7 @@ fn definitions(
 fn succeeds() {
     let service = definitions(crate::domain::scope_lookup::factory::new(
         QuietKit,
-        ryo_replay::provider::cells(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
     ));
     check(&service);
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));

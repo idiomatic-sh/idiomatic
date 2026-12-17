@@ -34,30 +34,30 @@ pub(crate) fn linked()
         files: ryo_language::author::concepts::files::factory::new(kit),
         context: ryo_language::author::concepts::project_context::factory::new(kit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit);
-    let trees = ryo_replay::provider::trees(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit);
+    let trees = ryo_provider_fixtures::trees(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
     let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_replay::provider::cells(observer),
+            cells: ryo_provider_fixtures::cells(observer),
             source: wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
-                ryo_replay::provider::cells(observer),
+                ryo_provider_fixtures::cells(observer),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
     crate::factory::new(
         selected,
         dictionaries,
-        ryo_replay::provider::cells(kit),
-        ryo_replay::provider::catalog(kit),
-        ryo_replay::provider::description(kit),
+        ryo_provider_fixtures::cells(kit),
+        ryo_provider_fixtures::catalog(kit),
+        ryo_provider_fixtures::description(kit),
         &ryo_language::walk::concepts::registrar::factory::new(
             ryo_language::author::concepts::token_words::factory::new(wiring::table(kit), kit),
             trees,
@@ -118,11 +118,11 @@ pub(crate) fn selected_walk() -> impl WalkProviderServicePort<Instruments = Quie
 pub(crate) fn names() -> impl GoNamesServicePort + Clone + Send + Sync + 'static {
     crate::domain::go_names::factory::new(
         QuietKit,
-        ryo_replay::provider::dictionaries(QuietKit),
-        ryo_replay::provider::terms(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_provider_fixtures::terms(QuietKit),
         crate::domain::string_token::factory::new(QuietKit),
         crate::domain::literals::factory::new(QuietKit),
-        crate::domain::scope_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
+        crate::domain::scope_lookup::factory::new(QuietKit, ryo_provider_fixtures::cells(QuietKit)),
     )
 }
 
@@ -131,19 +131,19 @@ pub(crate) fn worker<I>(kit: I, storage: I) -> impl WalkProviderServicePort<Inst
 where
     I: Instruments,
 {
-    let words = ryo_replay::provider::dictionaries(kit.clone());
-    let lookup = FileTrees::lookup(&ryo_replay::provider::trees(storage)).clone();
+    let words = ryo_provider_fixtures::dictionaries(kit.clone());
+    let lookup = FileTrees::lookup(&ryo_provider_fixtures::trees(storage)).clone();
     let selected = ryo_language::factory::new(kit.clone(), (), move |observer: I| TextRoles {
         dictionaries: words.clone(),
         lookup: lookup.clone(),
-        cells: ryo_replay::provider::cells(observer.clone()),
+        cells: ryo_provider_fixtures::cells(observer.clone()),
         source: wiring::source(observer.clone()),
         diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
             observer.clone(),
             words.clone(),
-            ryo_replay::provider::cells(observer.clone()),
+            ryo_provider_fixtures::cells(observer.clone()),
         ),
-        relations: ryo_replay::provider::terms(observer.clone()),
+        relations: ryo_provider_fixtures::terms(observer.clone()),
     });
     WalkFactoryServicePort::worker(&crate::factory::build_walk(
         kit,
@@ -161,22 +161,22 @@ where
     L: LanguageServicePort + Send + Sync + 'static,
     T: StringTokenServicePort + Clone + Send + Sync + 'static,
 {
-    let trees = ryo_replay::provider::trees(QuietKit);
-    let words = ryo_replay::provider::dictionaries(QuietKit);
+    let trees = ryo_provider_fixtures::trees(QuietKit);
+    let words = ryo_provider_fixtures::dictionaries(QuietKit);
     crate::inbound::use_cases::walk::factory::new(
         QuietKit,
         WalkParts {
             roles: TextRoles {
                 dictionaries: words.clone(),
                 lookup: FileTrees::lookup(&trees).clone(),
-                cells: ryo_replay::provider::cells(QuietKit),
+                cells: ryo_provider_fixtures::cells(QuietKit),
                 source: wiring::source(QuietKit),
                 diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                     QuietKit,
                     words,
-                    ryo_replay::provider::cells(QuietKit),
+                    ryo_provider_fixtures::cells(QuietKit),
                 ),
-                relations: ryo_replay::provider::terms(QuietKit),
+                relations: ryo_provider_fixtures::terms(QuietKit),
             },
             constructors: (
                 crate::outbound::syntax::adapters::tree_sitter_go::factory::new,

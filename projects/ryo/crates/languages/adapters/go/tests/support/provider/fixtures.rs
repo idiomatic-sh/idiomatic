@@ -157,14 +157,14 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
     if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
-    if let Some(term) = ryo_replay::provider::terms(QuietKit)
+    if let Some(term) = ryo_provider_fixtures::terms(QuietKit)
         .declared_terms()
         .find(|each| each.symbol == symbol)
     {
         return Cell::Name(<&str>::from(term.text).to_owned());
     }
     for unknown in context.unknowns {
-        if ryo_replay::provider::terms(QuietKit).unknown_symbol(unknown.reason) == symbol {
+        if ryo_provider_fixtures::terms(QuietKit).unknown_symbol(unknown.reason) == symbol {
             return Cell::Unknown(<&str>::from(unknown.text).to_owned());
         }
     }
@@ -184,9 +184,9 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
 
 /// Decodes one `CellWord` of `kind` under `context`.
 pub(crate) fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> Cell {
-    match ryo_replay::provider::cells(QuietKit).decode(kind, word) {
+    match ryo_provider_fixtures::cells(QuietKit).decode(kind, word) {
         Value::Node(node_id) => Cell::Node(u32::from(
-            ryo_replay::provider::cells(QuietKit).node_position(node_id),
+            ryo_provider_fixtures::cells(QuietKit).node_position(node_id),
         )),
         Value::Symbol(symbol) => decode_symbol(symbol, context),
         Value::Name(_) => Cell::Name(String::new()),

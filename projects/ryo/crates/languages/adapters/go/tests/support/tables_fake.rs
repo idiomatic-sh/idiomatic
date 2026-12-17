@@ -20,7 +20,7 @@ use ryo_language::connection::{
     errors::WalkError,
     types::{FactAnswer, VisitRequest},
 };
-use ryo_replay::provider::Collect;
+use ryo_provider_fixtures::Collect;
 /// Columnar sink implementing `TableFill` with buffer reuse across files.
 #[derive(Debug, Default)]
 pub(crate) struct ColumnSink {
@@ -56,7 +56,7 @@ impl TableFill for ColumnSink {
 
 /// Use the fixture encoder for the collected output.
 pub(crate) fn collect() -> Collect<impl CellsServicePort> {
-    Collect::new(ryo_replay::provider::cells(QuietKit))
+    Collect::new(ryo_provider_fixtures::cells(QuietKit))
 }
 
 /// A fixture that requires the borrowed provider's deferred rows.

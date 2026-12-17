@@ -100,7 +100,7 @@ where
         .find(|fixture| fixture.rows.iter().any(|row| row.contains(&file)))
         .expect("missing lookup fixture");
     let relation =
-        <&str>::from(ryo_replay::provider::catalog(QuietKit).name(R::RELATION)).replace('-', "_");
+        <&str>::from(ryo_provider_fixtures::catalog(QuietKit).name(R::RELATION)).replace('-', "_");
     assert_eq!(reference.relation, relation, "{path}");
     assert_eq!(rows, reference.rows, "{path}");
 }
@@ -196,35 +196,35 @@ fn registered() -> Result<&'static str, FixedNamesError> {
             wiring::table(QuietKit),
             QuietKit,
         ),
-        trees: ryo_replay::provider::trees(QuietKit),
+        trees: ryo_provider_fixtures::trees(QuietKit),
     };
     let dependencies = || ProjectDependencies {
         files: ryo_language::author::concepts::files::factory::new(QuietKit),
         context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&registrar.trees).clone();
     let selected = ryo_language::factory::new(QuietKit, dependencies, move |observer: QuietKit| {
         TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_replay::provider::cells(observer),
+            cells: ryo_provider_fixtures::cells(observer),
             source: wiring::source(observer),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer,
                 words.clone(),
-                ryo_replay::provider::cells(observer),
+                ryo_provider_fixtures::cells(observer),
             ),
-            relations: ryo_replay::provider::terms(observer),
+            relations: ryo_provider_fixtures::terms(observer),
         }
     });
     let name = crate::factory::new(
         selected,
         dictionaries,
-        ryo_replay::provider::cells(QuietKit),
-        ryo_replay::provider::catalog(QuietKit),
-        ryo_replay::provider::description(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
+        ryo_provider_fixtures::catalog(QuietKit),
+        ryo_provider_fixtures::description(QuietKit),
         &registrar,
     )?;
     Ok(if name.as_ref().identity.name.as_ref() == "go" {

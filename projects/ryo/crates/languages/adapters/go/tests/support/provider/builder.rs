@@ -7,7 +7,7 @@ use symbol_table::interface::SymbolTableServicePort;
 
 /// Share the supplied kit between interning and spelling.
 pub(crate) fn table(kit: impl Instruments) -> impl SymbolTableServicePort + Clone + Send + Sync {
-    symbol_table::factory::new(ryo_replay::provider::terms(kit.clone()), kit)
+    symbol_table::factory::new(ryo_provider_fixtures::terms(kit.clone()), kit)
 }
 
 /// Go produces its own token stream. The adapter uses the source policy for text access.

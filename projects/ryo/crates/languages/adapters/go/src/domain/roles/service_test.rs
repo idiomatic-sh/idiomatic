@@ -101,7 +101,7 @@ fn check(service: &impl RolesServicePort) {
             .collect(),
     );
     assert_eq!(service.vocabulary(), expected);
-    let mut target = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut target = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(
         &mut target,
         Count::from(crate::domain::syntax::types::kinds().count()),

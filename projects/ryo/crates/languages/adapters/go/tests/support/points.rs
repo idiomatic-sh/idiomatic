@@ -661,7 +661,7 @@ impl<const N: usize> CheckFile for Batches<N> {
 
         for ((relation, ..), count) in batches.into_iter().zip(counts) {
             let demand = contract::all_columns(
-                ryo_replay::provider::catalog(QuietKit)
+                ryo_provider_fixtures::catalog(QuietKit)
                     .kinds(relation)
                     .len(),
             );

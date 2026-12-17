@@ -153,7 +153,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let linked = contract::provider(QuietKit)
         .map_err(|err| format!("ryo_go::factory::new failed: {err}"))?;
     let walk = linked.as_ref().walk.as_ref();
-    let go_relations: Vec<Relation> = ryo_replay::provider::catalog(QuietKit)
+    let go_relations: Vec<Relation> = ryo_provider_fixtures::catalog(QuietKit)
         .all()
         .iter()
         .copied()
@@ -225,7 +225,7 @@ impl CheckFile for Growth<'_> {
         for &rel in relations {
             sink.recycle();
             let demand =
-                contract::all_columns(ryo_replay::provider::catalog(QuietKit).kinds(rel).len());
+                contract::all_columns(ryo_provider_fixtures::catalog(QuietKit).kinds(rel).len());
             let answer = super::tables_fake::fill(facts, rel, &demand, file.fact_words, sink);
             assert!(
                 !matches!(answer, FactAnswer::Refused(_)),

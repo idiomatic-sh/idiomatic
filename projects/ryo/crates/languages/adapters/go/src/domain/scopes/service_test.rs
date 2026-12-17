@@ -31,7 +31,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        crate::domain::scope_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
+        crate::domain::scope_lookup::factory::new(QuietKit, ryo_provider_fixtures::cells(QuietKit)),
     ));
     cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
 }
@@ -39,7 +39,7 @@ fn succeeds() {
 fn subject(source: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
-        crate::domain::scope_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
+        crate::domain::scope_lookup::factory::new(QuietKit, ryo_provider_fixtures::cells(QuietKit)),
     );
     let table = reading::tree_of(source);
     let tree = reading::walked(table.as_ref(), source);

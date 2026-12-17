@@ -32,7 +32,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn subject((): Input) -> Value {
     let service = super::factory::new(QuietKit);
-    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
     out.enter(Kind::Node(Node::StructType), Offset::from(0_u32));

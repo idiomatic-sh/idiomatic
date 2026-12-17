@@ -25,7 +25,7 @@ use ryo_language::{
     CellKind, CellWord, CellsServicePort, FileId, Integer, Position, Symbol, Value,
 };
 use ryo_language::{Element, FileColumns, FileSummary};
-use ryo_replay::provider::Collect;
+use ryo_provider_fixtures::Collect;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 /// Builds a `Demand` requesting all `count` columns in positional order.
@@ -326,13 +326,13 @@ pub(crate) fn decoded_collected_with_bytes(
     shown: &str,
     relation: Relation,
 ) -> Vec<Vec<Cell>> {
-    let kinds = ryo_replay::provider::catalog(QuietKit).kinds(relation);
+    let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(relation);
     let mut rows = Vec::new();
     if let Some(raw_rows) = collected.rows().get(&relation) {
         for raw in raw_rows {
             let row_bytes: &[u8] = if kinds.first() == Some(&CellKind::File)
                 && let Some(&first_word) = raw.first()
-                && let Value::File(file_id) = ryo_replay::provider::cells(QuietKit)
+                && let Value::File(file_id) = ryo_provider_fixtures::cells(QuietKit)
                     .decode(CellKind::File, CellWord::from(first_word))
                 && file_id != FileId::NO_FILE
                 && let Ok(idx) = usize::try_from(u32::from(file_id))
@@ -474,29 +474,29 @@ where
         files: ryo_language::author::concepts::files::factory::new(project_kit.clone()),
         context: ryo_language::author::concepts::project_context::factory::new(project_kit.clone()),
     };
-    let dictionaries = ryo_replay::provider::dictionaries(kit.clone());
-    let trees = ryo_replay::provider::trees(kit.clone());
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit.clone());
+    let trees = ryo_provider_fixtures::trees(kit.clone());
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
     let selected =
         ryo_language::factory::new(kit.clone(), dependencies, move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_replay::provider::cells(observer.clone()),
+            cells: ryo_provider_fixtures::cells(observer.clone()),
             source: wiring::source(observer.clone()),
             diagnostics: ryo_language::author::concepts::diagnostics::factory::new(
                 observer.clone(),
                 words.clone(),
-                ryo_replay::provider::cells(observer.clone()),
+                ryo_provider_fixtures::cells(observer.clone()),
             ),
-            relations: ryo_replay::provider::terms(observer.clone()),
+            relations: ryo_provider_fixtures::terms(observer.clone()),
         });
     ryo_go::factory::new(
         selected,
         dictionaries,
-        ryo_replay::provider::cells(kit.clone()),
-        ryo_replay::provider::catalog(kit.clone()),
-        ryo_replay::provider::description(kit.clone()),
+        ryo_provider_fixtures::cells(kit.clone()),
+        ryo_provider_fixtures::catalog(kit.clone()),
+        ryo_provider_fixtures::description(kit.clone()),
         &ryo_language::walk::concepts::registrar::factory::new(
             ryo_language::author::concepts::token_words::factory::new(
                 wiring::table(kit.clone()),

@@ -33,7 +33,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(op: Input) -> Value {
-    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
     out.enter(Kind::Node(Node::AssignStmt), Offset::from(0_u32));
@@ -69,7 +69,7 @@ fn subject(op: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
         crate::domain::string_token::factory::new(QuietKit),
-        crate::domain::scope_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
+        crate::domain::scope_lookup::factory::new(QuietKit, ryo_provider_fixtures::cells(QuietKit)),
     );
     let root = Position::from(0_u32);
     (
@@ -83,7 +83,7 @@ fn succeeds() {
     check(&super::factory::new(
         QuietKit,
         crate::domain::string_token::factory::new(QuietKit),
-        crate::domain::scope_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
+        crate::domain::scope_lookup::factory::new(QuietKit, ryo_provider_fixtures::cells(QuietKit)),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

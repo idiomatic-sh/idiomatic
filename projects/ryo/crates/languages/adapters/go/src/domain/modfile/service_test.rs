@@ -39,7 +39,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(source: Input) -> Value {
-    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
     read(
@@ -118,7 +118,7 @@ fn succeeds() {
 
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 
-    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
     let word = Kind::Extra(Extra::ModWord);

@@ -36,7 +36,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 /// Keep the real module parser and its whitespace tokens in every case.
 fn parsed(source: ByteSlice<'_>) -> impl TreeRead + use<> {
-    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(types::kinds().count()));
     let out = &mut *builder;
     read(&crate::domain::modfile::factory::new(QuietKit), out, source);

@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-go
 
-Ryo’s Go provider reads source files, `go.mod` and `go.work` so queries can examine declarations and calls alongside module dependencies. The example uses the `provider-fixtures` feature of the test dependency `ryo_replay` to supply the application services.
+Ryo’s Go provider reads source files, `go.mod` and `go.work` so queries can examine declarations and calls alongside module dependencies. The example uses the development crate `ryo_provider_fixtures` to supply host services for a local test.
 
 ## Usage example
 
@@ -15,7 +15,7 @@ use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServic
 use ryo_language::connection::types::Recognition;
 use ryo_language::project::types::TextRoles;
 use ryo_language::walk::concepts::registrar;
-use ryo_replay::provider;
+use ryo_provider_fixtures as provider;
 
 #[derive(Clone, Copy)]
 struct Quiet;

@@ -42,7 +42,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(parent_kind: Input) -> Value {
-    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
     out.enter(Kind::Node(parent_kind), Offset::from(0_u32));
@@ -70,19 +70,19 @@ fn subject(parent_kind: Input) -> Value {
             crate::domain::string_token::factory::new(QuietKit),
             crate::domain::scope_lookup::factory::new(
                 QuietKit,
-                ryo_replay::provider::cells(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
         ),
         DeclarationReaders {
             fields: crate::domain::fields::factory::new(QuietKit),
             scopes: crate::domain::scope_lookup::factory::new(
                 QuietKit,
-                ryo_replay::provider::cells(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
             signatures: crate::domain::signature_lookup::factory::new(QuietKit),
             specs: crate::domain::spec_lookup::factory::new(
                 QuietKit,
-                ryo_replay::provider::cells(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
         },
     );
@@ -99,19 +99,19 @@ fn succeeds() {
             crate::domain::string_token::factory::new(QuietKit),
             crate::domain::scope_lookup::factory::new(
                 QuietKit,
-                ryo_replay::provider::cells(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
         ),
         DeclarationReaders {
             fields: crate::domain::fields::factory::new(QuietKit),
             scopes: crate::domain::scope_lookup::factory::new(
                 QuietKit,
-                ryo_replay::provider::cells(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
             signatures: crate::domain::signature_lookup::factory::new(QuietKit),
             specs: crate::domain::spec_lookup::factory::new(
                 QuietKit,
-                ryo_replay::provider::cells(QuietKit),
+                ryo_provider_fixtures::cells(QuietKit),
             ),
         },
     ));

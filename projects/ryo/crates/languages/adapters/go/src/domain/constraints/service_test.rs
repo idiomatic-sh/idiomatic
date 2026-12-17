@@ -122,7 +122,7 @@ fn check(service: &impl ConstraintsServicePort) {
     // The current parser stops before an invalid byte. Supply the full comment span to
     // exercise the service contract when a syntax reader retains those bytes.
     let bytes = b"//go:build linux\xff\n";
-    let mut parsed = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut parsed = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut parsed, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
     let start = Offset::from(0_u32);

@@ -178,7 +178,7 @@ fn subject(question: Input) -> Value {
             .to_string()
         }
         Question::WrittenTree => {
-            let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+            let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
             let builder = TreeRead::writer(&mut table, Count::from(types::kinds().count()));
             builder.enter_node(
                 types::kind_bits(Kind::Node(Node::File)),
@@ -214,7 +214,7 @@ fn subject(question: Input) -> Value {
 
 /// Compare the complete ordered vocabulary with the independent replay answer.
 fn check(service: &impl SyntaxServicePort) {
-    let mut tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut tree, Count::from(147_usize));
     let field = FieldCode::from(0_u16);
     let start = Offset::from(0_u32);
@@ -241,8 +241,8 @@ fn check(service: &impl SyntaxServicePort) {
     let point = PointProbe::new(name);
     let reader = super::factory::new(
         point.worker().at_point(name),
-        ryo_replay::provider::cells(point.worker().at_point(name)),
-        FileTrees::lookup(&ryo_replay::provider::trees(point.worker().at_point(name))).clone(),
+        ryo_provider_fixtures::cells(point.worker().at_point(name)),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker().at_point(name))).clone(),
         crate::domain::roles::factory::new(
             point.worker().at_point(name),
             crate::domain::siblings::factory::new(point.worker().at_point(name)),
@@ -280,8 +280,8 @@ fn check(service: &impl SyntaxServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        ryo_replay::provider::cells(QuietKit),
-        FileTrees::lookup(&ryo_replay::provider::trees(QuietKit)).clone(),
+        ryo_provider_fixtures::cells(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
         crate::domain::roles::factory::new(
             QuietKit,
             crate::domain::siblings::factory::new(QuietKit),
@@ -298,8 +298,8 @@ fn succeeds() {
             .verify_once(|| {
                 check(&super::factory::new(
                     point.worker().at_point(name),
-                    ryo_replay::provider::cells(point.worker().at_point(name)),
-                    FileTrees::lookup(&ryo_replay::provider::trees(point.worker().at_point(name)))
+                    ryo_provider_fixtures::cells(point.worker().at_point(name)),
+                    FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker().at_point(name)))
                         .clone(),
                     crate::domain::roles::factory::new(
                         point.worker().at_point(name),

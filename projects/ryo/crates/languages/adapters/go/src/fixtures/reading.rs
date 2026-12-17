@@ -45,9 +45,9 @@ where
     I: Instruments,
 {
     Reader::new(
-        ryo_replay::provider::dictionaries(storage.clone()),
+        ryo_provider_fixtures::dictionaries(storage.clone()),
         contracts::walk_with(worker),
-        ryo_replay::provider::trees(storage),
+        ryo_provider_fixtures::trees(storage),
     )
 }
 
@@ -123,12 +123,12 @@ pub(crate) fn words<'a>(
 /// Seed the projection dictionary so expected symbols are independent of lookup order.
 pub(crate) fn seeded<const N: usize>(names: [&str; N]) -> (Dictionary, [Symbol; N]) {
     let mut dictionary = Dictionaries::layer(
-        &ryo_replay::provider::dictionaries(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let symbols = names.map(|name| {
         Symbol::from(u32::from(Dictionaries::intern(
-            &ryo_replay::provider::dictionaries(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &mut dictionary,
             TextBytes::from(name.as_bytes()),
         )))

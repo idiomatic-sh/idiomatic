@@ -75,7 +75,7 @@ impl<W: FillersServicePort> ParsedVisitServicePort<W> for DemandVisitor<'_, W> {
     {
         let policies = ryo_language::connection::concepts::facts::factory::new(
             ryo_language::connection::concepts::filler_writer::factory::new(
-                ryo_replay::provider::cells(self.worker.instruments().clone()),
+                ryo_provider_fixtures::cells(self.worker.instruments().clone()),
                 self.worker.instruments().clone(),
             ),
             self.worker.instruments().clone(),
@@ -206,7 +206,7 @@ impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W>
     {
         let policies = ryo_language::connection::concepts::facts::factory::new(
             ryo_language::connection::concepts::filler_writer::factory::new(
-                ryo_replay::provider::cells(*self.worker.instruments()),
+                ryo_provider_fixtures::cells(*self.worker.instruments()),
                 *self.worker.instruments(),
             ),
             *self.worker.instruments(),
@@ -214,7 +214,7 @@ impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W>
         let bound = crate::fixtures::contracts::bind(&policies, self.worker);
         let mut facts = bound.open(file.model);
         let mut words = Dictionaries::layer(
-            &ryo_replay::provider::dictionaries(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();

@@ -41,7 +41,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Scenario::WordsReuse => {
-            let dictionaries = ryo_replay::provider::dictionaries(QuietKit);
+            let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
             let base = FrozenDictionary::default();
             let mut dictionary = Dictionaries::layer(&dictionaries, &base);
             let mut scratch = GoFillScratch::default();
@@ -70,7 +70,7 @@ fn check<I>(service: &impl FileViewServicePort<I>, storage: I)
 where
     I: Instruments,
 {
-    let mut table = ryo_replay::provider::trees(storage.clone()).empty();
+    let mut table = ryo_provider_fixtures::trees(storage.clone()).empty();
     let writer = TreeRead::writer(&mut table, 3.into());
     writer.enter_node(1.into(), 0.into(), 0_u32.into());
     writer.token(2.into(), 0.into(), 3_u32.into(), 5_u32.into());
@@ -86,7 +86,7 @@ where
         GoFileKind::Module
     );
     let mut dictionary = Dictionaries::layer(
-        &ryo_replay::provider::dictionaries(storage),
+        &ryo_provider_fixtures::dictionaries(storage),
         &FrozenDictionary::default(),
     );
     scratch.dotted.0.push_str("pkg");

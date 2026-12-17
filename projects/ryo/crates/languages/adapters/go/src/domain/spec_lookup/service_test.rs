@@ -32,8 +32,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(keyword: Input) -> Value {
-    let service = super::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit));
-    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let service = super::factory::new(QuietKit, ryo_provider_fixtures::cells(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
     let out = &mut *builder;
     out.enter(Kind::Node(Node::GenDecl), Offset::from(0_u32));
@@ -69,7 +69,7 @@ fn subject(keyword: Input) -> Value {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        ryo_replay::provider::cells(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
@@ -100,6 +100,6 @@ fn check(service: &impl SpecLookupServicePort) {
     assert_eq!(service.written_as_type(&tree, ident(6)), Some(ident(6)));
     assert_eq!(
         service.holder(&tree, ident(3)),
-        ryo_replay::provider::cells(QuietKit).node_id(tree.file, alias)
+        ryo_provider_fixtures::cells(QuietKit).node_id(tree.file, alias)
     );
 }

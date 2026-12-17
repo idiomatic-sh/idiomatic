@@ -60,14 +60,14 @@ fn subject(source: Input) -> Value {
         QuietKit,
     );
     let ordinary = Reader::new(
-        ryo_replay::provider::dictionaries(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
         ordinary,
-        ryo_replay::provider::trees(QuietKit),
+        ryo_provider_fixtures::trees(QuietKit),
     );
     let raw = Reader::new(
-        ryo_replay::provider::dictionaries(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
         raw,
-        ryo_replay::provider::trees(QuietKit),
+        ryo_provider_fixtures::trees(QuietKit),
     );
     [
         (Relation::Assigns, Assigns::TYPED_COLUMNS.len()),

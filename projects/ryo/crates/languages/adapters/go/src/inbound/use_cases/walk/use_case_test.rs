@@ -190,7 +190,7 @@ where
         fields: FieldRequest::Wanted,
     };
     let mut scratch = instance.parser_scratch();
-    let mut file_tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
@@ -286,9 +286,9 @@ where
         return Ok("unexpected recognition");
     }
     let summary = Reader::new(
-        ryo_replay::provider::dictionaries(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
         selected,
-        ryo_replay::provider::trees(QuietKit),
+        ryo_provider_fixtures::trees(QuietKit),
     )
     .fill(
         path,
@@ -302,7 +302,7 @@ where
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = contracts::walk();
-    let dictionaries = ryo_replay::provider::dictionaries(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     match given {
         Given::SelectedRecognition => visit_selected(&instance),
         Given::KindCount => {
@@ -358,7 +358,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let summary = Reader::new(
                 dictionaries,
                 instance,
-                ryo_replay::provider::trees(QuietKit),
+                ryo_provider_fixtures::trees(QuietKit),
             )
             .fill(
                 SourcePath::from("sample.go"),
@@ -376,7 +376,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let summary = Reader::new(
                 dictionaries,
                 instance,
-                ryo_replay::provider::trees(QuietKit),
+                ryo_provider_fixtures::trees(QuietKit),
             )
             .fill(
                 SourcePath::from("go.mod"),
@@ -403,9 +403,9 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 #[test]
 fn succeeds() {
     let summary = Reader::new(
-        ryo_replay::provider::dictionaries(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
         contracts::walk(),
-        ryo_replay::provider::trees(QuietKit),
+        ryo_provider_fixtures::trees(QuietKit),
     )
     .reading::<Function>("item.go", "package p\nfunc f() {}\n");
     assert_eq!(usize::from(summary.rows), 1);

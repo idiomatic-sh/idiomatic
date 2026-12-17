@@ -194,7 +194,7 @@ fn sample_disk_path(fixtures_root: &Path, sample_rel: &str) -> PathBuf {
 
 /// Looks up a catalog relation name from `tests/frozen/rows.digests` or `metadata.tsv`.
 fn parse_relation(name: &str) -> Option<Relation> {
-    ryo_replay::provider::catalog(QuietKit)
+    ryo_provider_fixtures::catalog(QuietKit)
         .all()
         .iter()
         .copied()
@@ -488,7 +488,7 @@ fn check_sample_relations(
         let Some(rel) = target else {
             continue;
         };
-        let kinds = ryo_replay::provider::catalog(QuietKit).kinds(rel);
+        let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(rel);
         let demand = contract::all_columns(kinds.len());
         let answer = super::tables_fake::fill(facts, rel, &demand, file.fact_words, &mut sink);
         let (causes, refused): (Vec<&str>, Option<String>) = match &answer {
@@ -816,7 +816,7 @@ fn check_frozen_metadata(
     }
     assert_eq!(
         counts.answered + counts.elsewhere + counts.absent + 4,
-        ryo_replay::provider::catalog(QuietKit).all().len(),
+        ryo_provider_fixtures::catalog(QuietKit).all().len(),
         "metadata.tsv plus the 4 post-139 relations must cover every catalog relation"
     );
     Ok(())

@@ -50,7 +50,7 @@ fn subject(reason: Input) -> Value {
     let symbol = service.unknown(reason);
     (32..=37)
         .find(|&code| {
-            ryo_replay::provider::terms(QuietKit).unknown_symbol(UnknownReason::from(code))
+            ryo_provider_fixtures::terms(QuietKit).unknown_symbol(UnknownReason::from(code))
                 == symbol
         })
         .expect("Go unknown reason")
@@ -61,11 +61,11 @@ fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     check(&super::factory::new(
         QuietKit,
-        ryo_replay::provider::dictionaries(QuietKit),
-        ryo_replay::provider::terms(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_provider_fixtures::terms(QuietKit),
         crate::domain::string_token::factory::new(QuietKit),
         crate::domain::literals::factory::new(QuietKit),
-        crate::domain::scope_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
+        crate::domain::scope_lookup::factory::new(QuietKit, ryo_provider_fixtures::cells(QuietKit)),
     ));
 }
 
@@ -123,7 +123,7 @@ fn check(service: &impl GoNamesServicePort) {
     };
     assert_eq!(
         service.unknown(Unresolved::NotText),
-        ryo_replay::provider::terms(QuietKit).unknown_symbol(UnknownReason::from(35))
+        ryo_provider_fixtures::terms(QuietKit).unknown_symbol(UnknownReason::from(35))
     );
     assert_eq!(service.named(&words, NameText::from("fmt")), path);
     assert_eq!(service.name_of(&tree, &words, x), Some(argument));

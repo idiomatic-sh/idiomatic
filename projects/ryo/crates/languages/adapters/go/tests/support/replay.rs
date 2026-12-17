@@ -76,7 +76,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_go::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read",
         "static_import/input.go",
         "note.bin",
-        ryo_replay::provider::collect,
+        ryo_provider_fixtures::collect,
         |out| out.partials().is_empty()
             && out.rows().len() == 1
             && out.rows().get(&Relation::AnalyzedSource) == Some(&vec![vec![0_u64]]),
@@ -88,7 +88,7 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_go::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in",
         "static_import/input.go",
         "note.bin",
-        ryo_replay::provider::collect,
+        ryo_provider_fixtures::collect,
         |out| out.partials().is_empty()
             && out.rows().len() == 1
             && out.rows().get(&Relation::AnalyzedSource) == Some(&vec![vec![0_u64]]),

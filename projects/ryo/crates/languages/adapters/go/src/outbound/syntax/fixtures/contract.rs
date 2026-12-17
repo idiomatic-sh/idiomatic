@@ -86,7 +86,7 @@ fn well_formed(tree: &impl TreeRead) -> bool {
 /// When the implementation breaks the contract.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit>) {
     cases::run(CASES, Word::Succeeds, |text| {
-        let mut tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+        let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
         parse(adapter, &mut tree, &mut adapter.scratch(), request(text));
         Ok(well_formed(&tree))
     });
@@ -99,7 +99,7 @@ pub(crate) fn tree_of<S>(adapter: &S, source: &[u8]) -> impl TreeRead + use<S>
 where
     S: SyntaxReadServicePort<QuietKit>,
 {
-    let mut tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     read(adapter, &mut tree, &mut adapter.scratch(), source);
     tree
 }
@@ -145,7 +145,7 @@ pub(crate) const REUSE: &[&[u8]] = &[b"package p\n", b"\xff", b"package q\n"];
 
 /// The recovered tree and its diagnostics must belong to the current file only.
 fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit>) {
-    let mut tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let mut scratch = adapter.scratch();
     let package = [
         (Kind::Node(Node::File), 0, 0, 10),

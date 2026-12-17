@@ -286,7 +286,7 @@ impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W>
     {
         let policies = ryo_language::connection::concepts::facts::factory::new(
             ryo_language::connection::concepts::filler_writer::factory::new(
-                ryo_replay::provider::cells(*self.worker.instruments()),
+                ryo_provider_fixtures::cells(*self.worker.instruments()),
                 *self.worker.instruments(),
             ),
             *self.worker.instruments(),
@@ -312,7 +312,7 @@ where
         return Bytes::default();
     }
     let mut scratch = walker.parser_scratch();
-    let mut file_tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut capture = NoteCapture {
         worker: walker,
