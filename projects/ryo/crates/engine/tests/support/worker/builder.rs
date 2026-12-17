@@ -2,6 +2,7 @@
 use instrumentation::Instruments;
 use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
+use ops::file_run::interface::FileRunServicePort;
 use ops::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use ops::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use ops::kernels::concepts::execution_policies::interface::DispatchPolicies;
@@ -308,18 +309,27 @@ where
 }
 
 /// Bind the same evaluation policy to short-circuiting and materialization.
-pub(crate) fn runner<S: Tables, I: Instruments>(store: S, kit: I) -> impl RunServicePort<S> {
+pub(crate) fn runner<S, I>(store: S, kit: I) -> impl RunServicePort<S>
+where
+    S: Tables,
+    I: Instruments,
+{
     let lookup = super::fake_store::trees(kit.clone()).lookup().clone();
     let prefix = worker(kit.clone(), lookup).prefix();
     runner_with(store, kit.clone(), prefix, dictionaries(kit))
 }
 
-pub(crate) fn runner_with<S: Tables, I: Instruments>(
+/// Supply the selected prefix and dictionary policies to the file runner.
+pub(crate) fn runner_with<S, I>(
     store: S,
     kit: I,
     prefix: impl PrefixServicePort,
     dictionaries: impl InternServicePort<Instruments = I>,
-) -> impl RunServicePort<S> {
+) -> impl RunServicePort<S>
+where
+    S: Tables,
+    I: Instruments,
+{
     runner_with_sessions(
         store,
         kit,
@@ -328,17 +338,19 @@ pub(crate) fn runner_with<S: Tables, I: Instruments>(
         ops::file_run::factory::new,
     )
 }
-pub(crate) fn runner_with_sessions<
-    S: Tables,
-    I: Instruments,
-    Files: ops::file_run::interface::FileRunServicePort<Kit = I>,
->(
+/// Choose the session factory for this worker as well as its lookup policies.
+pub(crate) fn runner_with_sessions<S, I, Files>(
     store: S,
     kit: I,
     prefix: impl PrefixServicePort,
     dictionaries: impl InternServicePort<Instruments = I>,
     sessions: impl FnOnce(I) -> Files,
-) -> impl RunServicePort<S> {
+) -> impl RunServicePort<S>
+where
+    S: Tables,
+    I: Instruments,
+    Files: FileRunServicePort<Kit = I>,
+{
     let evaluation = native_evaluation(&kit);
     let compare = ops::compare::factory::new(evaluation.clone(), kit.clone());
     let kernels = ryo_operators::kernels::factory::new(
@@ -359,11 +371,11 @@ pub(crate) fn runner_with_sessions<
             },
             ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
         ),
-        execution(kit.clone(), dictionaries.clone()),
+        execution(kit.clone(), dictionaries),
     );
-    let driver = ops::run::factory::new(
+    ops::run::factory::new(
         ops::run_driver::factory::new(
-            kernels.clone(),
+            kernels,
             ryo_operators::stops::factory::new(
                 ryo_operators::stops::concepts::decision::factory::new(
                     evaluation,
@@ -377,8 +389,7 @@ pub(crate) fn runner_with_sessions<
             ops::fact_selection::factory::new(kit.clone(), ops::write_policy::factory::new),
             kit.clone(),
         ),
-        ops::frame_owner::factory::new(store, kit.clone(), ops::write_policy::factory::new),
+        ops::frame_owner::factory::new(store, kit, ops::write_policy::factory::new),
         sessions,
-    );
-    driver
+    )
 }

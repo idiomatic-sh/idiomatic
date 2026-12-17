@@ -6,7 +6,7 @@ use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::ColumnNumber;
 #[derive(Clone, Copy)]
 /// Constraint applied to the rows of a node domain.
-pub(super) enum FactPredicate {
+pub(super) enum NodeDomainPredicate {
     /// Retain every key.
     All,
     /// Compare a typed field.

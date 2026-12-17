@@ -418,10 +418,13 @@ pub(crate) fn terms(kit: impl Instruments) -> impl TermsServicePort + Send + Syn
 }
 
 /// Snapshot the selected language's stable metadata for the fixture catalog.
-pub(crate) fn vocabulary<W: WalkEngineServicePort, P>(
+pub(crate) fn vocabulary<W, P>(
     connection: &LanguageConnection<W, P>,
     kit: impl Instruments,
-) -> ScanVocabulary {
+) -> ScanVocabulary
+where
+    W: WalkEngineServicePort,
+{
     let registration = connection.as_ref();
     let catalog = snapshots::new(relations(kit.clone()), kit).capture();
     ScanVocabulary::from((

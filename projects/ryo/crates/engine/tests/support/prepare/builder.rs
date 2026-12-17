@@ -107,7 +107,7 @@ where
 }
 /// Assemble preparation for tests and replay using the same worker instruments in every stage.
 pub(crate) fn planner(
-    kernels: impl KernelPrepareServicePort + Send,
+    kernels: impl KernelPrepareServicePort,
     dictionaries: impl SymbolIntern,
     catalog: impl CatalogServicePort + Sync + Send,
     prefixes: impl PrefixCompilationServicePort + Sync + Send,

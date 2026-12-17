@@ -1,8 +1,8 @@
 //! Individually selectable owner clocks for captured engine invocations.
 
+use crate::corpus;
 use crate::corpus::Branch;
-use crate::corpus::check_ops;
-use crate::suites::cross_file::{CrossFileSetup, cross_file_workers};
+use crate::suites::cross_file::{CrossFileReplay, CrossFileSetup};
 use crate::suites::{cross_file, scan, screen};
 use instrumentation::Off;
 use ryo_replay::{
@@ -24,7 +24,7 @@ macro_rules! single_dispatch {
         single_dispatch!(@impl
             $case, cross_file::CrossFileReplay$(<$requests>)?, $op, $point,
             <cross_file::CrossFileReplay$(<$requests>)? as ReplayCase<ComponentKit, Setup>>::prepare,
-Setup, impl CrossFileSetup<ComponentKit>+'static, cross_file_workers,Setup:CrossFileSetup<ComponentKit>
+Setup, impl CrossFileSetup<ComponentKit>+'static, cross_file::cross_file_workers,Setup:CrossFileSetup<ComponentKit>
         );
     };
     ($case:ident, $batch:path, $point:literal) => {
@@ -61,7 +61,7 @@ Setup, impl CrossFileSetup<ComponentKit>+'static, cross_file_workers,Setup:Cross
                 capture: &Capture,
                 kit: $input,
             ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-                check_ops(
+                corpus::check_ops(
                     capture,
                     <Self as ReplayCase<RecordingKit, $input>>::OPERATION,
                     1,
@@ -340,8 +340,8 @@ single_dispatch!(
 pub(crate) struct PackCarried;
 impl PackCarried {
     /// Charge each original block once. Retain the coordinator's complete answer oracle.
-    pub(crate) fn bind(kit: RecordingKit) -> impl CrossFileSetup<ComponentKit> + 'static {
-        cross_file_workers(
+    pub(crate) fn bind(kit: &RecordingKit) -> impl CrossFileSetup<ComponentKit> + 'static + use<> {
+        cross_file::cross_file_workers(
             kit.at_batch_point("ryo_engine::cross_file::concepts::packing::service::pack"),
         )
     }
@@ -351,31 +351,29 @@ where
     Setup: CrossFileSetup<ComponentKit> + 'static,
 {
     const OPERATION: OperationId = OperationId::new("engine.cross_file.pack");
-    type Prepared = <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::Prepared;
-    type Expected = <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::Expected;
-    type Output<'a> = <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::Output<'a>;
+    type Prepared = <CrossFileReplay as ReplayCase<ComponentKit, Setup>>::Prepared;
+    type Expected = <CrossFileReplay as ReplayCase<ComponentKit, Setup>>::Expected;
+    type Output<'a> = <CrossFileReplay as ReplayCase<ComponentKit, Setup>>::Output<'a>;
     fn prepare(
         capture: &Capture,
         kit: Setup,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let blocks = usize::try_from(crate::corpus::decode_capture(capture)?.expected[11])
+        let blocks = usize::try_from(corpus::decode_capture(capture)?.expected[11])
             .map_err(|error| ReplayError::new(error.to_string()))?;
-        check_ops(
+        corpus::check_ops(
             capture,
             <Self as ReplayCase<RecordingKit, Setup>>::OPERATION,
             blocks,
         )?;
-        <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::prepare(capture, kit)
+        <CrossFileReplay as ReplayCase<ComponentKit, Setup>>::prepare(capture, kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::run(state)
+        <CrossFileReplay as ReplayCase<ComponentKit, Setup>>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        <cross_file::CrossFileReplay as ReplayCase<ComponentKit, Setup>>::verify(
-            expected, actual, checks,
-        );
+        <CrossFileReplay as ReplayCase<ComponentKit, Setup>>::verify(expected, actual, checks);
     }
 }

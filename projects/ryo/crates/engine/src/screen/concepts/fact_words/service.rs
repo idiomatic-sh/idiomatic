@@ -1,6 +1,6 @@
 //! Fact-backed predicates and text evaluation using the caller-selected comparator.
 use super::types::{
-    CachedFactReader, FactKeyColumn, FactPredicate, FactWordTarget, ScanPolicy, SeenMark,
+    CachedFactReader, FactKeyColumn, FactWordTarget, NodeDomainPredicate, ScanPolicy, SeenMark,
 };
 use crate::screen::concepts::compile::types::{
     FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, PatternSlot, Polarity, ScreenDomain,
@@ -299,14 +299,14 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         &self,
         program: &WitnessProgram,
         slot: FactSlot,
-        test: FactPredicate,
+        test: NodeDomainPredicate,
         eval: &mut WitnessEvalState,
     ) -> DomainMemoAnswer {
         let Some(FactKeyColumn { relation, key_col }) = self.fact_relation_key(program, slot)
         else {
             return DomainMemoAnswer::Unconstrained;
         };
-        let matcher = if let FactPredicate::Pattern(_, pattern, polarity) = test {
+        let matcher = if let NodeDomainPredicate::Pattern(_, pattern, polarity) = test {
             let Some(compiled) = program.patterns.get(pattern.0) else {
                 return DomainMemoAnswer::Unconstrained;
             };
@@ -331,9 +331,9 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             CachedFactReader::Rows(reader) => reader,
         };
         let values = match test {
-            FactPredicate::All => None,
-            FactPredicate::Pattern(column, _, _) => Some(reader.column(column)),
-            FactPredicate::Scalar(column, scalar) => {
+            NodeDomainPredicate::All => None,
+            NodeDomainPredicate::Pattern(column, _, _) => Some(reader.column(column)),
+            NodeDomainPredicate::Scalar(column, scalar) => {
                 if scalar_kind_matches(reader.kind(column), scalar) == Presence::Absent {
                     return DomainMemoAnswer::Unconstrained;
                 }
@@ -372,7 +372,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                         PatternMatch::Misses => continue,
                         PatternMatch::Matches => {}
                     }
-                } else if let FactPredicate::Scalar(_, scalar) = test
+                } else if let NodeDomainPredicate::Scalar(_, scalar) = test
                     && fact_scalar_holds(cell, scalar) == Presence::Absent
                 {
                     continue;
@@ -687,7 +687,7 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                 filter: Some(col_filter),
             } => self.fact_filtered_nodes(program, *slot, col_filter, eval),
             ScreenDomain::Fact { slot, filter: None } => {
-                self.matching_nodes(program, *slot, FactPredicate::All, eval)
+                self.matching_nodes(program, *slot, NodeDomainPredicate::All, eval)
             }
             ScreenDomain::FactMatching {
                 slot,
@@ -697,12 +697,15 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             } => self.matching_nodes(
                 program,
                 *slot,
-                FactPredicate::Pattern(*column, *pattern, *polarity),
+                NodeDomainPredicate::Pattern(*column, *pattern, *polarity),
                 eval,
             ),
-            ScreenDomain::FactScalar { slot, column, test } => {
-                self.matching_nodes(program, *slot, FactPredicate::Scalar(*column, *test), eval)
-            }
+            ScreenDomain::FactScalar { slot, column, test } => self.matching_nodes(
+                program,
+                *slot,
+                NodeDomainPredicate::Scalar(*column, *test),
+                eval,
+            ),
             ScreenDomain::Any
             | ScreenDomain::Empty
             | ScreenDomain::HasParent
