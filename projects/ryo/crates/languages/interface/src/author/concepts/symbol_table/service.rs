@@ -1,5 +1,233 @@
 //! Worker-bound service implementing per-file symbol interning and place lookup.
-use = "discarding the indexed item drops the symbol lookup"]
+use super::interface::SymbolTableServicePort;
+use super::types::NoteWord;
+use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
+use crate::author::types::ByteSlice;
+#[cfg(test)]
+use crate::author::types::Bytes;
+use ryo_table::table::types::CellWord;
+
+use hashbrown::HashTable;
+use hashbrown::hash_table::OccupiedEntry;
+use instrumentation::Instruments;
+use rustc_hash::FxHasher;
+
+use ryo_relations::cells::types::{
+    FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber,
+};
+use ryo_relations::terms::interface::TermsServicePort;
+use ryo_relations::terms::types::{Symbol, SymbolMeaning};
+use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
+use ryo_tree::tree_read::types::KindBits;
+use std::hash::Hasher as _;
+
+/// Per-worker table with the caller's closed vocabulary.
+#[derive(Clone)]
+pub(super) struct SymbolTableService<T, I> {
+    /// Resolves closed terms.
+    terms: T,
+    /// Observes vocabulary work.
+    instruments: I,
+}
+impl<T: TermsServicePort, I: Instruments> SymbolTableService<T, I> {
+    pub(super) const fn new(terms: T, instruments: I) -> Self {
+        Self { terms, instruments }
+    }
+}
+/// Symbol-table capacity above which vectors shrink back to `RETAIN_SYMBOLS` (hysteresis).
+const TRIGGER_SYMBOLS: usize = 65_536;
+
+/// Retained symbol-table capacity after shrinking an oversized table.
+const RETAIN_SYMBOLS: usize = 4_096;
+
+/// Derived-text byte capacity above which the buffer shrinks back to `RETAIN_DERIVED_BYTES` (`256 KiB`).
+const TRIGGER_DERIVED_BYTES: usize = 256 * 1024;
+
+/// Retained derived-text byte capacity after shrinking (`32 KiB`).
+const RETAIN_DERIVED_BYTES: usize = 32 * 1024;
+
+/// Sparse vocabulary/note vector capacity above which buffers shrink back to `RETAIN_SPARSE_SYMBOLS`.
+const TRIGGER_SPARSE_SYMBOLS: usize = 4_096;
+
+/// Retained sparse vocabulary/note capacity after shrinking.
+const RETAIN_SPARSE_SYMBOLS: usize = 512;
+
+/// Clears `vec` and shrinks it back to `retain` when its capacity exceeds `trigger`.
+#[inline]
+fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, trigger: Count, retain: Count) {
+    vec.clear();
+    if vec.capacity() > usize::from(trigger) {
+        vec.shrink_to(usize::from(retain));
+    }
+}
+
+impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTableService<T, I> {
+    fn intern_source(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        start: Offset,
+        end: Offset,
+    ) -> Symbol {
+        intern(symbols, source, start, end)
+    }
+    fn commit_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Count) -> Symbol {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SymbolTableService.commit_name)
+            )
+            .into(),
+            || {
+                let start_index = usize::from(start);
+                let engine = symbols.as_mut();
+                let text =
+                    ByteSlice::from(engine.derived.as_ref().get(start_index..).unwrap_or(&[]));
+                let hash = hash_of(text);
+                let found = {
+                    let known: &SymbolsEngine = engine;
+                    known
+                        .index
+                        .find(u64::from(hash), |symbol| {
+                            bytes_of(known, source, *symbol) == Some(text)
+                        })
+                        .copied()
+                };
+                if let Some(existing) = found {
+                    engine.derived.as_mut().truncate(start_index);
+                    return existing;
+                }
+                let end_len = engine.derived.as_ref().len();
+                let place = ByteSpan {
+                    start: Offset::from(u32::try_from(start_index).unwrap_or(u32::MAX)),
+                    end: Offset::from(u32::try_from(end_len).unwrap_or(u32::MAX)),
+                };
+                insert_name(engine, place, hash, SymbolStorage::Derived)
+            },
+        )
+    }
+
+    fn clear_symbols(&self, symbols: &mut Symbols) {
+        let trigger_syms = Count::from(TRIGGER_SYMBOLS);
+        let retain_syms = Count::from(RETAIN_SYMBOLS);
+        let trigger_sparse = Count::from(TRIGGER_SPARSE_SYMBOLS);
+        let retain_sparse = Count::from(RETAIN_SPARSE_SYMBOLS);
+        let engine = symbols.as_mut();
+        clear_and_shrink_vec(&mut engine.start, trigger_syms, retain_syms);
+        clear_and_shrink_vec(&mut engine.end, trigger_syms, retain_syms);
+        clear_and_shrink_vec(&mut engine.hash, trigger_syms, retain_syms);
+        if engine.index.capacity() > TRIGGER_SYMBOLS {
+            engine.index = HashTable::new();
+        } else {
+            engine.index.clear();
+        }
+        clear_and_shrink_vec(&mut engine.storage, trigger_syms, retain_syms);
+        clear_and_shrink_vec(
+            engine.derived.as_mut(),
+            Count::from(TRIGGER_DERIVED_BYTES),
+            Count::from(RETAIN_DERIVED_BYTES),
+        );
+        clear_and_shrink_vec(&mut engine.vocabulary, trigger_sparse, retain_sparse);
+        clear_and_shrink_vec(&mut engine.places, trigger_syms, retain_syms);
+        clear_and_shrink_vec(&mut engine.notes.indexed, trigger_sparse, retain_sparse);
+        clear_and_shrink_vec(&mut engine.notes.listed, trigger_sparse, retain_sparse);
+    }
+
+    fn intern_derived(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        text: NameText<'_>,
+    ) -> Symbol {
+        self.instruments.measure_leaf(
+            concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(SymbolTableService.intern_derived)
+            )
+            .into(),
+            || derive(symbols.as_mut(), source, text),
+        )
+    }
+
+    fn place_of(&self, name: Name, places: &[NamePlace], across: &Symbols) -> PlaceLookup {
+        let number = u32::from(name.place);
+        let cross = u32::from(PlaceNumber::CROSS_PLACE);
+        if number & cross != 0_u32 {
+            let at = usize::try_from(number & !cross).unwrap_or(usize::MAX);
+            let engine = across.as_ref();
+            if engine.storage.get(at) != Some(&SymbolStorage::Derived) {
+                return PlaceLookup::NoCrossFilePlace;
+            }
+            let (Some(&start), Some(&end)) = (engine.start.get(at), engine.end.get(at)) else {
+                return PlaceLookup::NoCrossFilePlace;
+            };
+            return PlaceLookup::Found(NamePlace {
+                origin: Origin::Derived(WorkerNumber::CROSS_FILE),
+                file: FileId::NO_FILE,
+                start,
+                end,
+            });
+        }
+        places
+            .get(usize::try_from(number).unwrap_or(usize::MAX))
+            .copied()
+            .map_or(PlaceLookup::NoFilePlace, PlaceLookup::Found)
+    }
+
+    fn text_of<'a>(
+        &self,
+        symbols: &'a Symbols,
+        source: ByteSlice<'a>,
+        symbol: Symbol,
+    ) -> SymbolText<'a> {
+        let bytes = match self.terms.symbol_meaning(symbol) {
+            SymbolMeaning::Word(text) => return SymbolText::Text(text),
+            SymbolMeaning::Unassigned | SymbolMeaning::Unknown(_) => return SymbolText::NoBytes,
+            SymbolMeaning::Name => {
+                let Some(bytes) = bytes_of(symbols.as_ref(), source, symbol) else {
+                    return SymbolText::NoBytes;
+                };
+                bytes
+            }
+        };
+        match std::str::from_utf8(<&[u8]>::from(bytes)) {
+            Ok(text) => SymbolText::Text(NameText::from(text)),
+            Err(_) => SymbolText::NotUtf8,
+        }
+    }
+
+    fn vocabulary_symbol(
+        &self,
+        symbols: &mut Symbols,
+        source: ByteSlice<'_>,
+        number: KindBits,
+        text: NameText<'_>,
+    ) -> Symbol {
+        let engine = symbols.as_mut();
+        let at = usize::from(u16::from(number));
+        if let Some(known) = engine
+            .vocabulary
+            .get(at)
+            .copied()
+            .filter(|each| *each != Symbol::NO_SYMBOL)
+        {
+            return known;
+        }
+        let made = derive(engine, source, text);
+        if engine.vocabulary.len() <= at {
+            engine.vocabulary.resize(at + 1_usize, Symbol::NO_SYMBOL);
+        }
+        if let Some(slot) = engine.vocabulary.get_mut(at) {
+            *slot = made;
+        }
+        made
+    }
+}
+
+/// Indexes `items` by a symbol's numeric handle.
+#[must_use = "discarding the indexed item drops the symbol lookup"]
 fn symbol_in<T>(items: &[T], symbol: Symbol) -> Option<&T> {
     items.get(usize::try_from(u32::from(symbol)).unwrap_or(usize::MAX))
 }
@@ -228,235 +456,6 @@ pub(super) fn spelling<'a>(
     bytes_of(engine, source, symbol)
 }
 
-use super::types::NoteWord;
-use ryo_table::table::types::CellWord;
-use super::interface::SymbolTableServicePort;
-use super::types::{PlaceLookup, SymbolStorage, SymbolText, Symbols, SymbolsEngine};
-use crate::author::types::ByteSlice;
-#[cfg(test)]
-use crate::author::types::Bytes;
-
-use hashbrown::HashTable;
-use hashbrown::hash_table::OccupiedEntry;
-use instrumentation::Instruments;
-use rustc_hash::FxHasher;
-
-use ryo_relations::cells::types::{
-    FileId, Name, NamePlace, Origin, PlaceNumber, TextHash, WorkerNumber,
-};
-use ryo_relations::terms::interface::TermsServicePort;
-use ryo_relations::terms::types::{Symbol, SymbolMeaning};
-use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
-use ryo_tree::tree_read::types::KindBits;
-use std::hash::Hasher as _;
-
-/// Per-worker table with the caller's closed vocabulary.
-#[derive(Clone)]
-pub(super) struct SymbolTableService<T, I> {
-    /// Resolves closed terms.
-    terms: T,
-    /// Observes vocabulary work.
-    instruments: I,
-}
-impl<T: TermsServicePort, I: Instruments> SymbolTableService<T, I> {
-    pub(super) const fn new(terms: T, instruments: I) -> Self {
-        Self { terms, instruments }
-    }
-}
-/// Symbol-table capacity above which vectors shrink back to `RETAIN_SYMBOLS` (hysteresis).
-const TRIGGER_SYMBOLS: usize = 65_536;
-
-/// Retained symbol-table capacity after shrinking an oversized table.
-const RETAIN_SYMBOLS: usize = 4_096;
-
-/// Derived-text byte capacity above which the buffer shrinks back to `RETAIN_DERIVED_BYTES` (`256 KiB`).
-const TRIGGER_DERIVED_BYTES: usize = 256 * 1024;
-
-/// Retained derived-text byte capacity after shrinking (`32 KiB`).
-const RETAIN_DERIVED_BYTES: usize = 32 * 1024;
-
-/// Sparse vocabulary/note vector capacity above which buffers shrink back to `RETAIN_SPARSE_SYMBOLS`.
-const TRIGGER_SPARSE_SYMBOLS: usize = 4_096;
-
-/// Retained sparse vocabulary/note capacity after shrinking.
-const RETAIN_SPARSE_SYMBOLS: usize = 512;
-
-/// Clears `vec` and shrinks it back to `retain` when its capacity exceeds `trigger`.
-#[inline]
-fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, trigger: Count, retain: Count) {
-    vec.clear();
-    if vec.capacity() > usize::from(trigger) {
-        vec.shrink_to(usize::from(retain));
-    }
-}
-
-impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTableService<T, I> {
-    fn intern_source(
-        &self,
-        symbols: &mut Symbols,
-        source: ByteSlice<'_>,
-        start: Offset,
-        end: Offset,
-    ) -> Symbol {
-        intern(symbols, source, start, end)
-    }
-    fn commit_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Count) -> Symbol {
-        self.instruments.measure_leaf(
-            concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SymbolTableService.commit_name)
-            )
-            .into(),
-            || {
-                let start_index = usize::from(start);
-                let engine = symbols.as_mut();
-                let text =
-                    ByteSlice::from(engine.derived.as_ref().get(start_index..).unwrap_or(&[]));
-                let hash = hash_of(text);
-                let found = {
-                    let known: &SymbolsEngine = engine;
-                    known
-                        .index
-                        .find(u64::from(hash), |symbol| {
-                            bytes_of(known, source, *symbol) == Some(text)
-                        })
-                        .copied()
-                };
-                if let Some(existing) = found {
-                    engine.derived.as_mut().truncate(start_index);
-                    return existing;
-                }
-                let end_len = engine.derived.as_ref().len();
-                let place = ByteSpan {
-                    start: Offset::from(u32::try_from(start_index).unwrap_or(u32::MAX)),
-                    end: Offset::from(u32::try_from(end_len).unwrap_or(u32::MAX)),
-                };
-                insert_name(engine, place, hash, SymbolStorage::Derived)
-            },
-        )
-    }
-
-    fn clear_symbols(&self, symbols: &mut Symbols) {
-        let trigger_syms = Count::from(TRIGGER_SYMBOLS);
-        let retain_syms = Count::from(RETAIN_SYMBOLS);
-        let trigger_sparse = Count::from(TRIGGER_SPARSE_SYMBOLS);
-        let retain_sparse = Count::from(RETAIN_SPARSE_SYMBOLS);
-        let engine = symbols.as_mut();
-        clear_and_shrink_vec(&mut engine.start, trigger_syms, retain_syms);
-        clear_and_shrink_vec(&mut engine.end, trigger_syms, retain_syms);
-        clear_and_shrink_vec(&mut engine.hash, trigger_syms, retain_syms);
-        if engine.index.capacity() > TRIGGER_SYMBOLS {
-            engine.index = HashTable::new();
-        } else {
-            engine.index.clear();
-        }
-        clear_and_shrink_vec(&mut engine.storage, trigger_syms, retain_syms);
-        clear_and_shrink_vec(
-            engine.derived.as_mut(),
-            Count::from(TRIGGER_DERIVED_BYTES),
-            Count::from(RETAIN_DERIVED_BYTES),
-        );
-        clear_and_shrink_vec(&mut engine.vocabulary, trigger_sparse, retain_sparse);
-        clear_and_shrink_vec(&mut engine.places, trigger_syms, retain_syms);
-        clear_and_shrink_vec(&mut engine.notes.indexed, trigger_sparse, retain_sparse);
-        clear_and_shrink_vec(&mut engine.notes.listed, trigger_sparse, retain_sparse);
-    }
-
-    fn intern_derived(
-        &self,
-        symbols: &mut Symbols,
-        source: ByteSlice<'_>,
-        text: NameText<'_>,
-    ) -> Symbol {
-        self.instruments.measure_leaf(
-            concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(SymbolTableService.intern_derived)
-            )
-            .into(),
-            || derive(symbols.as_mut(), source, text),
-        )
-    }
-
-    fn place_of(&self, name: Name, places: &[NamePlace], across: &Symbols) -> PlaceLookup {
-        let number = u32::from(name.place);
-        let cross = u32::from(PlaceNumber::CROSS_PLACE);
-        if number & cross != 0_u32 {
-            let at = usize::try_from(number & !cross).unwrap_or(usize::MAX);
-            let engine = across.as_ref();
-            if engine.storage.get(at) != Some(&SymbolStorage::Derived) {
-                return PlaceLookup::NoCrossFilePlace;
-            }
-            let (Some(&start), Some(&end)) = (engine.start.get(at), engine.end.get(at)) else {
-                return PlaceLookup::NoCrossFilePlace;
-            };
-            return PlaceLookup::Found(NamePlace {
-                origin: Origin::Derived(WorkerNumber::CROSS_FILE),
-                file: FileId::NO_FILE,
-                start,
-                end,
-            });
-        }
-        places
-            .get(usize::try_from(number).unwrap_or(usize::MAX))
-            .copied()
-            .map_or(PlaceLookup::NoFilePlace, PlaceLookup::Found)
-    }
-
-    fn text_of<'a>(
-        &self,
-        symbols: &'a Symbols,
-        source: ByteSlice<'a>,
-        symbol: Symbol,
-    ) -> SymbolText<'a> {
-        let bytes = match self.terms.symbol_meaning(symbol) {
-            SymbolMeaning::Word(text) => return SymbolText::Text(text),
-            SymbolMeaning::Unassigned | SymbolMeaning::Unknown(_) => return SymbolText::NoBytes,
-            SymbolMeaning::Name => {
-                let Some(bytes) = bytes_of(symbols.as_ref(), source, symbol) else {
-                    return SymbolText::NoBytes;
-                };
-                bytes
-            }
-        };
-        match std::str::from_utf8(<&[u8]>::from(bytes)) {
-            Ok(text) => SymbolText::Text(NameText::from(text)),
-            Err(_) => SymbolText::NotUtf8,
-        }
-    }
-
-    fn vocabulary_symbol(
-        &self,
-        symbols: &mut Symbols,
-        source: ByteSlice<'_>,
-        number: KindBits,
-        text: NameText<'_>,
-    ) -> Symbol {
-        let engine = symbols.as_mut();
-        let at = usize::from(u16::from(number));
-        if let Some(known) = engine
-            .vocabulary
-            .get(at)
-            .copied()
-            .filter(|each| *each != Symbol::NO_SYMBOL)
-        {
-            return known;
-        }
-        let made = derive(engine, source, text);
-        if engine.vocabulary.len() <= at {
-            engine.vocabulary.resize(at + 1_usize, Symbol::NO_SYMBOL);
-        }
-        if let Some(slot) = engine.vocabulary.get_mut(at) {
-            *slot = made;
-        }
-        made
-    }
-}
-
-/// Indexes `items` by a symbol's numeric handle.
-#[must_
 impl From<CellWord> for NoteWord {
     #[inline]
     fn from(word: CellWord) -> Self {

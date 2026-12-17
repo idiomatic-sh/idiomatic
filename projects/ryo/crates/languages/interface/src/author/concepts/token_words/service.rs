@@ -1,5 +1,4 @@
 //! Intern a complete ordered batch on one worker.
-use ryo_table::table::types::NameText;
 use super::interface::TokenWordsServicePort;
 use super::types::TokenSpelling;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
@@ -8,6 +7,7 @@ use crate::author::types::ByteSlice;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::terms::types::Symbol;
+use ryo_table::table::types::NameText;
 /// Collector retaining the edge-selected table and recorder.
 #[derive(Clone)]
 pub(super) struct TokenWordsService<S, I> {
@@ -51,7 +51,6 @@ impl<S: SymbolTableServicePort, I: Instruments> TokenWordsServicePort for TokenW
         words
     }
 }
-
 
 impl<'a> From<Option<NameText<'a>>> for TokenSpelling<'a> {
     fn from(value: Option<NameText<'a>>) -> Self {
