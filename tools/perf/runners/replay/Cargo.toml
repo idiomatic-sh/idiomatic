@@ -13,9 +13,14 @@ description = "Ryo development tool for sampling and verifying captured producti
 name = "ryo_replay"
 
 [features]
+provider-fixtures = ["dep:idiomatic-sh-ryo-relations", "dep:idiomatic-sh-ryo-symbols", "dep:idiomatic-sh-ryo-table", "dep:idiomatic-sh-ryo-tree"]
 paired-inputs = ["dep:divan"]
 
 [dependencies]
+idiomatic-sh-ryo-tree = { path = "../../../../projects/ryo/crates/kernel/tree", optional = true }
+idiomatic-sh-ryo-table = { path = "../../../../projects/ryo/crates/kernel/table/interface", optional = true }
+idiomatic-sh-ryo-symbols = { path = "../../../../projects/ryo/crates/kernel/symbols", optional = true }
+idiomatic-sh-ryo-relations = { path = "../../../../projects/ryo/crates/kernel/relations", optional = true }
 divan = { version = "=0.1.21", optional = true }
 instrumentation = { package = "idiomatic-instrumentation", path = "../../instrumentation/interface", features = ["recording"] }
 sha2.workspace = true

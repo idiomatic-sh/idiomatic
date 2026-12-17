@@ -19,6 +19,10 @@ mod error;
 pub mod index_span;
 mod operation;
 mod outbound;
+#[cfg(feature = "provider-fixtures")]
+pub mod provider;
+#[cfg(all(test, feature = "provider-fixtures"))]
+mod provider_test;
 mod recording;
 #[cfg(test)]
 mod registration_test;

@@ -608,12 +608,12 @@ macro_rules! note_read_case {
         $crate::note_read_case!(@select $suite, $root, $provider, "notes.read", $point, $path, $($rest)*);
     };
     (@select $suite:expr, $root:expr, $provider:ty, $op:literal, $point:literal, $path:literal,
-     $input:literal, $collector:ty, |$out:ident| $analyzed:expr $(, $manifest:literal)? $(,)?) => {{
+     $input:literal, $collector:path, |$out:ident| $analyzed:expr $(, $manifest:literal)? $(,)?) => {{
         use ryo_language as language;
         struct NoteRead;
         impl<W:ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort+'static,P:ryo_language::project::concepts::linked::interface::LinkedServicePort+'static> $crate::ReplayCase<$crate::RecordingKit,$crate::rows::ProviderInput<$provider,ryo_language::connection::types::LanguageConnection<W,P>>> for NoteRead {
             const OPERATION: $crate::OperationId = $crate::OperationId::new($op);
-            type Prepared = (ryo_language::connection::types::LanguageConnection<W,P>, Vec<u8>, Vec<language::connection::concepts::manifest::types::ManifestFile>);
+            type Prepared = (ryo_language::connection::types::LanguageConnection<W,P>, Vec<u8>, Vec<language::connection::concepts::manifest::types::ManifestFile>, $crate::ComponentKit);
             type Expected = String;
             type Output<'a> = Result<String, $crate::ReplayError>;
 
@@ -627,11 +627,13 @@ macro_rules! note_read_case {
                     path: language::author::types::FilePath::from($manifest.to_owned()),
                     text: language::connection::concepts::manifest::types::ManifestText::from(text("manifest.txt")?),
                 })?];
+                let recorder = kit.at_point($point);
                 Ok($crate::Preparation {
                     prepared: (
-                        open(<$provider as ::core::default::Default>::default(),kit.at_point($point))?,
+                        open(<$provider as ::core::default::Default>::default(),recorder.clone())?,
                         capture.file($input)?.to_vec(),
                         manifests,
+                        recorder,
                     ),
                     expected: text("analyzed.txt")?,
                 })
@@ -649,7 +651,7 @@ macro_rules! note_read_case {
                     given_inventory: &language::author::types::GivenProjectInventory::default(),
                     search_scope: &language::author::types::ProjectSearchScope::default(),
                 };
-                let mut $out = <$collector>::default();
+                let mut $out = $collector(state.3.clone());
                 let mut rows = language::connection::concepts::project_rows::types::ProjectFileRows::default();
                 let result = state.0.as_ref().project.project(&request, &mut language::author::concepts::symbol_table::types::Symbols::default(), &mut rows);
                 // Preserve the error oracle too. A refused read must not hide any emitted rows.
@@ -720,7 +722,7 @@ macro_rules! manifest_cases {
             struct ManifestCase;
             impl<W:ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort+'static,P:ryo_language::project::concepts::linked::interface::LinkedServicePort+'static> $crate::ReplayCase<$crate::RecordingKit,$crate::rows::ProviderInput<$provider,ryo_language::connection::types::LanguageConnection<W,P>>> for ManifestCase {
                 const OPERATION: $crate::OperationId = $crate::OperationId::new($crate::manifest_cases!(@id $name $(, $operation)?));
-                type Prepared = (ryo_language::connection::types::LanguageConnection<W,P>, $fixture);
+                type Prepared = (ryo_language::connection::types::LanguageConnection<W,P>, $fixture, $crate::ComponentKit);
                 type Expected = String;
                 type Output<'a> = Result<String, $crate::ReplayError>;
 
@@ -728,15 +730,16 @@ macro_rules! manifest_cases {
                     capture: &$crate::Capture,
                     (kit,open): $crate::rows::ProviderInput<$provider,ryo_language::connection::types::LanguageConnection<W,P>>,
                 ) -> Result<$crate::Preparation<Self::Prepared, Self::Expected>, $crate::ReplayError> {
-                    let port = open(<$provider as ::core::default::Default>::default(),kit.at_point($point))?;
+                    let recorder = kit.at_point($point);
+                    let port = open(<$provider as ::core::default::Default>::default(),recorder.clone())?;
                     let fixture = $load(&port, capture, $folder).map_err($crate::ReplayError::new)?;
                     let expected = String::from_utf8(capture.file(concat!($name, ".txt"))?.to_vec())
                         .map_err(|error| $crate::ReplayError::new(error.to_string()))?;
-                    Ok($crate::Preparation { prepared: (port, fixture), expected })
+                    Ok($crate::Preparation { prepared: (port, fixture, recorder), expected })
                 }
 
                 fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-                    $read(&state.0, &state.1, $folder, language::Relation::$relation)
+                    $read(&state.0, &state.1, $folder, language::Relation::$relation, state.2.clone())
                         .map_err($crate::ReplayError::new)
                 }
 
@@ -759,16 +762,14 @@ macro_rules! manifest_cases {
 /// Register a project fixture already used by conformance with the same catalog row decoder.
 #[macro_export]
 macro_rules! decoded_manifest_rows {
-    ($loaded:ty) => {
-        $crate::decoded_manifest_rows!($loaded, decoded_collected_with_bytes);
-    };
-    ($loaded:ty, $decode:path) => {
+    ($loaded:ty, $decode:path, $collect:path) => {
         /// Read just the selected relation, retaining all decoded columns and partial reports.
         pub(super) fn replay_manifest(
             linked: &ryo_language::connection::types::LanguageConnection<impl ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort,impl ryo_language::project::concepts::linked::interface::LinkedServicePort>,
             loaded: &$loaded,
             folder: &str,
             relation: Relation,
+            recorder: $crate::ComponentKit,
         ) -> Result<String, String> {
             let paths: Vec<&str> = loaded.files.iter().map(AsRef::<str>::as_ref).collect();
             let files: Vec<FilePath> = paths
@@ -791,7 +792,7 @@ macro_rules! decoded_manifest_rows {
                 wanted: &[relation],
             };
             let mut symbols = Symbols::default();
-            let mut out = Collect::default();
+            let mut out = $collect(recorder);
             let mut rows = ryo_language::connection::concepts::project_rows::types::ProjectFileRows::default();
             let _resolved = linked.as_ref().project
                 .project(&request, &mut symbols, &mut rows)
@@ -804,8 +805,8 @@ macro_rules! decoded_manifest_rows {
                 }
             let answer = $decode(&out, &symbols, &paths, &loaded.file_bytes, "", relation);
             if answer.is_empty()
-                || out.rows.len() != 1
-                || out.partials.keys().any(|key| *key != relation)
+                || out.rows().len() != 1
+                || out.partials().keys().any(|key| *key != relation)
             {
                 return Err(format!(
                     "expected one nonempty manifest relation, got {out:?}"
@@ -813,7 +814,7 @@ macro_rules! decoded_manifest_rows {
             }
             Ok(format!(
                 "{answer:?}\npartials {:?}\n",
-                out.partials.get(&relation)
+                out.partials().get(&relation)
             ))
         }
     };
