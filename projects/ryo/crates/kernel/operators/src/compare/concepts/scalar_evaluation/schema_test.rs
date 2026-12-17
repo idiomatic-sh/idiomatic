@@ -1,8 +1,10 @@
 //! Verify that nested predicates need only the columns their expressions name.
-use super::schema::EvaluationScope;
-use crate::compare::types::{Function, Membership, Scalar};
+use super::schema::{EvaluationScope, OrderedComparison};
+use crate::compare::schema::ScalarCell;
+use crate::compare::types::{Comparator, Function, Membership, Scalar};
 use crate::operands::types::FileDomain;
 use ryo_table::table::types::CellKind;
+use std::cmp::Ordering;
 
 #[test]
 fn file_columns_are_constant_only_on_a_clean_single_file() {
@@ -36,4 +38,13 @@ fn a_row_dependent_alternative_prevents_a_file_wide_membership_decision() {
         EvaluationScope::from((&mixed, FileDomain::SingleFileClean)),
         EvaluationScope::Row
     );
+}
+
+#[test]
+fn ordered_inequality_requires_a_present_ordering() {
+    let unequal = |order| ScalarCell::from(OrderedComparison(Comparator::NotEqual, order));
+    assert_eq!(unequal(None), ScalarCell::from(false));
+    assert_eq!(unequal(Some(Ordering::Equal)), ScalarCell::from(false));
+    assert_eq!(unequal(Some(Ordering::Less)), ScalarCell::from(true));
+    assert_eq!(unequal(Some(Ordering::Greater)), ScalarCell::from(true));
 }

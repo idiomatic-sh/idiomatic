@@ -1,5 +1,6 @@
 //! Observe the supplied frame across file and request boundaries.
 use super::interface::FrameOwnerServicePort;
+use super::service::FrameOwnerService;
 use super::types::FrameLoan;
 use crate::prepare::types::StepScope;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
@@ -22,7 +23,7 @@ use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn, WordRenumbering};
 use ryo_table::table_fill::interface::TableFillServicePort as _;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::sync::Arc;
 
 /// The complete table expected at one node, including shape and row order.
@@ -286,4 +287,11 @@ fn publication_invalidates_answers_and_outlives_only_the_file() {
     assert_eq!(table.rows_as_words(), [[34]]);
     frame.request_ended();
     assert!(matches!(frame.table(node), NodeTable::Absent));
+}
+
+// Fixtures that exercise individual operations borrow the same initialized state as a live worker.
+impl<S: WorkerTablesServicePort> From<S> for FileBuffers<S> {
+    fn from(store: S) -> Self {
+        FrameOwnerService::new(store, Off).into()
+    }
 }

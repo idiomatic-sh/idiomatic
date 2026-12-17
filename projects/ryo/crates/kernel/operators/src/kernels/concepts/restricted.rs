@@ -1,7 +1,8 @@
 //! Execute bounded set operations on worker-local tables.
-pub(crate) mod factory;
-pub(crate) mod interface;
+pub mod factory;
+pub mod interface;
 mod service;
 
 #[cfg(test)]
-mod service_test;
+pub(crate) mod service_test;
+mod types;

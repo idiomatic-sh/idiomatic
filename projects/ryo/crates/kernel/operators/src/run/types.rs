@@ -257,10 +257,24 @@ pub(crate) struct FrameSlotEntry<T> {
 /// Pass the write loan to callers doing packing instead of treating the worker
 /// itself as a `PackTablesServicePort`.
 ///
-/// Use `buffers.as_ref()` for shared operations such as `raw`, `bound`, `read` and
-/// `same_rows`. These may warm indexes or retain table handles. The selected
-/// store must preserve existing bindings across shared calls. Publish a worker's word
-/// map through the vacant handle returned by `WorkerFrameServicePort::word_slot`.
+/// Use the configured runner for shared store operations. A binding can borrow this
+/// opaque state during construction but cannot create or replace it independently.
+///
+/// ```compile_fail,E0277
+/// use ryo_operators::run::types::FileBuffers;
+/// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// fn bypass_owner<S: WorkerTablesServicePort>(store: S) -> FileBuffers<S> {
+///     store.into()
+/// }
+/// ```
+///
+/// ```compile_fail,E0277
+/// use ryo_operators::run::types::FileBuffers;
+/// use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+/// fn extract_store<S: WorkerTablesServicePort>(frame: &FileBuffers<S>) -> &S {
+///     AsRef::<S>::as_ref(frame)
+/// }
+/// ```
 pub struct FileBuffers<S: WorkerTablesServicePort> {
     /// The selected store, opened once on this worker thread.
     pub(crate) store: S,

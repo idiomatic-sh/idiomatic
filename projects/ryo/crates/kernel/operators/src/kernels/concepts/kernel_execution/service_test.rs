@@ -1,5 +1,6 @@
 //! A step can publish only to the execution frame with a prepared output.
 use super::interface::KernelExecutionServicePort;
+use super::service::KernelExecutionService;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::execute::schema::{KernelState, PrimaryCount};
 use crate::kernels::constants::ANTI_PROBE;
@@ -9,6 +10,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PlanInput;
 use crate::run::interface::RunServicePort;
+use crate::run::service_test::Calls;
 use crate::run::types::TestFrame;
 use crate::run::types::{NodeTable, TableHandle, WriterSlot};
 use crate::run_driver::interface::RunDriverServicePort;
@@ -60,6 +62,24 @@ fn projection(
 }
 
 #[test]
+fn execution_reports_to_the_selected_binding_even_when_the_worker_has_its_own_recorder() {
+    let worker_kit = Recorder::default();
+    let execution_kit = Recorder::default();
+    let worker = service_test::worker(ryo_symbols::factory::new(Off), worker_kit.clone());
+    let binding = super::factory::new(execution_kit.clone());
+    let mut missing = projection(&[&[42]]);
+    let slots = [const { OnceCell::new() }; 2];
+    let mut frame = evaluation(&mut missing, &slots);
+    let work = projection(&[&[9]]);
+    let step = work.plan.as_ref()[work.node].binding.as_ref().unwrap();
+    let session = KernelExecutionService::from((&binding, &worker, &mut frame));
+    assert_eq!(session.execute(step), Err(OperatorFault::NotRun));
+    let point = "ryo_operators::kernels::concepts::kernel_execution::service::execute";
+    assert_eq!(execution_kit, Calls(point, 1));
+    assert_eq!(worker_kit, Calls(point, 0));
+}
+
+#[test]
 fn only_the_prepared_worker_publishes_its_rows() {
     let mut ready = projection(&[&[3], &[8], &[3]]);
     let mut missing = projection(&[&[42]]);
@@ -75,8 +95,8 @@ fn only_the_prepared_worker_publishes_its_rows() {
     let words = ryo_symbols::factory::new(Off);
     let owner = service_test::worker(words, Off);
     check(
-        super::factory::new(&owner, &mut first),
-        super::factory::new(&owner, &mut second),
+        super::interface_test::open(&owner, &mut first),
+        super::interface_test::open(&owner, &mut second),
     );
     let NodeTable::Materialized(TableHandle::Owned(rows)) = first.output else {
         panic!("the prepared worker must publish the selected rows")

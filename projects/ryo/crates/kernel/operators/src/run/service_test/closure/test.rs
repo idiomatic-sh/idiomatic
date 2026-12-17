@@ -75,16 +75,19 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
     };
     let shapes = node.source_shapes.iter().collect::<Vec<_>>();
     let kernel_words = ryo_symbols::factory::new(Off);
-    let kernels = crate::kernels::factory::new::<Store, _, _, _, _, _, _, _, _, _, _>(
-        &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
-        crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
+    let kernels = crate::kernels::factory::new::<Store, _, _, _>(
         Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::selection_access::factory::new(Off),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &crate::operator_catalog::factory::new(operator_bindings::factory::new(Off), Off),
+            crate::compare::factory::new(crate::builder::native_evaluation(&Off), Off),
+            crate::compare::concepts::binding::factory::new(Off, kernel_words.clone()),
+            Off,
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: crate::kernels::concepts::selection_access::factory::new(Off),
+            },
+            crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        ),
         crate::builder::execution(Off, kernel_words),
     );
     let prepared = kernels.prepare(
@@ -129,8 +132,8 @@ fn a_refused_seed_walk_recycles_its_writer() -> Result<(), OperatorFault> {
         )?;
         let writer = store.write(&node.shape, 1.into());
         let _old = PORTS.replace(Some(vec![]));
-        let result = crate::kernels::concepts::seeded_projection::factory::new(
-            &Off,
+        let result = crate::kernels::concepts::seeded_projection::service_test::open(
+            &crate::kernels::concepts::seeded_projection::factory::new(Off),
             &driver,
             &graph_reads::worker(),
             &columns,

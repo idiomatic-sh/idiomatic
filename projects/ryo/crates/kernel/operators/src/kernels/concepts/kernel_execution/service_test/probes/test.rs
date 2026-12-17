@@ -29,7 +29,7 @@ fn small_inputs_fall_back_to_unrestricted_unwind() {
     let mut frame = super::super::evaluation(&mut work, &slots);
     let owner = service_test::worker(ryo_symbols::factory::new(Off), Off);
     check(
-        &mut super::super::super::factory::new(&owner, &mut frame),
+        &mut super::super::super::interface_test::open(&owner, &mut frame),
         &left,
     );
 }

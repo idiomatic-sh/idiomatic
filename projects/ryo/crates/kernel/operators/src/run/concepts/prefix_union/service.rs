@@ -442,9 +442,8 @@ impl<
                 let slot = union_slot(&resolved, ctx.node);
                 let bound = Index::index(ctx.program.as_ref(), ctx.node);
                 let frame = &mut *self.frame.0;
-                let mut out =
-                    Y::Session::from((&self.owner.writers, FrameLoan::from(&mut self.frame)))
-                        .temporary_writer(slot, &bound.shape, 0_usize.into())?;
+                let mut out = Y::Session::from((&self.owner.writers, FrameLoan(&mut *frame)))
+                    .temporary_writer(slot, &bound.shape, 0_usize.into())?;
                 let mut fields: Vec<_> =
                     std::iter::repeat_with(|| TableFillServicePort::take(&mut out))
                         .take(bound.shape.as_ref().len())

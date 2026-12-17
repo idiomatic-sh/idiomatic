@@ -1,7 +1,7 @@
 //! Evaluate demanded producers in dependency order.
 use super::concepts::demand::interface::DemandServicePort;
 use super::interface::RunDriverServicePort;
-use crate::active_kernel::interface::ActiveKernelServicePort as _;
+use crate::active_kernel::interface::ActiveKernelSessionServicePort as _;
 use crate::fact_reader::interface::FactReaderServicePort as _;
 use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;

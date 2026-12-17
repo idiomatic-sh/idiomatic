@@ -6,7 +6,6 @@ use crate::kernels::concepts::axis::interface::AxisServicePort as _;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::execution_policies::service_test::{Loans, TracePolicy};
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::keyed::interface::{KeyedProbeServicePort, KeyedServicePort};
@@ -19,6 +18,7 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::scan_bindings::interface::{ProbePolicies, TraversalPolicies};
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort as _;
@@ -113,6 +113,14 @@ fn selected_bindings_are_retained_across_operations() {
     assert!(ptr::eq(worklist, selected.worklist()));
 }
 
+fn traced<B>(inner: B, limit: usize) -> TracePolicy<B> {
+    TracePolicy {
+        inner,
+        calls: Arc::default(),
+        limit,
+    }
+}
+
 #[test]
 fn scans_reach_the_independently_selected_policies() {
     let (single, unary_calls) = grouping::traced(Projection::All);
@@ -125,17 +133,9 @@ fn scans_reach_the_independently_selected_policies() {
     check(&super::factory::new(
         Off,
         TraversalPolicies {
-            ordered: TracePolicy {
-                inner: Off,
-                calls: Arc::default(),
-                limit: 1,
-            },
+            ordered: traced(Off, 1),
             hierarchy: crate::kernels::concepts::axis::factory::new(axis.clone()),
-            worklist: TracePolicy {
-                inner: builder::worklist(worklist.clone()),
-                calls: Arc::default(),
-                limit: 1,
-            },
+            worklist: traced(builder::worklist(worklist.clone()), 1),
         },
         crate::kernels::concepts::unary_binding::factory::new(
             ScanRecorder {
@@ -151,8 +151,8 @@ fn scans_reach_the_independently_selected_policies() {
             capture_dictionary::factory::new(Off, capture_walk::factory::new(Off)),
             occurrence_sink::factory::new(Off),
         ),
-        TracePolicy {
-            inner: crate::operator_catalog::concepts::paired_columns::factory::new(
+        traced(
+            crate::operator_catalog::concepts::paired_columns::factory::new(
                 paired.clone(),
                 crate::operator_catalog::concepts::ordered_match_groups::factory::new(
                     Off,
@@ -161,11 +161,10 @@ fn scans_reach_the_independently_selected_policies() {
                 crate::run::concepts::row_groups::factory::new(Off, ProjectWriter::default()),
                 CompositeProbeReader::default(),
             ),
-            calls: Arc::default(),
-            limit: 3,
-        },
-        TracePolicy {
-            inner: crate::kernels::concepts::ordered_sets_binding::factory::new(
+            3,
+        ),
+        traced(
+            crate::kernels::concepts::ordered_sets_binding::factory::new(
                 set_observer.clone(),
                 builder::paired_columns(Off),
                 crate::run::concepts::writers::factory::new(Off),
@@ -176,9 +175,8 @@ fn scans_reach_the_independently_selected_policies() {
                     UnionWriter::default(),
                 ),
             ),
-            calls: Arc::default(),
-            limit: 2,
-        },
+            2,
+        ),
         crate::kernels::concepts::selection_scan::factory::new(
             selection.clone(),
             crate::kernels::concepts::band::factory::new(Off),
@@ -187,14 +185,13 @@ fn scans_reach_the_independently_selected_policies() {
             crate::kernels::concepts::flat_eval::factory::new(Off),
         ),
         ProbePolicies {
-            keyed: TracePolicy {
-                inner: crate::kernels::concepts::keyed::factory::new(ScanRecorder {
+            keyed: traced(
+                crate::kernels::concepts::keyed::factory::new(ScanRecorder {
                     scope: "keyed",
                     events: keyed.clone(),
                 }),
-                calls: Arc::default(),
-                limit: 1,
-            },
+                1,
+            ),
             partitions: crate::kernels::concepts::partition_binding::factory::new(
                 ScanRecorder {
                     scope: "partitions",
@@ -283,6 +280,7 @@ fn membership(binding: &impl PairedBindingServicePort, hit: RowHit) -> Vec<Vec<u
 fn selected_rows(binding: &impl SelectionBindingServicePort) -> Vec<Vec<u64>> {
     let shape = crate::test_dispatch::numeric_shape(1);
     let left = TestTable::from_rows(&shape, &[&[1], &[7], &[7], &[3]]);
+    let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let mut work = test_operations::workload(OperatorName::Select, 4, Off).unwrap();
     let bound = &work.plan.as_ref()[work.node];
@@ -292,7 +290,8 @@ fn selected_rows(binding: &impl SelectionBindingServicePort) -> Vec<Vec<u64>> {
     let readers = [left.reader()];
     let mut writer = TestWriter::new(&shape);
     let state = &mut work.worker.frame_mut().scratch;
-    let paths = crate::kernels::concepts::selection_paths::factory::new(
+    let paths = crate::kernels::concepts::selection_paths::service_test::open(
+        &paths_policy,
         &worker,
         worker.selection(),
         &readers,
@@ -399,10 +398,6 @@ fn check(
     );
     assert_eq!(service.selection().operation_observer(), &Calls(SELECT, 1));
     check_traversal_outcomes(service);
-    assert_eq!(service.worklist(), &Loans(1));
-    assert_eq!(service.sets(), &Loans(2));
-    assert_eq!(service.ordered(), &Loans(1));
-    assert_eq!(service.paired_columns(), &Loans(3));
 }
 
 fn run_traversal(
@@ -427,6 +422,8 @@ fn run_traversal(
 fn check_traversal_outcomes(
     service: &impl ScanBindingsServicePort<
         Ordered: Debug + PartialEq<Loans>,
+        Worklist: Debug + PartialEq<Loans>,
+        Sets: Debug + PartialEq<Loans>,
         Paired: Debug + PartialEq<Loans>,
     >,
 ) {
@@ -443,16 +440,13 @@ fn check_traversal_outcomes(
     );
     let rejected = run_traversal(OperatorName::OrderedDfs, service.clone());
     assert!(matches!(rejected, Err(OperatorFault::WrongBinding)));
+    assert_eq!(service.worklist(), &Loans(1));
+    assert_eq!(service.sets(), &Loans(2));
+    assert_eq!(service.ordered(), &Loans(1));
+    assert_eq!(service.paired_columns(), &Loans(3));
 }
 
-fn check_operations<S>(service: &S)
-where
-    S: ScanBindingsServicePort,
-{
-    check_hierarchy(service.hierarchy());
-    assert_eq!(membership(service.paired_columns(), RowHit::Miss), [[1]]);
-    assert_eq!(selected_rows(service.selection()), [[1], [7], [7], [3]]);
-
+fn check_grouping(service: &impl ScanBindingsServicePort) {
     let mut keys = DistinctRows::default();
     let fields = [[7_u64.into(), 7_u64.into()]];
     assert_eq!(
@@ -473,6 +467,17 @@ where
         ),
         Occurrence::Repeated
     );
+}
+
+fn check_operations<S>(service: &S)
+where
+    S: ScanBindingsServicePort,
+{
+    check_hierarchy(service.hierarchy());
+    assert_eq!(membership(service.paired_columns(), RowHit::Miss), [[1]]);
+    assert_eq!(selected_rows(service.selection()), [[1], [7], [7], [3]]);
+
+    check_grouping(service);
     let worker = test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let mut work = test_operations::workload(OperatorName::Rows, 3, Off).unwrap();
     let step = worker

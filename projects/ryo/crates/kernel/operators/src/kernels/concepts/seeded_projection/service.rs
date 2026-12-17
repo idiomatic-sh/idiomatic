@@ -3,6 +3,7 @@ use super::interface::SeededProjectionServicePort;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::graph_index_binding::interface::SeededWalkServicePort as _;
 use crate::kernels::concepts::partitions::schema::GraphColumns;
+use crate::kernels::concepts::seeded_projection_binding::interface::SeededProjectionBindingServicePort;
 use crate::kernels::schema::GraphScratch;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
@@ -24,56 +25,42 @@ enum ProjectedValue<C> {
     Destination,
 }
 
-/// Exclusive graph and output loan for one seeded selection.
-pub(super) struct SeededProjectionService<'a, I, D, G: GraphIndexBindingServicePort, C, S: Tables> {
-    /// Worker recorder shared by every projected destination.
-    kit: &'a I,
+/// The configured worker has no readers or writer until it opens a projection.
+#[derive(Clone)]
+pub(super) struct SeededProjectionService<I, D = (), G = (), C = (), H = (), S = (), W = ()> {
+    /// Instrumentation chosen at the edge.
+    kit: I,
     /// Already opened driver.
-    driver: &'a D,
-    /// Bind every origin through the selected graph worker.
-    graph: &'a G,
+    driver: D,
+    /// Resolve each origin through the selected graph worker.
+    graph: G,
     /// Indexed edges for all rows.
-    columns: &'a GraphColumns<C, G::State>,
-    /// Shared index and traversal cache.
-    scratch: &'a mut GraphScratch,
-    /// Reclaims the writer on failure.
-    store: &'a mut S,
+    columns: C,
+    /// Current graph scratch.
+    scratch: H,
+    /// Store that reclaims a writer on error.
+    store: S,
     /// Output opened by the caller.
-    writer: S::Writer,
-}
-
-impl<'a, I: Instruments, D, G: GraphIndexBindingServicePort, C, S: Tables>
-    SeededProjectionService<'a, I, D, G, C, S>
-{
-    /// Keep all readers and graph storage borrowed until the writer is returned.
-    pub(super) const fn new(
-        kit: &'a I,
-        driver: &'a D,
-        graph: &'a G,
-        columns: &'a GraphColumns<C, G::State>,
-        scratch: &'a mut GraphScratch,
-        store: &'a mut S,
-        writer: S::Writer,
-    ) -> Self {
-        Self {
-            kit,
-            driver,
-            graph,
-            columns,
-            scratch,
-            store,
-            writer,
-        }
-    }
+    writer: W,
 }
 
 impl<
+    'a,
     I: Instruments,
     D: TableColumnsServicePort,
     G: GraphIndexBindingServicePort,
     C: ColumnReadServicePort,
     S: Tables,
-> SeededProjectionServicePort for SeededProjectionService<'_, I, D, G, C, S>
+> SeededProjectionServicePort
+    for SeededProjectionService<
+        &'a I,
+        &'a D,
+        &'a G,
+        &'a GraphColumns<C, G::State>,
+        &'a mut GraphScratch,
+        &'a mut S,
+        S::Writer,
+    >
 {
     type Table = S::Table;
     fn project_seed(self, projection: &SeedProjection<'_>) -> Result<Self::Table, OperatorFault> {
@@ -148,5 +135,89 @@ impl<
                 }
             },
         )
+    }
+}
+
+impl<I: Instruments> SeededProjectionService<I> {
+    /// Retain the selected instrumentation for subsequent loans.
+    pub(super) const fn new(kit: I) -> Self {
+        Self {
+            kit,
+            driver: (),
+            graph: (),
+            columns: (),
+            scratch: (),
+            store: (),
+            writer: (),
+        }
+    }
+}
+impl<I: Instruments> SeededProjectionBindingServicePort for SeededProjectionService<I> {
+    type Kit = I;
+    fn observer(&self) -> &I {
+        &self.kit
+    }
+    type Session<'a, D, G, C, S>
+        = SeededProjectionService<
+        &'a I,
+        &'a D,
+        &'a G,
+        &'a GraphColumns<C, G::State>,
+        &'a mut GraphScratch,
+        &'a mut S,
+        S::Writer,
+    >
+    where
+        Self: 'a,
+        D: TableColumnsServicePort + 'a,
+        G: GraphIndexBindingServicePort + 'a,
+        C: ColumnReadServicePort + 'a,
+        S: Tables + 'a;
+}
+impl<'a, I: Instruments, D, G, C, S, B: SeededProjectionBindingServicePort<Kit = I>>
+    From<(
+        &'a B,
+        &'a D,
+        &'a G,
+        &'a GraphColumns<C, G::State>,
+        &'a mut GraphScratch,
+        &'a mut S,
+        S::Writer,
+    )>
+    for SeededProjectionService<
+        &'a I,
+        &'a D,
+        &'a G,
+        &'a GraphColumns<C, G::State>,
+        &'a mut GraphScratch,
+        &'a mut S,
+        S::Writer,
+    >
+where
+    D: TableColumnsServicePort + 'a,
+    G: GraphIndexBindingServicePort + 'a,
+    C: ColumnReadServicePort + 'a,
+    S: Tables + 'a,
+{
+    fn from(
+        (binding, driver, graph, columns, scratch, store, writer): (
+            &'a B,
+            &'a D,
+            &'a G,
+            &'a GraphColumns<C, G::State>,
+            &'a mut GraphScratch,
+            &'a mut S,
+            S::Writer,
+        ),
+    ) -> Self {
+        Self {
+            kit: binding.observer(),
+            driver,
+            graph,
+            columns,
+            scratch,
+            store,
+            writer,
+        }
     }
 }

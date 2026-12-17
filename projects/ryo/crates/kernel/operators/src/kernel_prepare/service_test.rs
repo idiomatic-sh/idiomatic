@@ -1,5 +1,5 @@
 //! Preparation and execution must select the same worker.
-use crate::active_kernel::interface::ActiveKernelServicePort as _;
+use crate::active_kernel::interface::ActiveKernelSessionServicePort as _;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope};
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::KernelRun;

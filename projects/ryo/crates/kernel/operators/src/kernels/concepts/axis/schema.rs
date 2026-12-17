@@ -1,7 +1,9 @@
 //! Generation-stamped open-addressed visited-node set for hierarchy axis traversals.
+use rustc_hash::FxHasher;
 use ryo_relations::cells::types::NodeId;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::CellWord;
+use std::hash::Hasher as _;
 
 /// Maximum slot count retained in a local `VisitedNodes` table across start rows (8192 × 16B = 128 KiB).
 pub(crate) const MAX_RETAINED_VISITED_SLOTS: usize = 8_192;
@@ -24,6 +26,17 @@ pub(crate) struct VisitedMask(pub(crate) usize);
 /// Slot offset within a `VisitedNodes` buffer.
 #[derive(Clone, Copy)]
 pub(crate) struct VisitedIndex(pub(crate) usize);
+
+impl From<(NodeId, VisitedMask)> for VisitedIndex {
+    /// Hash a `NodeId` into a power-of-two slot index without lossy casts.
+    #[inline]
+    fn from((node, mask): (NodeId, VisitedMask)) -> Self {
+        let mut hasher = FxHasher::default();
+        hasher.write_u64(u64::from(node));
+        let mask_u64 = u64::try_from(mask.0).unwrap_or(0);
+        Self(usize::try_from(hasher.finish() & mask_u64).unwrap_or(0))
+    }
+}
 
 /// Whether a node had already been visited during the current walk.
 #[derive(Clone, Copy, PartialEq, Eq)]
