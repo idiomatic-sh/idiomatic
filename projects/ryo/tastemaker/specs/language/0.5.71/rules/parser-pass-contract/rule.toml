@@ -18,14 +18,19 @@ let written = select l.id as id, l.file as file, l.ord as ord, l.separator as se
 let candidates = select file, name, id from "defines" where kind="struct" and ends_with(name,"Reader") and glob_any(file,"**/passes.rs");
 let roots = select id from tree where kind="source-file";
 let members-at-root = select r.child as id from roots as l join "syntax-child" as r on l.id=r.parent;
-let sessions = select l.file as file,l.name as name from candidates as l join members-at-root as r on l.id=r.id;
+let gated = select declaration as id from "decorates" where glob_any(target,"{cfg,cfg_attr}");
+let live = antijoin(left=members-at-root,right=gated,left-on=["id"],right-on=["id"]);
+let sessions = select l.file as file,l.name as name from candidates as l join live as r on l.id=r.id;
 let declared = replace(from=sessions,text="file",pattern="[.]rs$",replacement="",output="base");
 let targets = select id,file,target from written where ord > separator;
 let bindings = replace(from=targets,text="file",pattern="/[^/]+[.]rs$",replacement="",output="base");
 let matched = select l.id as id,l.file as file,l.target as name from bindings as l join declared as r on l.base=r.base and l.target=r.name;
 let types-here = select file,name,id from "defines" where glob_any(kind,"{struct,enum,type,type-alias,union}");
 let local-types = select l.file as file,l.name as name from types-here as l join members-at-root as r on l.id=r.id;
-let imports = select file,binding as name from "static-import" where target=concat("super::",binding);
+let uses = select l.id as id from live as l join tree as r on l.id=r.id where r.kind="use";
+let import-bindings = select occurrence as id from "static-import";
+let leaves = axis(from=uses,relation="syntax-child",direction=descendant,domain=import-bindings);
+let imports = select r.file as file,r.binding as name from leaves as l join "static-import" as r on l.related=r.occurrence where r.target=concat("super::",r.binding);
 let local-readers = select l.file as file,l.id as id,l.name as name from matched as l join imports as r on l.file=r.file and l.name=r.name;
 let owners = antijoin(left=local-readers,right=local-types,left-on=["file","name"],right-on=["file","name"]);
 let selected = select l.file as file,l.target as target from written as l join owners as r on l.id=r.id where l.ord < l.separator;
@@ -87,4 +92,11 @@ id = "imported-reader"
 scenario = "A reader imported from outside this parser does not implement the local contract."
 given.files.'parser/passes.rs' = 'pub(super) struct SharedReader;'
 given.files.'parser/passes/read.rs' = 'use crate::another::SharedReader; trait Visit { fn run(&self); } impl Visit for SharedReader { fn run(&self) {} }'
+then.findings = [{ path = "parser/passes/read.rs" }]
+
+[[scenarios]]
+id = "unrelated-import"
+scenario = "An unrelated local import cannot satisfy a module-level implementation."
+given.files.'parser/passes.rs' = 'pub(super) struct SharedReader;'
+given.files.'parser/passes/read.rs' = 'use crate::another::SharedReader; fn helper() { use super::SharedReader; } trait Visit { fn run(&self); } impl Visit for SharedReader { fn run(&self) {} }'
 then.findings = [{ path = "parser/passes/read.rs" }]
