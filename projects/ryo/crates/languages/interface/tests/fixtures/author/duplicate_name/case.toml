@@ -18,7 +18,7 @@ producer = "Handwritten author request with independent expected answers."
 "language.names.complete" = 1
 
 [expected_outputs]
-"language.symbol_table.commit" = ["symbol-and-count","spelling","retained-bytes"]
+"language.symbol_table.commit" = ["symbol-and-count", "spelling", "retained-bytes"]
 "language.names.complete" = ["symbol-and-count", "spelling", "retained-bytes"]
 
 [[points]]
