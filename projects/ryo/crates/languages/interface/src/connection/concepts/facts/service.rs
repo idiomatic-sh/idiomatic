@@ -19,6 +19,7 @@ use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
 use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort as KeyedFillItem;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
+use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
 use crate::connection::errors::WalkError;
 use crate::connection::types::{
     FactAnswer, FileCompleteness, FileRows, Fill, FillCompleteness, FillExtent, NamedRequest,
@@ -493,5 +494,11 @@ fn token_spelling<'a>(
                 }
             })
         }
+    }
+}
+
+impl From<NoSyntaxRenderer> for RenderReason {
+    fn from(_: NoSyntaxRenderer) -> Self {
+        Self::from(UNRENDERED_LANGUAGE_REASON)
     }
 }
