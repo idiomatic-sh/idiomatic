@@ -1,7 +1,9 @@
 //! Verify refused requests leave no output and complete both recorder spans.
-use super::interface::ActiveKernelServicePort;
+use super::interface::{ActiveKernelServicePort, ActiveKernelSessionServicePort};
+use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::service_test;
 use crate::kernels::types::KernelOutcome;
+use crate::run::service_test::Calls;
 use crate::run::types::TableHandle;
 use crate::run::types::WriterSlot;
 use ryo_replay::{Capture, OperationId, RecordingKit};
@@ -42,10 +44,19 @@ impl PartialEq<ExpectedKernel> for KernelOutcome<TestTable> {
     }
 }
 
-fn check<'a>(
-    success: impl ActiveKernelServicePort<'a, Store>,
-    missing: impl ActiveKernelServicePort<'a, Store>,
-) {
+fn check<W: ActiveKernelServicePort<Kit = Recorder>>(worker: &W) {
+    let point = "ryo_operators::active_kernel::service::kernel";
+    assert_eq!(worker.observer(), &Calls(point, 0));
+    let (shape, _, _) = service_test::unary();
+    let rows = TestTable::from_rows(&shape, &[&[41], &[43], &[47]]);
+    let success = W::Session::<'_, Store, _>::from((worker, move |step: &PreparedStep| {
+        assert_eq!(OperatorName::from(step), OperatorName::Project);
+        KernelOutcome::from((3_u64.into(), NodeTable::Materialized(rows)))
+    }));
+    let missing = W::Session::<'_, Store, _>::from((worker, |step: &PreparedStep| {
+        assert_eq!(OperatorName::from(step), OperatorName::Project);
+        KernelOutcome::from((7_u64.into(), NodeTable::Absent))
+    }));
     let reference = crate::test_operations::workload(OperatorName::Project, 3, Off).unwrap();
     let step = Index::index(reference.plan.as_ref(), reference.node)
         .binding
@@ -63,23 +74,13 @@ fn check<'a>(
         owned: None,
     };
     assert_eq!(missing.kernel(step), refusal);
+    assert_eq!(worker.observer(), &Calls(point, 2));
 }
 
 #[test]
 fn selected_operations_preserve_publication_and_refusal_accounting() {
     let kit = Recorder::default();
-    let (shape, _, _) = service_test::unary();
-    let rows = TestTable::from_rows(&shape, &[&[41], &[43], &[47]]);
-    check(
-        super::factory::new::<Store, _, _>(&kit, move |step| {
-            assert_eq!(OperatorName::from(step), OperatorName::Project);
-            KernelOutcome::from((3_u64.into(), NodeTable::Materialized(rows)))
-        }),
-        super::factory::new::<Store, _, _>(&kit, |step| {
-            assert_eq!(OperatorName::from(step), OperatorName::Project);
-            KernelOutcome::from((7_u64.into(), NodeTable::Absent))
-        }),
-    );
+    check(&super::factory::new(kit.clone()));
     let snapshot = kit.snapshot().unwrap();
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points.len(), 1);

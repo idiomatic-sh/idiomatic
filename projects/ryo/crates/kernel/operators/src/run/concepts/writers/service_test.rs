@@ -20,10 +20,11 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::RowCount;
 use ryo_table::table::types::{CellKind, ShapeColumn};
-use ryo_table::table_fill::interface::TableFillServicePort as _;
+use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
+pub(crate) mod physical;
 mod recording;
 
 /// Borrow the selected preparation worker for a single fixture.
@@ -516,94 +517,32 @@ where
     assert_eq!(buffers.scratch.prepared_shapes, [id, parent, symbol]);
     check_lazy(service);
 
-    // A fresh output with the same inputs separates each command from previous writes.
-    let shape = test_dispatch::numeric_shape(2);
-    let room = RowCount::from(2);
-    let source = TestTable::from_rows(&shape, &[&[3, 5], &[7, 11]]);
-    let reader = source.reader();
+    // Borrowing the column sink must affect the very output the worker commits.
+    let shape = test_dispatch::numeric_shape(1);
+    let room = RowCount::from(3);
+    let mut empty_store = Store::<true>::default();
+    let blank = W::Writer::from((service, &mut empty_store, &shape, room));
+    assert_eq!(blank.finish_lazy_table(Ok(())).unwrap(), [[0; 1]; 0]);
 
-    let mut blank_store = Store::<true>::default();
-    let blank = W::Writer::from((service, &mut blank_store, &shape, room));
-    assert_eq!(blank.finish_lazy_table(Ok(())).unwrap(), [[0; 2]; 0]);
-
-    let mut row_store = Store::<true>::default();
-    let mut row = W::Writer::from((service, &mut row_store, &shape, room));
-    row.row(&[13.into(), 17.into()]);
-    assert_eq!(row.finish_lazy_table(Ok(())).unwrap(), [[13, 17]]);
-
-    let mut projected_store = Store::<true>::default();
-    let mut projected = W::Writer::from((service, &mut projected_store, &shape, room));
-    projected.project_row(ProjectedRow {
-        kinds: [CellKind::Number, CellKind::Number].into_iter(),
-        values: [37.into(), 41.into()].into_iter(),
-    });
-    assert_eq!(projected.finish_lazy_table(Ok(())).unwrap(), [[37, 41]]);
-
-    let mut gathered_store = Store::<true>::default();
-    let mut gathered = W::Writer::from((service, &mut gathered_store, &shape, room));
-    gathered.gather(
-        reader.gathered(&[1.into(), 0.into()], &[1.into(), 0.into()]),
-        2_usize.into(),
+    let mut column_store = Store::<true>::default();
+    let mut columns = W::Writer::from((service, &mut column_store, &shape, room));
+    TableFillServicePort::column(
+        columns.projection(),
+        [73.into(), 79.into(), 83.into()].into(),
     );
     assert_eq!(
-        gathered.finish_lazy_table(Ok(())).unwrap(),
-        [[11, 7], [5, 3]]
+        columns.finish_lazy_table(Ok(())).unwrap(),
+        [[73], [79], [83]]
     );
 
-    let mut appended_store = Store::<true>::default();
-    let mut appended = W::Writer::from((service, &mut appended_store, &shape, room));
-    appended.append(reader.batches(), reader.rows());
+    let mut failed_store = Store::<true>::default();
+    let mut failed = W::Writer::from((service, &mut failed_store, &shape, room));
+    TableFillServicePort::column(failed.projection(), [89.into(), 97.into()].into());
     assert_eq!(
-        appended.finish_lazy_table(Ok(())).unwrap(),
-        [[3, 5], [7, 11]]
-    );
-
-    let mut rejected_store = Store::<true>::default();
-    let mut rejected = W::Writer::from((service, &mut rejected_store, &shape, room));
-    rejected.row(&[47.into(), 53.into()]);
-    assert_eq!(
-        rejected.finish_lazy_table(Err(OperatorFault::DuplicateOrder)),
-        Err(OperatorFault::DuplicateOrder)
-    );
-    assert_eq!(rejected_store.pooled_tables(), 1);
-
-    let mut failed_projection = Store::<true>::default();
-    let mut projection = W::Writer::from((service, &mut failed_projection, &shape, room));
-    projection.project_row(ProjectedRow {
-        kinds: [CellKind::Number, CellKind::Number].into_iter(),
-        values: [67.into(), 71.into()].into_iter(),
-    });
-    assert_eq!(
-        projection.finish_lazy_table(Err(OperatorFault::WrongBinding)),
+        failed.finish_lazy_table(Err(OperatorFault::WrongBinding)),
         Err(OperatorFault::WrongBinding)
     );
-    assert_eq!(failed_projection.pooled_tables(), 1);
-
-    let mut failed_gather = Store::<true>::default();
-    let mut selection = W::Writer::from((service, &mut failed_gather, &shape, room));
-    selection.gather(
-        reader.gathered(&[0.into(), 1.into()], &[1.into(), 0.into()]),
-        2_usize.into(),
-    );
-    assert_eq!(
-        selection.finish_lazy_table(Err(OperatorFault::NotRun)),
-        Err(OperatorFault::NotRun)
-    );
-    assert_eq!(failed_gather.pooled_tables(), 1);
-
-    let mut failed_append = Store::<true>::default();
-    let mut copy = W::Writer::from((service, &mut failed_append, &shape, room));
-    copy.append(reader.batches(), reader.rows());
-    assert_eq!(
-        copy.finish_lazy_table(Err(OperatorFault::DuplicateOrder)),
-        Err(OperatorFault::DuplicateOrder)
-    );
-    assert_eq!(failed_append.pooled_tables(), 1);
-
-    let mut retry = W::Writer::from((service, &mut rejected_store, &shape, room));
-    retry.row(&[59.into(), 61.into()]);
-    assert_eq!(retry.finish_lazy_table(Ok(())).unwrap(), [[59, 61]]);
-    assert_eq!(rejected_store.pooled_tables(), 0);
+    assert_eq!(failed_store.pooled_tables(), 1);
 }
 
 fn check_lazy<W>(service: &W)

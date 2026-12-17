@@ -1,22 +1,28 @@
 //! Pure kernel readiness checks, pull planning, and standard operator execution over opened readers.
-use super::schema::{PullKind, PullRequest};
+use super::interface::{ExecuteServicePort, ExecuteSessionServicePort};
+use super::schema::PullRequest;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
-use crate::kernels::concepts::execute::interface::ExecuteServicePort;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
+use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort;
+use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
-use crate::kernels::concepts::traversal;
-use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
+use crate::kernels::concepts::traversal::interface::{
+    TraversalServicePort, TraversalSessionServicePort as _,
+};
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort as _;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
+use crate::kernels::types::Evaluation;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::schema::WrittenStep;
@@ -25,7 +31,7 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{
     AxisArguments, OperatorCall as Call, OperatorName, RenderSyntaxArguments, WorklistArguments,
 };
-use crate::plan_inputs::interface::PlanInputsServicePort as _;
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
@@ -42,7 +48,7 @@ use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Scan types supplied when the worker is bound.
-type Scans<W> = <W as WorkerPoliciesServicePort>::Scans;
+type Scans<W> = <W as PhysicalBindingsServicePort>::Scans;
 /// Hierarchy policy supplied by those scans.
 type Hierarchy<W> = <Scans<W> as ScanBindingsServicePort>::Axis;
 /// The worker selects the dispatch type before a table is opened.
@@ -134,65 +140,157 @@ fn extra_count<R>(extras: &[Option<R>; 3]) -> SourceOrdinal {
     }
 }
 
-/// Build one pull request.
-fn pull_request(ordinal: SourceOrdinal, kind: PullKind) -> PullRequest {
-    PullRequest { ordinal, kind }
-}
-
 /// Choose the next worklist source in its authored order.
 fn next_worklist_pull(
     args: &WorklistArguments,
     count: SourceOrdinal,
-) -> Result<Option<PullRequest>, OperatorFault> {
+) -> Result<PullRequest, OperatorFault> {
     match usize::from(count) {
-        0 => Ok(Some(pull_request(
+        0 => Ok(PullRequest::Standard(
             WrittenStep::try_from((&args.written_inputs, args.edges))?.ordinal,
-            PullKind::Standard,
-        ))),
-        1 => Ok(Some(pull_request(
+        )),
+        1 => Ok(PullRequest::Standard(
             WrittenStep::try_from((&args.written_inputs, args.lattice))?.ordinal,
-            PullKind::Standard,
-        ))),
-        2 => Ok(Some(pull_request(
+        )),
+        2 => Ok(PullRequest::Standard(
             WrittenStep::try_from((&args.written_inputs, args.from))?.ordinal,
-            PullKind::Standard,
-        ))),
-        _ => Ok(None),
+        )),
+        _ => Ok(PullRequest::Ready),
     }
 }
 
-/// Execute a standard step with the active invocation and its worker's recorder.
-pub(super) struct ExecuteService<'a, I, T> {
-    /// Observer from the worker that owns this invocation.
-    instruments: &'a I,
-    /// Exclusive access to the current frame while a physical step runs.
-    execution: &'a mut T,
-}
+/// Ordered operations selected for this worker.
+type Sets<T> = <Scans<T> as ScanBindingsServicePort>::Sets;
 
-impl<'a, I: Instruments, T> ExecuteService<'a, I, T> {
-    /// Bind once for the duration of the frame borrow.
-    pub(super) const fn new(instruments: &'a I, execution: &'a mut T) -> Self {
+/// A worker holds its policies between steps. Each session borrows those policies and a single frame.
+#[derive(Clone)]
+pub(super) struct ExecuteService<I, V, T = (), F = (), Primary = (), Extras = ()> {
+    /// Supplied instrument kit.
+    kit: I,
+    /// Traversal selected by the caller before the first step.
+    traversal: V,
+    /// Physical scans and writers selected by this worker.
+    worker: T,
+    /// Exclusive evaluation state for one invocation.
+    frame: F,
+    /// Primary reader opened by the pull loop.
+    primary: Primary,
+    /// Further physical readers in pull order.
+    extras: Extras,
+}
+impl<I: Instruments, V: TraversalServicePort> ExecuteService<I, V> {
+    /// Retain both independently selected policies.
+    pub(super) const fn new(kit: I, traversal: V) -> Self {
         Self {
-            instruments,
-            execution,
+            kit,
+            traversal,
+            worker: (),
+            frame: (),
+            primary: (),
+            extras: (),
         }
     }
 }
+impl<I: Instruments, V: TraversalServicePort> ExecuteServicePort for ExecuteService<I, V> {
+    type Policy<'a>
+        = (&'a I, &'a V)
+    where
+        Self: 'a;
+    fn step_policy(&self) -> Self::Policy<'_> {
+        (&self.kit, &self.traversal)
+    }
+    type Session<'a, 'p, 'r, 'frame, T, D, S, P, R>
+        = ExecuteService<
+        &'a I,
+        &'a V,
+        &'a T,
+        &'a mut Evaluation<'frame, D, S, P, R>,
+        Option<&'a S::Reader<'p>>,
+        [Option<S::Reader<'r>>; 3],
+    >
+    where
+        Self: 'a,
+        'frame: 'a,
+        T: PhysicalBindingsServicePort + 'a,
+        D: 'frame,
+        S: Tables + 'frame + 'p + 'r,
+        'p: 'a,
+        'r: 'a,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+}
 
-impl<
-    'scope,
-    'frame,
-    I: Instruments,
-    S: Tables + 'frame,
-    T: KernelExecutionServicePort<'scope, 'frame, Store = S>,
-> ExecuteServicePort<'scope, 'frame, S> for ExecuteService<'_, I, T>
+impl<'a, 'p, 'r, 'frame, I: Instruments, V: TraversalServicePort, T, D, S, P, R>
+    From<(
+        (&'a I, &'a V),
+        &'a T,
+        &'a mut Evaluation<'frame, D, S, P, R>,
+        Option<&'a S::Reader<'p>>,
+        [Option<S::Reader<'r>>; 3],
+    )>
+    for ExecuteService<
+        &'a I,
+        &'a V,
+        &'a T,
+        &'a mut Evaluation<'frame, D, S, P, R>,
+        Option<&'a S::Reader<'p>>,
+        [Option<S::Reader<'r>>; 3],
+    >
+where
+    'frame: 'a,
+    T: PhysicalBindingsServicePort + 'a,
+    D: 'frame,
+    S: Tables + 'frame + 'p + 'r,
+    'p: 'a,
+    'r: 'a,
+    P: PlanInputsServicePort<S> + 'frame,
+    R: FileResourcesServicePort + 'frame,
+{
+    fn from(
+        ((kit, traversal), worker, frame, primary, extras): (
+            (&'a I, &'a V),
+            &'a T,
+            &'a mut Evaluation<'frame, D, S, P, R>,
+            Option<&'a S::Reader<'p>>,
+            [Option<S::Reader<'r>>; 3],
+        ),
+    ) -> Self {
+        Self {
+            kit,
+            traversal,
+            worker,
+            frame,
+            primary,
+            extras,
+        }
+    }
+}
+impl<'a, 'p, 'r, 'frame, I: Instruments, V: TraversalServicePort, T, D, S, P, R>
+    ExecuteSessionServicePort<'frame>
+    for ExecuteService<
+        &'a I,
+        &'a V,
+        &'a T,
+        &'a mut Evaluation<'frame, D, S, P, R>,
+        Option<&'a S::Reader<'p>>,
+        [Option<S::Reader<'r>>; 3],
+    >
+where
+    'frame: 'a,
+    T: PhysicalBindingsServicePort + 'a,
+    D: 'frame,
+    S: Tables + 'frame + 'p + 'r,
+    'p: 'a,
+    'r: 'a,
+    P: PlanInputsServicePort<S> + 'frame,
+    R: FileResourcesServicePort + 'frame,
 {
     /// Verify that `step` matches the node's operation and that the worker has prepared its output shape.
     fn check_step_ready(
         &mut self,
         step: &PreparedStep,
     ) -> Result<&'frame BoundNode, OperatorFault> {
-        let frame = self.execution.frame();
+        let frame = &mut *self.frame;
         let node_id = frame.node;
         let program = frame.program;
         let buffers = &frame.buffers;
@@ -212,70 +310,71 @@ impl<
         &mut self,
         axis_plan: AxisPlan,
         node: &BoundNode,
-        primary: Option<&S::Reader<'_>>,
-        extras: &[Option<S::Reader<'_>>; 3],
-    ) -> Result<Option<PullRequest>, OperatorFault> {
+    ) -> Result<PullRequest, OperatorFault> {
+        let primary = self.primary;
+        let extras = &self.extras;
         let primary_nonempty = primary.is_some_and(|reader| usize::from(reader.rows()) > 0);
         let count = usize::from(extra_count(extras));
         match &node.call {
             Call::AsOf(_) | Call::OrderedMatch(_) | Call::OrderedDfs(_) => {
                 Ok(if primary.is_none() {
-                    Some(pull_request(0.into(), PullKind::Primary))
+                    PullRequest::Primary(0.into())
                 } else if count == 0 {
-                    Some(pull_request(1.into(), PullKind::Standard))
+                    PullRequest::Standard(1.into())
                 } else {
-                    None
+                    PullRequest::Ready
                 })
             }
             Call::Intersection(args) | Call::Difference(args) => {
                 if primary.is_none() {
-                    Ok(Some(pull_request(
+                    Ok(PullRequest::Primary(
                         WrittenStep::try_from((&args.written_inputs, args.left))?.ordinal,
-                        PullKind::Primary,
-                    )))
+                    ))
                 } else if count == 0 {
-                    Ok(Some(pull_request(
+                    Ok(PullRequest::Standard(
                         WrittenStep::try_from((&args.written_inputs, args.right))?.ordinal,
-                        PullKind::Standard,
-                    )))
+                    ))
                 } else {
-                    Ok(None)
+                    Ok(PullRequest::Ready)
                 }
             }
             Call::SubtreeClass(_) => Ok(if primary.is_none() {
-                Some(pull_request(0.into(), PullKind::Primary))
+                PullRequest::Primary(0.into())
             } else if primary_nonempty && count < 3 {
-                Some(pull_request((count + 1).into(), PullKind::Standard))
+                PullRequest::Standard((count + 1).into())
             } else {
-                None
+                PullRequest::Ready
             }),
             Call::Worklist(args) => next_worklist_pull(args, count.into()),
-            Call::Axis(_) if primary.is_none() => {
-                Ok(Some(pull_request(0.into(), PullKind::Primary)))
+            Call::Axis(_) if primary.is_none() => Ok(PullRequest::Primary(0.into())),
+            Call::Axis(_)
+                if primary_nonempty
+                    && count == 0
+                    && matches!(
+                        axis_plan,
+                        AxisPlan::Filled
+                            | AxisPlan::Own(TreeDomainCoverage::Filtered)
+                            | AxisPlan::Whole(TreeDomainCoverage::Filtered)
+                    ) =>
+            {
+                Ok(PullRequest::Standard(2.into()))
             }
-            Call::Axis(_) if primary_nonempty && count == 0 => Ok(matches!(
-                axis_plan,
-                AxisPlan::Filled
-                    | AxisPlan::Own(TreeDomainCoverage::Filtered)
-                    | AxisPlan::Whole(TreeDomainCoverage::Filtered)
-            )
-            .then(|| pull_request(2.into(), PullKind::Standard))),
             Call::Axis(_)
                 if primary_nonempty
                     && count == 1
+                    && axis_plan == AxisPlan::Filled
                     && extras[0]
                         .as_ref()
                         .is_some_and(|reader| usize::from(reader.rows()) > 0) =>
             {
-                Ok((axis_plan == AxisPlan::Filled)
-                    .then(|| pull_request(1.into(), PullKind::Standard)))
+                Ok(PullRequest::Standard(1.into()))
             }
             Call::Base(_)
             | Call::Rows(_)
             | Call::Select(_)
             | Call::Antijoin(_)
             | Call::Union(_)
-            | Call::Axis(_) => Ok(None),
+            | Call::Axis(_) => Ok(PullRequest::Ready),
             Call::Capture(_)
             | Call::Closure(_)
             | Call::Cycles(_)
@@ -296,9 +395,11 @@ impl<
             | Call::SourceMatches(_)
             | Call::SpanBetween(_)
             | Call::SpanBounds(_)
-            | Call::Words(_) => Ok(primary
-                .is_none()
-                .then(|| pull_request(0.into(), PullKind::Primary))),
+            | Call::Words(_) => Ok(if primary.is_none() {
+                PullRequest::Primary(0.into())
+            } else {
+                PullRequest::Ready
+            }),
         }
     }
 
@@ -307,22 +408,21 @@ impl<
         &mut self,
         node: &BoundNode,
         args: &RenderSyntaxArguments,
-        source: &S::Reader<'_>,
     ) -> Result<(), OperatorFault> {
-        let worker = self.execution.worker();
-        let run = self.execution.frame();
+        let worker = self.worker;
+        let run = &mut *self.frame;
+        let source = self.primary.ok_or(OperatorFault::MissingInput)?;
         let Some(shape) = node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
         let result = {
-            let mut out =
-                <<T::Worker as WorkerPoliciesServicePort>::Writers as Writers>::Session::from((
-                    worker.policies().writers(),
-                    FrameLoan(&mut *run.buffers),
-                ))
-                .writer(run.node, source.rows())?;
-            UnaryDispatch::<T::Worker, _, _, _>::from((
-                worker.policies().scans().single_source(),
+            let mut out = <T::Writers as Writers>::Session::from((
+                worker.writers(),
+                FrameLoan(&mut *run.buffers),
+            ))
+            .writer(run.node, source.rows())?;
+            UnaryDispatch::<T, _, _, _>::from((
+                worker.scans().single_source(),
                 source,
                 run.resources,
                 &mut out,
@@ -336,27 +436,22 @@ impl<
     }
 
     /// Run `Axis` over its already-opened primary `source` and optional `domain` / `edge_rows`.
-    fn publish_axis<'r>(
+    fn publish_axis(
         &mut self,
         axis_plan: AxisPlan,
         node: &BoundNode,
         args: &AxisArguments,
-        source: &S::Reader<'_>,
-        domain: Option<S::Reader<'r>>,
-        edge_rows: Option<S::Reader<'r>>,
-    ) -> Result<(), OperatorFault>
-    where
-        S: 'r,
-    {
-        let worker = self.execution.worker();
-        let run = self.execution.frame();
+    ) -> Result<(), OperatorFault> {
+        let worker = self.worker;
+        let run = &mut *self.frame;
+        let source = self.primary.ok_or(OperatorFault::MissingInput)?;
+        let [domain, edge_rows, _] = self.extras;
         let result = {
-            let slot =
-                <<T::Worker as WorkerPoliciesServicePort>::Writers as Writers>::Session::from((
-                    worker.policies().writers(),
-                    FrameLoan(&mut *run.buffers),
-                ))
-                .prepared_shape(run.node)?;
+            let slot = <T::Writers as Writers>::Session::from((
+                worker.writers(),
+                FrameLoan(&mut *run.buffers),
+            ))
+            .prepared_shape(run.node)?;
             let prepared = run
                 .buffers
                 .scratch
@@ -364,29 +459,22 @@ impl<
                 .get(slot.0)
                 .ok_or(OperatorFault::NotRun)?;
             let store = &mut run.buffers.store;
-            let mut out =
-                <<T::Worker as WorkerPoliciesServicePort>::Writers as Writers>::Writer::from((
-                    worker.policies().writers(),
-                    store,
-                    prepared,
-                    0.into(),
-                ));
-            let outcome = <Hierarchy<T::Worker> as AxisBindingServicePort>::Walk::<
-                '_,
-                '_,
-                '_,
-                S,
-                _,
-                _,
-            >::from((
-                worker.policies().scans().hierarchy(),
-                source,
-                domain.as_ref().into(),
-                edge_rows.into(),
-                &*run.inputs,
-                &mut out,
-            ))
-            .run_axis(axis_plan, node, args);
+            let mut out = <T::Writers as Writers>::Writer::from((
+                worker.writers(),
+                store,
+                prepared,
+                0.into(),
+            ));
+            let outcome =
+                <Hierarchy<T> as AxisBindingServicePort>::Walk::<'_, '_, '_, S, _, _>::from((
+                    worker.scans().hierarchy(),
+                    source,
+                    domain.as_ref().into(),
+                    edge_rows.into(),
+                    &*run.inputs,
+                    &mut out,
+                ))
+                .run_axis(axis_plan, node, args);
             out.finish_lazy(outcome)?.into()
         };
         run.output = run.buffers.store.publish_output(result);
@@ -394,18 +482,13 @@ impl<
     }
 
     /// Run a unary operator over its already-opened primary `source` reader and publish its result.
-    fn run_unary(
-        &mut self,
-        node: &BoundNode,
-        step: &PreparedStep,
-        primary: Option<&S::Reader<'_>>,
-    ) -> Result<(), OperatorFault> {
-        let worker = self.execution.worker();
-        let run = self.execution.frame();
-        self.instruments.measure_result(
+    fn run_unary(&mut self, node: &BoundNode, step: &PreparedStep) -> Result<(), OperatorFault> {
+        let worker = self.worker;
+        let run = &mut *self.frame;
+        self.kit.measure_result(
             concat!(module_path!(), stringify!(::run_unary)).into(),
             || {
-                let Some(source) = primary else {
+                let Some(source) = self.primary else {
                     return Err(OperatorFault::MissingInput);
                 };
                 let Some(shape) = node.source_shapes.first() else {
@@ -436,10 +519,14 @@ impl<
                         RowWriteServicePort::append(&mut writer, source.batches(), source.rows());
                         writer
                     } else {
-                        <<T::Worker as WorkerPoliciesServicePort>::Writers as Writers>::Session::from((worker.policies().writers(), FrameLoan(&mut *run.buffers))).writer(run.node, source.rows())?
+                        <T::Writers as Writers>::Session::from((
+                            worker.writers(),
+                            FrameLoan(&mut *run.buffers),
+                        ))
+                        .writer(run.node, source.rows())?
                     };
-                    UnaryDispatch::<T::Worker, _, _, _>::from((
-                        worker.policies().scans().single_source(),
+                    UnaryDispatch::<T, _, _, _>::from((
+                        worker.scans().single_source(),
                         source,
                         run.resources,
                         &mut out,
@@ -462,8 +549,8 @@ impl<
                     let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                         return Err(OperatorFault::NotRun);
                     };
-                    let mut out = <<T::Worker as WorkerPoliciesServicePort>::Writers as Writers>::Writer::from((
-                        worker.policies().writers(),
+                    let mut out = <T::Writers as Writers>::Writer::from((
+                        worker.writers(),
                         &mut run.buffers.store,
                         prepared,
                         lazy_room(&node.call, source.rows()),
@@ -478,8 +565,8 @@ impl<
                         projected: &mut state.projected,
                         numbers: &mut state.numbers,
                     };
-                    let outcome = UnaryDispatch::<T::Worker, _, _, _>::from((
-                        worker.policies().scans().single_source(),
+                    let outcome = UnaryDispatch::<T, _, _, _>::from((
+                        worker.scans().single_source(),
                         source,
                         run.resources,
                         &mut out,
@@ -500,42 +587,42 @@ impl<
         )
     }
     /// Execute a standard operator over its already-opened `primary` and stack-held `extras` readers.
-    fn run_standard<'r>(
+    fn run_standard(
         &mut self,
         axis_plan: AxisPlan,
         node: &BoundNode,
         step: &PreparedStep,
-        primary: Option<&S::Reader<'_>>,
-        extras: [Option<S::Reader<'r>>; 3],
-    ) -> Result<(), OperatorFault>
-    where
-        S: 'r,
-    {
+    ) -> Result<(), OperatorFault> {
         match &node.call {
-            Call::Rows(_) => self.execution.ordered_sets().rows(step),
+            Call::Rows(_) => <Sets<T> as OrderedSetsBindingServicePort>::Session::from((
+                self.worker.scans().sets().set_policy(),
+                &mut *self.frame,
+            ))
+            .rows(step),
             Call::Intersection(_) | Call::Difference(_) => {
                 let hit = if matches!(node.call, Call::Intersection(_)) {
                     RowHit::Hit
                 } else {
                     RowHit::Miss
                 };
-                let (Some(left), [Some(right), None, None]) = (primary, &extras) else {
+                let (Some(left), [Some(right), None, None]) = (self.primary, &self.extras) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                self.execution
-                    .ordered_sets()
-                    .membership(step, left, right, hit)
+                <Sets<T> as OrderedSetsBindingServicePort>::Session::from((
+                    self.worker.scans().sets().set_policy(),
+                    &mut *self.frame,
+                ))
+                .membership(step, left, right, hit)
             }
-            Call::SubtreeClass(_) | Call::OrderedDfs(_) | Call::Worklist(_) => {
-                traversal::factory::new(self.execution, primary, extras).traverse(node)
-            }
-            Call::Axis(args) => {
-                let Some(source) = primary else {
-                    return Err(OperatorFault::MissingInput);
-                };
-                let [domain, edge_rows, _] = extras;
-                self.publish_axis(axis_plan, node, args, source, domain, edge_rows)
-            }
+            Call::SubtreeClass(_) | Call::OrderedDfs(_) | Call::Worklist(_) => V::Session::from((
+                self.traversal.walk_policy(),
+                self.worker,
+                &mut *self.frame,
+                self.primary,
+                self.extras,
+            ))
+            .traverse(node),
+            Call::Axis(args) => self.publish_axis(axis_plan, node, args),
             Call::Base(_)
             | Call::AsOf(_)
             | Call::OrderedMatch(_)
@@ -562,7 +649,37 @@ impl<
             | Call::SourceMatches(_)
             | Call::SpanBetween(_)
             | Call::SpanBounds(_)
-            | Call::Words(_) => self.run_unary(node, step, primary),
+            | Call::Words(_) => self.run_unary(node, step),
         }
+    }
+}
+
+/// Selection available for the invocation's full lifetime.
+type Standard<W> =
+    <<W as WorkerPoliciesServicePort>::Policies as ExecutionPoliciesServicePort>::Standard;
+impl<'scope, 'frame, T> ExecuteBindingServicePort<'scope, 'frame> for T
+where
+    T: KernelExecutionServicePort<'scope, 'frame>,
+{
+    fn standard<'a, 'p, 'r>(
+        &'a mut self,
+        primary: Option<&'a <Self::Store as Tables>::Reader<'p>>,
+        extras: [Option<<Self::Store as Tables>::Reader<'r>>; 3],
+    ) -> impl ExecuteSessionServicePort<'frame> + 'a
+    where
+        'scope: 'a,
+        'p: 'a,
+        'r: 'a,
+        Self::Store: 'p + 'r,
+        'frame: 'a,
+    {
+        let worker = self.worker().policies();
+        <Standard<T::Worker> as ExecuteServicePort>::Session::from((
+            worker.standard_dispatch().step_policy(),
+            worker,
+            self.frame(),
+            primary,
+            extras,
+        ))
     }
 }

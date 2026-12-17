@@ -2,8 +2,10 @@
 use super::super::availability;
 use crate::builder;
 use crate::kernels::concepts::execution_policies::factory;
+use crate::kernels::concepts::execution_policies::interface::DispatchPolicies;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort as _;
 use crate::kernels::concepts::select_order;
 use crate::prepare::types::StepScope;
@@ -46,7 +48,14 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
             crate::run::concepts::writers::factory::new(Off),
         ),
         native_keyed::factory::new(Off, tables.clone()),
-        select_order::factory::new(Off),
+        DispatchPolicies {
+            activation: crate::active_kernel::factory::new(Off),
+            order: select_order::factory::new(Off),
+            standard: crate::kernels::concepts::execute::factory::new(
+                Off,
+                crate::kernels::concepts::traversal::factory::new(Off),
+            ),
+        },
         second_scans.scans().clone(),
         writers::factory::new(Off),
     );
@@ -59,7 +68,14 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
             crate::run::concepts::writers::factory::new(Off),
         ),
         native_keyed::factory::new(Off, tables),
-        select_order::factory::new(Off),
+        DispatchPolicies {
+            activation: crate::active_kernel::factory::new(Off),
+            order: select_order::factory::new(Off),
+            standard: crate::kernels::concepts::execute::factory::new(
+                Off,
+                crate::kernels::concepts::traversal::factory::new(Off),
+            ),
+        },
         first_scans.scans().clone(),
         writers::factory::new(Off),
     );

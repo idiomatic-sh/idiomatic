@@ -109,7 +109,7 @@ impl<
 {
     type Dictionary = D;
     type Occurrences = O;
-    fn capture_dictionary(&self) -> &D {
+    fn capture_dictionary(&self) -> &Self::Dictionary {
         &self.owner.dictionary
     }
     fn occurrence_sink(&self) -> &O {

@@ -20,7 +20,7 @@ pub mod composite_probe;
 pub mod composite_probe_binding;
 pub(crate) mod cycles_kernel;
 pub(crate) mod difference_kernel;
-pub(crate) mod execute;
+pub mod execute;
 pub(crate) mod execute_binding;
 pub(crate) mod execution_binding;
 pub mod execution_policies;
@@ -56,6 +56,7 @@ pub mod partition_probe;
 pub mod partitions;
 pub(in crate::kernels) mod partner_descent;
 pub(in crate::kernels) mod partner_probe;
+pub mod physical_bindings;
 pub(crate) mod prefixes_kernel;
 /// Project distinct fields into a chosen destination.
 pub mod project_kernel;
@@ -90,7 +91,7 @@ pub(crate) mod span_bounds_kernel;
 pub mod storage;
 pub(crate) mod subtree_class_kernel;
 pub(crate) mod subtree_signatures;
-pub(crate) mod traversal;
+pub mod traversal;
 pub mod traversal_binding;
 pub mod unary;
 /// Configure the implementation of single-source operations.

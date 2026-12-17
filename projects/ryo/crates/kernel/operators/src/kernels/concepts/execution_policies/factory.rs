@@ -1,6 +1,9 @@
 //! Retain the execution collaborators selected by the caller.
+use super::interface::DispatchPolicies;
 use super::interface::ExecutionPoliciesServicePort;
 use super::service::ExecutionPoliciesService;
+use crate::active_kernel::interface::ActiveKernelServicePort;
+use crate::kernels::concepts::execute::interface::ExecuteServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
@@ -15,12 +18,12 @@ use instrumentation::Instruments;
 /// worker-specific contracts while borrowing through the policy set.
 /// The caller selects the instruments of each policy. Pass clones of the same
 /// worker recorder to all factories to collect one complete trace.
-pub fn new<I, Evaluator, Resolver, Native, Order, Scans, Writers>(
+pub fn new<I, Evaluator, Resolver, Native, Order, Activation, Standard, Scans, Writers>(
     instruments: I,
     evaluator: Evaluator,
     resolver: Resolver,
     native: Native,
-    order: Order,
+    dispatch: DispatchPolicies<Order, Activation, Standard>,
     scans: Scans,
     writers: Writers,
 ) -> impl ExecutionPoliciesServicePort<
@@ -28,6 +31,8 @@ pub fn new<I, Evaluator, Resolver, Native, Order, Scans, Writers>(
     Resolver = Resolver,
     Native = Native,
     Order = Order,
+    Activation = Activation,
+    Standard = Standard,
     Scans = Scans,
     Writers = Writers,
 >
@@ -37,6 +42,8 @@ where
     Resolver: InputsServicePort + Clone + Send + Sync,
     Native: NativeKeyedServicePort + Clone + Send + Sync,
     Order: SelectOrderServicePort + Clone + Send + Sync,
+    Activation: ActiveKernelServicePort,
+    Standard: ExecuteServicePort,
     Scans: ScanBindingsServicePort + Clone + Send + Sync,
     Writers: WritersServicePort + Clone + Send + Sync,
 {
@@ -45,7 +52,7 @@ where
         evaluator,
         resolver,
         native,
-        order,
+        dispatch,
         scans,
         writers,
     )

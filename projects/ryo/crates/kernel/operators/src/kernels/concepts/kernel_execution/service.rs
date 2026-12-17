@@ -8,14 +8,13 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
-use crate::kernels::concepts::execute::interface::ExecuteServicePort as _;
+use crate::kernels::concepts::execute::interface::ExecuteSessionServicePort as _;
 use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairDescent, PairPartner,
-    PairProbeOutcome, PairProbeState, PrimaryCount, PullKind, RestrictedSelectFrame,
+    PairProbeOutcome, PairProbeState, PrimaryCount, PullRequest, RestrictedSelectFrame,
     SubgraphDescent,
 };
 use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort;
@@ -23,6 +22,7 @@ use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServ
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::concepts::partner_descent::interface::PartnerDescentServicePort;
 use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
@@ -2172,7 +2172,9 @@ where
                 }
                 let source = self.take_primary()?;
                 let start = self.kit.enter(crate::kernels::constants::RENDER.into());
-                let answer = self.standard().run_render(node, args, &source);
+                let answer = self
+                    .standard(Some(&source), [None; 3])
+                    .run_render(node, args);
                 self.kit.leave(start, &[]);
                 answer?;
                 Ok(KernelProgress::Done)
@@ -2192,25 +2194,27 @@ where
                 let slots = [const { OnceCell::new() }; 3];
                 let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
                 loop {
-                    let request =
-                        self.standard()
-                            .next_pull(axis_plan, node, primary.as_ref(), &extras)?;
-                    let Some(req) = request else { break };
-                    if req.kind == PullKind::Standard {
-                        if let Some(id) = self.missing_node(owner, req.ordinal)? {
-                            self.run.primary_reader = primary;
-                            return Ok(KernelProgress::NeedNode(id));
-                        }
-                        let (slot, extra) = slots
-                            .iter()
-                            .zip(&mut extras)
-                            .find(|(_, reader)| reader.is_none())
-                            .ok_or(OperatorFault::MissingInput)?;
-                        *extra = Some(self.pull_ready(owner, req.ordinal, slot)?);
+                    let request = self
+                        .standard(primary.as_ref(), extras)
+                        .next_pull(axis_plan, node)?;
+                    let ordinal = match request {
+                        PullRequest::Ready => break,
+                        PullRequest::Primary(_) => return Err(OperatorFault::MissingInput),
+                        PullRequest::Standard(ordinal) => ordinal,
+                    };
+                    if let Some(id) = self.missing_node(owner, ordinal)? {
+                        self.run.primary_reader = primary;
+                        return Ok(KernelProgress::NeedNode(id));
                     }
+                    let (slot, extra) = slots
+                        .iter()
+                        .zip(&mut extras)
+                        .find(|(_, reader)| reader.is_none())
+                        .ok_or(OperatorFault::MissingInput)?;
+                    *extra = Some(self.pull_ready(owner, ordinal, slot)?);
                 }
-                self.standard()
-                    .run_standard(axis_plan, node, step, primary.as_ref(), extras)?;
+                self.standard(primary.as_ref(), extras)
+                    .run_standard(axis_plan, node, step)?;
                 Ok(KernelProgress::Done)
             }
         }
@@ -2305,7 +2309,7 @@ where
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::execute)).into(),
             || {
-                let node = self.standard().check_step_ready(step)?;
+                let node = self.standard(None, [None; 3]).check_step_ready(step)?;
                 let mut state = KernelState {
                     axis_plan: None,
                     primary_counted: PrimaryCount::Pending,

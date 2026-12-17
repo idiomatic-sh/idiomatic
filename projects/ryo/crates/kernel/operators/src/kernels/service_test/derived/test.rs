@@ -1,6 +1,6 @@
 //! Derived requests now bind to a typed kernel and borrow the worker's equality postings.
 #![cfg(test)]
-use crate::active_kernel::interface::ActiveKernelServicePort as _;
+use crate::active_kernel::interface::ActiveKernelSessionServicePort as _;
 use crate::operator_catalog::concepts::operator_bindings;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::types::LogicalProgram;

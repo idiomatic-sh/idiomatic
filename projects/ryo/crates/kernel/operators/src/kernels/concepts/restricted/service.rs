@@ -2,8 +2,8 @@
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::antijoin_kernel::interface::AntijoinKernelServicePort as _;
 use crate::kernels::concepts::execute::schema::AntiPhase;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::keyed::schema::{PendingAnti, RestrictedTarget};
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::restricted::interface::RestrictedServicePort;
 use crate::kernels::concepts::union_kernel::interface::UnionKernelServicePort as _;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;

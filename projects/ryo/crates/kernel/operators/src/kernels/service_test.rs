@@ -2,7 +2,7 @@
 use super::concepts::paired_binding::interface::PairedBindingServicePort;
 use super::concepts::selection_worker::interface::SelectionWorkerServicePort;
 use super::service::KernelsService;
-use crate::active_kernel::interface::ActiveKernelServicePort;
+use crate::active_kernel::interface::ActiveKernelSessionServicePort;
 use crate::compare::concepts::binding::interface::BindingServicePort;
 use crate::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use crate::compare::concepts::binding_words::interface::BindingWordsServicePort;
@@ -12,6 +12,9 @@ use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernel_prepare::types::PreparedStep;
+use crate::kernels::concepts::axis::schema::AxisPlan;
+use crate::kernels::concepts::execute::interface::ExecuteSessionServicePort as _;
+use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort as _;
@@ -21,7 +24,6 @@ use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindin
 use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
-use crate::kernels::concepts::traversal::interface::TraversalServicePort as _;
 use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
@@ -233,7 +235,7 @@ impl<'a, K, D, P, R>
         selected.outcome
     }
 }
-impl ActiveKernelServicePort<'_, Store> for ProjectOutcome {
+impl ActiveKernelSessionServicePort<'_, Store> for ProjectOutcome {
     fn kernel(self, step: &PreparedStep) -> KernelOutcome<TestTable> {
         assert_eq!(step.as_ref().name, OperatorName::Project);
         match self {
@@ -540,12 +542,14 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
                 let OperatorCall::OrderedDfs(_) = &node.call else {
                     panic!("unexpected paired operation")
                 };
-                crate::kernels::concepts::traversal::factory::new(
-                    &mut kernels.execution(&mut run),
-                    Some(&left.reader()),
-                    [Some(right.reader()), None, None],
-                )
-                .traverse(node)
+                kernels
+                    .execution(&mut run)
+                    .standard(Some(&left.reader()), [Some(right.reader()), None, None])
+                    .run_standard(
+                        AxisPlan::Empty,
+                        node,
+                        node.binding.as_deref().expect("prepared ordered walk"),
+                    )
             };
             assert_eq!(result, Err(expected));
             assert!(matches!(run.output, NodeTable::Absent));

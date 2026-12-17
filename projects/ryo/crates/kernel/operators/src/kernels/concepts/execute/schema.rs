@@ -15,22 +15,15 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
-/// Whether a requested input pull may reuse the pre-opened frame gate reader.
+/// The next transition of the standard pull loop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum PullKind {
-    /// Reuse `run.primary_reader` when available.
-    Primary,
-    /// Pull directly into a fresh handle slot.
-    Standard,
-}
-
-/// One input pull demanded by a standard operator.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct PullRequest {
-    /// Input ordinal on the current node.
-    pub ordinal: SourceOrdinal,
-    /// Whether the pre-opened frame gate reader can satisfy this pull.
-    pub kind: PullKind,
+pub enum PullRequest {
+    /// Request the input that may reuse a frame gate reader.
+    Primary(SourceOrdinal),
+    /// Open the indicated source in the next stack slot.
+    Standard(SourceOrdinal),
+    /// All required inputs have been read.
+    Ready,
 }
 
 /// High-level execution route chosen for one bound operator call.

@@ -1,5 +1,5 @@
 //! Projection resolves columns from the provided input schema.
-use crate::active_kernel::interface::ActiveKernelServicePort as _;
+use crate::active_kernel::interface::ActiveKernelSessionServicePort as _;
 use crate::compare::types::Function;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
 use crate::kernels::interface::KernelsServicePort;

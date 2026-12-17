@@ -3,7 +3,7 @@ use super::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use super::concepts::recipe_binding::interface::RecipeBindingServicePort;
 use super::interface::KernelsServicePort;
 use super::types::{DispatchFrame, KernelOutcome, KernelRun};
-use crate::active_kernel::interface::ActiveKernelServicePort;
+use crate::active_kernel::interface::{ActiveKernelServicePort, ActiveKernelSessionServicePort};
 use crate::compare::concepts::evaluation_binding::interface::{
     EvaluationBindingServicePort, EvaluatorConstructorServicePort,
 };
@@ -295,7 +295,7 @@ impl<I, Recipes, Policies: ExecutionPoliciesServicePort> GroupWorkerServicePort
     }
 }
 
-impl<'a, K, D, S, P, R> ActiveKernelServicePort<'a, S>
+impl<'a, K, D, S, P, R> ActiveKernelSessionServicePort<'a, S>
     for KernelsService<&'a K, DispatchFrame<'a, D, S, P, R>>
 where
     K: ExecutionBindingServicePort + ObservationServicePort,
@@ -321,15 +321,18 @@ where
             rows_in: run.rows_in,
             output: run.output,
         };
-        crate::active_kernel::factory::new::<S, _, _>(worker.operation_observer(), move |request| {
+        let policy = worker.policies().activation();
+        let operation = move |request: &PreparedStep| {
             let answer = worker.execution(&mut frame).execute(request);
             KernelOutcome {
                 answer,
                 rows_in: frame.rows_in,
                 output: frame.output,
             }
-        })
-        .kernel(step)
+        };
+        type Activation<K> = <<K as WorkerPoliciesServicePort>::Policies as ExecutionPoliciesServicePort>::Activation;
+        <Activation<K> as ActiveKernelServicePort>::Session::<'_, S, _>::from((policy, operation))
+            .kernel(step)
     }
 }
 

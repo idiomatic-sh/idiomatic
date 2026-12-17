@@ -3,8 +3,8 @@ use super::interface::{OrderedSetsBindingServicePort, OrderedUnionServicePort as
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
-use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort as _;
+use crate::kernels::concepts::execution_policies::service_test::{Loans, TracePolicy};
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
@@ -16,11 +16,9 @@ use crate::operator_catalog::collections::operators::rows::types::RowsWriter;
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::operator_catalog::collections::operators::union::types::UnionWriter;
 use crate::operator_catalog::concepts::operator_bindings;
-use crate::operator_catalog::concepts::output_binding::interface::OutputPolicies;
-use crate::operator_catalog::concepts::output_binding::{
-    interface::OutputBindingServicePort, interface_test as outputs,
-};
+use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
+use crate::operator_catalog::types::AntijoinArguments;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
@@ -48,11 +46,14 @@ use ryo_table::table::types::RowHit;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use std::cell::OnceCell;
+use std::fmt::Debug;
 use std::ops::Index;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 mod binding;
 mod dispatch;
 mod paired;
+mod publication;
 mod sets;
 
 #[test]
@@ -656,9 +657,7 @@ fn check_session<'scope, 'frame, Session>(
     let excluded = &anti.as_ref()[first];
     let near = &nearest.as_ref()[first];
     let pair = &matched.as_ref()[first];
-    let OperatorCall::Antijoin(args) = &excluded.call else {
-        panic!("antijoin arguments")
-    };
+    let args = antijoin_args(excluded);
     let OperatorCall::AsOf(as_of) = &near.call else {
         panic!("nearest arguments")
     };
@@ -733,55 +732,166 @@ where
     .union_many(node, step)
 }
 
+// Empty writes release each table before the next operation on this destination.
 #[test]
-fn published_base_and_failed_read_use_the_chosen_output_worker() {
-    const BASE: &str = "ryo_operators::operator_catalog::collections::operators::base::item::run";
+fn one_loan_recovers_after_each_refusal() {
+    let bindings = Recorder::default();
     let writes = Recorder::default();
-    let sets = Recorder::default();
     check(&super::factory::new(
         ScanRecorder {
             scope: "sets",
-            events: sets.clone(),
+            events: bindings.clone(),
         },
         crate::builder::paired_columns(Off),
         crate::run::concepts::writers::factory::new(Off),
-        crate::operator_catalog::concepts::output_binding::factory::new(
-            ScanRecorder {
-                scope: "outputs",
-                events: writes.clone(),
-            },
-            BaseWriter::default(),
-            RowsWriter::default(),
-            UnionWriter::default(),
-        ),
+        TracePolicy {
+            calls: Arc::default(),
+            limit: 2,
+            inner: crate::operator_catalog::concepts::output_binding::factory::new(
+                writes.clone(),
+                BaseWriter::default(),
+                RowsWriter::default(),
+                UnionWriter::default(),
+            ),
+        },
     ));
-    assert_eq!(writes, Calls(BASE, 2));
-    assert_eq!(sets, Calls(BASE, 0));
+    assert_eq!(
+        bindings,
+        Calls(
+            "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets",
+            1
+        )
+    );
+    assert_eq!(
+        writes,
+        Calls(
+            "ryo_operators::operator_catalog::collections::operators::rows::item::run",
+            2
+        )
+    );
 }
 
-fn check<Base, Rows, Union>(
-    service: &(
-         impl OrderedSetsBindingServicePort<
-        Outputs: OutputBindingServicePort<
-            OutputPolicy = OutputPolicies<ScanRecorder, Base, Rows, Union>,
-        >,
-    > + ObservationServicePort<Kit = ScanRecorder>
-     ),
-) {
-    assert_eq!(service.operation_observer().scope, "sets");
-    assert_eq!(service.outputs().output_policy().observer.scope, "outputs");
-    let mut buffers = FileBuffers::from(Store::<true>::default());
-    let rows = 1_usize.into();
-    let mark = 0_usize.into();
-    let missing =
-        outputs::base(service.outputs(), &mut buffers).finish_base(OnceCell::new(), rows, mark);
-    assert!(matches!(missing, Err(OperatorFault::NotRun)));
-    let source = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[13]]);
-    let published = outputs::base(service.outputs(), &mut buffers)
-        .finish_base(OnceCell::from(source), rows, mark)
-        .unwrap();
-    let NodeTable::Materialized(TableHandle::Lent(table)) = published.0 else {
-        panic!("the source table must be lent without a temporary");
+fn check<W>(worker: &W)
+where
+    W: OrderedSetsBindingServicePort<Outputs: Debug + PartialEq<Loans>>
+        + ObservationServicePort<Kit = ScanRecorder>,
+{
+    assert_eq!(worker.operation_observer().scope, "sets");
+    assert_eq!(worker.outputs(), &Loans(0));
+    let mut work = test_operations::workload(OperatorName::Rows, 0, Off).unwrap();
+    let slots = [const { OnceCell::new() }; 2];
+    let mut frame = prepared_frame(&mut work, &slots);
+    let literal = &frame.program.as_ref()[frame.node];
+    let rows = literal.binding.as_deref().unwrap();
+    let shape = &literal.shape;
+    let union = text_binding(OperatorName::Union, shape);
+    let intersection = text_binding(OperatorName::Intersection, shape);
+    let anti = text_binding(OperatorName::Antijoin, shape);
+    let nearest = text_binding(OperatorName::AsOf, shape);
+    let matched = text_binding(OperatorName::OrderedMatch, shape);
+    let first = PlanNodeId::from(0);
+    let combined = &union.as_ref()[first];
+    let common = &intersection.as_ref()[first];
+    let excluded = &anti.as_ref()[first];
+    let near = &nearest.as_ref()[first];
+    let pair = &matched.as_ref()[first];
+    let args = antijoin_args(excluded);
+    let OperatorCall::AsOf(as_of) = &near.call else {
+        panic!("nearest arguments")
     };
-    assert_eq!(table.rows_as_words(), [[13]]);
+    let OperatorCall::OrderedMatch(ordered) = &pair.call else {
+        panic!("ordered arguments")
+    };
+    let merged = combined.binding.as_deref().unwrap();
+    let membership = common.binding.as_deref().unwrap();
+    let text = TestTable::from_rows(shape, &[]);
+    let fields = TestTable::from_rows(&test_operations::schema(), &[]);
+    let reader = text.reader();
+    let source = fields.reader();
+    let mut service = W::Session::from((worker.set_policy(), &mut frame));
+    assert_eq!(
+        service.membership(membership, &reader, &reader, RowHit::Hit),
+        Ok(())
+    );
+    assert_eq!(
+        service.membership(rows, &reader, &reader, RowHit::Hit),
+        Err(OperatorFault::Unbound)
+    );
+    assert_eq!(
+        service.membership(membership, &reader, &reader, RowHit::Hit),
+        Ok(())
+    );
+    assert_eq!(
+        service.finish_antijoin(excluded, args, &reader, &reader, RightAccess::ReaderOnly),
+        Ok(())
+    );
+    assert_eq!(
+        service.finish_antijoin(literal, args, &reader, &reader, RightAccess::ReaderOnly),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        service.finish_antijoin(excluded, args, &reader, &reader, RightAccess::ReaderOnly),
+        Ok(())
+    );
+    assert_eq!(
+        service.finish_anti_owned(excluded, args, &reader, text.clone()),
+        Ok(())
+    );
+    assert_eq!(
+        service.finish_anti_owned(literal, args, &reader, text.clone()),
+        Err(OperatorFault::MissingInput)
+    );
+    assert_eq!(
+        service.finish_anti_owned(excluded, args, &reader, text.clone()),
+        Ok(())
+    );
+    assert_eq!(service.as_of(near, as_of, &source, &source), Ok(()));
+    assert_eq!(
+        service.as_of(literal, as_of, &source, &source),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    assert_eq!(service.as_of(near, as_of, &source, &source), Ok(()));
+    assert_eq!(
+        service.ordered_match(pair, ordered, &source, &source),
+        Ok(())
+    );
+    assert_eq!(
+        service.ordered_match(literal, ordered, &source, &source),
+        Err(OperatorFault::ShapeMismatch)
+    );
+    assert_eq!(
+        service.ordered_match(pair, ordered, &source, &source),
+        Ok(())
+    );
+    assert_eq!(service.run_paired(pair, &source, &source), Ok(()));
+    assert_eq!(
+        service.run_paired(literal, &source, &source),
+        Err(OperatorFault::WrongOperation)
+    );
+    assert_eq!(service.run_paired(pair, &source, &source), Ok(()));
+    assert_eq!(service.rows(rows), Ok(()));
+    assert_eq!(service.rows(merged), Err(OperatorFault::Unbound));
+    assert_eq!(service.rows(rows), Ok(()));
+    drop(service);
+    assert_eq!(worker.outputs(), &Loans(2));
+    assert!(matches!(frame.output, NodeTable::Empty));
+}
+
+impl<B: OutputBindingServicePort> OutputBindingServicePort for TracePolicy<B> {
+    type OutputPolicy = B::OutputPolicy;
+    type Base = B::Base;
+    type Rows = B::Rows;
+    type Union = B::Union;
+
+    fn output_policy(&self) -> &Self::OutputPolicy {
+        assert!(self.calls.fetch_add(1, Ordering::Relaxed) < self.limit);
+        self.inner.output_policy()
+    }
+}
+
+fn antijoin_args(node: &BoundNode) -> &AntijoinArguments {
+    let OperatorCall::Antijoin(args) = &node.call else {
+        panic!("antijoin arguments")
+    };
+    args
 }

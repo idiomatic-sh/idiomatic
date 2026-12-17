@@ -6,6 +6,7 @@ use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServ
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
+use ops::kernels::concepts::execution_policies::interface::DispatchPolicies;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ops::kernels::concepts::scan_bindings::interface::{ProbePolicies, TraversalPolicies};
@@ -204,7 +205,14 @@ pub(crate) fn execution_with_scans(
         ),
         ops::run::concepts::inputs::factory::new(kit.clone(), tables.clone(), writers.clone()),
         ops::run::concepts::native_keyed::factory::new(kit.clone(), tables),
-        ops::kernels::concepts::select_order::factory::new(kit.clone()),
+        DispatchPolicies {
+            activation: ops::active_kernel::factory::new(kit.clone()),
+            order: ops::kernels::concepts::select_order::factory::new(kit.clone()),
+            standard: ops::kernels::concepts::execute::factory::new(
+                kit.clone(),
+                ops::kernels::concepts::traversal::factory::new(kit.clone()),
+            ),
+        },
         ops::kernels::concepts::scan_bindings::factory::new(
             kit.clone(),
             TraversalPolicies {

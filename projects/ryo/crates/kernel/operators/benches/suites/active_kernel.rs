@@ -13,8 +13,7 @@ use op::file_resources::interface::FileResourcesServicePort;
 use op::frame_owner::types::FrameLoan;
 use op::kernel_prepare::{interface::KernelPrepareServicePort, types::PreparedStep};
 use op::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
-use op::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort;
-use op::kernels::concepts::ordered_sets::types::RightAccess;
+use op::kernels::concepts::ordered_sets::{interface::OrderedSetsServicePort, types::RightAccess};
 use op::kernels::concepts::ordered_sets_binding::interface::{
     OrderedSetsBindingServicePort, OrderedUnionServicePort,
 };
@@ -24,6 +23,7 @@ use op::kernels::concepts::partition_binding::schema::{
 };
 use op::kernels::concepts::partition_filter::interface::PartitionFilterServicePort;
 use op::kernels::concepts::partition_probe::interface::PartitionProbeServicePort;
+use op::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort;
 use op::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use op::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use op::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
@@ -32,6 +32,7 @@ use op::kernels::concepts::selection_access::interface::SelectionAccessServicePo
 use op::kernels::concepts::selection_access::types::{
     AccessPath, CandidateSource, PredicateAdmission,
 };
+use op::kernels::concepts::{axis, band};
 use op::kernels::interface::KernelsServicePort;
 use op::kernels::types::{BoundCondition, Evaluation};
 use op::operands::types::{NullKeyPolicy, ProbeMark};
@@ -46,6 +47,7 @@ use op::run::concepts::inputs::{interface::InputsServicePort, types::ResolvedInp
 use op::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use op::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use op::run::concepts::native_probe::interface::NativeProbeServicePort;
+use op::run::concepts::writers;
 use op::run::interface::RunServicePort;
 use op::run::types::{FileBuffers, NodeTable, RunPhase};
 use op::scalar_bindings::interface::ScalarBindingsServicePort as _;
@@ -78,22 +80,13 @@ fn kernels(
     services: impl Instruments,
     kit: RecordingKit,
 ) -> impl KernelsServicePort<Store, Selection: ScalarSelectionServicePort + Clone + Send + Sync> {
-    let bands = Scan(
-        op::kernels::concepts::band::factory::new(services.clone()),
-        kit.clone(),
-    );
+    let bands = Scan(band::factory::new(services.clone()), kit.clone());
     let policies = builder::execution_with_scans(
         services.clone(),
         Scan(builder::unary(services.clone(), words.clone()), kit.clone()),
-        Scan(
-            op::run::concepts::writers::factory::new(services.clone()),
-            kit.clone(),
-        ),
+        Scan(writers::factory::new(services.clone()), kit.clone()),
         worker::paired(services.clone(), kit.clone()),
-        Scan(
-            op::kernels::concepts::axis::factory::new(services.clone()),
-            kit.clone(),
-        ),
+        Scan(axis::factory::new(services.clone()), kit.clone()),
         Scan(
             op::kernels::concepts::selection_scan::factory::new(
                 services.clone(),
@@ -143,6 +136,16 @@ impl<P: ExecutionPoliciesServicePort> ExecutionPoliciesServicePort for Trace<P> 
     fn order(&self) -> &Self::Order {
         self
     }
+    type Activation = P::Activation;
+    fn activation(&self) -> &Self::Activation {
+        self.inner.activation()
+    }
+    type Standard = P::Standard;
+    fn standard_dispatch(&self) -> &Self::Standard {
+        self.inner.standard_dispatch()
+    }
+}
+impl<P: ExecutionPoliciesServicePort> PhysicalBindingsServicePort for Trace<P> {
     type Scans = Self;
     fn scans(&self) -> &Self::Scans {
         self
@@ -204,7 +207,7 @@ impl<P: ExecutionPoliciesServicePort> ScanBindingsServicePort for Trace<P> {
 
 /// Policy chosen by the workload before its dispatch points are observed.
 type Partitions<P> =
-    <<P as ExecutionPoliciesServicePort>::Scans as ScanBindingsServicePort>::Partitions;
+    <<P as PhysicalBindingsServicePort>::Scans as ScanBindingsServicePort>::Partitions;
 impl<P: ExecutionPoliciesServicePort> PartitionBindingServicePort for Trace<P> {
     type Kit = <Partitions<P> as PartitionBindingServicePort>::Kit;
     fn observer(&self) -> &Self::Kit {
@@ -287,7 +290,7 @@ struct SetTrace<T> {
     kit: RecordingKit,
 }
 /// Installed policy for the currently active set session.
-type Sets<P> = <<P as ExecutionPoliciesServicePort>::Scans as ScanBindingsServicePort>::Sets;
+type Sets<P> = <<P as PhysicalBindingsServicePort>::Scans as ScanBindingsServicePort>::Sets;
 impl<P: ExecutionPoliciesServicePort> OrderedSetsBindingServicePort for Trace<P> {
     type Outputs = <Sets<P> as OrderedSetsBindingServicePort>::Outputs;
     fn outputs(&self) -> &Self::Outputs {

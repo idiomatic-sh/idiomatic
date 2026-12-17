@@ -6,7 +6,6 @@ use crate::kernels::concepts::axis::interface::AxisServicePort as _;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::composite_probe::types::CompositeProbeReader;
-use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort as _;
 use crate::kernels::concepts::execution_policies::service_test::{Loans, TracePolicy};
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort as _;
 use crate::kernels::concepts::keyed::interface::{KeyedProbeServicePort, KeyedServicePort};
@@ -19,6 +18,7 @@ use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePor
 use crate::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
 use crate::kernels::concepts::partition_binding::schema::SlotAvailability;
 use crate::kernels::concepts::partition_probe::interface::PartitionProbeServicePort as _;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::scan_bindings::interface::{ProbePolicies, TraversalPolicies};
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::interface::SelectionScanServicePort as _;

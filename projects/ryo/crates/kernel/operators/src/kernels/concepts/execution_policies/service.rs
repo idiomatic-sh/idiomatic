@@ -1,5 +1,9 @@
 //! Immutable, independently selected execution policies.
+use super::interface::DispatchPolicies;
 use super::interface::ExecutionPoliciesServicePort;
+use crate::active_kernel::interface::ActiveKernelServicePort;
+use crate::kernels::concepts::execute::interface::ExecuteServicePort;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::run::concepts::inputs::interface::InputsServicePort;
@@ -10,7 +14,17 @@ use instrumentation::Instruments;
 
 /// The policy set retained by a worker.
 #[derive(Clone)]
-pub(super) struct ExecutionPoliciesService<I, Evaluator, Resolver, Native, Order, Scans, Writers> {
+pub(super) struct ExecutionPoliciesService<
+    I,
+    Evaluator,
+    Resolver,
+    Native,
+    Order,
+    Activation,
+    Standard,
+    Scans,
+    Writers,
+> {
     /// Recorder selected by the worker composition root.
     instruments: I,
     /// Install completed node values.
@@ -20,14 +34,24 @@ pub(super) struct ExecutionPoliciesService<I, Evaluator, Resolver, Native, Order
     /// Select the native bucket probe.
     native: Native,
     /// Choose the evaluation order of paired inputs.
-    order: Order,
+    dispatch: DispatchPolicies<Order, Activation, Standard>,
     /// Selected physical scan services.
     scans: Scans,
     /// Output policy for selection and single-input kernels.
     writers: Writers,
 }
-impl<I: Instruments, Evaluator, Resolver, Native, Order, Scans, Writers>
-    ExecutionPoliciesService<I, Evaluator, Resolver, Native, Order, Scans, Writers>
+impl<I: Instruments, Evaluator, Resolver, Native, Order, Activation, Standard, Scans, Writers>
+    ExecutionPoliciesService<
+        I,
+        Evaluator,
+        Resolver,
+        Native,
+        Order,
+        Activation,
+        Standard,
+        Scans,
+        Writers,
+    >
 {
     /// Preserve the selected instances across step borrows.
     pub(super) const fn new(
@@ -35,7 +59,7 @@ impl<I: Instruments, Evaluator, Resolver, Native, Order, Scans, Writers>
         evaluator: Evaluator,
         resolver: Resolver,
         native: Native,
-        order: Order,
+        dispatch: DispatchPolicies<Order, Activation, Standard>,
         scans: Scans,
         writers: Writers,
     ) -> Self {
@@ -44,7 +68,7 @@ impl<I: Instruments, Evaluator, Resolver, Native, Order, Scans, Writers>
             evaluator,
             resolver,
             native,
-            order,
+            dispatch,
             scans,
             writers,
         }
@@ -56,10 +80,22 @@ impl<
     Resolver: InputsServicePort + Clone + Send + Sync,
     Native: NativeKeyedServicePort + Clone + Send + Sync,
     Order: SelectOrderServicePort + Clone + Send + Sync,
+    Activation: ActiveKernelServicePort,
+    Standard: ExecuteServicePort,
     Scans: ScanBindingsServicePort + Clone + Send + Sync,
     Writers: WritersServicePort + Clone + Send + Sync,
 > ExecutionPoliciesServicePort
-    for ExecutionPoliciesService<I, Evaluator, Resolver, Native, Order, Scans, Writers>
+    for ExecutionPoliciesService<
+        I,
+        Evaluator,
+        Resolver,
+        Native,
+        Order,
+        Activation,
+        Standard,
+        Scans,
+        Writers,
+    >
 {
     type Evaluator = Evaluator;
     fn evaluator(&self) -> &Self::Evaluator {
@@ -75,8 +111,40 @@ impl<
     }
     type Order = Order;
     fn order(&self) -> &Self::Order {
-        &self.order
+        &self.dispatch.order
     }
+    type Activation = Activation;
+    fn activation(&self) -> &Activation {
+        &self.dispatch.activation
+    }
+    type Standard = Standard;
+    fn standard_dispatch(&self) -> &Standard {
+        &self.dispatch.standard
+    }
+}
+impl<
+    I: Instruments,
+    Evaluator: NodePublicationServicePort + Clone + Send + Sync,
+    Resolver: InputsServicePort + Clone + Send + Sync,
+    Native: NativeKeyedServicePort + Clone + Send + Sync,
+    Order: SelectOrderServicePort + Clone + Send + Sync,
+    Activation: ActiveKernelServicePort,
+    Standard: ExecuteServicePort,
+    Scans: ScanBindingsServicePort + Clone + Send + Sync,
+    Writers: WritersServicePort + Clone + Send + Sync,
+> PhysicalBindingsServicePort
+    for ExecutionPoliciesService<
+        I,
+        Evaluator,
+        Resolver,
+        Native,
+        Order,
+        Activation,
+        Standard,
+        Scans,
+        Writers,
+    >
+{
     type Scans = Scans;
     fn scans(&self) -> &Self::Scans {
         &self.scans
