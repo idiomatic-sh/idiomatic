@@ -15,9 +15,15 @@ impl<I: Instruments> ProjectEntryService<I> {
         Self { instruments }
     }
 }
+/// Only a completed append can supply a start token and actual delta.
+pub(super) struct AppendReceipt<S> {
+    start: S,
+    added: CountAmount,
+}
 impl<I: Instruments> ProjectEntryServicePort for ProjectEntryService<I> {
-    type Start = I::Start;
-    fn finish(&self, start: Self::Start, added: CountAmount) {
+    type Receipt = AppendReceipt<I::Start>;
+    fn finish(&self, receipt: Self::Receipt) {
+        let AppendReceipt { start, added } = receipt;
         self.instruments.leave(
             start,
             &[MeasurementCount {
@@ -58,15 +64,17 @@ impl<I: Instruments, P: ?Sized> CollectServicePort
             let before = entries.0.len();
             append(*project, request, entries);
             let added = entries.0.len().saturating_sub(before);
-            self.owner.finish(
+            self.owner.finish(AppendReceipt {
                 start,
-                CountAmount::from(u64::try_from(added).unwrap_or(u64::MAX)),
-            );
+                added: CountAmount::from(u64::try_from(added).unwrap_or(u64::MAX)),
+            });
         }
     }
 }
 
 /// Declares how a language reads a manifest relation from its derived project model.
+/// The model supplies the cells encoder for node columns and the element_reads
+/// service for text and span columns, together with its file and elements.
 /// An optional third binding in `|input, symbols, worker|` borrows the instruments
 /// supplied by the linked project, including while evaluating the model expression.
 #[macro_export]
@@ -221,7 +229,7 @@ macro_rules! __reads_statements {
 #[macro_export]
 macro_rules! __reads_value {
     ($tree:ident node($at:expr)) => {
-        ::ryo_relations::cells::interface::CellsServicePort::node_id(&$crate::CellsService, $tree.file, $at)
+        ::ryo_relations::cells::interface::CellsServicePort::node_id(&$tree.cells, $tree.file, $at)
     };
     ($tree:ident file) => {
         $tree.file
@@ -229,15 +237,15 @@ macro_rules! __reads_value {
     ($tree:ident span($at:expr)) => {
         ::ryo_table::table::types::ByteSpan {
             start: $crate::author::concepts::element_reads::interface::ElementReadsServicePort::start_at(
-                &$crate::ElementReadsService,
+                &$tree.element_reads,
                 $tree.elements,
                 $at,
             ),
-            end: $crate::author::concepts::element_reads::interface::ElementReadsServicePort::end_at(&$crate::ElementReadsService, $tree.elements, $at),
+            end: $crate::author::concepts::element_reads::interface::ElementReadsServicePort::end_at(&$tree.element_reads, $tree.elements, $at),
         }
     };
     ($tree:ident text($at:expr)) => {
-        $crate::author::concepts::element_reads::interface::ElementReadsServicePort::text_at(&$crate::ElementReadsService, $tree.elements, $at)
+        $crate::author::concepts::element_reads::interface::ElementReadsServicePort::text_at(&$tree.element_reads, $tree.elements, $at)
     };
     ($tree:ident value($value:expr)) => {
         $value

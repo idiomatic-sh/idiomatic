@@ -1,7 +1,6 @@
 //! Collect candidate paths from a project.
 use crate::author::types::ProjectEntries;
 use crate::connection::concepts::manifest::types::ProjectRequest;
-use instrumentation::CountAmount;
 /// Append extra observation paths for a repository request.
 pub type EntryWriter<P> = fn(&P, &ProjectRequest<'_>, &mut ProjectEntries);
 
@@ -16,10 +15,10 @@ pub enum ProjectEntrySource<'p, P: ?Sized> {
 
 /// Append the selected provider's observation paths to the shared buffer.
 pub trait ProjectEntryServicePort: Send + Sync {
-    /// Measurement token for the selected writer.
-    type Start;
+    /// Completed append issued by the selected collector.
+    type Receipt;
     /// Record paths added by one writer, before deduplication.
-    fn finish(&self, start: Self::Start, added: CountAmount);
+    fn finish(&self, receipt: Self::Receipt);
     /// Bind a borrowed provider for the duration of a repository request.
     type Collector<'a, P>: From<(&'a Self, ProjectEntrySource<'a, P>)> + CollectServicePort
     where

@@ -1,7 +1,10 @@
 //! Tests for project entry collection, `absent`, `reads_manifests`, and the `reads!` macro.
 use super::interface::{CollectServicePort, EntryWriter, ProjectEntryServicePort};
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author::concepts::element_reads;
+use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
-use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::types::{
     ByteSlice, GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
@@ -17,11 +20,15 @@ use core::marker::PhantomData;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
+use ryo_relations::cells;
+use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, Symbol};
 use ryo_table::table::types::NameText;
+use ryo_table::table::types::{ByteSpan, Offset, Position};
+use ryo_tree::tree_read::types::KindBits;
 use std::cell::Cell;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -309,4 +316,50 @@ fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
     let point = &snapshot.threads[&std::thread::current().id()].points["language.project.append"];
     assert_eq!(point.calls, 1);
     assert_eq!(point.counts["entries"], 2);
+}
+
+struct TreeModel<'a, C, E> {
+    file: FileId,
+    elements: &'a Elements,
+    cells: C,
+    element_reads: E,
+}
+
+#[test]
+fn manifest_column_forms_read_the_supplied_model() {
+    let mut elements = Elements::default();
+    let mut symbols = Symbols::default();
+    let writer = author_fixture::writer(Off);
+    let mut builder =
+        writer.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"fn"[..]));
+    writer.enter_node(&mut builder, KindBits::from(1_u16), Offset::from(0));
+    writer.token(
+        &mut builder,
+        KindBits::from(2_u16),
+        Offset::from(0),
+        Offset::from(2),
+    );
+    writer.leave_node(&mut builder, Offset::from(2));
+    let model = TreeModel {
+        file: FileId::from(4),
+        elements: &elements,
+        cells: cells::factory::new(Off),
+        element_reads: element_reads::factory::new(Off),
+    };
+    let at = Position::from(1);
+    let id = crate::__reads_value!(model node(at));
+    assert_eq!(model.cells.node_file(id), FileId::from(4));
+    assert_eq!(model.cells.node_position(id), at);
+    assert_eq!(
+        crate::__reads_value!(model span(at)),
+        ByteSpan {
+            start: Offset::from(0),
+            end: Offset::from(2)
+        }
+    );
+    let symbol = crate::__reads_value!(model text(at));
+    assert_eq!(
+        author_fixture::table().text_of(&symbols, ByteSlice::from(&b"fn"[..]), symbol),
+        SymbolText::Text(NameText::from("fn"))
+    );
 }

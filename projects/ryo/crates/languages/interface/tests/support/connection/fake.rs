@@ -145,7 +145,7 @@ pub(crate) struct ConnTokenLinkFill<I> {
 }
 
 ryo_language::fills! {
-    ConnTokenLinkFill<I> => TokenLink, file<'f>(ConnFileState) |file, _words, rows| {
+    pub(crate) ConnTokenLinkFill<I> => TokenLink, file<'f>(ConnFileState) |file, _words, rows| {
         for &(src, dst) in &file.links {
             rows.write(TokenLinkRow {
                 source: connection_builder::cells().node_id(file.file, Position::from(src)),
