@@ -1,19 +1,24 @@
 //! Tests for `SignatureLookupService`.
+
 use super::interface::SignatureLookupServicePort;
 use super::types::Listing;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::modfile::interface::TreeOutputServicePort as _;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
-use ryo_language::{ByteSlice, Count, FileId, FileTrees, Offset, Position, TreeRead};
-
+use ryo_language::Count;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 type Input = ();
 type Value = Option<Listing>;
 type Failure = ();
@@ -27,13 +32,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 
 fn subject((): Input) -> Value {
     let service = super::factory::new(QuietKit);
-    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
-    let mut out = GoTreeWriter {
-        builder: &mut *builder,
-    };
+    let out = &mut *builder;
     out.enter(Kind::Node(Node::StructType), Offset::from(0_u32));
-    out.token(
+    out.emit_token(
         Kind::Token(Token::Struct),
         Offset::from(0_u32),
         Offset::from(6_u32),

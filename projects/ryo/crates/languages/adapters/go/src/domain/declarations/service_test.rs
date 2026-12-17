@@ -1,4 +1,5 @@
 //! The `declarations` service's cases: the nodes `go/ast` makes of a function, a function type, a list of parameters and a declaration. Each row runs the service over the nodes of a source's tree and says the nodes it finds, in order.
+
 use super::interface::DeclarationsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -7,8 +8,7 @@ use crate::domain::grammar::types::{GrammarForm, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::types::AstPieces;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::found;
-
+use crate::fixtures::reading as found;
 /// A source.
 type Input = &'static str;
 /// The kinds of the nodes the service finds over the nodes of its tree, in order.

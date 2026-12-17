@@ -2,7 +2,6 @@
 
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-
 /// Which siblings are counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum WantedSibling {

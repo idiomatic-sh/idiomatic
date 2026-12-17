@@ -60,3 +60,9 @@ operation = "fill.assigns"
 point = "ryo_go::domain::assignments::service::StatementWriter.statement_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.assigns"
+point = "relations.cells.encode-row"
+calls = 8
+counts = {}

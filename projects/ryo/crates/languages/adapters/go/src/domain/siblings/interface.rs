@@ -1,10 +1,11 @@
 //! Contract for the `siblings` domain concept.
+
 use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Position};
-
+use ryo_language::Count;
+use ryo_language::Position;
 /// Operations for inspecting non-trivia siblings of a walked Go syntax tree element.
 pub(crate) trait SiblingsServicePort {
     /// Classifies `each` as trivia or significant.

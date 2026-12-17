@@ -1,18 +1,29 @@
 //! What every `syntax` adapter must pass.
+
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
+
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, kind_of};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{
-    ByteSlice, Count, Element, ElementForm, FieldRequest, FileId, FileSummary, FileTrees, Position,
-    SourcePath, TreeRead, TreeText as _, WalkRequest,
-};
-
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreeReportsServicePort as _;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 /// What a row of the contract is given: go text.
 type Input = &'static str;
 /// Whether the table is a tree: one root, and every element's subtree inside its parent's.
@@ -73,9 +84,11 @@ fn well_formed(tree: &impl TreeRead) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit>) {
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit>) {
     cases::run(CASES, Word::Succeeds, |text| {
-        Ok(well_formed(&tree_of(adapter, text.as_bytes())))
+        let mut tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+        parse(adapter, &mut tree, &mut adapter.scratch(), request(text));
+        Ok(well_formed(&tree))
     });
     check_reuse(adapter);
     ryo_replay::report::contract_subject(module_path!(), adapter);
@@ -84,25 +97,43 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit>) {
 /// The file tree the adapter writes for one source.
 pub(crate) fn tree_of<S>(adapter: &S, source: &[u8]) -> impl TreeRead + use<S>
 where
-    S: SyntaxOutboundPort<QuietKit>,
+    S: SyntaxReadServicePort<QuietKit>,
 {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    read(adapter, &mut tree, &mut Default::default(), source);
+    let mut tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    read(adapter, &mut tree, &mut adapter.scratch(), source);
     tree
 }
 
 /// Bind the selected parser to the same buffers as the production walk.
 fn read<S>(adapter: &S, tree: &mut impl TreeRead, scratch: &mut S::Scratch, source: &[u8])
 where
-    S: SyntaxOutboundPort<QuietKit>,
+    S: SyntaxReadServicePort<QuietKit>,
 {
-    let writer = TreeRead::writer(tree, Count(syntax_types::kinds().count()));
     let request = WalkRequest {
         path: SourcePath::from("package.go"),
         file: FileId::from(0_u32),
         source: ByteSlice::from(source),
         fields: FieldRequest::Wanted,
     };
+    parse(adapter, tree, scratch, request);
+}
+fn request(text: &str) -> WalkRequest<'_> {
+    WalkRequest {
+        path: SourcePath::from("package.go"),
+        file: FileId::from(0_u32),
+        source: ByteSlice::from(text.as_bytes()),
+        fields: FieldRequest::Wanted,
+    }
+}
+fn parse<S>(
+    adapter: &S,
+    tree: &mut impl TreeRead,
+    scratch: &mut S::Scratch,
+    request: WalkRequest<'_>,
+) where
+    S: SyntaxReadServicePort<QuietKit>,
+{
+    let writer = TreeRead::writer(tree, Count(syntax_types::kinds().count()));
     S::Reader::from((adapter, &mut *writer, scratch))
         .read(&request)
         .expect("recoverable Go errors produce diagnostics");
@@ -113,9 +144,9 @@ where
 pub(crate) const REUSE: &[&[u8]] = &[b"package p\n", b"\xff", b"package q\n"];
 
 /// The recovered tree and its diagnostics must belong to the current file only.
-fn check_reuse(adapter: &impl SyntaxOutboundPort<QuietKit>) {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
-    let mut scratch = Default::default();
+fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit>) {
+    let mut tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
+    let mut scratch = adapter.scratch();
     let package = [
         (Kind::Node(Node::File), 0, 0, 10),
         (Kind::Node(Node::Ident), 0, 8, 9),

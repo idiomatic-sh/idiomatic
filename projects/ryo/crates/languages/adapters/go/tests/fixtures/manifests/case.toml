@@ -25,7 +25,7 @@ sha256 = "5f9352a1531528ef537fab5eaa9eddf1c0b2850200196b1106e110ee21de5308"
 [[files]]
 path = "source_dependency.txt"
 roles = ["expected"]
-sha256 = "4d01f383d77e95cc619c6c4514753bb2221007350e252a9602712d2b83c17253"
+sha256 = "6a273e60c95b775b2a4bd2ba7f3441bbe9bcbfaa52edae959381414bc5f14d2d"
 
 [[files]]
 path = "workspace/README.md"

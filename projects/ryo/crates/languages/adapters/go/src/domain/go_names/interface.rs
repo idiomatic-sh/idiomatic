@@ -1,13 +1,20 @@
 //! Contract for the `names` domain concept.
+
 use super::types::{Blankness, Dottedness, Unresolved};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use ryo_language::{
-    CallArgumentRow, Flag, NameText, Position, StaticCallRow, StaticImportRow, StringLiteralRow,
-    Symbol,
-};
-
+use ryo_language::CallArgumentRow;
+use ryo_language::Flag;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::StaticCallRow;
+use ryo_language::StaticImportRow;
+use ryo_language::StringLiteralRow;
+use ryo_language::Symbol;
 /// Operations for deriving interned names, comments, directives, and unresolved symbols in Go.
 pub(crate) trait GoNamesServicePort {
+    /// Encode the element identifier using the selected worker.
+    fn node(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId;
     /// Returns the declared unknown symbol for `reason`.
     fn unknown(&self, reason: Unresolved) -> Symbol;
     /// Classifies whether `at` writes a static dotted name.

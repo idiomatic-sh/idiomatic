@@ -1,8 +1,8 @@
 //! The library of the `tree_sitter_go` adapter, as the conformance reads it: the walk of its own tree, its own reading of the file, and
 //! the roles it gives the elements.
+
 use crate::domain::grammar::types::{Concrete, GoText};
 use crate::fixtures::contract::{LibraryWalk, Oracle};
-
 /// How the library walks its own tree of a file: what the conformance holds our tree to the shape of.
 #[must_use = "returns a value that should be used by the caller"]
 pub(crate) fn walk() -> LibraryWalk {

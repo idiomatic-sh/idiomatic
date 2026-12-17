@@ -1,13 +1,39 @@
-//! Test support for the per-file `walk` use case: helper visitor for exercising `WalkUseCase::walk`.
-use crate::fixtures::contract::{ColumnSink, QuietKit};
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
-use ryo_language::{
-    AbsenceCause, ByteSlice, CatalogMembership, ColumnNumber, ColumnSet, Count, Demand,
-    Dictionaries, Dictionary, FactAnswer, FactSource as _, FieldRequest, FileId, FileRelation,
-    FileTrees, Fillers, Flag, FrozenDictionary, NamedRequest, ParsedFile, ParsedVisitServicePort,
-    Relation, RelationsItem, SourcePath, TreeRead, UnknownName, WalkError, WalkRequest,
-};
+//! Test support for the per-file `walk` use case: helper visitor for exercising `WalkServicePort::walk`.
 
+use crate::fixtures::contract::{ColumnSink, QuietKit};
+use ryo_language::AbsenceCause;
+use ryo_language::CatalogMembership;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::UnknownName;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::WorkerFactsServicePort as _;
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort as _, FileFactsServicePort, NamedFillServicePort as _,
+};
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::NamedRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 /// Summary of one relation fill produced by `Reader::fill`.
 pub(crate) struct FillSummary {
     /// The actual columns written by the worker.
@@ -27,7 +53,7 @@ pub(crate) struct FillSummary {
 }
 
 /// Visitor recording a relation fill's `FactAnswer` and row count.
-pub(crate) struct DemandVisitor<'a, W: Fillers> {
+pub(crate) struct DemandVisitor<'a, W: FillersServicePort> {
     /// Worker selected at visitor construction.
     pub(crate) worker: &'a W,
     /// Relation to request during the visit.
@@ -42,15 +68,26 @@ pub(crate) struct DemandVisitor<'a, W: Fillers> {
     sink: ColumnSink,
 }
 
-impl<W: Fillers> ParsedVisitServicePort<W> for DemandVisitor<'_, W> {
+impl<W: FillersServicePort> ParsedVisitServicePort<W> for DemandVisitor<'_, W> {
     fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
-        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
+        let policies = ryo_language::connection::concepts::facts::factory::new(
+            ryo_language::connection::concepts::filler_writer::factory::new(
+                ryo_replay::provider::cells(self.worker.instruments().clone()),
+                self.worker.instruments().clone(),
+            ),
+            self.worker.instruments().clone(),
+        );
+        let bound = crate::fixtures::contracts::bind(&policies, self.worker);
+        let mut facts = bound.open(file.model);
         assert!(self.answer.is_none(), "one visit per file");
-        self.answer =
-            Some(facts.fill(self.relation, &self.demand, &mut self.words, &mut self.sink));
+        self.answer = Some(bind_sink(&mut facts, &mut self.sink).fill(
+            self.relation,
+            &self.demand,
+            &mut self.words,
+        ));
     }
 }
 
@@ -78,7 +115,7 @@ impl<W: WalkProviderServicePort, D: Dictionaries, T: FileTrees> Reader<W, D, T> 
     ///
     /// # Errors
     ///
-    /// Propagates any `WalkError` returned by `WalkUseCase::walk`.
+    /// Propagates any `WalkError` returned by `WalkServicePort::walk`.
     pub(crate) fn fill(
         &self,
         path: SourcePath<'_>,
@@ -87,7 +124,7 @@ impl<W: WalkProviderServicePort, D: Dictionaries, T: FileTrees> Reader<W, D, T> 
         demand: Demand,
     ) -> Result<FillSummary, WalkError> {
         let walk = &self.walk;
-        let mut scratch = W::Scratch::default();
+        let mut scratch = walk.parser_scratch();
         let mut file_tree = FileTrees::empty(&self.trees);
         let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
         let mut visitor = DemandVisitor {
@@ -104,7 +141,7 @@ impl<W: WalkProviderServicePort, D: Dictionaries, T: FileTrees> Reader<W, D, T> 
             source,
             fields: FieldRequest::Wanted,
         };
-        ryo_language::walk::factory::new(walk, tree, &mut scratch, &mut visitor).walk(request)?;
+        W::UseCase::from((walk, tree, &mut scratch, &mut visitor)).walk(request)?;
         let answer = visitor
             .answer
             .unwrap_or(FactAnswer::Refused(AbsenceCause::NotYetRead));
@@ -114,7 +151,7 @@ impl<W: WalkProviderServicePort, D: Dictionaries, T: FileTrees> Reader<W, D, T> 
             rows: Count::from(visitor.sink.columns.first().map_or(0, Vec::len)),
             lookup: visitor.words,
             sink: visitor.sink,
-            positions: crate::fixtures::decode::dfs_order_map(file_tree.as_ref()),
+            positions: crate::lib_test::observe::dfs_order_map(file_tree.as_ref()),
             unknowns: walk.unknown_reasons(),
         })
     }
@@ -132,7 +169,7 @@ impl<W: WalkProviderServicePort, D: Dictionaries, T: FileTrees> Reader<W, D, T> 
         let result = self.fill(
             SourcePath::from(path),
             ByteSlice::from(source.as_bytes()),
-            R::relation(),
+            R::RELATION,
             all_columns(Count::from(R::TYPED_COLUMNS.len())),
         );
         let Ok(summary) = result else {
@@ -140,7 +177,7 @@ impl<W: WalkProviderServicePort, D: Dictionaries, T: FileTrees> Reader<W, D, T> 
         };
         assert_eq!(
             summary.answer,
-            FactAnswer::Answered(ryo_language::FillExtent::Asked)
+            FactAnswer::Answered(ryo_language::connection::types::FillExtent::Asked)
         );
         assert_eq!(usize::from(summary.columns), R::TYPED_COLUMNS.len());
         for column in &summary.sink.columns {
@@ -160,26 +197,31 @@ pub(crate) struct UnsupportedNamedVisitor<'a, W> {
     pub(crate) unsupported: Flag,
 }
 
-impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W>
+impl<W: FillersServicePort<Instruments = QuietKit>> ParsedVisitServicePort<W>
     for UnsupportedNamedVisitor<'_, W>
 {
     fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
     where
         W: 'file,
     {
-        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
+        let policies = ryo_language::connection::concepts::facts::factory::new(
+            ryo_language::connection::concepts::filler_writer::factory::new(
+                ryo_replay::provider::cells(*self.worker.instruments()),
+                *self.worker.instruments(),
+            ),
+            *self.worker.instruments(),
+        );
+        let bound = crate::fixtures::contracts::bind(&policies, self.worker);
+        let mut facts = bound.open(file.model);
         let mut words = Dictionaries::layer(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_replay::provider::dictionaries(QuietKit),
             &FrozenDictionary::default(),
         );
         let mut sink = ColumnSink::default();
-        let results = facts.named(
-            NamedRequest {
-                relations: &[&self.unknown],
-                words: &mut words,
-            },
-            &mut [&mut sink],
-        );
+        let results = bind_named(&mut facts, &mut [&mut sink]).named(NamedRequest {
+            relations: &[&self.unknown],
+            words: &mut words,
+        });
         self.unsupported = if matches!(results.as_slice(), [Err(WalkError::Unsupported)]) {
             Flag::Raised
         } else {
@@ -194,4 +236,20 @@ pub(crate) fn all_columns(count: Count) -> Demand {
     let limit = u32::try_from(usize::from(count)).unwrap_or(u32::MAX);
     let cols: Vec<ColumnNumber> = (0_u32..limit).map(ColumnNumber::from).collect();
     Demand::Columns(ColumnSet(cols.into_boxed_slice()))
+}
+
+fn bind_sink<'a, F>(facts: &'a mut F, sink: &'a mut ColumnSink) -> F::Fill<'a, ColumnSink>
+where
+    F: FileFactsServicePort,
+{
+    F::Fill::from((facts, sink))
+}
+fn bind_named<'a, 'b, F>(
+    facts: &'a mut F,
+    sinks: &'a mut [&'b mut ColumnSink],
+) -> F::Named<'a, 'b, ColumnSink>
+where
+    F: FileFactsServicePort,
+{
+    F::Named::from((facts, sinks))
 }

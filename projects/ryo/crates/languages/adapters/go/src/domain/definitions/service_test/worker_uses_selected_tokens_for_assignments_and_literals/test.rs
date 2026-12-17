@@ -1,15 +1,21 @@
 //! Check assignment and literal rows after replacing the string token reader.
+
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::string_token::interface::StringTokenServicePort;
+use crate::domain::syntax::types::Text;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::fixtures;
 use crate::inbound::use_cases::walk::fixtures::Reader;
-use ryo_language::{
-    Assigns, ByteSlice, Count, Position, Relation, RelationsItem as _, SourcePath, StringLiteral,
-};
-
+use ryo_language::Assigns;
+use ryo_language::Count;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::RelationsItem as _;
+use ryo_language::StringLiteral;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
 type Input = &'static str;
 type Value = [(usize, usize); 2];
 type Failure = ();
@@ -39,7 +45,7 @@ struct RawStrings<T>(T);
 impl<T: StringTokenServicePort> StringTokenServicePort for RawStrings<T> {
     fn string_token(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
         self.0.string_token(tree, at).filter(|token| {
-            crate::domain::syntax::service::written(tree, *token)
+            Text::from((tree.table, tree.source, *token))
                 .0
                 .starts_with('`')
         })
@@ -54,14 +60,14 @@ fn subject(source: Input) -> Value {
         QuietKit,
     );
     let ordinary = Reader::new(
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_replay::provider::dictionaries(QuietKit),
         ordinary,
-        ryo_language::testing::trees::factory::new(QuietKit),
+        ryo_replay::provider::trees(QuietKit),
     );
     let raw = Reader::new(
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_replay::provider::dictionaries(QuietKit),
         raw,
-        ryo_language::testing::trees::factory::new(QuietKit),
+        ryo_replay::provider::trees(QuietKit),
     );
     [
         (Relation::Assigns, Assigns::TYPED_COLUMNS.len()),

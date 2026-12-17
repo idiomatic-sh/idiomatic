@@ -1,4 +1,5 @@
 //! How each kind of the language's trees is shown: the source whose tree holds it, or the reason no relation reads it.
+
 use super::contract::{KindName, KindSample, Sample, SampleText, Why};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::constants::{EXPRESSION, NAME, NEVER_WRITTEN, PART, STATEMENT, TYPE};
@@ -8,7 +9,6 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::constants::{LITERAL, OPERATOR, PUNCTUATION};
 use crate::domain::tokens::types::Token;
-
 /// Every kind, in the order of their numbers, with how the language shows it.
 pub(super) fn shown() -> Vec<KindSample> {
     syntax_types::kinds()

@@ -1,18 +1,29 @@
 //! What the `project` use case promises: it names `go.mod` and `go.work`, reads the modules the manifests declare through the port,
 //! refuses a manifest the tool cannot read without stopping the run, and links the files only when a relation of the links is asked
 //! for.
+
 use super::fixtures;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::projects;
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    AbsenceCause, ByteSlice, Bytes, Coverage, FilePath, GivenProjectInventory, LinkedProject,
-    ManifestFile, ManifestText, ObservedEntries, ProjectEngine as _, ProjectError, ProjectRequest,
-    ProjectSearchScope, Relation, Repository, RootPath,
-};
-
+use crate::fixtures::manifest as projects;
+use ryo_language::AbsenceCause;
+use ryo_language::Relation;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 /// Whether the run asks for a relation of the links between the files.
 #[derive(Clone, Copy, Debug)]
 enum Asked {
@@ -100,7 +111,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Runs one `project` use case scenario.
 fn subject((files, asked): Input) -> Result<Value, Failure> {
-    let linked = LinkedProject::new(fixtures::fake_project(), QuietKit);
+    let linked = ryo_language::link!(@project fixtures::fake_project(),QuietKit,crate::lib_test::wiring::table(QuietKit));
     assert_eq!(
         linked.coverage(Relation::PackageDependency),
         Coverage::Answers
@@ -156,7 +167,7 @@ fn subject((files, asked): Input) -> Result<Value, Failure> {
         .iter()
         .map(|(path, text)| projects::notes_of(path, text))
         .collect();
-    let note_slices: Vec<ByteSlice<'_>> = owned_notes.iter().map(Bytes::as_slice).collect();
+    let note_slices: Vec<ByteSlice<'_>> = owned_notes.iter().map(ByteSlice::from).collect();
     let wanted = match asked {
         Asked::Links => vec![Relation::SourceDependency],
         Asked::Nothing => Vec::new(),

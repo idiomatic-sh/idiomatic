@@ -1,12 +1,15 @@
 //! Implementation of `SiblingsServicePort`.
+
 use super::interface::SiblingsServicePort;
 use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::{Kind, Leaf};
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Instruments, PointName, Position};
-
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 /// Traverse the concrete Go tree with the worker's measurement handle.
 #[derive(Clone, Debug)]
 pub(super) struct SiblingsService<I> {
@@ -62,16 +65,22 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        syntax::children(tree, syntax::parent(tree, at)).filter(move |each| {
-            self.triviality(syntax::kind(tree, *each)) == Triviality::Significant
-        })
+        Element::from((tree.table, Element::from((tree.table, at)).parent))
+            .children
+            .iter()
+            .copied()
+            .filter(move |each| {
+                self.triviality(Kind::from((tree.table, *each))) == Triviality::Significant
+            })
     }
 
     fn before(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count {
         Count::from(
             self.siblings(tree, at)
                 .take_while(|each| *each != at)
-                .filter(|each| self.matching(wanted, syntax::kind(tree, *each)) == Match::Wanted)
+                .filter(|each| {
+                    self.matching(wanted, Kind::from((tree.table, *each))) == Match::Wanted
+                })
                 .count(),
         )
     }
@@ -79,7 +88,9 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
     fn among(&self, tree: &WalkedTree<'_>, at: Position, wanted: WantedSibling) -> Count {
         Count::from(
             self.siblings(tree, at)
-                .filter(|each| self.matching(wanted, syntax::kind(tree, *each)) == Match::Wanted)
+                .filter(|each| {
+                    self.matching(wanted, Kind::from((tree.table, *each))) == Match::Wanted
+                })
                 .count(),
         )
     }
@@ -89,7 +100,7 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
             self.siblings(tree, at)
                 .skip_while(|each| *each != at)
                 .skip(1)
-                .filter(|each| syntax::is_token(tree, *each) == Leaf::Node)
+                .filter(|each| Leaf::from((tree.table, *each)) == Leaf::Node)
                 .count(),
         )
     }
@@ -98,7 +109,7 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
         self.siblings(tree, at)
             .take_while(|each| *each != at)
             .last()
-            .map(|each| syntax::kind(tree, each))
+            .map(|each| Kind::from((tree.table, each)))
     }
 
     fn first(&self, tree: &WalkedTree<'_>, at: Position) -> Standing {
@@ -118,9 +129,14 @@ impl<I: Instruments> SiblingsServicePort for SiblingsService<I> {
     }
 
     fn opening(&self, tree: &WalkedTree<'_>, list: Position) -> Option<Token> {
-        let first = syntax::children(tree, list)
-            .find(|each| self.triviality(syntax::kind(tree, *each)) == Triviality::Significant)?;
-        match syntax::kind(tree, first) {
+        let first = Element::from((tree.table, list))
+            .children
+            .iter()
+            .copied()
+            .find(|each| {
+                self.triviality(Kind::from((tree.table, *each))) == Triviality::Significant
+            })?;
+        match Kind::from((tree.table, first)) {
             Kind::Token(spelled @ (Token::Lparen | Token::Lbrace | Token::Lbrack)) => Some(spelled),
             Kind::Token(_) | Kind::Node(_) | Kind::Extra(_) => None,
         }

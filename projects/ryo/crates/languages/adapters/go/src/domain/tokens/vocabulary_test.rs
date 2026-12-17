@@ -1,4 +1,5 @@
 //! The `tokens` vocabulary cases.
+
 use super::constants::STANDARD;
 use super::types::Token;
 use crate::cases;
@@ -6,7 +7,6 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use strum::EnumCount as _;
-
 /// What a row asks: a token's name, how many tokens there are, or the standard.
 type Input = Question;
 /// The answer, as text.

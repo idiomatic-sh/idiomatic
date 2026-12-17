@@ -1,4 +1,5 @@
 //! Read Go requirements and their mapping owners from the file tree.
+
 use super::interface::ModuleLinesServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
@@ -6,11 +7,16 @@ use crate::domain::literals::interface::LiteralTextServicePort;
 use crate::domain::literals::types::{Unquoted, Written as LiteralText};
 use crate::domain::modules::constants::{QUOTES, REQUIRE_VERB};
 use crate::domain::modules::types::{ModuleMapping, RequiredLine, Verb};
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
-use ryo_language::{Instruments, Integer, MappingKind, PointName, Position};
+use crate::domain::syntax::types::Text;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::MappingKind;
+use ryo_language::PointName;
+use ryo_language::Position;
 use std::borrow::Cow;
-
 /// Per-worker interpretation of go.mod words.
 #[derive(Clone)]
 pub(super) struct ModuleLinesService<I, L> {
@@ -21,8 +27,11 @@ pub(super) struct ModuleLinesService<I, L> {
 }
 /// The words of the `go.mod` element at `at`, in order: its children that are words.
 fn words<'a>(tree: &'a WalkedTree<'_>, at: Position) -> impl Iterator<Item = Position> + 'a {
-    syntax::children(tree, at)
-        .filter(move |each| syntax::kind(tree, *each) == Kind::Extra(Extra::ModWord))
+    Element::from((tree.table, at))
+        .children
+        .iter()
+        .copied()
+        .filter(move |each| Kind::from((tree.table, *each)) == Kind::Extra(Extra::ModWord))
 }
 
 impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesService<I, L> {
@@ -47,11 +56,11 @@ impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesService<I, L> {
 
     /// Parse a requirement and its ordinal inside the enclosing mapping.
     fn required_at(&self, tree: &WalkedTree<'_>, at: Position) -> Option<RequiredLine> {
-        if syntax::kind(tree, at) != Kind::Extra(Extra::ModLine) {
+        if Kind::from((tree.table, at)) != Kind::Extra(Extra::ModLine) {
             return None;
         }
-        let owner = syntax::parent(tree, at);
-        let in_block = syntax::kind(tree, owner) == Kind::Extra(Extra::ModLineBlock);
+        let owner = Element::from((tree.table, at)).parent;
+        let in_block = Kind::from((tree.table, owner)) == Kind::Extra(Extra::ModLineBlock);
         if in_block && self.verb_of(tree, owner) != Verb::Require {
             return None;
         }
@@ -62,10 +71,13 @@ impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesService<I, L> {
         let mut written_words = words(tree, at).skip(skipped);
         let path = written_words.next()?;
         let version = written_words.next();
-        let earlier = syntax::children(tree, owner)
+        let earlier = Element::from((tree.table, owner))
+            .children
+            .iter()
+            .copied()
             .take_while(|each| *each != at)
             .filter(|each| {
-                syntax::kind(tree, *each) == Kind::Extra(Extra::ModLine)
+                Kind::from((tree.table, *each)) == Kind::Extra(Extra::ModLine)
                     && (in_block || self.verb_of(tree, *each) == Verb::Require)
             })
             .count();
@@ -95,7 +107,7 @@ impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesServicePort
         self.instruments.measure_pulls(point, lines)
     }
     fn word_text<'a>(&self, tree: &WalkedTree<'a>, at: Position) -> Unquoted<'a> {
-        let spelled = syntax::written(tree, at).0;
+        let spelled = Text::from((tree.table, tree.source, at)).0;
         if spelled.starts_with(QUOTES) {
             self.literals
                 .unquoted(LiteralText(spelled))
@@ -106,7 +118,7 @@ impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesServicePort
     }
 
     fn mapping_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ModuleMapping> {
-        let found = syntax::kind(tree, at);
+        let found = Kind::from((tree.table, at));
         if found == Kind::Extra(Extra::ModFile) {
             Some(ModuleMapping {
                 kind: MappingKind::Implicit,
@@ -117,7 +129,7 @@ impl<I: Instruments, L: LiteralTextServicePort> ModuleLinesServicePort
         {
             Some(ModuleMapping {
                 kind: MappingKind::Standard,
-                owner: syntax::parent(tree, at),
+                owner: Element::from((tree.table, at)).parent,
             })
         } else {
             None

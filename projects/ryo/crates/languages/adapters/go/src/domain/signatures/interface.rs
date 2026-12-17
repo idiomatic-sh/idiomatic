@@ -1,7 +1,8 @@
 //! Stream the rows of a Go relation.
-use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use ryo_language::{FunctionRow, ParameterRow};
 
+use crate::domain::file_view::types::{WalkWords, WalkedTree};
+use ryo_language::FunctionRow;
+use ryo_language::ParameterRow;
 /// Stream the rows of the requested relation in syntax order.
 pub(crate) trait SignaturesServicePort {
     /// Stream function rows from one Go file.

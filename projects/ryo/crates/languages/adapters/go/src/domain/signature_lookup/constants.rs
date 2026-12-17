@@ -1,7 +1,6 @@
 //! The words of the `signature_lookup` concept: what a parameter is in Go's own words.
 
 use super::types::SignatureRefinement;
-
 /// The receiver of a method.
 pub(crate) const RECEIVER: SignatureRefinement = SignatureRefinement("receiver");
 /// A parameter.

@@ -1,7 +1,6 @@
 //! The words of the `modules` concept: the names of the files and the words of the paths they declare.
 
-use ryo_language::ManifestName;
-
+use ryo_language::author::types::ManifestName;
 /// The manifest filenames Go reads for project resolution.
 pub(crate) const MANIFESTS: &[ManifestName] = &[
     ManifestName::literal(b"go.mod"),

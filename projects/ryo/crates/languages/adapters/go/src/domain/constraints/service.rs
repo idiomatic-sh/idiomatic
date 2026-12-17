@@ -1,4 +1,5 @@
 //! Implementation of `ConstraintsServicePort`: classifies Go `//go:build` and `// +build` build constraint lines.
+
 use super::constants::{
     GO_BUILD, GO_BUILD_KIND, NEWLINE, PLUS_BUILD, SLASH_SLASH, SLASH_STAR, STAR_SLASH,
 };
@@ -6,11 +7,16 @@ use super::interface::ConstraintsServicePort;
 use super::types::{At, BlockComment, Constraint, ConstraintBytes, Content, Ending};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNamesServicePort;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
+use crate::domain::syntax::types::Text;
 use crate::domain::tokens::types::Token;
-use ryo_language::{DirectiveRow, Instruments, NameText, PointName, Position};
-
+use ryo_language::DirectiveRow;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
 /// Classifies build constraints for the worker.
 pub(super) struct ConstraintsService<I, N> {
     /// Worker recorder.
@@ -170,8 +176,10 @@ impl<I: Instruments, N: GoNamesServicePort> ConstraintsServicePort for Constrain
 
     fn constraint_at(&self, tree: &WalkedTree<'_>, at: Position) -> Constraint {
         let (start, end) = (
-            usize::try_from(u32::from(syntax::start_at(tree, at))).unwrap_or(usize::MAX),
-            usize::try_from(u32::from(syntax::end_at(tree, at))).unwrap_or(usize::MAX),
+            usize::try_from(u32::from(Element::from((tree.table, at)).span.start))
+                .unwrap_or(usize::MAX),
+            usize::try_from(u32::from(Element::from((tree.table, at)).span.end))
+                .unwrap_or(usize::MAX),
         );
         let source = <&[u8]>::from(tree.source);
         let text = ConstraintBytes(source.get(start..end).unwrap_or_default());
@@ -199,11 +207,11 @@ impl<I: Instruments, N: GoNamesServicePort> ConstraintsServicePort for Constrain
                     return None;
                 }
                 // Check placement on source bytes, then derive both fields from the token text.
-                let line = syntax::written(tree, at).0;
+                let line = Text::from((tree.table, tree.source, at)).0;
                 let kind = self.written(ConstraintBytes(line.as_bytes()));
                 Some(DirectiveRow {
                     file: tree.file,
-                    span: syntax::span_of(tree, at),
+                    span: Element::from((tree.table, at)).span,
                     kind: self.names.named(words, self.kind_of(kind)),
                     text: self.names.named(words, self.argument(NameText::from(line))),
                 })

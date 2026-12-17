@@ -1,17 +1,50 @@
 //! Verifies that the instrumented provider enters and leaves
 //! every Go point in strict LIFO pairs across
 //! Go source walks, `go.mod` walks, and declined walks.
-use super::contract;
-use super::tables_fake::{Collect, ColumnSink};
-use ryo_language::{
-    ByteSlice, Bytes, Catalog as _, CatalogService, CellWord, ColumnNumber, Demand, FactAnswer,
-    FieldRequest, FileId, FilePath, FillExtent, GivenProjectInventory, Instruments, LanguageNaming,
-    ManifestFile, ManifestText, MeasurementCount, NoteRequest, ObservedEntries, OutcomeName,
-    PointName, ProjectFileRows, ProjectRequest, ProjectSearchScope, Relation, Repository, RootPath,
-    SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
-};
-use std::sync::{Arc, Mutex};
 
+use super::contract;
+use super::observe::Observe as _;
+use super::observe::QuietKit;
+use super::tables_fake::CheckFile;
+use super::tables_fake::ColumnSink;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellWord;
+use ryo_language::ColumnNumber;
+use ryo_language::Demand;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::project_rows::types::Delivery;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+use std::sync::{Arc, Mutex};
 /// Expected Go measurement point names.
 const EXPECTED_POINTS: &[&str] = &["go.walk.syntax", "go.walk.tree", "go.walk.finished"];
 
@@ -291,45 +324,14 @@ fn check_batches<const N: usize>(
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    linked
-        .walk()
-        .open()
-        .visit(request, &mut Symbols::default(), &mut |file, _| {
-            for ((relation, ..), count) in batches.into_iter().zip(counts) {
-                let demand = contract::all_columns(CatalogService.kinds(relation).len());
-                let mut ordinary = ColumnSink::default();
-                let answer = file
-                    .facts
-                    .fill(relation, &demand, file.fact_words, &mut ordinary);
-                assert_eq!(
-                    answer,
-                    FactAnswer::Answered(FillExtent::Asked),
-                    "ordinary {relation:?}"
-                );
-                assert_eq!(
-                    ordinary.columns.first().map(Vec::len),
-                    Some(count),
-                    "all sites for {relation:?}"
-                );
-                // A module key must still return every row for these whole-only readers.
-                let key = Demand::Key {
-                    column: ColumnNumber::from(0_u32),
-                    key: CellWord::from(0_u64),
-                };
-                let mut keyed = ColumnSink::default();
-                let fallback = file.facts.fill(relation, &key, file.fact_words, &mut keyed);
-                assert_eq!(
-                    fallback,
-                    FactAnswer::Answered(FillExtent::Whole),
-                    "keyed fallback for {relation:?}"
-                );
-                assert_eq!(
-                    ordinary.columns, keyed.columns,
-                    "keyed rows differ for {relation:?}"
-                );
-            }
-        })
-        .map_err(|err| format!("file batch walk failed: {err:?}"))?;
+
+    super::tables_fake::check_file(
+        &mut linked.as_ref().walk.open(),
+        request,
+        &mut Symbols::default(),
+        Batches { batches, counts },
+    )
+    .map_err(|err| format!("file batch walk failed: {err:?}"))?;
     let events = log.snapshot()?;
     for ((relation, point, item), count) in batches.into_iter().zip(counts) {
         assert_batch_boundaries(&events, point, item);
@@ -425,7 +427,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let linked = contract::provider(log.clone())
         .map_err(|err| format!("ryo_go::factory::new failed: {err}"))?;
 
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     let sources: [(&str, &[u8]); 3] = [
@@ -498,8 +500,8 @@ fn check_link_demand(sources: &[(&str, &[u8]); 3], notes: &[Bytes]) -> Result<()
                 .to_owned(),
         ),
     };
-    let slices: Vec<_> = notes.iter().map(Bytes::as_slice).collect();
-    let mut batch = ProjectFileRows::new();
+    let slices: Vec<_> = notes.iter().map(ByteSlice::from).collect();
+    let mut batch = ProjectFileRows::default();
     for (relation, points) in [
         (Relation::FilePackage, &[DEMAND][..]),
         (Relation::SourceDependency, &[DEMAND, LINK][..]),
@@ -518,18 +520,22 @@ fn check_link_demand(sources: &[(&str, &[u8]); 3], notes: &[Bytes]) -> Result<()
             search_scope: &ProjectSearchScope::default(),
             observed_entries: &ObservedEntries::default(),
         };
-        let mut out = Collect::default();
+        let mut out = super::tables_fake::collect();
         let resolved = linked
-            .project()
+            .as_ref()
+            .project
+            .as_ref()
             .project(&req, &mut Symbols::default(), &mut batch)
             .map_err(|err| format!("select {relation:?}: {err}"))?;
-        batch.drain_into(&mut out);
+        let _delivered = Delivery::from((&mut batch, &mut out));
         assert!(
             resolved.refused.is_empty(),
             "unexpected project refusal for {relation:?}"
         );
         assert!(
-            out.rows.get(&relation).is_some_and(|rows| !rows.is_empty()),
+            out.rows()
+                .get(&relation)
+                .is_some_and(|rows| !rows.is_empty()),
             "missing {relation:?} rows"
         );
         let observed: Vec<_> = log
@@ -574,7 +580,7 @@ fn check_shape_productions() -> Result<(), String> {
     const SWITCH: &str = "ryo_go::domain::statements::service::StatementsService.type_switch";
     let log = PointLog::default();
     let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
-    let mut worker = linked.walk().open();
+    let mut worker = linked.as_ref().walk.as_ref().open();
     let sources = [
         &b"package p\nvar x, /* second */ y int = 3, 4\n"[..],
         &b"package p\ntype I interface{ M() }\nfunc (r T) F(x any){switch t:=x.(type){case int: _=t}}\nfunc G(){}\n"[..]
@@ -635,4 +641,60 @@ fn check_shape_productions() -> Result<(), String> {
         "two names and a type before the initializers, then only the matching syntax constructs"
     );
     Ok(())
+}
+
+/// Inputs and observations for a single batches visit.
+struct Batches<const N: usize> {
+    /// Relation and expected instrumentation names.
+    batches: [(Relation, &'static str, &'static str); N],
+    /// Expected counts per operation.
+    counts: [usize; N],
+}
+impl<const N: usize> CheckFile for Batches<N> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self { batches, counts } = self;
+
+        for ((relation, ..), count) in batches.into_iter().zip(counts) {
+            let demand = contract::all_columns(
+                ryo_replay::provider::catalog(QuietKit)
+                    .kinds(relation)
+                    .len(),
+            );
+            let mut ordinary = ColumnSink::default();
+            let answer =
+                super::tables_fake::fill(facts, relation, &demand, file.fact_words, &mut ordinary);
+            assert_eq!(
+                answer,
+                FactAnswer::Answered(FillExtent::Asked),
+                "ordinary {relation:?}"
+            );
+            assert_eq!(
+                ordinary.columns.first().map(Vec::len),
+                Some(count),
+                "all sites for {relation:?}"
+            );
+            // A module key must still return every row for these whole-only readers.
+            let key = Demand::Key {
+                column: ColumnNumber::from(0_u32),
+                key: CellWord::from(0_u64),
+            };
+            let mut keyed = ColumnSink::default();
+            let fallback =
+                super::tables_fake::fill(facts, relation, &key, file.fact_words, &mut keyed);
+            assert_eq!(
+                fallback,
+                FactAnswer::Answered(FillExtent::Whole),
+                "keyed fallback for {relation:?}"
+            );
+            assert_eq!(
+                ordinary.columns, keyed.columns,
+                "keyed rows differ for {relation:?}"
+            );
+        }
+    }
 }

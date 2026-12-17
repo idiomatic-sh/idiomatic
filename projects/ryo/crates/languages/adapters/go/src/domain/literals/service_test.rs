@@ -1,11 +1,11 @@
 //! The `literals` service's cases: a string literal is the text it stands for, as `strconv.Unquote` reads it.
+
 use super::interface::{LiteralTextServicePort as _, LiteralsServicePort};
 use super::types::{DecodedString, StringOccurrence, Unquoted, Written};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
-
 /// A string literal as a file writes it.
 type Input = &'static str;
 /// The text it stands for; nothing for a literal that is no text.

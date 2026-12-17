@@ -1,13 +1,19 @@
 //! Implementation of `SpecsServicePort`.
+
 use super::interface::SpecsServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::ChildNodes;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
-use ryo_language::{Instruments, PointName, Position, ResolvesRow, Symbol};
-
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ResolvesRow;
+use ryo_language::Symbol;
 /// Project rows using the worker's specs lookup.
 pub(super) struct SpecsService<I, R, N> {
     /// Recorder for delivery through the last row.
@@ -45,8 +51,8 @@ impl<I: Instruments, R: SpecLookupServicePort, N: GoNamesServicePort> SpecsServi
         declaration: Position,
         name: Symbol,
     ) -> Option<Position> {
-        syntax::nodes(tree, declaration).find(|each| {
-            syntax::kind(tree, *each) == Kind::Node(Node::TypeSpec)
+        ChildNodes::from((tree.table, declaration)).find(|each| {
+            Kind::from((tree.table, *each)) == Kind::Node(Node::TypeSpec)
                 && self.name_of_spec(tree, symbols, *each) == Some(name)
         })
     }
@@ -59,12 +65,14 @@ impl<I: Instruments, R: SpecLookupServicePort, N: GoNamesServicePort> SpecsServi
         scope: Position,
         name: Symbol,
     ) -> Option<Position> {
-        syntax::nodes(tree, scope).find_map(|each| match syntax::kind(tree, each) {
-            Kind::Node(Node::GenDecl) => self.spec_named(tree, symbols, each, name),
-            Kind::Node(Node::DeclStmt) => syntax::nodes(tree, each)
-                .filter(|inner| syntax::kind(tree, *inner) == Kind::Node(Node::GenDecl))
-                .find_map(|inner| self.spec_named(tree, symbols, inner, name)),
-            Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
+        ChildNodes::from((tree.table, scope)).find_map(|each| {
+            match Kind::from((tree.table, each)) {
+                Kind::Node(Node::GenDecl) => self.spec_named(tree, symbols, each, name),
+                Kind::Node(Node::DeclStmt) => ChildNodes::from((tree.table, each))
+                    .filter(|inner| Kind::from((tree.table, *inner)) == Kind::Node(Node::GenDecl))
+                    .find_map(|inner| self.spec_named(tree, symbols, inner, name)),
+                Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
+            }
         })
     }
 
@@ -77,10 +85,10 @@ impl<I: Instruments, R: SpecLookupServicePort, N: GoNamesServicePort> SpecsServi
         name: Symbol,
     ) -> Option<Position> {
         let mut above = at;
-        while syntax::parent(tree, above) != above {
-            above = syntax::parent(tree, above);
+        while Element::from((tree.table, above)).parent != above {
+            above = Element::from((tree.table, above)).parent;
             if matches!(
-                syntax::kind(tree, above),
+                Kind::from((tree.table, above)),
                 Kind::Node(Node::File | Node::BlockStmt)
             ) && let Some(found) = self.declares_type(tree, symbols, above, name)
             {
@@ -112,12 +120,12 @@ impl<I: Instruments, R: SpecLookupServicePort, N: GoNamesServicePort> SpecsServi
                 let name = self.names.name_of(tree, words, typed)?;
                 let definition = self.binding_of(tree, words, at, name)?;
                 Some(ResolvesRow {
-                    occurrence: syntax::node_cell(tree, at),
+                    occurrence: self.names.node(tree, at),
                     owner: self.specs.holder(tree, at),
                     name,
-                    definition: syntax::node_cell(tree, definition),
+                    definition: self.names.node(tree, definition),
                     file: tree.file,
-                    span: syntax::span_of(tree, at),
+                    span: Element::from((tree.table, at)).span,
                 })
             })
     }

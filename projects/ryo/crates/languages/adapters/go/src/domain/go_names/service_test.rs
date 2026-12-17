@@ -1,20 +1,25 @@
 //! Verify Go name resolution and row projection through the worker's contract.
+
 use super::interface::GoNamesServicePort;
 use super::types::{Blankness, Dottedness, Unresolved};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::GoFillScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
-use ryo_language::{
-    CallArgumentRow, Flag, Integer, NameText, StaticCallRow, StaticImportRow, StringLiteralRow,
-    Terms as _, TermsService, UnknownReason,
-};
-
+use ryo_language::CallArgumentRow;
+use ryo_language::Element;
+use ryo_language::Flag;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::StaticCallRow;
+use ryo_language::StaticImportRow;
+use ryo_language::StringLiteralRow;
+use ryo_language::TermsServicePort as _;
+use ryo_language::UnknownReason;
 type Input = Unresolved;
 type Value = u8;
 type Failure = ();
@@ -44,7 +49,10 @@ fn subject(reason: Input) -> Value {
     let service = crate::fixtures::contracts::names();
     let symbol = service.unknown(reason);
     (32..=37)
-        .find(|&code| TermsService.unknown_symbol(UnknownReason::from(code)) == symbol)
+        .find(|&code| {
+            ryo_replay::provider::terms(QuietKit).unknown_symbol(UnknownReason::from(code))
+                == symbol
+        })
         .expect("Go unknown reason")
 }
 
@@ -53,11 +61,11 @@ fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
     check(&super::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        TermsService,
+        ryo_replay::provider::dictionaries(QuietKit),
+        ryo_replay::provider::terms(QuietKit),
         crate::domain::string_token::factory::new(QuietKit),
         crate::domain::literals::factory::new(QuietKit),
-        crate::domain::scope_lookup::factory::new(QuietKit),
+        crate::domain::scope_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
     ));
 }
 
@@ -80,42 +88,42 @@ fn check(service: &impl GoNamesServicePort) {
     let doc = reading::position(&tree, Kind::Token(Token::Comment), 0);
     assert_eq!(service.comment_text(&tree, &words, doc), comment);
     assert_eq!(service.documentation(&tree, doc), Flag::Raised);
-    let root = syntax::node_cell(&tree, node(Node::File, 0));
-    let owner = syntax::node_cell(&tree, function);
+    let root = reading::node_cell(&tree, node(Node::File, 0));
+    let owner = reading::node_cell(&tree, function);
     let imported = StaticImportRow {
-        occurrence: syntax::node_cell(&tree, import),
+        occurrence: reading::node_cell(&tree, import),
         owner: root,
         binding: alias,
         target: path,
         file: tree.file,
-        span: syntax::span_of(&tree, import),
+        span: Element::from((tree.table, import)).span,
     };
     let invocation = StaticCallRow {
-        occurrence: syntax::node_cell(&tree, call),
+        occurrence: reading::node_cell(&tree, call),
         owner,
         target: callee,
         file: tree.file,
-        span: syntax::span_of(&tree, selector),
+        span: Element::from((tree.table, selector)).span,
     };
     let passed = CallArgumentRow {
-        call: syntax::node_cell(&tree, call),
+        call: reading::node_cell(&tree, call),
         position: Integer::from(0_i64),
-        expression: syntax::node_cell(&tree, x),
+        expression: reading::node_cell(&tree, x),
         passes: argument,
         file: tree.file,
-        span: syntax::span_of(&tree, x),
+        span: Element::from((tree.table, x)).span,
     };
     let quoted = StringLiteralRow {
-        occurrence: syntax::node_cell(&tree, literal),
+        occurrence: reading::node_cell(&tree, literal),
         owner: root,
         value: path,
         file: tree.file,
-        span: syntax::span_of(&tree, literal),
+        span: Element::from((tree.table, literal)).span,
         import: Flag::Raised,
     };
     assert_eq!(
         service.unknown(Unresolved::NotText),
-        TermsService.unknown_symbol(UnknownReason::from(35))
+        ryo_replay::provider::terms(QuietKit).unknown_symbol(UnknownReason::from(35))
     );
     assert_eq!(service.named(&words, NameText::from("fmt")), path);
     assert_eq!(service.name_of(&tree, &words, x), Some(argument));

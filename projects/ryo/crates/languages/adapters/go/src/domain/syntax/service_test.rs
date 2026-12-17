@@ -1,24 +1,36 @@
 //! The `syntax` service's cases.
+
+use super::types;
 use super::types::{Kind, Rootness, SiblingOrder};
-use super::{service, types};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::WalkedTree;
+
 use crate::domain::nodes::types::Node;
 use crate::domain::roles::interface::RolesServicePort;
 use crate::domain::roles::types::AstField;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{
-    ByteSlice, CellsService, Count, FieldCode, FieldNames, FileId, FileTrees, FixedNames, KindBits,
-    NameText, NodeId, Offset, Position, TreeRead, TreeWrite as _, WalkKinds, WalkVocabulary,
-};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::KindBits;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_replay::PointProbe;
 use std::collections::BTreeSet;
 use strum::IntoEnumIterator as _;
-
 /// What a row asks of the service.
 #[derive(Clone, Copy, Debug)]
 enum Question {
@@ -38,7 +50,7 @@ enum Question {
     Unnumbered,
     /// Whether the kinds are named as `go/ast` and `go/token` name them, in kebab case.
     Standard,
-    /// Writes a minimal tree through `GoTreeWriter` and checks `kind`, `is_root`, and `before`.
+    /// Writes a minimal tree through the worker writer and checks `kind`, `is_root`, and `before`.
     WrittenTree,
 }
 
@@ -166,7 +178,7 @@ fn subject(question: Input) -> Value {
             .to_string()
         }
         Question::WrittenTree => {
-            let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+            let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
             let builder = TreeRead::writer(&mut table, Count::from(types::kinds().count()));
             builder.enter_node(
                 types::kind_bits(Kind::Node(Node::File)),
@@ -187,17 +199,13 @@ fn subject(question: Input) -> Value {
             );
             builder.leave_node(Offset::from(9_u32));
             let built = TreeRead::finished(builder).as_ref();
-            let tree = WalkedTree {
-                table: built,
-                source: ByteSlice::from(b"package p".as_slice()),
-                file: FileId::from(0_u32),
-            };
+
             let root = Position::from(0_u32);
             let first = Position::from(1_u32);
             let second = Position::from(2_u32);
-            let ok = service::kind(&tree, root) == Kind::Node(Node::File)
-                && service::is_root(&tree, root) == Rootness::Root
-                && service::before(&tree, first, second) == SiblingOrder::Before;
+            let ok = Kind::from((built, root)) == Kind::Node(Node::File)
+                && Rootness::from((built, root)) == Rootness::Root
+                && SiblingOrder::from((built, first, second)) == SiblingOrder::Before;
             ok.to_string()
         }
     };
@@ -206,7 +214,7 @@ fn subject(question: Input) -> Value {
 
 /// Compare the complete ordered vocabulary with the independent replay answer.
 fn check(service: &impl SyntaxServicePort) {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
     let builder = TreeRead::writer(&mut tree, Count::from(147_usize));
     let field = FieldCode::from(0_u16);
     let start = Offset::from(0_u32);
@@ -233,11 +241,8 @@ fn check(service: &impl SyntaxServicePort) {
     let point = PointProbe::new(name);
     let reader = super::factory::new(
         point.worker().at_point(name),
-        CellsService,
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-            point.worker().at_point(name),
-        ))
-        .clone(),
+        ryo_replay::provider::cells(point.worker().at_point(name)),
+        FileTrees::lookup(&ryo_replay::provider::trees(point.worker().at_point(name))).clone(),
         crate::domain::roles::factory::new(
             point.worker().at_point(name),
             crate::domain::siblings::factory::new(point.worker().at_point(name)),
@@ -275,8 +280,8 @@ fn check(service: &impl SyntaxServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        CellsService,
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_replay::provider::cells(QuietKit),
+        FileTrees::lookup(&ryo_replay::provider::trees(QuietKit)).clone(),
         crate::domain::roles::factory::new(
             QuietKit,
             crate::domain::siblings::factory::new(QuietKit),
@@ -293,11 +298,9 @@ fn succeeds() {
             .verify_once(|| {
                 check(&super::factory::new(
                     point.worker().at_point(name),
-                    CellsService,
-                    FileTrees::lookup(&ryo_language::testing::trees::factory::new(
-                        point.worker().at_point(name),
-                    ))
-                    .clone(),
+                    ryo_replay::provider::cells(point.worker().at_point(name)),
+                    FileTrees::lookup(&ryo_replay::provider::trees(point.worker().at_point(name)))
+                        .clone(),
                     crate::domain::roles::factory::new(
                         point.worker().at_point(name),
                         crate::domain::siblings::factory::new(point.worker().at_point(name)),

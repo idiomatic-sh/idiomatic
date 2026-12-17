@@ -1,6 +1,9 @@
 //! The types of the `signature_lookup` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-use ryo_language::{Integer, ParameterKind, Position, Symbol};
 
+use ryo_language::Integer;
+use ryo_language::ParameterKind;
+use ryo_language::Position;
+use ryo_language::Symbol;
 /// The parts of a function, each the element that holds it. The trees are those of `go/ast` nested by the bytes they span, so the
 /// name, the receiver and the lists of a declaration are all under its `FuncType`, which starts at `func`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

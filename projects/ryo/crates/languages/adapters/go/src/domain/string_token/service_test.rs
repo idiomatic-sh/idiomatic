@@ -1,4 +1,5 @@
 //! Exercise literal token lookup on string and numeric declarations.
+
 use super::interface::StringTokenServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -7,7 +8,6 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
-
 type Input = &'static [u8];
 type Value = bool;
 type Failure = ();

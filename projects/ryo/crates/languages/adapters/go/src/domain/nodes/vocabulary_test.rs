@@ -1,4 +1,5 @@
 //! The `nodes` vocabulary cases.
+
 use super::constants::STANDARD;
 use super::types::Node;
 use crate::cases;
@@ -6,7 +7,6 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use strum::EnumCount as _;
-
 /// What a row asks: a node's name, how many nodes there are, or the standard.
 type Input = Question;
 /// The answer, as text.

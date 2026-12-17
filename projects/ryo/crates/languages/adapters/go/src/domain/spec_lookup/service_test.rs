@@ -1,21 +1,25 @@
 //! Tests for `SpecLookupService`.
+
 use super::interface::SpecLookupServicePort;
 use super::types::{Declares, Underlying};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::modfile::interface::TreeOutputServicePort as _;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
-use ryo_language::{
-    ByteSlice, Cells as _, CellsService, Count, FileId, FileTrees, Offset, Position, TreeRead,
-};
-
+use ryo_language::CellsServicePort as _;
+use ryo_language::Count;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 type Input = Token;
 type Value = (Option<Declares>, Underlying);
 type Failure = ();
@@ -28,21 +32,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(keyword: Input) -> Value {
-    let service = super::factory::new(QuietKit);
-    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let service = super::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit));
+    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
-    let mut out = GoTreeWriter {
-        builder: &mut *builder,
-    };
+    let out = &mut *builder;
     out.enter(Kind::Node(Node::GenDecl), Offset::from(0_u32));
-    out.token(
+    out.emit_token(
         Kind::Token(keyword),
         Offset::from(0_u32),
         Offset::from(4_u32),
         None,
     );
     out.enter(Kind::Node(Node::TypeSpec), Offset::from(5_u32));
-    out.token(
+    out.emit_token(
         Kind::Token(Token::Assign),
         Offset::from(7_u32),
         Offset::from(8_u32),
@@ -65,7 +67,10 @@ fn subject(keyword: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit));
+    check(&super::factory::new(
+        QuietKit,
+        ryo_replay::provider::cells(QuietKit),
+    ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
@@ -95,6 +100,6 @@ fn check(service: &impl SpecLookupServicePort) {
     assert_eq!(service.written_as_type(&tree, ident(6)), Some(ident(6)));
     assert_eq!(
         service.holder(&tree, ident(3)),
-        CellsService.node_id(tree.file, alias)
+        ryo_replay::provider::cells(QuietKit).node_id(tree.file, alias)
     );
 }

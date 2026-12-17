@@ -2,7 +2,6 @@
 //! file are these types; the port `notes` writes them as bytes and reads them back.
 
 use ryo_language::Offset;
-
 /// An import path as the code writes it, decoded: `fmt`, `example.com/app/internal/store`.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ImportPath(pub Box<str>);

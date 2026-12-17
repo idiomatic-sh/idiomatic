@@ -1,8 +1,11 @@
 //! Implementation of `ManifestsServicePort` for Go project demand classification.
+
 use super::interface::{LinksDemand, ManifestsServicePort};
 use crate::domain::modules::constants::MANIFESTS;
-use ryo_language::{Instruments, ManifestName, PointName, Relation};
-
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::author::types::ManifestName;
 /// Select project phases with the instruments chosen at provider composition.
 #[derive(Debug)]
 pub(super) struct ManifestsService<I> {

@@ -1,15 +1,17 @@
 //! Verify specs against parsed Go source.
+
 use super::interface::SpecsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::GoFillScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
-use ryo_language::{Dictionaries, FrozenDictionary, ResolvesRow};
-
+use ryo_language::Element;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::ResolvesRow;
 type Input = &'static [u8];
 type Value = usize;
 type Failure = ();
@@ -32,7 +34,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        crate::domain::spec_lookup::factory::new(QuietKit),
+        crate::domain::spec_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
         crate::fixtures::contracts::names(),
     ));
     cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
@@ -41,14 +43,14 @@ fn succeeds() {
 fn subject(source: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
-        crate::domain::spec_lookup::factory::new(QuietKit),
+        crate::domain::spec_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
         crate::fixtures::contracts::names(),
     );
     let table = reading::tree_of(source);
     let tree = reading::walked(table.as_ref(), source);
 
     let mut dictionary = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_replay::provider::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut scratch = GoFillScratch::default();
@@ -71,12 +73,12 @@ fn check(projection: &impl SpecsServicePort) {
 
     let occurrence = node(Node::Ident, 3);
     let resolved = ResolvesRow {
-        occurrence: syntax::node_cell(&tree, occurrence),
-        owner: syntax::node_cell(&tree, node(Node::File, 0)),
+        occurrence: reading::node_cell(&tree, occurrence),
+        owner: reading::node_cell(&tree, node(Node::File, 0)),
         name,
-        definition: syntax::node_cell(&tree, node(Node::TypeSpec, 0)),
+        definition: reading::node_cell(&tree, node(Node::TypeSpec, 0)),
         file: tree.file,
-        span: syntax::span_of(&tree, occurrence),
+        span: Element::from((tree.table, occurrence)).span,
     };
     assert_eq!(
         projection.resolves_rows(&tree, &words).collect::<Vec<_>>(),

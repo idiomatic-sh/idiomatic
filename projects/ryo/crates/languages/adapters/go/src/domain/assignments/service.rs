@@ -1,15 +1,21 @@
 //! Implementation of `AssignmentsServicePort`.
+
 use super::interface::AssignmentsServicePort;
 use super::types::Operator;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::string_token::interface::StringTokenServicePort;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::ChildNodes;
+use crate::domain::syntax::types::ChildTokens;
 use crate::domain::syntax::types::{Kind, SiblingOrder};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
-use ryo_language::{AssignsRow, Instruments, PointName, Position};
-
+use ryo_language::AssignsRow;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 /// Whether `token` is the operator of an assignment: `=`, `:=` or an operator with `=`.
 fn assigns(token: Token) -> Option<Token> {
     matches!(
@@ -57,7 +63,7 @@ impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort> Assig
     for AssignmentsService<I, T, C>
 {
     fn operator(&self, tree: &WalkedTree<'_>, at: Position) -> Option<Operator> {
-        syntax::tokens(tree, at)
+        ChildTokens::from((tree.table, at))
             .find_map(|each| assigns(each.token).map(|token| Operator { at: each.at, token }))
     }
 
@@ -66,15 +72,19 @@ impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort> Assig
         tree: &'a WalkedTree<'_>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        let keyword = (syntax::kind(tree, at) == Kind::Node(Node::RangeStmt))
-            .then(|| syntax::tokens(tree, at).find(|each| each.token == Token::Range))
+        let keyword = (Kind::from((tree.table, at)) == Kind::Node(Node::RangeStmt))
+            .then(|| ChildTokens::from((tree.table, at)).find(|each| each.token == Token::Range))
             .flatten()
             .map(|each| each.at);
         let stop = self.operator(tree, at).map(|each| each.at).filter(|place| {
-            keyword.is_none_or(|range| syntax::before(tree, *place, range) == SiblingOrder::Before)
+            keyword.is_none_or(|range| {
+                SiblingOrder::from((tree.table, *place, range)) == SiblingOrder::Before
+            })
         });
-        syntax::nodes(tree, at).take_while(move |each| {
-            stop.is_some_and(|stop| syntax::before(tree, *each, stop) == SiblingOrder::Before)
+        ChildNodes::from((tree.table, at)).take_while(move |each| {
+            stop.is_some_and(|stop| {
+                SiblingOrder::from((tree.table, *each, stop)) == SiblingOrder::Before
+            })
         })
     }
 
@@ -84,8 +94,10 @@ impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort> Assig
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let stop = self.operator(tree, at).map(|each| each.at);
-        syntax::nodes(tree, at).filter(move |each| {
-            stop.is_some_and(|stop| syntax::before(tree, stop, *each) == SiblingOrder::Before)
+        ChildNodes::from((tree.table, at)).filter(move |each| {
+            stop.is_some_and(|stop| {
+                SiblingOrder::from((tree.table, stop, *each)) == SiblingOrder::Before
+            })
         })
     }
 
@@ -93,16 +105,10 @@ impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort> Assig
         &'a self,
         tree: &'a WalkedTree<'_>,
     ) -> impl Iterator<Item = AssignsRow> + 'a {
-        let measurement = self.instruments.span(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(StatementWriter.statement_rows)
-        )));
-        tree.table[syntax_types::kind_bits(Kind::Node(Node::AssignStmt))]
+        let rows = tree.table[syntax_types::kind_bits(Kind::Node(Node::AssignStmt))]
             .iter()
             .copied()
             .filter(move |&at| {
-                let _span = &measurement;
                 self.operator(tree, at)
                     .is_some_and(|each| matches!(each.token, Token::Assign | Token::Define))
             })
@@ -110,20 +116,33 @@ impl<I: Instruments, T: StringTokenServicePort, C: ScopeLookupServicePort> Assig
                 self.left(tree, at)
                     .zip(self.right(tree, at))
                     .filter_map(move |(binding, value)| {
-                        if syntax::kind(tree, binding) != Kind::Node(Node::Ident)
+                        if Kind::from((tree.table, binding)) != Kind::Node(Node::Ident)
                             || self.tokens.string_token(tree, value).is_none()
                         {
                             return None;
                         }
                         Some(AssignsRow {
-                            occurrence: syntax::node_cell(tree, at),
-                            binding: syntax::node_cell(tree, binding),
-                            value: syntax::node_cell(tree, value),
+                            occurrence: self.scopes.node(tree, at),
+                            binding: self.scopes.node(tree, binding),
+                            value: self.scopes.node(tree, value),
                             owner: self.scopes.owner(tree, at),
                             file: tree.file,
-                            span: syntax::span_of(tree, value),
+                            span: Element::from((tree.table, value)).span,
                         })
                     })
+            });
+        // One lazy span covers the projection and closes on exhaustion or drop.
+        let observer = &self.instruments;
+        std::iter::once_with(move || {
+            let scope = observer.span(PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(StatementWriter.statement_rows)
+            )));
+            rows.inspect(move |_| {
+                let _active = &scope;
             })
+        })
+        .flatten()
     }
 }

@@ -1,4 +1,5 @@
 //! Implementation of `StatementsServicePort`: builds `go/ast` statement pieces from a concrete Go tree.
+
 use super::interface::StatementsServicePort;
 use crate::domain::grammar::interface::GrammarServicePort;
 use crate::domain::grammar::types::{Concrete, GrammarForm, Index, Naming, Role};
@@ -6,8 +7,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PiecesServicePort;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Instruments, PointName};
-
+use ryo_language::Instruments;
+use ryo_language::PointName;
 /// Projects statements within the caller's syntax discovery pass.
 #[derive(Debug)]
 pub(super) struct StatementsService<I, G, P> {

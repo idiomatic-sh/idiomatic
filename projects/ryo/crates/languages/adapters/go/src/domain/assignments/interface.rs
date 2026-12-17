@@ -1,8 +1,9 @@
 //! Contract for the `assignments` domain concept.
+
 use super::types::Operator;
 use crate::domain::file_view::types::WalkedTree;
-use ryo_language::{AssignsRow, Position};
-
+use ryo_language::AssignsRow;
+use ryo_language::Position;
 /// Operations for reading the operator and left/right sides of Go assignment and range statements.
 pub(crate) trait AssignmentsServicePort {
     /// Returns the assignment operator token and its position, if present.

@@ -1,4 +1,5 @@
 //! Implementation of `SignaturesServicePort`.
+
 use super::interface::SignaturesServicePort;
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::go_names::interface::GoNamesServicePort;
@@ -7,16 +8,24 @@ use crate::domain::nodes::types::Node;
 use crate::domain::signature_lookup::constants::{PARAMETER, RECEIVER, RESULT, VARIADIC};
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::signature_lookup::types::{Listing, SignatureParam};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::ChildNodes;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
-use ryo_language::{
-    Count, FunctionRow, Instruments, Integer, NameText, ParameterKind, ParameterRow, PointName,
-    Position,
-};
-
+use crate::domain::syntax::types::Leaf;
+use crate::domain::syntax::types::Text;
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FunctionRow;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NameText;
+use ryo_language::ParameterKind;
+use ryo_language::ParameterRow;
+use ryo_language::PointName;
+use ryo_language::Position;
 /// How many nodes a field holds: all its names, and then their type.
 fn held(tree: &WalkedTree<'_>, field: Position) -> Count {
-    Count::from(syntax::nodes(tree, field).count())
+    Count::from(ChildNodes::from((tree.table, field)).count())
 }
 
 /// How many names a field declares: all its nodes but the last, unless it has only one, which is a type.
@@ -62,7 +71,7 @@ impl<I: Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort>
         symbols: &'a WalkWords<'_>,
         field: Position,
     ) -> impl Iterator<Item = SignatureParam> + 'a {
-        let list = syntax::parent(tree, field);
+        let list = Element::from((tree.table, field)).parent;
         let listed = self
             .signatures
             .listing(tree, list)
@@ -79,14 +88,19 @@ impl<I: Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort>
                 Count::from(0_usize)
             }
         };
-        let before = syntax::nodes(tree, list)
+        let before = ChildNodes::from((tree.table, list))
             .take_while(|each| *each != field)
             .fold(Count::from(0_usize), |total, each| {
                 Count::from(usize::from(total) + usize::from(width(tree, each)))
             });
-        let variadic = syntax::child(tree, field, Kind::Node(Node::Ellipsis)).is_some()
-            || syntax::nodes(tree, field)
-                .any(|each| syntax::kind(tree, each) == Kind::Node(Node::Ellipsis));
+        let variadic = Element::from((tree.table, field))
+            .children
+            .iter()
+            .copied()
+            .find(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::Ellipsis))
+            .is_some()
+            || ChildNodes::from((tree.table, field))
+                .any(|each| Kind::from((tree.table, each)) == Kind::Node(Node::Ellipsis));
         (0..usize::from(rows)).filter_map(move |offset| {
             let (listing, callable) = listed?;
             let (kind, word) = match listing {
@@ -98,15 +112,24 @@ impl<I: Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort>
             };
             let (element, name) = if declared_len == 0 {
                 (
-                    syntax::nodes(tree, field).next()?,
+                    ChildNodes::from((tree.table, field)).next()?,
                     self.names.unknown(Unresolved::Unnamed),
                 )
             } else {
-                let element = syntax::nodes(tree, field).nth(offset)?;
+                let element = ChildNodes::from((tree.table, field)).nth(offset)?;
                 (
                     element,
-                    self.names
-                        .named(symbols, syntax::first_token_text(tree, element)?),
+                    self.names.named(
+                        symbols,
+                        Element::from((tree.table, element))
+                            .children
+                            .iter()
+                            .copied()
+                            .find(|each| Leaf::from((tree.table, *each)) == Leaf::Token)
+                            .map(|each| {
+                                NameText::from(Text::from((tree.table, tree.source, each)).0)
+                            })?,
+                    ),
                 )
             };
             Some(SignatureParam {
@@ -141,10 +164,10 @@ impl<I: Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort> Signa
                 let identifier = self.signatures.signature(tree, at).name?;
                 let name = self.names.name_of(tree, words, identifier)?;
                 Some(FunctionRow {
-                    id: syntax::node_cell(tree, at),
+                    id: self.names.node(tree, at),
                     name,
                     file: tree.file,
-                    span: syntax::span_of(tree, at),
+                    span: Element::from((tree.table, at)).span,
                 })
             })
     }
@@ -165,14 +188,14 @@ impl<I: Instruments, R: SignatureLookupServicePort, N: GoNamesServicePort> Signa
                 let _span = &measurement;
                 let refinement = self.names.named(words, NameText::from(parameter.word.0));
                 ParameterRow {
-                    id: syntax::node_cell(tree, parameter.named),
+                    id: self.names.node(tree, parameter.named),
                     kind: parameter.kind,
                     refinement,
                     name: parameter.name,
                     ordinal: parameter.ordinal,
-                    owner: syntax::node_cell(tree, parameter.callable),
+                    owner: self.names.node(tree, parameter.callable),
                     file: tree.file,
-                    span: syntax::span_of(tree, parameter.named),
+                    span: Element::from((tree.table, parameter.named)).span,
                 }
             })
     }

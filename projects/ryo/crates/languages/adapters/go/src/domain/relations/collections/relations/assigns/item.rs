@@ -1,9 +1,9 @@
 //! The `assigns` relation of the language: the string whose value is known that `=`, `:=`, `var` or `const` binds to a name, linked to
 //! the name and the string, owned by the function it is in or the file's start. Each name is paired with the value at its place.
-use crate::domain::definitions::interface::Definitions;
-use crate::domain::file_view::types::GoFile;
-use ryo_language::{Assigns, FillItem, Instruments};
 
+use crate::domain::definitions::interface::DefinitionsServicePort;
+use crate::domain::file_view::types::GoFile;
+use ryo_language::Assigns;
 /// The reader the `parse` contract hands the `assigns` relation to, which reads its rows from a file's tree.
 pub(super) struct AssignsItem<I, R> {
     /// Worker recorder.
@@ -21,18 +21,8 @@ impl<I, R> AssignsItem<I, R> {
     }
 }
 
-impl<I: Instruments, R: Definitions + Send + Sync + 'static> FillItem for AssignsItem<I, R> {
-    type Instruments = I;
-    type File<'a> = GoFile<'a>;
-    type Relation = Assigns;
-    ryo_language::fills! {
-        method AssignsItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<ryo_language::AssignsRow>,
-        ) {
-            self.reader.assigns_rows(&file.tree, rows);
-        }
+ryo_language::fills! {
+    AssignsItem<I,R:DefinitionsServicePort> => Assigns, file<'f>(GoFile<'f>) |file, _words, rows, _kit, owner| {
+            for row in owner.reader.assigns_rows(&file.tree) { rows.write(row); }
     }
 }

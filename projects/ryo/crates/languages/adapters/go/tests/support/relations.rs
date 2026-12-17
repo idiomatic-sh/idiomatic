@@ -2,7 +2,6 @@
 
 use super::contract::Expected;
 use ryo_language::Relation;
-
 /// Declares one fixture module by including its `expected.rs` file without `#[path]`.
 macro_rules! fixture_module {
     ($name:ident, $rel_path:literal) => {

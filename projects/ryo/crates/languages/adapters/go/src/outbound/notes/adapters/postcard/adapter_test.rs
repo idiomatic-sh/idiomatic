@@ -1,14 +1,15 @@
 //! The `postcard` adapter of the notes port: the port's contract rows run through it, then the cases specific to it: the bytes postcard
 //! writes, and what is nothing.
+
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
-
 use crate::outbound::notes::interface::NotesOutboundPort as _;
-use ryo_language::{ByteSlice, Bytes, Offset};
-
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 /// A scenario: what is done with the notes, shown.
 type Input = fn() -> Result<String, NotesError>;
 /// What it came to.
@@ -43,20 +44,20 @@ fn written_bytes(note: &Note) -> Bytes {
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
     super::factory::new(QuietKit)
-        .note_in(bytes.as_slice())
+        .note_in(ByteSlice::from(&bytes))
         .map(|each| (each == note()).to_string())
 }
 
 fn cut_short() -> Result<String, NotesError> {
     let bytes = written_bytes(&note());
-    let raw: &[u8] = bytes.as_slice().into();
+    let raw: &[u8] = bytes.as_ref();
     super::factory::new(QuietKit)
         .note_in(ByteSlice::from(&raw[..raw.len() - 1]))
         .map(|_| String::new())
 }
 
 fn trailing() -> Result<String, NotesError> {
-    let mut raw = <&[u8]>::from(written_bytes(&note()).as_slice()).to_vec();
+    let mut raw = written_bytes(&note()).as_ref().to_vec();
     raw.push(0);
     super::factory::new(QuietKit)
         .note_in(ByteSlice::from(raw.as_slice()))
@@ -72,14 +73,11 @@ fn tiny_bytes() -> String {
             text: ImportSpelling("a".into()),
         }],
     };
-    format!("{:?}", <&[u8]>::from(written_bytes(&tiny).as_slice()))
+    format!("{:?}", written_bytes(&tiny).as_ref())
 }
 
 fn no_import_bytes() -> String {
-    format!(
-        "{:?}",
-        <&[u8]>::from(written_bytes(&Note::default()).as_slice())
-    )
+    format!("{:?}", written_bytes(&Note::default()).as_ref())
 }
 
 /// The rows of what is specific to this adapter.

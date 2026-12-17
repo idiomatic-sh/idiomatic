@@ -1,13 +1,14 @@
 //! Implementation of `PiecesServicePort`: recording and arranging `go/ast` nodes and `go/token` lexemes.
-use super::interface::{PieceOrderingServicePort, PiecesServicePort};
+
+use super::interface::{NodePiecesServicePort, PieceOrderingServicePort, PiecesServicePort};
 use super::types::{AstPieces, Lexeme, PieceOrder, Placed};
 use crate::domain::grammar::interface::GrammarSpanServicePort;
 use crate::domain::grammar::types::{ByteIndex, Concrete, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 use std::cmp::Reverse;
-
 /// Record syntax pieces and order each finished file.
 #[derive(Clone, Debug)]
 pub(super) struct PiecesService<I, G> {
@@ -27,7 +28,7 @@ impl<I: Instruments, G: GrammarSpanServicePort> PiecesService<I, G> {
     }
 }
 
-impl<I: Instruments, G: GrammarSpanServicePort> PiecesServicePort for PiecesService<I, G> {
+impl<I: Instruments, G: GrammarSpanServicePort> NodePiecesServicePort for PiecesService<I, G> {
     fn node(&self, pieces: &mut AstPieces, kind: Node, from: ByteIndex, to: ByteIndex) {
         let order = PieceOrder(u32::try_from(pieces.nodes.len()).unwrap_or(u32::MAX));
         pieces.nodes.push(Placed {
@@ -46,7 +47,8 @@ impl<I: Instruments, G: GrammarSpanServicePort> PiecesServicePort for PiecesServ
             self.grammar.ending(tree, at),
         );
     }
-
+}
+impl<I: Instruments, G: GrammarSpanServicePort> PiecesServicePort for PiecesService<I, G> {
     fn token(&self, pieces: &mut AstPieces, kind: Token, from: ByteIndex, to: ByteIndex) {
         pieces.lexemes.push(Lexeme {
             kind,

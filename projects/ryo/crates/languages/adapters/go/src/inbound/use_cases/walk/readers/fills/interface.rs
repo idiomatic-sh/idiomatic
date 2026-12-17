@@ -1,10 +1,15 @@
 //! Typed relation operations and the readers selected by the composition root.
 
 use crate::domain::file_view::types::GoFile;
-use ryo_language::{
-    Coverage, Demand, Dictionary, Fill, FillItem, Instruments, Relation, RelationsItem, Rows,
-};
-
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::Fill;
 /// Declare each supported reader once for construction, dispatch and forwarding.
 macro_rules! each_reader {
     ($emit:ident) => {
@@ -38,10 +43,9 @@ macro_rules! declare_reader {
     ($( $method:ident: $relation:ident; )*) => {
         $(
             /// The caller's implementation of this catalog relation.
-            type $relation: for<'f> FillItem<
+            type $relation: for<'f> FillBindingServicePort<File<'f>=GoFile<'f>,
                 Instruments = I,
                 Relation = ryo_language::$relation,
-                File<'f> = GoFile<'f>,
             > + Send + Sync + 'static;
             /// Borrow the reader bound to this worker.
             fn $method(&self) -> &Self::$relation;
@@ -72,10 +76,9 @@ macro_rules! bundle {
         where
             I: Instruments,
             $(
-                $relation: for<'f> FillItem<
+                $relation: for<'f> FillBindingServicePort<File<'f>=GoFile<'f>,
                     Instruments = I,
                     Relation = ryo_language::$relation,
-                    File<'f> = GoFile<'f>,
                 > + Send + Sync + 'static,
             )*
         {

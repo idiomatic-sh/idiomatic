@@ -1,13 +1,10 @@
 //! Link or register this provider with caller-supplied dependencies.
+
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::links::interface::Links as _;
-use crate::domain::links::service::LinksService;
 use crate::domain::links::types::Linked;
 use crate::domain::literals::interface::LiteralsServicePort;
-use crate::domain::modules::interface::Modules as _;
-use crate::domain::modules::service::ModulesService;
 use crate::domain::relations::collections::relations;
 use crate::domain::relations::collections::relations::{
     annotates, call_argument, comment, defines, function, parameter, resolves, static_call,
@@ -23,15 +20,31 @@ use crate::inbound::use_cases::walk::readers::fills::interface::{
 };
 use crate::outbound::manifest_reading::adapters::gomod;
 use crate::types::GoStringReaders;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{
-    BoundWalkServicePort as _, Cells as CellsPort, DiagnosticRows, Dictionaries, FilesServicePort,
-    FixedNamesError, Instruments, LanguageRegistration, NoPerFileProject,
-    ProjectContextServicePort, ProjectDependencies, Terms as TermsPort, TextRoles, TreeLookup,
-    Trees, WalkDependenciesServicePort, WalkFactoryServicePort,
-};
-
+use crate::types::ReaderKits;
+use ryo_language::CatalogServicePort;
+use ryo_language::CellsServicePort as CellsPort;
+use ryo_language::DescriptionServicePort;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::TermsServicePort as TermsPort;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort as DiagnosticRows;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
+use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
+use ryo_language::project::interface::ProjectServicePort;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::registrar::interface::RegistrarServicePort;
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 /// Bind the selected inputs once and construct a walk for each reader.
 pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Text, Terms, Diagnostics>(
     instruments: I,
@@ -39,9 +52,7 @@ pub(crate) fn build_walk<I, D, Words, Lookup, Cells, Text, Terms, Diagnostics>(
 ) -> impl WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>
 where
     I: Instruments,
-    D: WalkDependenciesServicePort<I>,
-    D::Worker:
-        Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, Terms> + Send + Sync + 'static,
+    D: Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, Terms> + Send + Sync + 'static,
     Words: Dictionaries<Instruments = I>,
     Lookup: TreeLookup,
     Cells: CellsPort + Clone + Send + Sync + 'static,
@@ -49,7 +60,8 @@ where
     Terms: TermsPort + Clone + Send + Sync + 'static,
     Diagnostics: DiagnosticRows + Send + Sync + 'static,
 {
-    let selected = D::Bound::from((
+    let selected = ryo_language::walk::concepts::bound_walk::factory::new(
+        instruments.clone(),
         dependencies,
         (
             crate::outbound::syntax::adapters::tree_sitter_go::factory::new,
@@ -74,15 +86,19 @@ where
             crate::domain::modfile::factory::new,
             crate::domain::literals::factory::new,
             crate::domain::fact_notes::factory::new,
+            crate::domain::buffers::factory::new,
             build_readers,
         ),
-    ));
+    );
     move || crate::inbound::use_cases::walk::factory::new(instruments.clone(), selected.parts())
 }
 
 /// Select the catalog readers once for this worker.
 pub(crate) fn build_readers<I, Words, G, N, V, R, C, H, P, K, D, Decoder>(
-    (instruments, projection_kit): (I, K),
+    ReaderKits {
+        worker: instruments,
+        projection: projection_kit,
+    }: ReaderKits<I, K>,
     dictionaries: Words,
     GoStringReaders { tokens, literals }: GoStringReaders<'_, G, Decoder>,
     terms: N,
@@ -136,43 +152,27 @@ where
         )
     };
     Readers {
-        annotates: annotates::factory::new(instruments.clone(), views.clone(), definitions()),
+        annotates: annotates::factory::new(instruments.clone(), definitions()),
         assigns: relations::assigns::factory::new(instruments.clone(), definitions()),
-        call_argument: call_argument::factory::new(
-            instruments.clone(),
-            views.clone(),
-            names.clone(),
-        ),
-        comment: comment::factory::new(instruments.clone(), views.clone(), names.clone()),
-        defines: defines::factory::new(instruments.clone(), views.clone(), definitions()),
+        call_argument: call_argument::factory::new(instruments.clone(), names.clone()),
+        comment: comment::factory::new(instruments.clone(), names.clone()),
+        defines: defines::factory::new(instruments.clone(), definitions()),
         directive: relations::directive::factory::new(
             instruments.clone(),
-            views.clone(),
             crate::domain::constraints::factory::new(projection_kit.clone(), names.clone()),
         ),
-        entry: relations::entry::factory::new(
-            instruments.clone(),
-            lines.clone(),
-            views.clone(),
-            names.clone(),
-        ),
-        function: function::factory::new(
-            instruments.clone(),
-            views.clone(),
-            signature_rows.clone(),
-        ),
+        entry: relations::entry::factory::new(instruments.clone(), lines.clone(), names.clone()),
+        function: function::factory::new(instruments.clone(), signature_rows.clone()),
         inherits: relations::inherits::factory::new(
             instruments.clone(),
-            views.clone(),
             names.clone(),
             traversal.fields.clone(),
             traversal.signatures.clone(),
         ),
-        mapping: relations::mapping::factory::new(instruments.clone(), lines),
-        parameter: parameter::factory::new(instruments.clone(), views.clone(), signature_rows),
+        mapping: relations::mapping::factory::new(instruments.clone(), names.clone(), lines),
+        parameter: parameter::factory::new(instruments.clone(), signature_rows),
         reference: relations::reference::factory::new(
             instruments.clone(),
-            views.clone(),
             slots::factory::new(
                 projection_kit.clone(),
                 names.clone(),
@@ -180,23 +180,12 @@ where
                 traversal,
             ),
         ),
-        resolves: resolves::factory::new(instruments.clone(), views.clone(), resolutions),
+        resolves: resolves::factory::new(instruments.clone(), resolutions),
         scope: relations::scope::factory::new(instruments.clone(), scope_rows),
-        source_location: relations::source_location::factory::new(
-            instruments.clone(),
-            views.clone(),
-        ),
-        static_call: static_call::factory::new(instruments.clone(), views.clone(), names.clone()),
-        static_import: static_import::factory::new(
-            instruments.clone(),
-            views.clone(),
-            names.clone(),
-        ),
-        string_literal: relations::string_literal::factory::new(
-            instruments.clone(),
-            views,
-            names.clone(),
-        ),
+        source_location: relations::source_location::factory::new(instruments.clone(), views),
+        static_call: static_call::factory::new(instruments.clone(), names.clone()),
+        static_import: static_import::factory::new(instruments.clone(), names.clone()),
+        string_literal: relations::string_literal::factory::new(instruments.clone(), names.clone()),
         syntax_error: relations::syntax_error::factory::new(instruments.clone(), diagnostics),
     }
 }
@@ -205,18 +194,19 @@ where
 pub(crate) fn build_project<I, F, C>(
     instruments: I,
     dependencies: ProjectDependencies<F, C>,
-) -> impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>
+) -> impl ProviderServicePort<Derived = Linked, PerFile = NoPerFileProject>
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync + 'static,
     C: ProjectContextServicePort + Send + Sync + 'static,
 {
+    let modules = crate::domain::modules::factory::new(instruments.clone());
     crate::inbound::use_cases::project::factory::new(
         instruments.clone(),
         dependencies,
         crate::domain::manifests::factory::new(instruments.clone()),
-        LinksService.resolver(instruments.clone()),
-        ModulesService.assembler(instruments.clone()),
+        crate::domain::links::factory::new(instruments.clone(), modules.clone()),
+        modules,
         gomod::factory::new(
             crate::domain::literals::factory::new(instruments.clone()),
             instruments.clone(),
@@ -230,17 +220,79 @@ where
 /// # Errors
 ///
 /// Returns `FixedNamesError` if Go's fixed vocabulary contains an empty or duplicate entry.
-pub fn new<I, F, C, R, D, Words, Lookup, Cells, Text, Terms, Diagnostics>(
-    instruments: I,
+pub fn new<
+    I,
+    F,
+    C,
+    R,
+    D,
+    Words,
+    Lookup,
+    Cells,
+    Text,
+    Terms,
+    Diagnostics,
+    RegistrationWords,
+    Encoder,
+    Catalog,
+    Description,
+>(
     dependencies: D,
-    dictionaries: impl Dictionaries<Instruments = I>,
-    registrar: &mut R,
-) -> Result<R::Registered, FixedNamesError>
+    dictionaries: RegistrationWords,
+    cells: Encoder,
+    catalog: Catalog,
+    description: Description,
+    registrar: &R,
+) -> Result<
+    LanguageConnection<
+        impl NumberedServicePort
+        + use<
+            I,
+            F,
+            C,
+            R,
+            D,
+            Words,
+            Lookup,
+            Cells,
+            Text,
+            Terms,
+            Diagnostics,
+            RegistrationWords,
+            Encoder,
+            Catalog,
+            Description,
+        >,
+        impl LinkedServicePort
+        + use<
+            I,
+            F,
+            C,
+            R,
+            D,
+            Words,
+            Lookup,
+            Cells,
+            Text,
+            Terms,
+            Diagnostics,
+            RegistrationWords,
+            Encoder,
+            Catalog,
+            Description,
+        >,
+    >,
+    FixedNamesError,
+>
 where
+    Description: DescriptionServicePort + Send + Sync + 'static,
+    Catalog: CatalogServicePort + Send + Sync + 'static,
+    Encoder: CellsPort + Send + Sync + 'static,
+    RegistrationWords: Dictionaries<Instruments = I>,
     I: Instruments,
     F: FilesServicePort + Send + Sync + 'static,
     C: ProjectContextServicePort + Send + Sync + 'static,
-    D: WalkDependenciesServicePort<I>,
+    D: ProjectServicePort<I>,
     D::Project: Fn() -> ProjectDependencies<F, C>,
     D::Worker:
         Fn(I) -> TextRoles<Words, Lookup, Cells, Text, Diagnostics, Terms> + Send + Sync + 'static,
@@ -250,17 +302,23 @@ where
     Text: Trees + Send + Sync + 'static,
     Terms: TermsPort + Clone + Send + Sync + 'static,
     Diagnostics: DiagnosticRows + Send + Sync + 'static,
-    R: LanguageRegistration<I>,
+    R: RegistrarServicePort,
 {
     let project_inputs = dependencies.project();
-    let walk = build_walk(instruments.clone(), dependencies);
+    let selection = ProjectServicePort::into_worker(dependencies);
+    let instruments = selection.instruments;
+    let walk = build_walk(instruments.clone(), selection.worker);
     let project = build_project(instruments.clone(), project_inputs);
     ryo_language::link!(
         crate::domain::language::constants::NAME,
         walk: walk,
         project: project,
         manifests: crate::types::GoManifests,
+
         dictionaries: dictionaries,
+        cells: cells,
+        catalog: catalog,
+        description: description,
         instruments: instruments,
         register: registrar,
     )

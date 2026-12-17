@@ -1,11 +1,11 @@
 //! What `go/ast` says of a file, compared with the rows: the comments, the strings, the imports, the functions, the parameters and the
 //! calls the Go program pinned in `tests/fixtures/standard/dump.go` reads from the file with `go/parser`, as its output pinned in
 //! `output.txt` states them, against the rows of the relations that read them. A reader that loses, adds or misreads one is a difference.
+
 use crate::fixtures::contract::OracleRows;
-use crate::fixtures::decode::{Cell, Point};
+use crate::lib_test::observe::{Cell, Point};
 use ryo_language::Relation;
 use std::path::Path;
-
 /// What the dump states of a relation: the word its lines start with, and where the cells it states are in a row, in the order it
 /// states them.
 struct Fact {

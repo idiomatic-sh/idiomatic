@@ -1,13 +1,16 @@
 //! Implementation of `ScopesServicePort`.
+
 use super::interface::ScopesServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
-use ryo_language::{Instruments, PointName, ScopeRow};
-
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::ScopeRow;
 /// Project rows using the worker's chosen reader.
 pub(super) struct ScopesService<I, R> {
     /// Recorder for delivery through the last row.
@@ -43,9 +46,9 @@ impl<I: Instruments, R: ScopeLookupServicePort> ScopesServicePort for ScopesServ
             let _span = &measurement;
             ScopeRow {
                 parent: self.reader.scope_owner(tree, at),
-                child: syntax::node_cell(tree, at),
+                child: self.reader.node(tree, at),
                 file: tree.file,
-                span: syntax::span_of(tree, at),
+                span: Element::from((tree.table, at)).span,
             }
         })
     }

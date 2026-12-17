@@ -1,12 +1,10 @@
 //! The types of the `links` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use std::collections::BTreeMap;
-
-use ryo_language::{FileId, Offset};
-
 use crate::domain::fact_notes::types::{ImportPath, ImportSpelling};
 use crate::domain::modules::types::{GoModules, Located, Manifest, ManifestPath};
-
+use ryo_language::FileId;
+use ryo_language::Offset;
+use std::collections::BTreeMap;
 /// An import written in one file that names the package another file is part of, by the files' numbers: an import of a package of
 /// several files is one link to each.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -103,10 +101,3 @@ pub(crate) struct GoFileIndex(pub usize);
 /// the module's own.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Rest<'a>(pub &'a str);
-
-/// Resolves all imports in one project with the provider's measuring kit.
-#[derive(Debug)]
-pub(crate) struct LinkResolver<I> {
-    /// Instruments supplied by the composition root.
-    pub(crate) instruments: I,
-}

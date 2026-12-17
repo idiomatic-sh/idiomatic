@@ -1,47 +1,57 @@
 //! Implementation of `ModfileServicePort`: reads `go.mod` into the Go syntax tree line by line.
+
 use super::constants::{COMMENT_OPEN, UNCLOSED};
 use super::interface::ModfileServicePort;
-use super::types::{GoTreeWriter, Opened, Piece, PieceKind};
+use super::interface::ModuleReadServicePort;
+use super::types::{OpenedDirective, Piece, PieceKind};
 use crate::domain::extras::types::Extra;
 use crate::domain::grammar::types::ByteIndex;
-use crate::domain::syntax::interface::Output;
+use crate::domain::modfile::interface::TreeOutputServicePort as Output;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    ByteSlice, Count, FieldCode, Instruments, NameText, Offset, PointName, TreeRead,
-};
-
-impl<Tree: TreeRead> Output for GoTreeWriter<'_, Tree> {
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::types::ByteSlice;
+impl<Tree: TreeRead> Output for Tree {
     fn enter(&mut self, kind: Kind, start: Offset) {
-        self.builder
-            .enter_node(syntax_types::kind_bits(kind), FieldCode::from(0_u16), start);
+        self.enter_node(syntax_types::kind_bits(kind), FieldCode::from(0_u16), start);
     }
 
-    fn token(&mut self, kind: Kind, start: Offset, end: Offset, decoded: Option<NameText<'_>>) {
+    fn emit_token(
+        &mut self,
+        kind: Kind,
+        start: Offset,
+        end: Offset,
+        decoded: Option<NameText<'_>>,
+    ) {
         let field = FieldCode::from(0_u16);
         match decoded {
             Some(text) => {
-                self.builder
-                    .decoded_token(syntax_types::kind_bits(kind), field, start, end, text);
+                self.decoded_token(syntax_types::kind_bits(kind), field, start, end, text);
             }
-            None => self
-                .builder
-                .token(syntax_types::kind_bits(kind), field, start, end),
+            None => self.token(syntax_types::kind_bits(kind), field, start, end),
         }
     }
 
     fn leave(&mut self, end: Offset) {
-        self.builder.leave_node(end);
+        self.leave_node(end);
     }
 
-    fn diagnose(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
-        self.builder.diagnose(start, end, message);
+    fn report(&mut self, message: NameText<'_>, start: Offset, end: Offset) {
+        self.diagnose(start, end, message);
     }
 }
 
 /// Reads a module file with one measurement covering the complete syntax output.
 #[derive(Debug)]
-pub(super) struct ModfileService<I> {
+pub(super) struct ModfileService<I, O = ()> {
+    /// Destination once one module is admitted.
+    output: O,
     /// Measuring kit selected at provider construction.
     instruments: I,
 }
@@ -50,7 +60,10 @@ impl<I: Instruments> ModfileService<I> {
     /// Binds the provider's measuring kit.
     #[must_use = "returns a module reader"]
     pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+        Self {
+            instruments,
+            output: (),
+        }
     }
 }
 
@@ -133,79 +146,40 @@ fn collect_pieces(text: ByteSlice<'_>, base: Offset, found: &mut Vec<Piece>) {
     }
 }
 
-/// Writes one line's pieces into the table, opening or closing a block where the line does.
-fn line(out: &mut impl Output, pieces: &[Piece], opened: Opened) -> Opened {
-    let content = |piece: &&Piece| {
-        matches!(
-            piece.kind,
-            PieceKind::Word | PieceKind::Open | PieceKind::Close
-        )
-    };
-    let (Some(first), Some(last)) = (
-        pieces.iter().position(|piece| content(&piece)),
-        pieces.iter().rposition(|piece| content(&piece)),
-    ) else {
-        tokens(out, pieces);
-        return opened;
-    };
-    let (before, rest) = pieces.split_at(first);
-    let (within, after) = rest.split_at(last - first + 1);
-    let opening = within.last().map(|piece| piece.kind) == Some(PieceKind::Open);
-    let closing =
-        within.len() == 1 && within.first().map(|piece| piece.kind) == Some(PieceKind::Close);
-    let from = within
-        .first()
-        .map_or(Offset::from(0_u32), |piece| piece.start);
-    let to = within.last().map_or(Offset::from(0_u32), |piece| piece.end);
-    tokens(out, before);
-    match (opened, closing, opening) {
-        (Opened::Open(_), true, _) => {
-            tokens(out, within);
-            out.leave(to);
-            tokens(out, after);
-            Opened::Closed
-        }
-        (Opened::Closed, _, true) => {
-            out.enter(extra(Extra::ModLineBlock), from);
-            tokens(out, within);
-            tokens(out, after);
-            Opened::Open(from)
-        }
-        (Opened::Open(_) | Opened::Closed, _, _) => {
-            out.enter(extra(Extra::ModLine), from);
-            tokens(out, within);
-            out.leave(to);
-            tokens(out, after);
-            opened
-        }
-    }
-}
-
-/// Writes each piece as a token of its kind.
-fn tokens(out: &mut impl Output, pieces: &[Piece]) {
-    for piece in pieces {
-        let kind = match piece.kind {
-            PieceKind::Space => Extra::Whitespace,
-            PieceKind::Word => Extra::ModWord,
-            PieceKind::Open => Extra::ModLParen,
-            PieceKind::Close => Extra::ModRParen,
-            PieceKind::Comment => Extra::ModComment,
-        };
-        out.token(extra(kind), piece.start, piece.end, None);
-    }
-}
-
 impl<I: Instruments> ModfileServicePort for ModfileService<I> {
-    fn read(&self, text: ByteSlice<'_>, out: &mut impl Output) {
-        let measurement = self.instruments.enter(PointName::from(concat!(
+    type Recorder = I;
+    fn instruments(&self) -> &Self::Recorder {
+        &self.instruments
+    }
+    type Reader<'a, Out: Output + 'a>
+        = ModfileService<&'a I, &'a mut Out>
+    where
+        Self: 'a;
+}
+
+impl<'a, I: Instruments, M: ModfileServicePort<Recorder = I>, O> From<(&'a M, &'a mut O)>
+    for ModfileService<&'a I, &'a mut O>
+{
+    fn from((service, output): (&'a M, &'a mut O)) -> Self {
+        Self {
+            instruments: service.instruments(),
+            output,
+        }
+    }
+}
+impl<I: Instruments, O: Output> ModuleReadServicePort for ModfileService<&I, &mut O> {
+    fn read(&mut self, text: ByteSlice<'_>) {
+        let instruments = self.instruments;
+        let measurement = instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(ModfileService.read)
         )));
         let bytes = <&[u8]>::from(text);
         let end = offset(byte_index(Count::from(bytes.len())));
-        out.enter(extra(Extra::ModFile), Offset::from(0_u32));
-        let mut opened = Opened::Closed;
+        self.output
+            .enter(extra(Extra::ModFile), Offset::from(0_u32));
+        let mut opened = OpenedDirective::Closed;
         let mut start = 0;
         let mut line_pieces = Vec::new();
         while start < bytes.len() {
@@ -218,14 +192,55 @@ impl<I: Instruments> ModfileServicePort for ModfileService<I> {
                 offset(byte_index(Count::from(start))),
                 &mut line_pieces,
             );
-            opened = line(out, &line_pieces, opened);
+            let content = |piece: &Piece| {
+                matches!(
+                    piece.kind,
+                    PieceKind::Word | PieceKind::Open | PieceKind::Close
+                )
+            };
+            let first = line_pieces.iter().position(content);
+            let last = line_pieces.iter().rposition(content);
+            let opening = opened == OpenedDirective::Closed
+                && last
+                    .and_then(|n| line_pieces.get(n))
+                    .is_some_and(|piece| piece.kind == PieceKind::Open);
+            let closing = matches!(opened, OpenedDirective::Open(_))
+                && first == last
+                && first
+                    .and_then(|n| line_pieces.get(n))
+                    .is_some_and(|piece| piece.kind == PieceKind::Close);
+            for (index, piece) in line_pieces.iter().enumerate() {
+                if first == Some(index) && !closing {
+                    if opening {
+                        self.output.enter(extra(Extra::ModLineBlock), piece.start);
+                        opened = OpenedDirective::Open(piece.start);
+                    } else {
+                        self.output.enter(extra(Extra::ModLine), piece.start);
+                    }
+                }
+                let kind = match piece.kind {
+                    PieceKind::Space => Extra::Whitespace,
+                    PieceKind::Word => Extra::ModWord,
+                    PieceKind::Open => Extra::ModLParen,
+                    PieceKind::Close => Extra::ModRParen,
+                    PieceKind::Comment => Extra::ModComment,
+                };
+                self.output
+                    .emit_token(extra(kind), piece.start, piece.end, None);
+                if last == Some(index) && !opening {
+                    self.output.leave(piece.end);
+                    if closing {
+                        opened = OpenedDirective::Closed;
+                    }
+                }
+            }
             start = stop;
         }
-        if let Opened::Open(opened_at) = opened {
-            out.leave(end);
-            out.diagnose(NameText::from(UNCLOSED), opened_at, end);
+        if let OpenedDirective::Open(opened_at) = opened {
+            self.output.leave(end);
+            self.output.report(NameText::from(UNCLOSED), opened_at, end);
         }
-        out.leave(end);
-        self.instruments.leave(measurement, &[]);
+        self.output.leave(end);
+        instruments.leave(measurement, &[]);
     }
 }

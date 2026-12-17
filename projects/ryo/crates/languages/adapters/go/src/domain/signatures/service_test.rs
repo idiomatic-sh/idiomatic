@@ -1,17 +1,20 @@
 //! Verify signatures against parsed Go source.
+
 use super::interface::SignaturesServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::GoFillScratch;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
-use ryo_language::{
-    Dictionaries, FrozenDictionary, FunctionRow, Integer, ParameterKind, ParameterRow,
-};
-
+use ryo_language::Element;
+use ryo_language::FrozenDictionary;
+use ryo_language::FunctionRow;
+use ryo_language::Integer;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::ParameterKind;
+use ryo_language::ParameterRow;
 type Input = &'static [u8];
 type Value = usize;
 type Failure = ();
@@ -50,7 +53,7 @@ fn subject(source: Input) -> Value {
     let tree = reading::walked(table.as_ref(), source);
 
     let mut dictionary = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_replay::provider::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut scratch = GoFillScratch::default();
@@ -74,20 +77,20 @@ fn check(projection: &impl SignaturesServicePort) {
     let function = node(Node::FuncDecl, 0);
     let parameter = node(Node::Ident, 2);
     let declared = FunctionRow {
-        id: syntax::node_cell(&tree, function),
+        id: reading::node_cell(&tree, function),
         name: function_name,
         file: tree.file,
-        span: syntax::span_of(&tree, function),
+        span: Element::from((tree.table, function)).span,
     };
     let argument = ParameterRow {
-        id: syntax::node_cell(&tree, parameter),
+        id: reading::node_cell(&tree, parameter),
         name: parameter_name,
         kind: ParameterKind::Positional,
         refinement,
         ordinal: Integer::from(0_i64),
         owner: declared.id,
         file: tree.file,
-        span: syntax::span_of(&tree, parameter),
+        span: Element::from((tree.table, parameter)).span,
     };
     assert_eq!(
         projection.function_rows(&tree, &words).collect::<Vec<_>>(),

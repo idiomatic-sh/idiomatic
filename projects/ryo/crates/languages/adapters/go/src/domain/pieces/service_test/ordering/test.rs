@@ -1,11 +1,11 @@
 //! Check the ordering operation with the production service.
+
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PieceOrderingServicePort;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::found;
-
+use crate::fixtures::reading as found;
 type Input = &'static [(Node, u32, u32)];
 type Value = Option<Node>;
 type Failure = ();

@@ -1,13 +1,22 @@
 //! Implementation of `FileViewServicePort`.
+
 use super::interface::FileViewServicePort;
 use super::types::{GoFile, GoFillScratch, SourceCoordinate, WalkWords, WalkedTree};
 use crate::domain::language::types::GoFileKind;
-use ryo_language::{
-    ByteSlice, ByteSpan, Dictionary, Element, FileId, FileSummary, Instruments, Integer, NodeId,
-    Offset, PointName, Position, SourceLocationRow,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::SourceLocationRow;
+use ryo_language::author::types::ByteSlice;
 use std::cell::RefCell;
-
 /// Access to a completed tree and its location stream.
 #[derive(Clone, Debug)]
 pub(super) struct FileViewService<I, C> {
@@ -30,30 +39,6 @@ impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewService<I, C> {
 impl<I: Instruments, C: Fn(FileId, Position) -> NodeId> FileViewServicePort<I>
     for FileViewService<I, C>
 {
-    fn open<'f>(
-        &self,
-        tree: WalkedTree<'f>,
-        scratch: &'f mut GoFillScratch,
-        file_kind: GoFileKind,
-    ) -> GoFile<'f> {
-        GoFile {
-            tree,
-            file_kind,
-            scratch,
-        }
-    }
-
-    fn words<'w>(
-        &self,
-        dictionary: &'w mut Dictionary,
-        scratch: &'w mut GoFillScratch,
-    ) -> WalkWords<'w> {
-        WalkWords {
-            dictionary: RefCell::new(dictionary),
-            dotted: RefCell::new(&mut scratch.dotted),
-        }
-    }
-
     fn source_location_rows<'a>(
         &'a self,
         tree: &'a WalkedTree<'_>,
@@ -115,5 +100,26 @@ fn place(starts: &[Offset], offset: Offset) -> SourceCoordinate {
         column: Integer::from(i64::from(
             u32::from(offset).saturating_sub(u32::from(start)),
         )),
+    }
+}
+
+impl<'f> From<(WalkedTree<'f>, &'f mut GoFillScratch, GoFileKind)> for GoFile<'f> {
+    fn from(
+        (tree, scratch, file_kind): (WalkedTree<'f>, &'f mut GoFillScratch, GoFileKind),
+    ) -> Self {
+        Self {
+            tree,
+            file_kind,
+            scratch,
+        }
+    }
+}
+
+impl<'w> From<(&'w mut Dictionary, &'w mut GoFillScratch)> for WalkWords<'w> {
+    fn from((dictionary, scratch): (&'w mut Dictionary, &'w mut GoFillScratch)) -> Self {
+        Self {
+            dictionary: RefCell::new(dictionary),
+            dotted: RefCell::new(&mut scratch.dotted),
+        }
     }
 }

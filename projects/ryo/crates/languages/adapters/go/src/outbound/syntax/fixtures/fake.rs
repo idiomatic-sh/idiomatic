@@ -1,13 +1,17 @@
 //! A fixture parser for a package clause and unreadable input.
+
 use crate::domain::extras::types::Extra;
-use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::modfile::interface::TreeOutputServicePort as Output;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{Instruments, Offset, TreeRead, WalkError, WalkRequest};
-
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 /// Parse a fixture independently of tree-sitter.
 pub(crate) struct SyntaxFake;
 
@@ -18,31 +22,30 @@ impl SyntaxFake {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake {
     type Scratch = ();
+    fn scratch(&self) {}
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
 /// The fixture parser writes directly to the borrowed destination.
 pub(crate) struct SyntaxFakeReader<'a, Tree> {
     /// File tree for this visit.
-    out: GoTreeWriter<'a, Tree>,
+    out: &'a mut Tree,
 }
 
 impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ())> for SyntaxFakeReader<'a, Tree> {
     fn from((SyntaxFake, builder, ()): (&'a SyntaxFake, &'a mut Tree, &'a mut ())) -> Self {
-        Self {
-            out: GoTreeWriter { builder },
-        }
+        Self { out: builder }
     }
 }
 
-impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let source: &[u8] = request.source.into();
         let at = |index: usize| Offset::from(u32::try_from(index).expect("small fixture"));
         let end = at(source.len());
-        let out = &mut self.out;
+        let out = &mut *self.out;
         out.enter(Kind::Node(Node::File), at(0));
         match source
             .strip_prefix(b"package ")
@@ -52,17 +55,23 @@ impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
                 let keyword = b"package".len();
                 let start = keyword + 1;
                 let stop = start + name.len();
-                out.token(Kind::Token(Token::Package), at(0), at(keyword), None);
-                out.token(Kind::Extra(Extra::Whitespace), at(keyword), at(start), None);
+                Output::emit_token(out, Kind::Token(Token::Package), at(0), at(keyword), None);
+                Output::emit_token(
+                    out,
+                    Kind::Extra(Extra::Whitespace),
+                    at(keyword),
+                    at(start),
+                    None,
+                );
                 out.enter(Kind::Node(Node::Ident), at(start));
-                out.token(Kind::Token(Token::Ident), at(start), at(stop), None);
+                Output::emit_token(out, Kind::Token(Token::Ident), at(start), at(stop), None);
                 out.leave(at(stop));
-                out.token(Kind::Extra(Extra::Whitespace), at(stop), end, None);
+                Output::emit_token(out, Kind::Extra(Extra::Whitespace), at(stop), end, None);
             }
             None if source.is_empty() => {}
             None => {
-                out.token(Kind::Extra(Extra::Error), at(0), end, None);
-                out.diagnose("unreadable package".into(), at(0), end);
+                Output::emit_token(out, Kind::Extra(Extra::Error), at(0), end, None);
+                Output::report(out, "unreadable package".into(), at(0), end);
             }
         }
         out.leave(end);

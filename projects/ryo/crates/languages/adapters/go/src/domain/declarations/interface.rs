@@ -3,7 +3,6 @@
 use super::types::Grouping;
 use crate::domain::grammar::types::{Concrete, Index};
 use crate::domain::pieces::types::AstPieces;
-
 /// Operations for extracting `go/ast` declaration shapes from a concrete Go tree.
 pub(crate) trait DeclarationsServicePort {
     /// Records the `FuncDecl`, `FuncType`, and results for a function or method declaration.

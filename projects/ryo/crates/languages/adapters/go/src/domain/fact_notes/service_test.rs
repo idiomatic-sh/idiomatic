@@ -1,22 +1,27 @@
 //! Tests for `FactNotesService`.
+
 use super::interface::FactNotesServicePort;
 use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::modfile::interface::TreeOutputServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::string_token::interface::StringTokenServicePort;
-use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::adapters::postcard;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{ByteSlice, Count, FileId, FileTrees, Offset, Position, TreeRead};
-
+use ryo_language::Count;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 type Input = &'static str;
 type Value = usize;
 type Failure = ();
@@ -39,14 +44,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// Only the complete import has a decodable path and original spelling.
 fn check(service: &impl FactNotesServicePort) {
     let source = br#""f\x6dt" 0"#;
-    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
-    let mut out = GoTreeWriter {
-        builder: &mut *builder,
-    };
+    let out = &mut *builder;
     out.enter(Kind::Node(Node::ImportSpec), Offset::from(0_u32));
     out.enter(Kind::Node(Node::BasicLit), Offset::from(0_u32));
-    out.token(
+    out.emit_token(
         Kind::Token(Token::String),
         Offset::from(0_u32),
         Offset::from(8_u32),
@@ -91,8 +94,8 @@ fn read_note<W>(worker: &W, source: &str) -> Note
 where
     W: WalkProviderServicePort<Instruments = QuietKit>,
 {
-    let bytes = crate::fixtures::projects::notes_with(worker, "item.go", source);
-    let Ok(note) = postcard::factory::new(QuietKit).note_in(bytes.as_slice()) else {
+    let bytes = crate::fixtures::manifest::notes_with(worker, "item.go", source);
+    let Ok(note) = postcard::factory::new(QuietKit).note_in(ByteSlice::from(&bytes)) else {
         panic!("the encoded import note must round-trip")
     };
     note

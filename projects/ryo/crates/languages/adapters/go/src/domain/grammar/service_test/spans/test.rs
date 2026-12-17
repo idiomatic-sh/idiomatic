@@ -1,9 +1,9 @@
 //! Check the spans operation with the production service.
+
 use super::super::{ByteIndex, GrammarSpanServicePort, Index};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-
 type Input = Index;
 type Value = (ByteIndex, ByteIndex);
 type Failure = ();

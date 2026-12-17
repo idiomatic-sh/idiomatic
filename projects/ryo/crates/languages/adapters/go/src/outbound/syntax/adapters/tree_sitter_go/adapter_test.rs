@@ -1,5 +1,6 @@
 //! The `tree_sitter_go` adapter runs the port's contract, and its own cases: the tree it writes for a file is the tree `go/ast` makes of
 //! it, the tokens of the table spell the file, and what the library says of a broken file is reported.
+
 use super::fixtures::walk;
 use super::fixtures::walk::Acceptance;
 use crate::cases;
@@ -7,18 +8,24 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, kind_name};
 use crate::domain::tokens::types::Token;
+use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contract::Walked;
 use crate::fixtures::reading;
-
-use ryo_language::{
-    Element, ElementForm, FileColumns, FileSummary, Instruments, LosslessTreesService,
-    MeasurementCount, OutcomeName, PointName, Position, SourceTextService, TreeRead as _,
-    TreeText as _,
-};
+use crate::lib_test::wiring;
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::FileColumns;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as _;
+use ryo_language::TreeReportsServicePort as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
 /// Pinned standard-library output under the fixtures directory.
 const STANDARD: &str = "standard";
 
@@ -434,7 +441,7 @@ impl Instruments for PrefixLog {
 /// Run the same syntax contract with a separately observable source reader.
 fn check_source_reader() {
     let log = PrefixLog::default();
-    let measured = reading::parser_with(SourceTextService::owned(log.clone()));
+    let measured = reading::parser_with(wiring::source(log.clone()));
     crate::outbound::syntax::fixtures::contract::check(&measured);
     assert_eq!(
         log.0.load(Ordering::Relaxed),
@@ -446,7 +453,9 @@ fn check_source_reader() {
 #[test]
 fn succeeds() {
     check_source_reader();
-    crate::outbound::syntax::fixtures::contract::check(&reading::parser_with(LosslessTreesService));
+    crate::outbound::syntax::fixtures::contract::check(&reading::parser_with(wiring::source(
+        QuietKit,
+    )));
     cases::run(CASES, Word::Succeeds, subject);
 
     // The syntax tree must preserve the exact quoted bytes. Project facts decode

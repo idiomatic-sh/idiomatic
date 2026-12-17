@@ -1,4 +1,5 @@
 //! Tests for `SiblingsService`.
+
 use super::interface::SiblingsServicePort;
 use super::types::{DeclarationPart, Match, Standing, Triviality, WantedSibling};
 use crate::cases;
@@ -10,7 +11,6 @@ use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
 use ryo_language::Count;
-
 type Input = (WantedSibling, Kind);
 type Value = (Triviality, Match);
 type Failure = ();

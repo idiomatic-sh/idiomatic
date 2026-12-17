@@ -1,10 +1,11 @@
 //! Tests for `ManifestsService`.
+
 use super::interface::{LinksDemand, ManifestsServicePort};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ManifestName, Relation};
-
+use ryo_language::Relation;
+use ryo_language::author::types::ManifestName;
 type Input = ();
 type Value = usize;
 type Failure = ();

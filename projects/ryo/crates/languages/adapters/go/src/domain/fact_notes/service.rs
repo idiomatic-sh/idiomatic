@@ -1,4 +1,5 @@
 //! Extract per-file import notes from Go syntax.
+
 use super::constants::LINE_END;
 use super::interface::FactNotesServicePort;
 use super::types::{ImportNote, ImportPath, ImportSpelling, Note};
@@ -7,10 +8,15 @@ use crate::domain::literals::interface::LiteralTextServicePort;
 use crate::domain::literals::types::Written;
 use crate::domain::nodes::types::Node;
 use crate::domain::string_token::interface::StringTokenServicePort;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::ChildNodes;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
-use ryo_language::{Instruments, Offset, PointName, Position};
-
+use crate::domain::syntax::types::Text;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
 /// Extracts file import facts with the provider's measuring kit.
 #[derive(Debug)]
 pub(super) struct FactNotesService<N, L, I> {
@@ -36,14 +42,22 @@ impl<L: LiteralTextServicePort + Send + Sync + 'static, N: StringTokenServicePor
 
     /// The package the import spec at `at` names: the decoded text of its path, the last node of the spec.
     fn import_of(&self, tree: &WalkedTree<'_>, at: Position) -> Option<ImportNote> {
-        let path = syntax::nodes(tree, at).last()?;
+        let path = ChildNodes::from((tree.table, at)).last()?;
         let decoded = self.literals.unquoted(Written(
-            syntax::written(tree, self.names.string_token(tree, path)?).0,
+            Text::from((
+                tree.table,
+                tree.source,
+                self.names.string_token(tree, path)?,
+            ))
+            .0,
         ))?;
         if decoded.0.contains(LINE_END) {
             return None;
         }
-        let (start, end) = (syntax::start_at(tree, at), syntax::end_at(tree, at));
+        let (start, end) = (
+            Element::from((tree.table, at)).span.start,
+            Element::from((tree.table, at)).span.end,
+        );
         Some(ImportNote {
             path: ImportPath(decoded.0.as_ref().into()),
             start,

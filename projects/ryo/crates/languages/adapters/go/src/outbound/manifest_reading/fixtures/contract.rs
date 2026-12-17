@@ -1,11 +1,11 @@
 //! What every `project` adapter must pass.
+
 use super::super::errors::ManifestReadingError;
 use super::super::interface::ManifestReadingOutboundPort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Selection, Word};
 use crate::domain::modules::types::Manifestness;
-use ryo_language::ManifestText;
-
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 /// What a row of the contract is given: the text of a `go.mod`.
 type Input = &'static str;
 /// The path of the module the manifest declares, as written; empty for none.

@@ -1,11 +1,14 @@
 //! The notes port, implemented with `postcard`: a note is written as postcard writes its wire shape, and bytes that are not exactly one
 //! such shape, cut short or followed by more, are nothing. The library's names stop in `schemas.rs`, with the shapes.
+
 use super::schemas;
 use crate::domain::fact_notes::types::Note;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesOutboundPort;
-use ryo_language::{ByteSlice, Bytes, Instruments, PointName};
-
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 /// The `postcard` notes adapter.
 #[derive(Debug)]
 pub(super) struct NotesPostcardAdapter<I> {

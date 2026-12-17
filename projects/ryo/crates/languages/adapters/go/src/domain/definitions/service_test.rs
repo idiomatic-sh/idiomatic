@@ -1,19 +1,24 @@
 //! Tests for `DefinitionsService`.
-use super::interface::Definitions;
+
+use super::interface::DefinitionsServicePort;
 use super::types::DeclarationShape;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::modfile::interface::TreeOutputServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
-use crate::domain::syntax::interface::Output as _;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, Count, FileId, FileTrees, Offset, Position, TreeRead};
-
+use ryo_language::Count;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 mod function_owner_comes_from_supplied_scopes;
 mod worker_uses_selected_tokens_for_assignments_and_literals;
 
@@ -42,12 +47,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(node: Input) -> Value {
-    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+fn subject(service: &impl DefinitionsServicePort, node: Input) -> Value {
+    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
-    let mut out = GoTreeWriter {
-        builder: &mut *builder,
-    };
+    let out = &mut *builder;
     out.enter(Kind::Node(node), Offset::from(0_u32));
     out.leave(Offset::from(0_u32));
     let built = TreeRead::finished(builder).as_ref();
@@ -56,11 +59,12 @@ fn subject(node: Input) -> Value {
         source: ByteSlice::from(b"".as_slice()),
         file: FileId::from(0_u32),
     };
-    definitions(crate::domain::scope_lookup::factory::new(QuietKit))
-        .shape(&tree, Position::from(0_u32))
+    service.shape(&tree, Position::from(0_u32))
 }
 
-fn definitions(scopes: impl ScopeLookupServicePort + Send + Sync + 'static) -> impl Definitions {
+fn definitions(
+    scopes: impl ScopeLookupServicePort + Send + Sync + 'static,
+) -> impl DefinitionsServicePort {
     super::factory::new(
         QuietKit,
         crate::fixtures::contracts::names(),
@@ -68,18 +72,33 @@ fn definitions(scopes: impl ScopeLookupServicePort + Send + Sync + 'static) -> i
         crate::domain::assignments::factory::new(
             QuietKit,
             crate::domain::string_token::factory::new(QuietKit),
-            crate::domain::scope_lookup::factory::new(QuietKit),
+            crate::domain::scope_lookup::factory::new(
+                QuietKit,
+                ryo_replay::provider::cells(QuietKit),
+            ),
         ),
         DeclarationReaders {
             fields: crate::domain::fields::factory::new(QuietKit),
             scopes,
             signatures: crate::domain::signature_lookup::factory::new(QuietKit),
-            specs: crate::domain::spec_lookup::factory::new(QuietKit),
+            specs: crate::domain::spec_lookup::factory::new(
+                QuietKit,
+                ryo_replay::provider::cells(QuietKit),
+            ),
         },
     )
 }
 
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
+    let service = definitions(crate::domain::scope_lookup::factory::new(
+        QuietKit,
+        ryo_replay::provider::cells(QuietKit),
+    ));
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+}
+
+fn check(service: &impl DefinitionsServicePort) {
+    assert_eq!(subject(service, Node::TypeSpec), DeclarationShape::Type);
 }

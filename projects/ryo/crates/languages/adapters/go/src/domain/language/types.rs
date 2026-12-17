@@ -1,8 +1,7 @@
 //! The types of the `language` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
 use super::constants::{EXTENSION, MODULE_BASENAME, PATH_SEPARATOR};
-use ryo_language::SourcePath;
-
+use ryo_language::author::types::SourcePath;
 /// Which of the language's files a path names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GoFileKind {

@@ -1,5 +1,6 @@
 //! The `gomod` adapter runs the port's contract, and its own cases: what a `go.mod` and a `go.work` declare, and the manifests it
 //! refuses.
+
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Selection, Word};
 use crate::domain::literals::interface::LiteralTextServicePort;
@@ -7,12 +8,10 @@ use crate::domain::literals::types::{Unquoted, Written};
 use crate::domain::modules::types::{Declared, Indirectness, Manifestness};
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::manifest_reading::errors::ManifestReadingError;
-
 use crate::outbound::manifest_reading::interface::ManifestReadingOutboundPort as _;
 use crate::outbound::manifest_reading::types::ManifestLine;
-use ryo_language::ManifestText;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 use std::sync::atomic::{AtomicUsize, Ordering};
-
 /// The kind of manifest and its text.
 type Input = (Manifestness, &'static str);
 /// What the manifest declares: its module, its requirements, its replacements and the directories it uses, each list joined.

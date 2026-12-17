@@ -2,7 +2,6 @@
 
 use crate::domain::language::constants::{POINT_WALK_FINISHED, POINT_WALK_SYNTAX, POINT_WALK_TREE};
 use ryo_language::PointName;
-
 /// Measuring points entered by the Go language walk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum GoPoint {
@@ -33,4 +32,12 @@ pub(crate) struct GoStringReaders<'a, T, D> {
     pub(crate) tokens: &'a T,
     /// Decoder shared by the readers.
     pub(crate) literals: D,
+}
+
+/// Measurement policies for a worker and its separately observed row projections.
+pub(crate) struct ReaderKits<I, K> {
+    /// File-level instrumentation.
+    pub(crate) worker: I,
+    /// Measurement of the independently replayable projections.
+    pub(crate) projection: K,
 }

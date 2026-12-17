@@ -2,13 +2,14 @@
 //! `tests/fixtures/standard/dump.go` writes the tree `go/parser`, `go/ast` and `go/scanner` make of each file (the nodes of `go/ast`,
 //! the tokens of `go/scanner`, and the white space between the tokens, nested by the bytes they span), `output.txt` pins what it wrote,
 //! and a file is found in it by its length and its hash. This reads those lines and nothing of the parser library or of our own tree.
+
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::kind_bits;
 use crate::fixtures::contract::{Leafness, Walked};
-use ryo_language::{KindBits, Offset};
+use ryo_language::KindBits;
+use ryo_language::Offset;
 use std::path::{Path, PathBuf};
 use std::str::Split;
-
 /// The start of the line that heads the block of a file.
 const FILE: &str = "file ";
 

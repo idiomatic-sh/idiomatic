@@ -1,8 +1,9 @@
 //! Contract for the `slots` domain concept.
+
 use super::types::{FieldSlot, Referencing};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use ryo_language::{Position, ReferenceRow};
-
+use ryo_language::Position;
+use ryo_language::ReferenceRow;
 /// Operations for classifying Go identifier slots and references.
 pub(crate) trait SlotsServicePort {
     /// Classifies the syntactic slot of an identifier node.

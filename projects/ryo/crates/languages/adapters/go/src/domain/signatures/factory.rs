@@ -1,10 +1,10 @@
 //! Bind the signature rows projection.
+
 use super::interface::SignaturesServicePort;
 use super::service::SignaturesService;
 use crate::domain::go_names::interface::GoNamesServicePort;
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use ryo_language::Instruments;
-
 /// Bind syntax lookup and worker measurement together.
 pub(crate) fn new(
     instruments: impl Instruments,

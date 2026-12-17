@@ -44,3 +44,9 @@ operation = "fill.source_location"
 point = "ryo_go::domain::file_view::service::LocationWriter.source_location_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.source_location"
+point = "relations.cells.encode-row"
+calls = 67
+counts = {}

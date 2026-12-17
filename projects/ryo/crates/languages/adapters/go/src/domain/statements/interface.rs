@@ -4,7 +4,6 @@ use crate::domain::grammar::types::{Concrete, Index};
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tokens::types::Token;
-
 /// Operations for extracting `go/ast` statement shapes from a concrete Go tree.
 pub(crate) trait StatementsServicePort {
     /// Records a statement that holds clauses (`kind`) and its enclosing `BlockStmt`.

@@ -1,11 +1,12 @@
 //! What every `notes` adapter must pass.
+
 use super::super::errors::NotesError;
 use super::super::interface::NotesOutboundPort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::Note;
-use ryo_language::{ByteSlice, Bytes};
-
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 /// What a row of the contract asks of an adapter.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Probe {
@@ -68,7 +69,7 @@ fn answer(adapter: &impl NotesOutboundPort, probe: Probe) -> Result<Value, Notes
         Probe::Replaces => {
             let mut room = Bytes::from(vec![9, 9, 9, 9, 9, 9, 9, 9]);
             adapter.write(&Note::default(), &mut room);
-            let written: &[u8] = room.as_slice().into();
+            let written: &[u8] = room.as_ref();
             shown(!written.is_empty() && written != [9, 9, 9, 9, 9, 9, 9, 9])
         }
     }

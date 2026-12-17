@@ -2,8 +2,8 @@
 
 use super::types::{Declares, Underlying};
 use crate::domain::file_view::types::WalkedTree;
-use ryo_language::{NodeId, Position};
-
+use ryo_language::NodeId;
+use ryo_language::Position;
 /// Operations for reading Go `ValueSpec`, `TypeSpec`, and `ImportSpec` declarations.
 pub(crate) trait SpecLookupServicePort {
     /// Returns what the enclosing `GenDecl` of `spec` declares.

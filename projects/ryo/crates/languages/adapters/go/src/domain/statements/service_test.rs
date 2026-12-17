@@ -1,4 +1,5 @@
 //! The `statements` service's cases: the nodes `go/ast` makes of a switch, a select, a type switch, a loop, a receive, a label and a jump. Each row runs the service over the nodes of a source's tree and says the nodes it finds, in order.
+
 use super::interface::StatementsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -8,8 +9,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::found;
-
+use crate::fixtures::reading as found;
 /// A source.
 type Input = &'static str;
 /// The kinds of the nodes the service finds over the nodes of its tree, in order.

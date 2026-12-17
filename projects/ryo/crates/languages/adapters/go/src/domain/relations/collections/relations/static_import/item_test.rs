@@ -1,11 +1,11 @@
 //! Check `static_import` through the worker's configured reader.
+
 use super::super::fixtures::contract;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::reading;
 use ryo_language::StaticImport;
 use ryo_replay::PointProbe;
-
 type Input = &'static str;
 type Value = usize;
 type Failure = ();

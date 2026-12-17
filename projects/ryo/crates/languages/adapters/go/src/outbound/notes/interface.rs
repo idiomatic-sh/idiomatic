@@ -3,8 +3,8 @@
 
 use super::errors::NotesError;
 use crate::domain::fact_notes::types::Note;
-use ryo_language::{ByteSlice, Bytes};
-
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 /// What every `notes` adapter implements.
 pub(crate) trait NotesOutboundPort: Send + Sync {
     /// Writes `note` into `out`, in place of what it held.

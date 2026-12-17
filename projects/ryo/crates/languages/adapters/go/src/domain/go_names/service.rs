@@ -1,4 +1,5 @@
 //! Interpret Go names and project their relation rows.
+
 use super::constants::{BLANK, DOT};
 use super::interface::GoNamesServicePort;
 use super::types::{Blankness, Callee, Dottedness, NameAdjacency, Placement, Unresolved};
@@ -9,38 +10,58 @@ use crate::domain::literals::types::{DecodedString, StringOccurrence, Unquoted, 
 use crate::domain::nodes::types::Node;
 use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::string_token::interface::StringTokenServicePort;
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::ChildNodes;
+use crate::domain::syntax::types::ChildTokens;
+use crate::domain::syntax::types::Text;
 use crate::domain::syntax::types::{Kind, Leaf};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::constants::{BLOCK_COMMENT_CLOSE, BLOCK_COMMENT_OPEN, LINE_COMMENT};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    CallArgumentRow, Dictionaries, Flag, Instruments, Integer, NameText, PointName, Position,
-    StaticCallRow, StaticImportRow, StringLiteralRow, Symbol, Terms, TextBytes, UnknownReason,
-};
-
+use ryo_language::CallArgumentRow;
+use ryo_language::Element;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::StaticCallRow;
+use ryo_language::StaticImportRow;
+use ryo_language::StringLiteralRow;
+use ryo_language::Symbol;
+use ryo_language::TermsServicePort as Terms;
+use ryo_language::TextBytes;
+use ryo_language::UnknownReason;
 /// The node an expression is a selection or an instantiation of: its operand.
 fn operand(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
-    syntax::nodes(tree, at).next()
+    ChildNodes::from((tree.table, at)).next()
 }
 
 /// The identifier a selection selects: its last node.
 fn selected(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
-    syntax::nodes(tree, at)
+    ChildNodes::from((tree.table, at))
         .last()
-        .filter(|each| syntax::kind(tree, *each) == Kind::Node(Node::Ident))
+        .filter(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::Ident))
 }
 
 /// The first token among the children of the element at `of`.
 fn first_token(tree: &WalkedTree<'_>, of: Position) -> Option<Position> {
-    syntax::children(tree, of).find(|each| syntax::is_token(tree, *each) == Leaf::Token)
+    Element::from((tree.table, of))
+        .children
+        .iter()
+        .copied()
+        .find(|each| Leaf::from((tree.table, *each)) == Leaf::Token)
 }
 
 /// Adds the dotted name the expression at `at` writes to the reusable buffer.
 fn push_dotted(tree: &WalkedTree<'_>, name: &mut DottedBuffer, at: Position) {
-    match syntax::kind(tree, at) {
+    match Kind::from((tree.table, at)) {
         Kind::Node(Node::Ident) => {
             if let Some(tok) = first_token(tree, at) {
-                name.0.push_str(syntax::written(tree, tok).0);
+                name.0
+                    .push_str(Text::from((tree.table, tree.source, tok)).0);
             }
         }
         Kind::Node(Node::SelectorExpr) => {
@@ -65,17 +86,18 @@ fn push_dotted(tree: &WalkedTree<'_>, name: &mut DottedBuffer, at: Position) {
 fn base(tree: &WalkedTree<'_>, at: Position) -> Option<Position> {
     let mut at = at;
     while matches!(
-        syntax::kind(tree, at),
+        Kind::from((tree.table, at)),
         Kind::Node(Node::StarExpr | Node::ParenExpr | Node::IndexExpr | Node::IndexListExpr)
     ) {
-        at = syntax::nodes(tree, at).next()?;
+        at = ChildNodes::from((tree.table, at)).next()?;
     }
     Some(at)
 }
 
 /// Whether nothing but blank space is written before the element at `at` on its line.
 fn placement(tree: &WalkedTree<'_>, at: Position) -> Placement {
-    let start = usize::try_from(u32::from(syntax::start_at(tree, at))).unwrap_or(usize::MAX);
+    let start = usize::try_from(u32::from(Element::from((tree.table, at)).span.start))
+        .unwrap_or(usize::MAX);
     let source = <&[u8]>::from(tree.source);
     let before = source.get(..start).unwrap_or_default();
     let line = before
@@ -93,8 +115,10 @@ fn placement(tree: &WalkedTree<'_>, at: Position) -> Placement {
 
 /// Whether `next` starts on the line after the one `last` ends on, with only blank space between them.
 fn adjacency(tree: &WalkedTree<'_>, last: Position, next: Position) -> NameAdjacency {
-    let from = usize::try_from(u32::from(syntax::end_at(tree, last))).unwrap_or(usize::MAX);
-    let to = usize::try_from(u32::from(syntax::start_at(tree, next))).unwrap_or(usize::MAX);
+    let from = usize::try_from(u32::from(Element::from((tree.table, last)).span.end))
+        .unwrap_or(usize::MAX);
+    let to = usize::try_from(u32::from(Element::from((tree.table, next)).span.start))
+        .unwrap_or(usize::MAX);
     let source = <&[u8]>::from(tree.source);
     let gap = source.get(from..to).unwrap_or_default();
     if gap.iter().all(u8::is_ascii_whitespace) && gap.split(|byte| *byte == b'\n').count() == 2 {
@@ -153,7 +177,7 @@ impl<
     fn passed(&self, tree: &WalkedTree<'_>, symbols: &WalkWords<'_>, argument: Position) -> Symbol {
         let mut current = argument;
         loop {
-            match syntax::kind(tree, current) {
+            match Kind::from((tree.table, current)) {
                 Kind::Node(Node::Ident) => {
                     return self
                         .name_of(tree, symbols, current)
@@ -161,10 +185,13 @@ impl<
                 }
                 Kind::Node(Node::ParenExpr | Node::StarExpr) => {}
                 Kind::Node(Node::UnaryExpr)
-                    if syntax::token(tree, current, Token::And).is_some() => {}
+                    if ChildTokens::from((tree.table, current))
+                        .find(|each| each.token == Token::And)
+                        .map(|each| each.at)
+                        .is_some() => {}
                 Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => return Symbol::NO_SYMBOL,
             }
-            match syntax::nodes(tree, current).next() {
+            match ChildNodes::from((tree.table, current)).next() {
                 Some(inner) => current = inner,
                 None => return Symbol::NO_SYMBOL,
             }
@@ -180,7 +207,9 @@ impl<
 
     /// Identify strings declaring an import path.
     fn specifier(tree: &WalkedTree<'_>, at: Position) -> Flag {
-        if syntax::kind(tree, syntax::parent(tree, at)) == Kind::Node(Node::ImportSpec) {
+        if Kind::from((tree.table, Element::from((tree.table, at)).parent))
+            == Kind::Node(Node::ImportSpec)
+        {
             Flag::Raised
         } else {
             Flag::Lowered
@@ -190,7 +219,7 @@ impl<
     /// Distinguish conversions from named and dynamic calls.
     fn callee_of(&self, tree: &WalkedTree<'_>, callee: Position) -> Callee {
         if matches!(
-            syntax::kind(tree, callee),
+            Kind::from((tree.table, callee)),
             Kind::Node(
                 Node::ArrayType
                     | Node::MapType
@@ -215,11 +244,11 @@ impl<
         symbols: &WalkWords<'_>,
         at: Position,
     ) -> Option<Symbol> {
-        let path = syntax::nodes(tree, at).last()?;
+        let path = ChildNodes::from((tree.table, at)).last()?;
         let decoded = self
             .tokens
             .string_token(tree, path)
-            .map(|tok| Written(syntax::written(tree, tok).0))
+            .map(|tok| Written(Text::from((tree.table, tree.source, tok)).0))
             .and_then(|literal| self.decoder.unquoted(literal));
         Some(self.string_or_unknown(symbols, decoded))
     }
@@ -233,6 +262,9 @@ impl<
     W: Dictionaries,
 > GoNamesServicePort for GoNamesService<I, N, T, D, C, W>
 {
+    fn node(&self, tree: &WalkedTree<'_>, at: Position) -> NodeId {
+        self.scopes.node(tree, at)
+    }
     fn unknown(&self, reason: Unresolved) -> Symbol {
         let code = match reason {
             Unresolved::DynamicCallee => 32_u8,
@@ -248,7 +280,7 @@ impl<
     fn dottedness(&self, tree: &WalkedTree<'_>, at: Position) -> Dottedness {
         let mut at = at;
         loop {
-            match syntax::kind(tree, at) {
+            match Kind::from((tree.table, at)) {
                 Kind::Node(Node::Ident) => return Dottedness::Dotted,
                 Kind::Node(Node::SelectorExpr) if selected(tree, at).is_some() => {
                     match operand(tree, at) {
@@ -274,8 +306,14 @@ impl<
         if self.dottedness(tree, at) == Dottedness::Other {
             return None;
         }
-        if syntax::kind(tree, at) == Kind::Node(Node::Ident) {
-            return syntax::first_token_text(tree, at).map(|text| self.named(symbols, text));
+        if Kind::from((tree.table, at)) == Kind::Node(Node::Ident) {
+            return Element::from((tree.table, at))
+                .children
+                .iter()
+                .copied()
+                .find(|each| Leaf::from((tree.table, *each)) == Leaf::Token)
+                .map(|each| NameText::from(Text::from((tree.table, tree.source, each)).0))
+                .map(|text| self.named(symbols, text));
         }
         let mut name = symbols.dotted.borrow_mut();
         name.0.clear();
@@ -289,17 +327,29 @@ impl<
         symbols: &WalkWords<'_>,
         at: Position,
     ) -> Symbol {
-        let mut written_nodes = syntax::nodes(tree, at);
+        let mut written_nodes = ChildNodes::from((tree.table, at));
         let (first, second) = (written_nodes.next(), written_nodes.next());
         match (first, second) {
             (Some(alias), Some(_)) => {
-                if syntax::child(tree, alias, Kind::Token(Token::Period)).is_some() {
+                if Element::from((tree.table, alias))
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|each| Kind::from((tree.table, *each)) == Kind::Token(Token::Period))
+                    .is_some()
+                {
                     self.unknown(Unresolved::DotImport)
                 } else {
-                    syntax::first_token_text(tree, alias).map_or_else(
-                        || self.unknown(Unresolved::DeclaredByPackage),
-                        |text| self.named(symbols, text),
-                    )
+                    Element::from((tree.table, alias))
+                        .children
+                        .iter()
+                        .copied()
+                        .find(|each| Leaf::from((tree.table, *each)) == Leaf::Token)
+                        .map(|each| NameText::from(Text::from((tree.table, tree.source, each)).0))
+                        .map_or_else(
+                            || self.unknown(Unresolved::DeclaredByPackage),
+                            |text| self.named(symbols, text),
+                        )
                 }
             }
             _ => self.unknown(Unresolved::DeclaredByPackage),
@@ -312,13 +362,21 @@ impl<
         symbols: &WalkWords<'_>,
         ident: Position,
     ) -> Option<Symbol> {
-        (syntax::kind(tree, ident) == Kind::Node(Node::Ident))
-            .then(|| syntax::first_token_text(tree, ident).map(|text| self.named(symbols, text)))
+        (Kind::from((tree.table, ident)) == Kind::Node(Node::Ident))
+            .then(|| {
+                Element::from((tree.table, ident))
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|each| Leaf::from((tree.table, *each)) == Leaf::Token)
+                    .map(|each| NameText::from(Text::from((tree.table, tree.source, each)).0))
+                    .map(|text| self.named(symbols, text))
+            })
             .flatten()
     }
 
     fn blankness(&self, tree: &WalkedTree<'_>, ident: Position) -> Blankness {
-        if syntax::written(tree, ident).0 == BLANK {
+        if Text::from((tree.table, tree.source, ident)).0 == BLANK {
             Blankness::Blank
         } else {
             Blankness::Named
@@ -332,8 +390,8 @@ impl<
         at: Position,
     ) -> Option<Symbol> {
         let at = base(tree, at)?;
-        if syntax::kind(tree, at) == Kind::Node(Node::SelectorExpr) {
-            let each = syntax::nodes(tree, at).last()?;
+        if Kind::from((tree.table, at)) == Kind::Node(Node::SelectorExpr) {
+            let each = ChildNodes::from((tree.table, at)).last()?;
             self.name_of(tree, symbols, each)
         } else {
             self.name_of(tree, symbols, at)
@@ -351,7 +409,7 @@ impl<
     }
 
     fn comment_text(&self, tree: &WalkedTree<'_>, symbols: &WalkWords<'_>, at: Position) -> Symbol {
-        let text = syntax::written(tree, at).0;
+        let text = Text::from((tree.table, tree.source, at)).0;
         let inner = text.strip_prefix(LINE_COMMENT).unwrap_or_else(|| {
             text.strip_prefix(BLOCK_COMMENT_OPEN).map_or(text, |rest| {
                 rest.strip_suffix(BLOCK_COMMENT_CLOSE).unwrap_or(rest)
@@ -365,17 +423,20 @@ impl<
             return Flag::Lowered;
         }
         let mut last = at;
-        for next in syntax::children(tree, syntax::parent(tree, at))
+        for next in Element::from((tree.table, Element::from((tree.table, at)).parent))
+            .children
+            .iter()
+            .copied()
             .skip_while(|each| *each != at)
             .skip(1)
         {
-            if syntax::kind(tree, next) == Kind::Extra(Extra::Whitespace) {
+            if Kind::from((tree.table, next)) == Kind::Extra(Extra::Whitespace) {
                 continue;
             }
             if adjacency(tree, last, next) == NameAdjacency::Apart {
                 return Flag::Lowered;
             }
-            match syntax::kind(tree, next) {
+            match Kind::from((tree.table, next)) {
                 Kind::Token(Token::Comment) => last = next,
                 Kind::Node(
                     Node::FuncDecl
@@ -415,12 +476,12 @@ impl<
                 let _span = &measurement;
                 let target = self.import_target(tree, words, at)?;
                 Some(StaticImportRow {
-                    occurrence: syntax::node_cell(tree, at),
+                    occurrence: self.scopes.node(tree, at),
                     owner: self.scopes.owner(tree, at),
                     binding: self.import_binding(tree, words, at),
                     target,
                     file: tree.file,
-                    span: syntax::span_of(tree, at),
+                    span: Element::from((tree.table, at)).span,
                 })
             })
     }
@@ -438,18 +499,18 @@ impl<
             .iter()
             .filter_map(move |&at| {
                 let _span = &measurement;
-                let callee = syntax::nodes(tree, at).next()?;
+                let callee = ChildNodes::from((tree.table, at)).next()?;
                 let target = match self.callee_of(tree, callee) {
                     Callee::Named => self.dotted(tree, words, callee)?,
                     Callee::Dynamic => self.unknown(Unresolved::DynamicCallee),
                     Callee::Conversion => return None,
                 };
                 Some(StaticCallRow {
-                    occurrence: syntax::node_cell(tree, at),
+                    occurrence: self.scopes.node(tree, at),
                     owner: self.scopes.owner(tree, at),
                     target,
                     file: tree.file,
-                    span: syntax::span_of(tree, callee),
+                    span: Element::from((tree.table, callee)).span,
                 })
             })
     }
@@ -467,22 +528,21 @@ impl<
             .iter()
             .filter(move |&&at| {
                 let _span = &measurement;
-                syntax::nodes(tree, at)
+                ChildNodes::from((tree.table, at))
                     .next()
                     .is_some_and(|callee| self.callee_of(tree, callee) != Callee::Conversion)
             })
             .flat_map(move |&at| {
-                syntax::nodes(tree, at)
-                    .skip(1)
-                    .enumerate()
-                    .map(move |(position, argument)| CallArgumentRow {
-                        call: syntax::node_cell(tree, at),
+                ChildNodes::from((tree.table, at)).skip(1).enumerate().map(
+                    move |(position, argument)| CallArgumentRow {
+                        call: self.scopes.node(tree, at),
                         position: Integer::from(i64::try_from(position).unwrap_or(i64::MAX)),
-                        expression: syntax::node_cell(tree, argument),
+                        expression: self.scopes.node(tree, argument),
                         passes: self.passed(tree, words, argument),
                         file: tree.file,
-                        span: syntax::span_of(tree, argument),
-                    })
+                        span: Element::from((tree.table, argument)).span,
+                    },
+                )
             })
     }
     fn string_literal_rows<'a>(
@@ -501,7 +561,7 @@ impl<
                 let token = self.tokens.string_token(tree, at)?;
                 Some(StringOccurrence {
                     at,
-                    literal: Written(syntax::written(tree, token).0),
+                    literal: Written(Text::from((tree.table, tree.source, token)).0),
                 })
             });
         self.decoder
@@ -509,11 +569,11 @@ impl<
             .map(move |DecodedString { at, text }| {
                 let _span = &measurement;
                 StringLiteralRow {
-                    occurrence: syntax::node_cell(tree, at),
+                    occurrence: self.scopes.node(tree, at),
                     owner: self.scopes.owner(tree, at),
                     value: self.string_or_unknown(words, text),
                     file: tree.file,
-                    span: syntax::span_of(tree, at),
+                    span: Element::from((tree.table, at)).span,
                     import: Self::specifier(tree, at),
                 }
             })

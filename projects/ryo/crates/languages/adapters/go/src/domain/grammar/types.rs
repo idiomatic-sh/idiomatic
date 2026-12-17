@@ -1,9 +1,9 @@
 //! The types of the `grammar` concept: plain data, public fields and derives, with no constructor and no inherent impl. The parser
 //! library's tree of a file is held in one table, each node knowing its parent, its first and last child and its next sibling.
+
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use std::num::NonZeroU32;
-
 /// A place among the bytes of the text the library read, from zero.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct ByteIndex(pub u32);

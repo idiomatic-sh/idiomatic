@@ -66,3 +66,9 @@ operation = "fill.string_literal"
 point = "symbols.intern"
 calls = 5
 counts = {}
+
+[[points]]
+operation = "fill.string_literal"
+point = "relations.cells.encode-row"
+calls = 6
+counts = {}

@@ -1,4 +1,5 @@
 //! Verify fields against parsed Go source.
+
 use super::interface::FieldsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -6,7 +7,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
-
 type Input = &'static [u8];
 type Value = usize;
 type Failure = ();

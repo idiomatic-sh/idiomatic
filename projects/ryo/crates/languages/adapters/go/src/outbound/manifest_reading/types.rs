@@ -1,6 +1,6 @@
 //! Types shared across the `manifest_reading` port and its errors.
-use std::fmt::{Display, Formatter, Result as FmtResult};
 
+use std::fmt::{Display, Formatter, Result as FmtResult};
 /// A 1-based line number in a Go manifest file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ManifestLine(pub(crate) usize);

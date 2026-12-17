@@ -1,8 +1,11 @@
 //! Native path recognition and file classification.
-use super::types::GoFileKind;
-use ryo_language::walk::interface::LanguageServicePort;
-use ryo_language::{Instruments, PointName, Recognition, SourcePath};
 
+use super::types::GoFileKind;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 /// Native file classification measured by the kit bound when linking the provider.
 #[derive(Debug)]
 pub(super) struct LanguageService<I> {

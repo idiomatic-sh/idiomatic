@@ -1,4 +1,5 @@
 //! The `grammar` service's cases: moving about the library's tree held as plain data, and where `go/ast` ends a node.
+
 use super::interface::{GrammarAssemblyServicePort, GrammarServicePort, GrammarSpanServicePort};
 use super::types::{
     ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
@@ -9,7 +10,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use std::num::NonZeroU32;
-
 mod assembly;
 mod spans;
 
@@ -290,6 +290,20 @@ fn succeeds() {
 fn check(service: &impl GrammarServicePort) {
     let input = tree();
     let label = Index(1);
+    let mut broken = tree();
+    let invalid = NonZeroU32::new(u32::MAX).map(NodeLink);
+    let Some(first) = broken.nodes.first_mut() else {
+        panic!("missing test root")
+    };
+    first.next = invalid;
+    first.previous = invalid;
+    let Some(parent) = broken.nodes.get_mut(1) else {
+        panic!("missing test statement")
+    };
+    parent.first = invalid;
+    parent.last = invalid;
+    assert_eq!(service.children(&broken, label).next(), None);
+    assert_eq!(service.children_back(&broken, label).next(), None);
     let name = Index(2);
     let expected = raw(
         GrammarForm::Name,

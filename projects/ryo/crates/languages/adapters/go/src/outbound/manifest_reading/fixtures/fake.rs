@@ -4,8 +4,7 @@ use super::super::errors::ManifestReadingError;
 use super::super::interface::ManifestReadingOutboundPort;
 use super::super::types::ManifestLine;
 use crate::domain::modules::types::{Declared, Manifestness, ModulePath};
-use ryo_language::ManifestText;
-
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 /// What the language's tests stand in for `project` with: a manifest declares the module its first line names, and a manifest with a
 /// closing parenthesis on a line of its own is refused.
 pub(crate) struct ManifestReadingFake;

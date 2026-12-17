@@ -2,6 +2,7 @@
 //! relations.
 
 pub(crate) mod assignments;
+pub(crate) mod buffers;
 pub(crate) mod constraints;
 pub(crate) mod declarations;
 pub(crate) mod definitions;

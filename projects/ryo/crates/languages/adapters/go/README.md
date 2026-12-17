@@ -1,16 +1,23 @@
 # idiomatic-sh-ryo-go
 
-Ryo’s Go provider reads source files, `go.mod` and `go.work` so queries can examine declarations and calls alongside module dependencies.
+Ryo’s Go provider reads source files, `go.mod` and `go.work` so queries can examine declarations and calls alongside module dependencies. The example uses the `provider-fixtures` feature of the test dependency `ryo_replay` to supply the application services.
 
 ## Usage example
 
 ```rust
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::{
-    FixedNamesError, Instruments, MeasurementCount, OutcomeName, PointName, Recognition,
+use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName, TreesServicePort};
+use ryo_language::author::concepts::{
+    builders, diagnostics, element_reads, files, project_context, source_trees, symbol_table, token_words,
 };
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::{ProjectDependencies, SourcePath};
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::Recognition;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::registrar;
+use ryo_replay::provider;
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Quiet;
 
 impl Instruments for Quiet {
@@ -22,37 +29,39 @@ impl Instruments for Quiet {
 
 fn main() -> Result<(), FixedNamesError> {
     let kit = Quiet;
-    let dependencies = || ryo_language::ProjectDependencies {
-        files: ryo_language::factory::new(kit.clone()).files(),
-        context: ryo_language::factory::new(kit.clone()).context(),
+    let project = move || ProjectDependencies {
+        files: files::factory::new(kit),
+        context: project_context::factory::new(kit),
     };
-    // The testing feature exposes production dictionary wiring for standalone examples.
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let dictionaries = provider::dictionaries(kit);
+    let trees = provider::trees(kit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
-        instruments: kit.clone(),
-        project: dependencies,
-        worker: move |observer: Quiet| ryo_language::TextRoles {
+    let lookup = trees.lookup().clone();
+    let table = |kit| symbol_table::factory::new(provider::terms(kit), kit);
+    let selected = ryo_language::factory::new(kit, project, move |observer: Quiet| {
+        let builders = builders::factory::new(
+            observer, element_reads::factory::new(observer), table(observer),
+        );
+        TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
-            source: ryo_language::SourceTextService::owned(observer.clone()),
-            diagnostics: ryo_language::DiagnosticRowsService::new(observer, words.clone()),
-            relations: ryo_language::TermsService,
-        },
-    })
-    .registration();
-    let provider = ryo_go::factory::new(
-        kit.clone(),
+            cells: provider::cells(observer),
+            source: source_trees::factory::new(observer, builders, |_, _, _| {}),
+            diagnostics: diagnostics::factory::new(observer, words.clone(), provider::cells(observer)),
+            relations: provider::terms(observer),
+        }
+    });
+    let registrar = registrar::factory::new(token_words::factory::new(table(kit), kit), trees, kit);
+    let go = ryo_go::factory::new(
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        provider::cells(kit),
+        provider::catalog(kit),
+        provider::description(kit),
+        &registrar,
     )?;
-    let path = "cmd/server/main.go".into();
-    assert_eq!(provider.walk().recognizes(path), Recognition::Reads);
+    let path = SourcePath::from("cmd/server/main.go");
+    assert_eq!(go.as_ref().walk.recognizes(path), Recognition::Reads);
     Ok(())
 }
-
 ```

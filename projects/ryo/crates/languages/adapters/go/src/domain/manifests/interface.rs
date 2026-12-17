@@ -1,7 +1,7 @@
 //! Contract for classifying manifest-driven source-link demand in Go.
 
-use ryo_language::{ManifestName, Relation};
-
+use ryo_language::Relation;
+use ryo_language::author::types::ManifestName;
 /// Whether a project request requires linking per-file import notes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum LinksDemand {

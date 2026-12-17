@@ -1,5 +1,6 @@
 //! Bind the worker's definitions reader once.
-use super::interface::Definitions;
+
+use super::interface::DefinitionsServicePort;
 use super::service::DefinitionsService;
 use crate::domain::assignments::interface::AssignmentsServicePort;
 use crate::domain::definitions::types::DeclarationReaders;
@@ -10,7 +11,6 @@ use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use crate::domain::string_token::interface::StringTokenServicePort;
 use ryo_language::Instruments;
-
 /// Build the reader with the caller's instruments and syntax services.
 pub(crate) fn new(
     instruments: impl Instruments,
@@ -23,6 +23,6 @@ pub(crate) fn new(
         impl SignatureLookupServicePort + Send + Sync + 'static,
         impl SpecLookupServicePort + Send + Sync + 'static,
     >,
-) -> impl Definitions + Send + Sync + 'static {
+) -> impl DefinitionsServicePort + Send + Sync + 'static {
     DefinitionsService::new(instruments, names, tokens, statements, readers)
 }

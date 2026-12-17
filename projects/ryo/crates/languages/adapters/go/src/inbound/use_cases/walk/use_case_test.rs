@@ -1,5 +1,6 @@
 //! Behavioral tests for the `walk` use case: recognition, coverage, vocabulary, error propagation,
 //! demand handling (`Columns` and `Exists`), `go.mod` walking, and unsupported named relations.
+
 use super::fixtures;
 use super::fixtures::{FillSummary, Reader, UnsupportedNamedVisitor};
 use crate::cases;
@@ -12,15 +13,39 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
-use ryo_language::{
-    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldRequest, FileId,
-    FileRelation, FileTrees, FillExtent, Fillers, Flag, Function, KindBits, LanguageNaming,
-    NameRef, NoteRequest, Recognition, Relation, SourcePath, Symbols, TextCarriage, TreeRead,
-    VisitRequest, WalkError, WalkRequest, WordRequest,
-};
-
-/// Scenarios exercised against `WalkUseCase` and `Fillers`.
+use crate::lib_test::observe::Observe as _;
+use ryo_language::AbsenceCause;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::Function;
+use ryo_language::KindBits;
+use ryo_language::NameRef;
+use ryo_language::Relation;
+use ryo_language::TextCarriage;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
+/// Scenarios exercised against `WalkServicePort` and `FillersServicePort`.
 #[derive(Clone, Copy)]
 enum Given {
     /// The caller can select a file that the native language would skip.
@@ -126,18 +151,18 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Runs `spells` for a concrete `Fillers` implementation.
+/// Runs `spells` for a concrete `FillersServicePort` implementation.
 fn spells_for<W>(walk: &W, kind: KindBits) -> TextCarriage
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     walk.spells(kind)
 }
 
-/// Runs `coverage` for a concrete `Fillers` implementation.
+/// Runs `coverage` for a concrete `FillersServicePort` implementation.
 fn coverage_for<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     walk.coverage(relation)
 }
@@ -164,15 +189,15 @@ where
         source: ByteSlice::from(b"package p\nfunc f() {}\n".as_slice()),
         fields: FieldRequest::Wanted,
     };
-    let mut scratch = W::Scratch::default();
-    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut scratch = instance.parser_scratch();
+    let mut file_tree = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
     let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, tree, &mut scratch, &mut visitor).walk(request)?;
+    W::UseCase::from((instance, tree, &mut scratch, &mut visitor)).walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {
@@ -206,7 +231,7 @@ fn probe_linked_naming(
     naming: LanguageNaming,
 ) -> Result<&'static str, WalkError> {
     let linked = contracts::linked().map_err(|_err| WalkError::Library)?;
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.open();
     let mut symbols = Symbols::default();
     let roles = crate::domain::roles::factory::new(
         QuietKit,
@@ -261,9 +286,9 @@ where
         return Ok("unexpected recognition");
     }
     let summary = Reader::new(
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_replay::provider::dictionaries(QuietKit),
         selected,
-        ryo_language::testing::trees::factory::new(QuietKit),
+        ryo_replay::provider::trees(QuietKit),
     )
     .fill(
         path,
@@ -277,7 +302,7 @@ where
 /// Executes one `walk` behavioral scenario.
 fn subject(given: Given) -> Result<&'static str, WalkError> {
     let instance = contracts::walk();
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let dictionaries = ryo_replay::provider::dictionaries(QuietKit);
     match given {
         Given::SelectedRecognition => visit_selected(&instance),
         Given::KindCount => {
@@ -333,7 +358,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let summary = Reader::new(
                 dictionaries,
                 instance,
-                ryo_language::testing::trees::factory::new(QuietKit),
+                ryo_replay::provider::trees(QuietKit),
             )
             .fill(
                 SourcePath::from("sample.go"),
@@ -351,7 +376,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let summary = Reader::new(
                 dictionaries,
                 instance,
-                ryo_language::testing::trees::factory::new(QuietKit),
+                ryo_replay::provider::trees(QuietKit),
             )
             .fill(
                 SourcePath::from("go.mod"),
@@ -378,9 +403,9 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 #[test]
 fn succeeds() {
     let summary = Reader::new(
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_replay::provider::dictionaries(QuietKit),
         contracts::walk(),
-        ryo_language::testing::trees::factory::new(QuietKit),
+        ryo_replay::provider::trees(QuietKit),
     )
     .reading::<Function>("item.go", "package p\nfunc f() {}\n");
     assert_eq!(usize::from(summary.rows), 1);

@@ -1,11 +1,13 @@
 //! Field lookup over Go declarations.
+
 use super::interface::FieldsServicePort;
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service as syntax;
+use crate::domain::syntax::types::ChildNodes;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{Instruments, PointName, Position};
-
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 /// Read fields from a Go syntax tree.
 #[derive(Clone, Debug)]
 pub(super) struct FieldsService<I> {
@@ -28,13 +30,13 @@ impl<I: Instruments> FieldsServicePort for FieldsService<I> {
             )),
             || {
                 let (mut last, mut before) = (None, None);
-                for each in syntax::nodes(tree, field) {
+                for each in ChildNodes::from((tree.table, field)) {
                     before = last;
                     last = Some(each);
                 }
                 match last {
                     Some(tag)
-                        if syntax::kind(tree, tag) == Kind::Node(Node::BasicLit)
+                        if Kind::from((tree.table, tag)) == Kind::Node(Node::BasicLit)
                             && before.is_some() =>
                     {
                         before
@@ -51,8 +53,8 @@ impl<I: Instruments> FieldsServicePort for FieldsService<I> {
         field: Position,
     ) -> impl Iterator<Item = Position> + 'a {
         let declared = self.field_type(tree, field);
-        syntax::nodes(tree, field)
+        ChildNodes::from((tree.table, field))
             .take_while(move |each| Some(*each) != declared)
-            .filter(|each| syntax::kind(tree, *each) == Kind::Node(Node::Ident))
+            .filter(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::Ident))
     }
 }

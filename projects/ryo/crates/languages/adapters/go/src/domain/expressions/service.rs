@@ -1,4 +1,5 @@
 //! Implementation of `ExpressionsServicePort`: builds `go/ast` expression and type pieces from a concrete Go tree.
+
 use super::interface::ExpressionsServicePort;
 use super::types::Conversion;
 use crate::domain::declarations::interface::DeclarationsServicePort;
@@ -8,8 +9,9 @@ use crate::domain::nodes::types::Node;
 use crate::domain::pieces::interface::PiecesServicePort;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Instruments, PointName};
-
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::PointName;
 /// Projects expressions within the caller's syntax discovery pass.
 #[derive(Debug)]
 pub(super) struct ExpressionsService<I, G, P, D> {

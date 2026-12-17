@@ -1,19 +1,26 @@
 //! Tests for `AssignmentsService`.
+
 use super::interface::AssignmentsServicePort;
 use super::types::Operator;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::modfile::interface::TreeOutputServicePort as _;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::interface::Output as _;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
-use ryo_language::{AssignsRow, ByteSlice, Count, FileId, FileTrees, Offset, Position, TreeRead};
-
+use ryo_language::AssignsRow;
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 type Input = Token;
 type Value = (usize, usize);
 type Failure = ();
@@ -26,28 +33,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 }];
 
 fn subject(op: Input) -> Value {
-    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
-    let mut out = GoTreeWriter {
-        builder: &mut *builder,
-    };
+    let out = &mut *builder;
     out.enter(Kind::Node(Node::AssignStmt), Offset::from(0_u32));
     out.enter(Kind::Node(Node::Ident), Offset::from(0_u32));
-    out.token(
+    out.emit_token(
         Kind::Token(Token::Ident),
         Offset::from(0_u32),
         Offset::from(1_u32),
         None,
     );
     out.leave(Offset::from(1_u32));
-    out.token(
+    out.emit_token(
         Kind::Token(op),
         Offset::from(2_u32),
         Offset::from(4_u32),
         None,
     );
     out.enter(Kind::Node(Node::BasicLit), Offset::from(5_u32));
-    out.token(
+    out.emit_token(
         Kind::Token(Token::Int),
         Offset::from(5_u32),
         Offset::from(6_u32),
@@ -64,7 +69,7 @@ fn subject(op: Input) -> Value {
     let service = super::factory::new(
         QuietKit,
         crate::domain::string_token::factory::new(QuietKit),
-        crate::domain::scope_lookup::factory::new(QuietKit),
+        crate::domain::scope_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
     );
     let root = Position::from(0_u32);
     (
@@ -78,7 +83,7 @@ fn succeeds() {
     check(&super::factory::new(
         QuietKit,
         crate::domain::string_token::factory::new(QuietKit),
-        crate::domain::scope_lookup::factory::new(QuietKit),
+        crate::domain::scope_lookup::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit)),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
@@ -98,22 +103,22 @@ fn check(service: &impl AssignmentsServicePort) {
     let number = node(Node::BasicLit, 0);
     let text = node(Node::BasicLit, 1);
     let end = node(Node::BasicLit, 3);
-    let owner = syntax::node_cell(&tree, node(Node::FuncDecl, 0));
+    let owner = reading::node_cell(&tree, node(Node::FuncDecl, 0));
     let declaration = AssignsRow {
-        occurrence: syntax::node_cell(&tree, statement),
-        binding: syntax::node_cell(&tree, y),
-        value: syntax::node_cell(&tree, text),
+        occurrence: reading::node_cell(&tree, statement),
+        binding: reading::node_cell(&tree, y),
+        value: reading::node_cell(&tree, text),
         owner,
         file: tree.file,
-        span: syntax::span_of(&tree, text),
+        span: Element::from((tree.table, text)).span,
     };
     let update = AssignsRow {
-        occurrence: syntax::node_cell(&tree, node(Node::AssignStmt, 2)),
-        binding: syntax::node_cell(&tree, node(Node::Ident, 5)),
-        value: syntax::node_cell(&tree, end),
+        occurrence: reading::node_cell(&tree, node(Node::AssignStmt, 2)),
+        binding: reading::node_cell(&tree, node(Node::Ident, 5)),
+        value: reading::node_cell(&tree, end),
         owner,
         file: tree.file,
-        span: syntax::span_of(&tree, end),
+        span: Element::from((tree.table, end)).span,
     };
     assert_eq!(service.operator(&tree, statement), expected_operator);
     assert_eq!(service.left(&tree, statement).collect::<Vec<_>>(), [x, y]);

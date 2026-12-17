@@ -1,5 +1,6 @@
 //! The schemas' cases: every kind of the grammar is mapped, or named as dropped, so a kind a new version of the grammar gains is a
 //! failing test until it is; and a kind the adapter maps is a kind the grammar has.
+
 use super::{FieldSchema, KindSchema};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -8,7 +9,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
 use tree_sitter::{Language, Parser};
-
 /// What a row asks about the grammar's kinds.
 #[derive(Clone, Copy, Debug)]
 enum Given {

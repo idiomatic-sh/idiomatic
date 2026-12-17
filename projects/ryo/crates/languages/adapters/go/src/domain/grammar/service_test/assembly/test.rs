@@ -1,9 +1,9 @@
 //! Check the assembly operation with the production service.
+
 use super::super::{GoText, GrammarAssemblyServicePort, Raw};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-
 type Input = GoText<'static>;
 type Value = usize;
 type Failure = ();

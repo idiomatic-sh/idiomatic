@@ -1,4 +1,5 @@
 //! Translate the library's cursor into grammar records and stream ordered Go elements into the file writer.
+
 use super::constants::{
     BYTE_ORDER_MARK, MISSING, NEEDS_COMMA, NOT_UTF8, OUTSIDE_FUNCTION, UNREADABLE, UNTERMINATED,
     WHITE_SPACE,
@@ -9,15 +10,17 @@ use crate::domain::extras::types::Extra;
 use crate::domain::grammar::types::{
     ByteIndex, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw,
 };
+use crate::domain::modfile::interface::TreeOutputServicePort as Output;
 use crate::domain::nodes::types::Node;
 use crate::domain::pieces::types::AstPieces;
-use crate::domain::syntax::interface::Output;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{ByteSlice, Count, NameText, Offset};
+use ryo_language::Count;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use std::num::NonZeroU32;
 use tree_sitter::{LanguageError, Node as Library, Parser, Tree as SyntaxTree};
-
 /// A parser for Go.
 ///
 /// # Errors
@@ -175,7 +178,7 @@ impl<'visit, 'source, O: Output> GoWriter<'visit, 'source, O> {
             && stop >= mark
             && bytes.starts_with(BYTE_ORDER_MARK.encode_utf8(&mut [0; 4]).as_bytes())
         {
-            self.out.token(
+            self.out.emit_token(
                 Kind::Extra(Extra::Whitespace),
                 Offset::from(0_u32),
                 offset(byte_index(Count::from(mark))),
@@ -204,7 +207,7 @@ impl<'visit, 'source, O: Output> GoWriter<'visit, 'source, O> {
             } else {
                 next = limit;
             }
-            self.out.token(
+            self.out.emit_token(
                 kind,
                 offset(byte_index(Count::from(at))),
                 offset(byte_index(Count::from(next))),
@@ -234,7 +237,7 @@ impl<'visit, 'source, O: Output> GoWriter<'visit, 'source, O> {
         self.fill_to(start);
         let start = start.max(self.cursor.end);
         let end = end.max(start);
-        self.out.token(kind, start, end, None);
+        self.out.emit_token(kind, start, end, None);
         self.cursor.end = end;
     }
 
@@ -313,7 +316,7 @@ impl<'visit, 'source, O: Output> GoWriter<'visit, 'source, O> {
                 Said::Unterminated => UNTERMINATED,
             };
             let base_u32 = u32::try_from(base.0).unwrap_or(u32::MAX);
-            self.out.diagnose(
+            self.out.report(
                 NameText::from(message),
                 offset(ByteIndex(each.start.0.saturating_add(base_u32))),
                 offset(ByteIndex(each.end.0.saturating_add(base_u32))),
@@ -332,10 +335,10 @@ impl<'visit, 'source, O: Output> GoWriter<'visit, 'source, O> {
         let bytes: &[u8] = self.cursor.bytes.into();
         if let Some(reason) = refused {
             self.out
-                .diagnose(reason, offset(ByteIndex(0)), offset(readable_len));
+                .report(reason, offset(ByteIndex(0)), offset(readable_len));
         }
         if usize::from(self.cursor.readable) < bytes.len() {
-            self.out.diagnose(
+            self.out.report(
                 NameText::from(NOT_UTF8),
                 offset(readable_len),
                 offset(byte_index(Count::from(bytes.len()))),

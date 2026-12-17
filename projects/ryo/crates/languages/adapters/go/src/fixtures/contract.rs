@@ -1,12 +1,18 @@
 //! Local test support for the Go language crate: typed fixture expectations, columnar sink over
-//! `ryo_language::TableFill`, and quiet measuring kit.
+//! `ryo_language::TableFillServicePort`, and quiet measuring kit.
 
-use super::decode::{Cell, Point};
-use ryo_language::{
-    CellWord, Instruments, Integer, KindBits, MeasurementCount, Offset, OutcomeName, PointName,
-    Position, Relation, TableFill,
-};
-
+use crate::lib_test::observe::{Cell, Point};
+use ryo_language::CellWord;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TableFillServicePort as TableFill;
 /// Measuring kit that records nothing, for tests that do not inspect points.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct QuietKit;

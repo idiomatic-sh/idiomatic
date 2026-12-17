@@ -63,3 +63,9 @@ operation = "module_lines.requirements"
 point = "ryo_go::domain::module_lines::service::ModuleLinesService.requirements"
 calls = 4
 counts = {}
+
+[[points]]
+operation = "fill.entry"
+point = "relations.cells.encode-row"
+calls = 3
+counts = {}

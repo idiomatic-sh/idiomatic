@@ -1,23 +1,36 @@
 //! Implementation of `Links`: cross-file Go package import resolution in module mode.
+
 use super::constants::{GO, ROOT, SEPARATOR, TEST, UNREAD_CAUSE, UNRESOLVED_CAUSE};
-use super::interface::{Links, ResolveLinks};
+use super::interface::LinksServicePort;
 use super::types::{
-    Doubt, GoFileIndex, ImportOutcome, Layout, LinkResolver, Linked, Owner, PackageImportLink,
-    Rest, Root, UnlinkedFile,
+    Doubt, GoFileIndex, ImportOutcome, Layout, Linked, Owner, PackageImportLink, Rest, Root,
+    UnlinkedFile,
 };
 use crate::domain::fact_notes::types::{ImportPath, Note};
 use crate::domain::modules::constants::MODULE_FILE;
-use crate::domain::modules::interface::Modules as _;
-use crate::domain::modules::service::ModulesService;
+use crate::domain::modules::interface::ModulesServicePort;
 use crate::domain::modules::types::{Cause, Directory, GoModules, Located, Manifest};
-use ryo_language::{
-    ByteSlice, ByteSpan, FileId, FilePath, Instruments, ManifestInput, NameText, PointName, Symbol,
-    SymbolTable as _, SymbolTableService, Symbols,
-};
-
-/// Stateless service implementing `Links`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LinksService;
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
+/// Resolve package imports against the registration's module reader.
+pub(super) struct LinksService<I, M> {
+    /// Recorder for this worker.
+    instruments: I,
+    /// Manifest path classifier.
+    modules: M,
+}
+impl<I: Instruments, M: ModulesServicePort> LinksService<I, M> {
+    /// Bind the module reader and instrumentation.
+    pub(super) const fn new(instruments: I, modules: M) -> Self {
+        Self {
+            instruments,
+            modules,
+        }
+    }
+}
 
 /// The directory the file at `path` is in.
 fn directory(path: &FilePath) -> Directory<'_> {
@@ -50,42 +63,26 @@ fn joined(root: Directory<'_>, rest: Rest<'_>) -> Located {
     }
 }
 
-impl Links for LinksService {
-    fn named_symbol(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
-        SymbolTableService.intern_derived(symbols, ByteSlice::from(&[][..]), text)
-    }
-
-    type Resolver<I: Instruments> = LinkResolver<I>;
-
-    fn resolver<I>(&self, instruments: I) -> Self::Resolver<I>
-    where
-        I: Instruments,
-    {
-        LinkResolver { instruments }
-    }
-
-    fn file_id(&self, place: GoFileIndex) -> FileId {
-        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
-    }
-
-    fn link_span(&self, link: &PackageImportLink) -> ByteSpan {
-        ByteSpan {
+impl From<&PackageImportLink> for ByteSpan {
+    fn from(link: &PackageImportLink) -> Self {
+        Self {
             start: link.start,
             end: link.end,
         }
     }
-
-    fn cause_of(&self, unresolved: &UnlinkedFile) -> Cause {
+}
+impl From<&UnlinkedFile> for Cause {
+    fn from(unresolved: &UnlinkedFile) -> Self {
         match &unresolved.doubt {
             Doubt::Path(path) => Cause(format!("`{}` {UNRESOLVED_CAUSE}", path.0).into()),
             Doubt::Module(manifest) => Cause(format!("{} {UNREAD_CAUSE}", manifest.0).into()),
         }
     }
-
-    fn modules_in<'a>(&self, input: &ManifestInput<'a, Linked>) -> &'a GoModules {
-        &input.derived.modules
+}
+impl<I: Instruments, M: ModulesServicePort> LinksServicePort for LinksService<I, M> {
+    fn file_id(&self, place: GoFileIndex) -> FileId {
+        FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
     }
-
     fn layout_of<'a>(&self, files: &'a [FilePath], modules: &'a GoModules) -> Layout<'a> {
         let mut layout = Layout::default();
         for (place, file) in files.iter().enumerate() {
@@ -101,7 +98,7 @@ impl Links for LinksService {
         for manifest in &modules.manifests {
             if manifest.declared.module.is_some() {
                 let _: Option<Root<'_>> = layout.roots.insert(
-                    Located(ModulesService.directory_of(&manifest.manifest).0.to_owned()),
+                    Located(self.modules.directory_of(&manifest.manifest).0.to_owned()),
                     Root::Module(manifest),
                 );
             }
@@ -110,7 +107,7 @@ impl Links for LinksService {
             let file = refusal.manifest.0.rsplit(SEPARATOR).next();
             if file == Some(MODULE_FILE) {
                 let _: Option<Root<'_>> = layout.roots.insert(
-                    Located(ModulesService.directory_of(&refusal.manifest).0.to_owned()),
+                    Located(self.modules.directory_of(&refusal.manifest).0.to_owned()),
                     Root::Refused(&refusal.manifest),
                 );
             }
@@ -149,7 +146,7 @@ impl Links for LinksService {
         let Some(rest) = rest else {
             return ImportOutcome::Outside;
         };
-        let target = joined(ModulesService.directory_of(&module.manifest), Rest(rest));
+        let target = joined(self.modules.directory_of(&module.manifest), Rest(rest));
         let own = matches!(
             self.owner_of(layout, Directory(&target.0)),
             Owner::Module(found) if found.manifest == module.manifest
@@ -164,9 +161,7 @@ impl Links for LinksService {
                 ImportOutcome::Files(files)
             })
     }
-}
 
-impl<I: Instruments> ResolveLinks for LinkResolver<I> {
     fn linked(&self, files: &[FilePath], notes: &[Option<Note>], modules: GoModules) -> Linked {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -175,13 +170,13 @@ impl<I: Instruments> ResolveLinks for LinkResolver<I> {
         )));
         let mut found = Linked::default();
         {
-            let layout = LinksService.layout_of(files, &modules);
+            let layout = self.layout_of(files, &modules);
             for (place, (file, note)) in files.iter().zip(notes).enumerate() {
                 let Some(note) = note else {
                     continue;
                 };
-                let source = LinksService.file_id(GoFileIndex(place));
-                let module = match LinksService.owner_of(&layout, directory(file)) {
+                let source = self.file_id(GoFileIndex(place));
+                let module = match self.owner_of(&layout, directory(file)) {
                     Owner::Module(module) => Some(module),
                     Owner::Refused(manifest) => {
                         found.unresolved.push(UnlinkedFile {
@@ -197,7 +192,7 @@ impl<I: Instruments> ResolveLinks for LinkResolver<I> {
                     continue;
                 };
                 for import in &note.imports {
-                    match LinksService.outcome(&layout, module, &import.path) {
+                    match self.outcome(&layout, module, &import.path) {
                         ImportOutcome::Files(targets) => {
                             found.dependencies.extend(
                                 targets

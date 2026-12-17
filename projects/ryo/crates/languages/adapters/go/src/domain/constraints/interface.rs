@@ -1,8 +1,10 @@
 //! Contract for the `constraints` domain concept.
+
 use super::types::{At, Constraint, ConstraintBytes};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
-use ryo_language::{DirectiveRow, NameText, Position};
-
+use ryo_language::DirectiveRow;
+use ryo_language::NameText;
+use ryo_language::Position;
 /// Operations for classifying Go build constraint comment directives.
 pub(crate) trait ConstraintsServicePort {
     /// Classifies a single comment line as `GoBuild`, `PlusBuild`, or `Other`.

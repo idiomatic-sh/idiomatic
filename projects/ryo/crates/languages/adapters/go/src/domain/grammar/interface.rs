@@ -3,7 +3,6 @@
 use super::types::{ByteIndex, Concrete, GoText, GrammarForm, Index, Raw, Role};
 use crate::domain::tokens::types::Token;
 use ryo_language::Count;
-
 /// Operations for navigating the parser library's concrete Go tree.
 pub(crate) trait GrammarServicePort:
     GrammarAssemblyServicePort + GrammarSpanServicePort

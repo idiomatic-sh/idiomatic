@@ -3,7 +3,6 @@
 use super::types::{Callable, Listing, Signature};
 use crate::domain::file_view::types::WalkedTree;
 use ryo_language::Position;
-
 /// Operations for reading Go function signatures, parameter lists, and callable owners.
 pub(crate) trait SignatureLookupServicePort {
     /// Returns the parsed parts of a function declaration, literal, or interface method.

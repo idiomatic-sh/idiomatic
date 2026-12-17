@@ -1,10 +1,10 @@
 //! The schemas' cases: what is converted into the wire shapes comes back as it was.
+
 use super::{ImportSchema, NoteSchema, OffsetSchema, TextSchema};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::fact_notes::types::{ImportNote, ImportPath, ImportSpelling, Note};
 use ryo_language::Offset;
-
 /// A scenario: what is converted, and shown.
 type Input = fn() -> String;
 /// What it came to.

@@ -2,8 +2,7 @@
 
 use super::errors::ManifestReadingError;
 use crate::domain::modules::types::{Declared, Manifestness};
-use ryo_language::ManifestText;
-
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 /// What every `project` adapter implements.
 pub(crate) trait ManifestReadingOutboundPort: Send + Sync {
     /// What the manifest of the kind `kind` with the text `text` declares: the module it names, the modules it requires and replaces,

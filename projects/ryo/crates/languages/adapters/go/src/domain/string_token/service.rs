@@ -1,11 +1,13 @@
 //! Find a string token before decoding or interning a Go literal.
+
 use super::interface::StringTokenServicePort;
 use crate::domain::file_view::types::WalkedTree;
-use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Instruments, PointName, Position};
-
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
 /// Literal lookup shared by the worker's notes and relation readers.
 #[derive(Clone)]
 pub(super) struct StringTokenService<I> {
@@ -28,7 +30,13 @@ impl<I: Instruments> StringTokenServicePort for StringTokenService<I> {
                 stringify!(::),
                 stringify!(StringTokenService.string_token)
             )),
-            || syntax::child(tree, at, Kind::Token(Token::String)),
+            || {
+                Element::from((tree.table, at))
+                    .children
+                    .iter()
+                    .copied()
+                    .find(|each| Kind::from((tree.table, *each)) == Kind::Token(Token::String))
+            },
         )
     }
 }

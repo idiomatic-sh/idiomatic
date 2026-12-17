@@ -1,11 +1,15 @@
 //! Contract for the `definitions` domain concept.
+
 use super::types::{Annotation, Assignment, Declaration, DeclarationShape};
 use crate::domain::file_view::types::{WalkWords, WalkedTree};
 use crate::domain::signature_lookup::types::SignatureRefinement;
-use ryo_language::{AnnotatesRow, AssignsRow, DefinesRow, Position, Rows, Symbol};
-
+use ryo_language::AnnotatesRow;
+use ryo_language::AssignsRow;
+use ryo_language::DefinesRow;
+use ryo_language::Position;
+use ryo_language::Symbol;
 /// Operations for extracting Go declarations, type annotations, and string-literal assignments.
-pub(crate) trait Definitions {
+pub(crate) trait DefinitionsServicePort {
     /// Interns a Go refinement word into `symbols`.
     fn word(&self, symbols: &WalkWords<'_>, text: SignatureRefinement) -> Symbol;
     /// Classifies the declaration shape of `at`.
@@ -63,21 +67,22 @@ pub(crate) trait Definitions {
     ) -> impl Iterator<Item = Declaration> + 'a;
 
     /// Stream the declarations of a file in syntax-kind order.
-    fn defines_rows(
-        &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
-        rows: &mut impl Rows<DefinesRow>,
-    );
+    fn defines_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = DefinesRow> + 'a;
 
     /// Stream string-literal assignments and their owning scopes.
-    fn assigns_rows(&self, tree: &WalkedTree<'_>, rows: &mut impl Rows<AssignsRow>);
+    fn assigns_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+    ) -> impl Iterator<Item = AssignsRow> + 'a;
 
     /// Stream the written annotations of declarations in this file.
-    fn annotates_rows(
-        &self,
-        tree: &WalkedTree<'_>,
-        words: &WalkWords<'_>,
-        rows: &mut impl Rows<AnnotatesRow>,
-    );
+    fn annotates_rows<'a>(
+        &'a self,
+        tree: &'a WalkedTree<'_>,
+        words: &'a WalkWords<'_>,
+    ) -> impl Iterator<Item = AnnotatesRow> + 'a;
 }

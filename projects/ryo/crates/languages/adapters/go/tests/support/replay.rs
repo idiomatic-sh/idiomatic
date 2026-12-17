@@ -1,42 +1,58 @@
 //! Independent component selections for the provider's existing typed conformance fixtures.
+
 use super::conformance::FixtureReader;
-use super::contract::Cell;
+use super::observe::Cell;
 use super::relations;
 use crate::support::contract::FixtureLanguage;
-use ryo_language::{PrimaryFileRole, Relation, SourcePath};
-use ryo_replay::rows::{CapturedPath, PathQuery, RowProvider};
+use ryo_language::Relation;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_replay::rows::{CapturedPath, PathQuery, RowOracle, RowProvider};
 use ryo_replay::{ComponentKit, Counterexample, OperationId, ReplayError, Suite};
 use std::collections::BTreeSet;
 use std::path::Path;
-
 /// Compose the real provider and use its conformance row decoder for one requested relation.
+#[derive(Default)]
 pub(crate) struct Provider;
-impl RowProvider for Provider {
-    type Selection = Relation;
-    type Port = FixtureLanguage;
-    type Cell = Cell;
-    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
+impl Provider {
+    /// Bind the language to the replay recorder.
+    pub(crate) fn open(
+        _family: Self,
+        kit: ComponentKit,
+    ) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, ReplayError>
+    {
         FixtureLanguage::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
+}
+impl RowOracle for Provider {
+    type Selection = Relation;
+    type Cell = Cell;
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
         if let Some(shown) = file
             && let Some(expected) = relations::lookup_expected(selection, shown)
         {
-            return Ok(expected.rows);
+            return Ok(expected.reading.rows);
         }
         relations::catalog_fixtures()
             .into_iter()
             .find(|fixture| fixture.relation == selection)
-            .map(|fixture| fixture.expected.rows)
+            .map(|fixture| fixture.expected.reading.rows)
             .ok_or_else(|| ReplayError::new("missing relation oracle"))
     }
+}
+impl<W: WalkEngineServicePort, P: LinkedServicePort> RowProvider<LanguageConnection<W, P>>
+    for Provider
+{
     fn read(
-        port: &FixtureLanguage,
+        port: &LanguageConnection<W, P>,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
     ) -> Result<Vec<Vec<Cell>>, ReplayError> {
-        FixtureReader::new(port)
+        FixtureReader::new(port.as_ref().walk.open())
             .read(port, selection, shown, bytes, &mut BTreeSet::new())
             .map_err(ReplayError::new)
     }
@@ -47,8 +63,9 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
     register_manifests(&mut suite)?;
-    suite.run::<CapturedPath<ProjectRole>>(
+    suite.run_with::<CapturedPath<ProjectRole, _>, _>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
+        ryo_replay::rows::bind(Provider::open),
     )?;
     register_grammar(&mut suite, manifest_dir)?;
     ryo_replay::note_read_case!(
@@ -59,10 +76,10 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_go::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read",
         "static_import/input.go",
         "note.bin",
-        super::tables_fake::Collect,
-        |out| out.partials.is_empty()
-            && out.rows.len() == 1
-            && out.rows.get(&Relation::AnalyzedSource) == Some(&vec![vec![0_u64]]),
+        ryo_replay::provider::collect,
+        |out| out.partials().is_empty()
+            && out.rows().len() == 1
+            && out.rows().get(&Relation::AnalyzedSource) == Some(&vec![vec![0_u64]]),
     );
     ryo_replay::note_read_case!(
         suite,
@@ -71,10 +88,10 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_go::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in",
         "static_import/input.go",
         "note.bin",
-        super::tables_fake::Collect,
-        |out| out.partials.is_empty()
-            && out.rows.len() == 1
-            && out.rows.get(&Relation::AnalyzedSource) == Some(&vec![vec![0_u64]]),
+        ryo_replay::provider::collect,
+        |out| out.partials().is_empty()
+            && out.rows().len() == 1
+            && out.rows().get(&Relation::AnalyzedSource) == Some(&vec![vec![0_u64]]),
     );
     ryo_replay::note_case!(
         suite,
@@ -90,6 +107,12 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "input.go",
         "notes.extract",
         "ryo_go::domain::fact_notes::service::FactNotesService.noted"
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "go.worker.reset" => ("worker.reset", "comment", "input.go"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Comment at "go.parser.reset" => ("parser.reset", "comment", "input.go"),
     );
     register_file_rows(&mut suite, &root)?;
     register_lookups(&mut suite, &root)?;
@@ -136,14 +159,21 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
 
 /// The project reader decides whether an explicit path is source or configuration.
 struct ProjectRole;
-impl PathQuery for ProjectRole {
+impl<W: WalkEngineServicePort, P: LinkedServicePort> PathQuery<LanguageConnection<W, P>>
+    for ProjectRole
+{
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("project.primary_role");
     const POINT: &'static str =
         "ryo_go::inbound::use_cases::project::use_case::ProjectContract.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(port: &FixtureLanguage, path: &str) -> &'static str {
-        match port.project().primary_role(SourcePath::from(path)) {
+    fn classify(port: &LanguageConnection<W, P>, path: &str) -> &'static str {
+        match port
+            .as_ref()
+            .project
+            .as_ref()
+            .primary_role(SourcePath::from(path))
+        {
             PrimaryFileRole::Configuration => "configuration",
             PrimaryFileRole::Source => "source",
         }

@@ -1,8 +1,13 @@
 //! Per-file Go views and reusable relation buffers.
-use crate::domain::language::types::GoFileKind;
-use ryo_language::{ByteSlice, Dictionary, FileColumns, FileId, Integer, Offset};
-use std::cell::RefCell;
 
+use crate::domain::language::types::GoFileKind;
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use std::cell::RefCell;
 /// Reusable text buffer for assembling dotted Go names across relation fills without heap churn.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct DottedBuffer(pub(crate) String);
@@ -38,7 +43,7 @@ pub(crate) struct GoFile<'f> {
     pub(crate) scratch: &'f mut GoFillScratch,
 }
 
-/// Walked file lent to `Fillers` for the configured walk, pairing `GoFile` with the injected notes codec.
+/// Walked file lent to `FillersServicePort` for the configured walk, pairing `GoFile` with the injected notes codec.
 #[derive(Debug)]
 pub(crate) struct GoWalkFile<'f, N> {
     /// Domain view over the walked file tree and reusable fill buffers.

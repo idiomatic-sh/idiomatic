@@ -1,4 +1,5 @@
 //! The `shapes` service's cases: the nodes of `go/ast` the library's nodes are, whole, with the nodes the other services of the domain find. Each row finds the nodes of a source's tree, in order.
+
 use super::interface::TreeShapesServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
@@ -8,10 +9,9 @@ use crate::domain::pieces::interface::PieceOrderingServicePort as _;
 use crate::domain::pieces::types::{AstPieces, Lexeme};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::found;
+use crate::fixtures::reading as found;
 use std::borrow::Cow;
 use std::cell::RefCell;
-
 /// A source.
 type Input = &'static str;
 /// The kinds of the nodes found, in order.

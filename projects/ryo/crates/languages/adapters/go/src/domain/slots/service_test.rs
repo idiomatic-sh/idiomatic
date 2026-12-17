@@ -1,20 +1,27 @@
 //! Tests for `SlotsService`.
+
 use super::interface::SlotsServicePort;
 use super::types::{FieldSlot, Referencing};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::definitions::types::DeclarationReaders;
 use crate::domain::file_view::types::{GoFillScratch, WalkedTree};
-use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::modfile::interface::TreeOutputServicePort as _;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::interface::Output as _;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
-use ryo_language::{ByteSlice, Count, FileId, FileTrees, Offset, Position, ReferenceRow, TreeRead};
-
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::ReferenceRow;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 type Input = Node;
 type Value = (FieldSlot, Referencing);
 type Failure = ();
@@ -35,14 +42,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(parent_kind: Input) -> Value {
-    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(syntax_types::kinds().count()));
-    let mut out = GoTreeWriter {
-        builder: &mut *builder,
-    };
+    let out = &mut *builder;
     out.enter(Kind::Node(parent_kind), Offset::from(0_u32));
     out.enter(Kind::Node(Node::Ident), Offset::from(0_u32));
-    out.token(
+    out.emit_token(
         Kind::Token(Token::Ident),
         Offset::from(0_u32),
         Offset::from(1_u32),
@@ -63,13 +68,22 @@ fn subject(parent_kind: Input) -> Value {
         crate::domain::assignments::factory::new(
             QuietKit,
             crate::domain::string_token::factory::new(QuietKit),
-            crate::domain::scope_lookup::factory::new(QuietKit),
+            crate::domain::scope_lookup::factory::new(
+                QuietKit,
+                ryo_replay::provider::cells(QuietKit),
+            ),
         ),
         DeclarationReaders {
             fields: crate::domain::fields::factory::new(QuietKit),
-            scopes: crate::domain::scope_lookup::factory::new(QuietKit),
+            scopes: crate::domain::scope_lookup::factory::new(
+                QuietKit,
+                ryo_replay::provider::cells(QuietKit),
+            ),
             signatures: crate::domain::signature_lookup::factory::new(QuietKit),
-            specs: crate::domain::spec_lookup::factory::new(QuietKit),
+            specs: crate::domain::spec_lookup::factory::new(
+                QuietKit,
+                ryo_replay::provider::cells(QuietKit),
+            ),
         },
     );
     (slots.slot_of(&tree, ident), slots.referencing(&tree, ident))
@@ -83,13 +97,22 @@ fn succeeds() {
         crate::domain::assignments::factory::new(
             QuietKit,
             crate::domain::string_token::factory::new(QuietKit),
-            crate::domain::scope_lookup::factory::new(QuietKit),
+            crate::domain::scope_lookup::factory::new(
+                QuietKit,
+                ryo_replay::provider::cells(QuietKit),
+            ),
         ),
         DeclarationReaders {
             fields: crate::domain::fields::factory::new(QuietKit),
-            scopes: crate::domain::scope_lookup::factory::new(QuietKit),
+            scopes: crate::domain::scope_lookup::factory::new(
+                QuietKit,
+                ryo_replay::provider::cells(QuietKit),
+            ),
             signatures: crate::domain::signature_lookup::factory::new(QuietKit),
-            specs: crate::domain::spec_lookup::factory::new(QuietKit),
+            specs: crate::domain::spec_lookup::factory::new(
+                QuietKit,
+                ryo_replay::provider::cells(QuietKit),
+            ),
         },
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
@@ -108,11 +131,11 @@ fn check(service: &impl SlotsServicePort) {
     let declared = node(Node::Ident, 2);
     let assigned = node(Node::Ident, 4);
     let reference = |at, target| ReferenceRow {
-        occurrence: syntax::node_cell(&tree, at),
-        owner: syntax::node_cell(&tree, node(Node::FuncDecl, 0)),
+        occurrence: reading::node_cell(&tree, at),
+        owner: reading::node_cell(&tree, node(Node::FuncDecl, 0)),
         target,
         file: tree.file,
-        span: syntax::span_of(&tree, at),
+        span: Element::from((tree.table, at)).span,
     };
     let initial = reference(node(Node::Ident, 3), first);
     let write = reference(assigned, x);

@@ -6,23 +6,30 @@
 //!
 //! What the library says of the file is the text it could not read, the text it expected, and what it reads where Go does not allow
 //! it: each a diagnostic. The library's names stop here; what leaves is the language's own `Kind`.
+
 use super::constants::BYTE_ORDER_MARK;
-use super::types::{Base, TreeSitterScratch};
+use super::types::{Base, TreeSitterBuffers};
 use super::writer::{self, GoWriter};
+use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::grammar::interface::GrammarAssemblyServicePort;
 use crate::domain::grammar::types::GoText;
-use crate::domain::modfile::types::GoTreeWriter;
 use crate::domain::pieces::interface::PieceOrderingServicePort;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    Count, Instruments, NameText, PointName, TreeRead, Trees, WalkError, WalkRequest, WalkScratch,
-};
-
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 /// The `tree_sitter_go` syntax adapter.
-#[derive(Debug)]
-pub(super) struct SyntaxTreeSitterGoAdapter<I, T, G, S, A> {
+pub(super) struct SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q> {
+    /// Creates reusable parser state before reading a file.
+    scratch: Q,
     /// The instrument kit supplied by the language composition root.
     instruments: I,
     /// Reads the valid UTF-8 prefix of the file.
@@ -35,10 +42,18 @@ pub(super) struct SyntaxTreeSitterGoAdapter<I, T, G, S, A> {
     order: A,
 }
 
-impl<I, T, G, S, A> SyntaxTreeSitterGoAdapter<I, T, G, S, A> {
+impl<I, T, G, S, A, Q> SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q> {
     /// Bind the parser inputs selected by the provider.
-    pub(super) const fn new(instruments: I, source: T, grammar: G, shapes: S, order: A) -> Self {
+    pub(super) const fn new(
+        instruments: I,
+        source: T,
+        grammar: G,
+        shapes: S,
+        order: A,
+        scratch: Q,
+    ) -> Self {
         Self {
+            scratch,
             instruments,
             source,
             grammar,
@@ -63,13 +78,13 @@ fn clear_pieces(pieces: &mut AstPieces) {
     pieces.consumed.clear();
 }
 
-/// Maximum stack capacity retained in `TreeSitterScratch` across files.
+/// Maximum stack capacity retained in `TreeSitterBuffers` across files.
 const SOFT_CAP_STACK: usize = 1_024;
 
-/// Maximum DFS pending capacity retained in `TreeSitterScratch` across files.
+/// Maximum DFS pending capacity retained in `TreeSitterBuffers` across files.
 const SOFT_CAP_PENDING: usize = 2_048;
 
-/// Maximum parser diagnostic capacity retained in `TreeSitterScratch` across files.
+/// Maximum parser diagnostic capacity retained in `TreeSitterBuffers` across files.
 const SOFT_CAP_REPORTS: usize = 256;
 
 /// Clears `vec` and shrinks it back to `cap` when oversized.
@@ -82,57 +97,64 @@ fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
     }
 }
 
-impl WalkScratch for TreeSitterScratch {
-    fn reset_after_file(&mut self) {
-        if let Some(parser) = self.parser.as_mut() {
-            parser.reset();
-        }
-        clear_and_shrink_vec(&mut self.nodes, Count::from(RETAINED_CONCRETE_CAP));
-        clear_and_shrink_vec(&mut self.open_concrete, Count::from(SOFT_CAP_STACK));
-        clear_and_shrink_vec(&mut self.reports, Count::from(SOFT_CAP_REPORTS));
-        clear_and_shrink_vec(&mut self.pieces.nodes, Count::from(RETAINED_PIECE_CAP));
-        clear_and_shrink_vec(&mut self.pieces.lexemes, Count::from(RETAINED_PIECE_CAP));
-        clear_and_shrink_vec(&mut self.pieces.consumed, Count::from(RETAINED_PIECE_CAP));
-        clear_and_shrink_vec(&mut self.pending, Count::from(SOFT_CAP_PENDING));
-        clear_and_shrink_vec(&mut self.open_write, Count::from(SOFT_CAP_STACK));
+/// Reclaims oversized buffers and resets the parser between files.
+fn reset(buffers: &mut TreeSitterBuffers) {
+    if let Some(parser) = buffers.parser.as_mut() {
+        parser.reset();
     }
+    clear_and_shrink_vec(&mut buffers.nodes, Count::from(RETAINED_CONCRETE_CAP));
+    clear_and_shrink_vec(&mut buffers.open_concrete, Count::from(SOFT_CAP_STACK));
+    clear_and_shrink_vec(&mut buffers.reports, Count::from(SOFT_CAP_REPORTS));
+    clear_and_shrink_vec(&mut buffers.pieces.nodes, Count::from(RETAINED_PIECE_CAP));
+    clear_and_shrink_vec(&mut buffers.pieces.lexemes, Count::from(RETAINED_PIECE_CAP));
+    clear_and_shrink_vec(
+        &mut buffers.pieces.consumed,
+        Count::from(RETAINED_PIECE_CAP),
+    );
+    clear_and_shrink_vec(&mut buffers.pending, Count::from(SOFT_CAP_PENDING));
+    clear_and_shrink_vec(&mut buffers.open_write, Count::from(SOFT_CAP_STACK));
 }
 
-impl<I, T, G, S, A> SyntaxOutboundPort<I> for SyntaxTreeSitterGoAdapter<I, T, G, S, A>
+impl<I, T, G, S, A, Q> SyntaxReadServicePort<I> for SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q>
 where
     I: Instruments,
+    Q: BuffersServicePort,
     T: Trees + Send + Sync + 'static,
     G: GrammarAssemblyServicePort + Send + Sync + 'static,
     S: TreeShapesServicePort + Send + Sync + 'static,
     A: PieceOrderingServicePort + Send + Sync + 'static,
 {
-    type Scratch = TreeSitterScratch;
+    type Scratch = Q::Storage<TreeSitterBuffers>;
+    fn scratch(&self) -> Self::Scratch {
+        let clear: fn(&mut TreeSitterBuffers) = reset;
+        Q::Storage::from((self.scratch.clone(), TreeSitterBuffers::default(), clear))
+    }
 
-    type Reader<'a, Tree: TreeRead> = SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A>;
+    type Reader<'a, Tree: TreeRead> = SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A, Q>;
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
-pub(super) struct SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A> {
+pub(super) struct SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A, Q: BuffersServicePort> {
     /// Parser and collaborators selected by the provider.
-    worker: &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A>,
+    worker: &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q>,
     /// Engine output for this file.
     writer: &'a mut Tree,
     /// Reusable parser and traversal buffers.
-    scratch: &'a mut TreeSitterScratch,
+    scratch: &'a mut Q::Storage<TreeSitterBuffers>,
 }
 
-impl<'a, Tree, I, T, G, S, A>
+impl<'a, Tree, I, T, G, S, A, Q: BuffersServicePort>
     From<(
-        &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A>,
+        &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q>,
         &'a mut Tree,
-        &'a mut TreeSitterScratch,
-    )> for SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A>
+        &'a mut Q::Storage<TreeSitterBuffers>,
+    )> for SyntaxTreeSitterGoReader<'a, Tree, I, T, G, S, A, Q>
 {
     fn from(
         (worker, writer, scratch): (
-            &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A>,
+            &'a SyntaxTreeSitterGoAdapter<I, T, G, S, A, Q>,
             &'a mut Tree,
-            &'a mut TreeSitterScratch,
+            &'a mut Q::Storage<TreeSitterBuffers>,
         ),
     ) -> Self {
         Self {
@@ -143,26 +165,25 @@ impl<'a, Tree, I, T, G, S, A>
     }
 }
 
-impl<Tree: TreeRead, I, T, G, S, A> SyntaxReadServicePort
-    for SyntaxTreeSitterGoReader<'_, Tree, I, T, G, S, A>
+impl<Tree: TreeRead, I, T, G, S, A, Q> BoundSyntaxServicePort
+    for SyntaxTreeSitterGoReader<'_, Tree, I, T, G, S, A, Q>
 where
     I: Instruments,
+    Q: BuffersServicePort,
     T: Trees,
     G: GrammarAssemblyServicePort,
     S: TreeShapesServicePort,
     A: PieceOrderingServicePort,
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
-        let scratch = &mut *self.scratch;
+        let scratch = self.scratch.as_mut();
         let text = request.source;
         let mark = self.worker.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(SyntaxTreeSitterGoAdapter.read)
         )));
-        let out = &mut GoTreeWriter {
-            builder: self.writer,
-        };
+        let out = &mut *self.writer;
         let readable_text = self.worker.source.readable_text(text);
         let readable = <&str>::from(readable_text.0);
         let (base, content) = match readable.strip_prefix(BYTE_ORDER_MARK) {

@@ -50,3 +50,9 @@ operation = "fill.static_call"
 point = "symbols.intern"
 calls = 3
 counts = {}
+
+[[points]]
+operation = "fill.static_call"
+point = "relations.cells.encode-row"
+calls = 7
+counts = {}

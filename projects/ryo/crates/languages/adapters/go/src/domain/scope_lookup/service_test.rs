@@ -1,4 +1,5 @@
 //! Tests for `ScopeLookupService`.
+
 use super::interface::ScopeLookupServicePort;
 use super::types::Scopeness;
 use crate::cases;
@@ -7,8 +8,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading;
-use ryo_language::{Cells as _, CellsService, Position};
-
+use ryo_language::CellsServicePort as _;
+use ryo_language::Position;
 type Input = Kind;
 type Value = Scopeness;
 type Failure = ();
@@ -35,13 +36,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(kind: Input) -> Value {
-    let service = super::factory::new(QuietKit);
+    let service = super::factory::new(QuietKit, ryo_replay::provider::cells(QuietKit));
     service.scopeness(kind)
 }
 
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit));
+    check(&super::factory::new(
+        QuietKit,
+        ryo_replay::provider::cells(QuietKit),
+    ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
@@ -59,10 +63,10 @@ fn check(service: &impl ScopeLookupServicePort) {
     assert_eq!(service.enclosing(&tree, body), function);
     assert_eq!(
         service.owner(&tree, body),
-        CellsService.node_id(tree.file, function)
+        ryo_replay::provider::cells(QuietKit).node_id(tree.file, function)
     );
     assert_eq!(
         service.scope_owner(&tree, function),
-        CellsService.node_id(tree.file, Position::from(0_u32))
+        ryo_replay::provider::cells(QuietKit).node_id(tree.file, Position::from(0_u32))
     );
 }

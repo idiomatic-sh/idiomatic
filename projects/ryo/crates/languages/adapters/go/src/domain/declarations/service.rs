@@ -1,14 +1,15 @@
 //! Implementation of `DeclarationsServicePort`: builds `go/ast` declaration pieces from a concrete Go tree.
+
 use super::interface::DeclarationsServicePort;
 use super::types::Grouping;
 use crate::domain::grammar::interface::GrammarServicePort;
 use crate::domain::grammar::types::{ByteIndex, Concrete, GrammarForm, Index, Role};
 use crate::domain::nodes::types::Node;
-use crate::domain::pieces::interface::PiecesServicePort;
+use crate::domain::pieces::interface::NodePiecesServicePort;
 use crate::domain::pieces::types::AstPieces;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Instruments, PointName};
-
+use ryo_language::Instruments;
+use ryo_language::PointName;
 /// Projects declarations within the caller's syntax discovery pass.
 #[derive(Clone, Debug)]
 pub(super) struct DeclarationsService<I, G, P> {
@@ -17,16 +18,16 @@ pub(super) struct DeclarationsService<I, G, P> {
     /// Source positions and syntax from the concrete Go tree.
     grammar: G,
     /// Records discovered nodes and tokens.
-    pieces: P,
+    nodes: P,
 }
 
-impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsService<I, G, P> {
+impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> DeclarationsService<I, G, P> {
     /// Retain the worker's collaborators and measurement handle.
     pub(super) const fn new(instruments: I, grammar: G, pieces: P) -> Self {
         Self {
             instruments,
             grammar,
-            pieces,
+            nodes: pieces,
         }
     }
 
@@ -47,8 +48,8 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
         if let Some(result) = self.grammar.field(tree, signature, Role::Result)
             && self.grammar.form(tree, result) != GrammarForm::Parameters
         {
-            self.pieces.over(pieces, tree, Node::FieldList, result);
-            self.pieces.over(pieces, tree, Node::Field, result);
+            self.nodes.over(pieces, tree, Node::FieldList, result);
+            self.nodes.over(pieces, tree, Node::Field, result);
         }
     }
 
@@ -74,7 +75,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
     }
 }
 
-impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsServicePort
+impl<I: Instruments, G: GrammarServicePort, P: NodePiecesServicePort> DeclarationsServicePort
     for DeclarationsService<I, G, P>
 {
     fn function(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
@@ -83,13 +84,13 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
             stringify!(::),
             stringify!(DeclarationsService.function)
         )));
-        self.pieces.node(
+        self.nodes.node(
             pieces,
             Node::FuncDecl,
             self.grammar.start(tree, at),
             self.grammar.ending(tree, at),
         );
-        self.pieces.node(
+        self.nodes.node(
             pieces,
             Node::FuncType,
             self.grammar.start(tree, at),
@@ -100,13 +101,13 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
     }
 
     fn closure(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        self.pieces.node(
+        self.nodes.node(
             pieces,
             Node::FuncLit,
             self.grammar.start(tree, at),
             self.grammar.ending(tree, at),
         );
-        self.pieces.node(
+        self.nodes.node(
             pieces,
             Node::FuncType,
             self.grammar.start(tree, at),
@@ -116,7 +117,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
     }
 
     fn signature(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        self.pieces.node(
+        self.nodes.node(
             pieces,
             Node::FuncType,
             self.grammar.start(tree, at),
@@ -126,7 +127,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
     }
 
     fn method_element(&self, tree: &Concrete<'_>, pieces: &mut AstPieces, at: Index) {
-        self.pieces.node(
+        self.nodes.node(
             pieces,
             Node::Field,
             self.grammar.start(tree, at),
@@ -138,7 +139,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
             .map_or(self.grammar.start(tree, at), |each| {
                 self.grammar.start(tree, each)
             });
-        self.pieces.node(
+        self.nodes.node(
             pieces,
             Node::FuncType,
             parameters,
@@ -152,7 +153,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
             self.grammar.spelled(tree, at, Token::Ellipsis),
             self.grammar.field(tree, at, Role::Type),
         ) {
-            self.pieces.node(
+            self.nodes.node(
                 pieces,
                 Node::Ellipsis,
                 self.grammar.start(tree, dots),
@@ -189,7 +190,7 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
                 let from = group
                     .take()
                     .unwrap_or_else(|| self.grammar.start(tree, child));
-                self.pieces
+                self.nodes
                     .node(pieces, Node::Field, from, self.grammar.ending(tree, child));
                 if self.grammar.form(tree, child) == GrammarForm::Variadic {
                     self.variadic(tree, pieces, child);
@@ -204,8 +205,8 @@ impl<I: Instruments, G: GrammarServicePort, P: PiecesServicePort> DeclarationsSe
         if self.grammar.form(tree, at) == GrammarForm::Declaration
             && self.is_statement(tree, at).is_some()
         {
-            self.pieces.node(pieces, Node::DeclStmt, from, to);
+            self.nodes.node(pieces, Node::DeclStmt, from, to);
         }
-        self.pieces.node(pieces, Node::GenDecl, from, to);
+        self.nodes.node(pieces, Node::GenDecl, from, to);
     }
 }

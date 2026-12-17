@@ -1,16 +1,22 @@
 //! Confirm token spelling, ownership and requirement order on a real module tree.
+
 use super::interface::ModuleLinesServicePort;
 use crate::cases::{self, Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
 use crate::domain::literals::types::Unquoted;
-use crate::domain::modfile::interface::ModfileServicePort as _;
-use crate::domain::modfile::types::GoTreeWriter;
+use crate::domain::modfile::interface::ModfileServicePort;
+use crate::domain::modfile::interface::{ModuleReadServicePort as _, TreeOutputServicePort};
 use crate::domain::modules::types::{ModuleMapping, RequiredLine};
 use crate::domain::syntax::types::{self, Kind};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, Count, FileTrees, Integer, MappingKind, Position, TreeRead};
+use ryo_language::Count;
+use ryo_language::Integer;
+use ryo_language::MappingKind;
+use ryo_language::Position;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
 use ryo_replay::PointProbe;
-
 type Input = &'static [u8];
 type Value = usize;
 type Failure = ();
@@ -30,12 +36,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 /// Keep the real module parser and its whitespace tokens in every case.
 fn parsed(source: ByteSlice<'_>) -> impl TreeRead + use<> {
-    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut table = FileTrees::empty(&ryo_replay::provider::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(types::kinds().count()));
-    let mut out = GoTreeWriter {
-        builder: &mut *builder,
-    };
-    crate::domain::modfile::factory::new(QuietKit).read(source, &mut out);
+    let out = &mut *builder;
+    read(&crate::domain::modfile::factory::new(QuietKit), out, source);
     let built = TreeRead::finished(builder);
     assert_eq!(
         TreeRead::kind_of(built, Position::from(0_u32)),
@@ -111,4 +115,11 @@ fn each_requirement_closes_its_clock_before_returning_to_the_consumer() {
             .expect("balanced exhaustion"),
         None
     );
+}
+
+fn read<S>(service: &S, out: &mut impl TreeOutputServicePort, source: ByteSlice<'_>)
+where
+    S: ModfileServicePort,
+{
+    S::Reader::from((service, out)).read(source);
 }

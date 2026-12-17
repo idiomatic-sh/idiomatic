@@ -1,4 +1,5 @@
 //! Bind the worker's slots reader once.
+
 use super::interface::SlotsServicePort;
 use super::service::SlotsService;
 use crate::domain::assignments::interface::AssignmentsServicePort;
@@ -9,7 +10,6 @@ use crate::domain::scope_lookup::interface::ScopeLookupServicePort;
 use crate::domain::signature_lookup::interface::SignatureLookupServicePort;
 use crate::domain::spec_lookup::interface::SpecLookupServicePort;
 use ryo_language::Instruments;
-
 /// Build the reader with the caller's instruments and syntax services.
 pub(crate) fn new(
     instruments: impl Instruments,

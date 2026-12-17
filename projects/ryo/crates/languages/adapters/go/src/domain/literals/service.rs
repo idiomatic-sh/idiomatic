@@ -1,5 +1,6 @@
 //! The `literals` service: decodes a string literal as `strconv.Unquote` does; a literal that is no text
 //! (an escape that makes a byte that is no UTF-8) decodes to nothing.
+
 use super::constants::{
     BACK_QUOTE, ESCAPE, HEX_DIGITS, HEXADECIMAL, LONG_UNICODE_DIGITS, NOTHING, OCTAL, OCTAL_DIGITS,
     QUOTE, RETURN, SHORT_UNICODE_DIGITS,
@@ -9,9 +10,9 @@ use super::types::{
     Code, DecodedString, Delimiter, Digits, Escaped, Glyph, Octet, Radix, SpelledNumber,
     StringOccurrence, Unquoted, Written,
 };
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 use std::borrow::Cow;
-
 /// Decode individual spellings and record streaming reads.
 #[derive(Clone, Debug)]
 pub(super) struct LiteralsService<I> {

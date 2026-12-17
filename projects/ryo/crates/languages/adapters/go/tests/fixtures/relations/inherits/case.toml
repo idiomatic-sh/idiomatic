@@ -32,3 +32,9 @@ operation = "fill.inherits"
 point = "symbols.intern"
 calls = 7
 counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "relations.cells.encode-row"
+calls = 7
+counts = {}

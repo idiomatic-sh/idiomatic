@@ -1,12 +1,14 @@
 //! Implementation of `GrammarServicePort`: navigation over the parser library's concrete Go tree.
+
 use super::interface::{GrammarAssemblyServicePort, GrammarServicePort, GrammarSpanServicePort};
 use super::types::{
     ByteIndex, Concrete, GoText, GrammarForm, Index, Naming, NodeLink, NodePresence, Raw, Role,
 };
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Instruments, PointName};
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::PointName;
 use std::num::NonZeroU32;
-
 /// Navigate and assemble concrete Go trees.
 #[derive(Clone, Debug)]
 pub(super) struct GrammarService<I> {
@@ -69,10 +71,14 @@ impl<I: Instruments> GrammarServicePort for GrammarService<I> {
         tree: &'a Concrete<'_>,
         at: Index,
     ) -> impl Iterator<Item = Index> + 'a {
+        let nodes = &tree.nodes;
         let mut next = self.raw(tree, at).first.map(index_of);
         std::iter::from_fn(move || {
-            let current = next?;
-            next = self.raw(tree, current).next.map(index_of);
+            let current = next.take()?;
+            next = nodes
+                .get(usize::try_from(current.0).unwrap_or(usize::MAX))?
+                .next
+                .map(index_of);
             Some(current)
         })
     }
@@ -82,10 +88,14 @@ impl<I: Instruments> GrammarServicePort for GrammarService<I> {
         tree: &'a Concrete<'_>,
         at: Index,
     ) -> impl Iterator<Item = Index> + 'a {
+        let nodes = &tree.nodes;
         let mut next = self.raw(tree, at).last.map(index_of);
         std::iter::from_fn(move || {
-            let current = next?;
-            next = self.raw(tree, current).previous.map(index_of);
+            let current = next.take()?;
+            next = nodes
+                .get(usize::try_from(current.0).unwrap_or(usize::MAX))?
+                .previous
+                .map(index_of);
             Some(current)
         })
     }

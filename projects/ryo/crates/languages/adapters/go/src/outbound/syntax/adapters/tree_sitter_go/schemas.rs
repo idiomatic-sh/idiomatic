@@ -50,7 +50,6 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use ryo_language::NameText;
 use tree_sitter::Node as Library;
-
 /// A named kind of the library's tree.
 pub(super) struct KindSchema<'a>(pub &'a str);
 

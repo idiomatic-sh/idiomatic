@@ -1,26 +1,33 @@
 //! Implementation of `SpecLookupServicePort`.
+
 use super::interface::SpecLookupServicePort;
 use super::types::{Declares, Underlying};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service as syntax;
+use crate::domain::syntax::types::ChildNodes;
+use crate::domain::syntax::types::ChildTokens;
 use crate::domain::syntax::types::{Kind, SiblingOrder};
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Instruments, NodeId, PointName, Position};
-
+use ryo_language::CellsServicePort;
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::Instruments;
+use ryo_language::NodeId;
+use ryo_language::PointName;
+use ryo_language::Position;
 /// How many names the `ValueSpec` at `spec` declares: one more than the commas before its `=`.
 fn name_count(tree: &WalkedTree<'_>, spec: Position) -> Count {
     Count::from(
-        1 + syntax::tokens(tree, spec)
+        1 + ChildTokens::from((tree.table, spec))
             .take_while(|each| each.token != Token::Assign)
             .filter(|each| each.token == Token::Comma)
             .count(),
     )
 }
 
-impl<I: Instruments> SpecLookupServicePort for SpecLookupService<I> {
+impl<I: Instruments, C: CellsServicePort> SpecLookupServicePort for SpecLookupService<I, C> {
     fn declares(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Declares> {
-        syntax::tokens(tree, syntax::parent(tree, spec)).find_map(|each| {
+        ChildTokens::from((tree.table, Element::from((tree.table, spec)).parent)).find_map(|each| {
             if each.token == Token::Const {
                 Some(Declares::Constants)
             } else if each.token == Token::Var {
@@ -40,28 +47,40 @@ impl<I: Instruments> SpecLookupServicePort for SpecLookupService<I> {
         tree: &'a WalkedTree<'_>,
         spec: Position,
     ) -> impl Iterator<Item = Position> + 'a {
-        syntax::nodes(tree, spec).take(usize::from(name_count(tree, spec)))
+        ChildNodes::from((tree.table, spec)).take(usize::from(name_count(tree, spec)))
     }
 
     fn value_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        let given = syntax::nodes(tree, spec).nth(usize::from(name_count(tree, spec)))?;
-        match syntax::token(tree, spec, Token::Assign) {
-            Some(assign) if syntax::before(tree, assign, given) == SiblingOrder::Before => None,
+        let given =
+            ChildNodes::from((tree.table, spec)).nth(usize::from(name_count(tree, spec)))?;
+        match ChildTokens::from((tree.table, spec))
+            .find(|each| each.token == Token::Assign)
+            .map(|each| each.at)
+        {
+            Some(assign)
+                if SiblingOrder::from((tree.table, assign, given)) == SiblingOrder::Before =>
+            {
+                None
+            }
             Some(_) | None => Some(given),
         }
     }
 
     fn declared_type(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        syntax::nodes(tree, spec).last()
+        ChildNodes::from((tree.table, spec)).last()
     }
 
     fn underlying(&self, tree: &WalkedTree<'_>, spec: Position) -> Underlying {
-        if syntax::token(tree, spec, Token::Assign).is_some() {
+        if ChildTokens::from((tree.table, spec))
+            .find(|each| each.token == Token::Assign)
+            .map(|each| each.at)
+            .is_some()
+        {
             return Underlying::Alias;
         }
         match self
             .declared_type(tree, spec)
-            .map(|each| syntax::kind(tree, each))
+            .map(|each| Kind::from((tree.table, each)))
         {
             Some(Kind::Node(Node::StructType)) => Underlying::Structure,
             Some(Kind::Node(Node::InterfaceType)) => Underlying::Interface,
@@ -70,29 +89,29 @@ impl<I: Instruments> SpecLookupServicePort for SpecLookupService<I> {
     }
 
     fn name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        syntax::nodes(tree, spec)
+        ChildNodes::from((tree.table, spec))
             .next()
-            .filter(|each| syntax::kind(tree, *each) == Kind::Node(Node::Ident))
+            .filter(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::Ident))
     }
 
     fn import_name(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        let mut each = syntax::nodes(tree, spec);
+        let mut each = ChildNodes::from((tree.table, spec));
         let first = each.next()?;
-        (each.next().is_some() && syntax::kind(tree, first) == Kind::Node(Node::Ident))
+        (each.next().is_some() && Kind::from((tree.table, first)) == Kind::Node(Node::Ident))
             .then_some(first)
     }
 
     fn import_path(&self, tree: &WalkedTree<'_>, spec: Position) -> Option<Position> {
-        syntax::nodes(tree, spec)
-            .find(|each| syntax::kind(tree, *each) == Kind::Node(Node::BasicLit))
+        ChildNodes::from((tree.table, spec))
+            .find(|each| Kind::from((tree.table, *each)) == Kind::Node(Node::BasicLit))
     }
 
     fn written_as_type(&self, tree: &WalkedTree<'_>, ident: Position) -> Option<Position> {
-        let above = syntax::parent(tree, ident);
-        let mut siblings = syntax::nodes(tree, above);
+        let above = Element::from((tree.table, ident)).parent;
+        let mut siblings = ChildNodes::from((tree.table, above));
         let first = siblings.next();
-        let last = syntax::nodes(tree, above).last();
-        let typed = match syntax::kind(tree, above) {
+        let last = ChildNodes::from((tree.table, above)).last();
+        let typed = match Kind::from((tree.table, above)) {
             Kind::Node(
                 Node::StarExpr | Node::MapType | Node::ChanType | Node::Ellipsis | Node::ArrayType,
             ) => Some(ident),
@@ -114,16 +133,16 @@ impl<I: Instruments> SpecLookupServicePort for SpecLookupService<I> {
             )),
             || {
                 let mut above = at;
-                while syntax::parent(tree, above) != above {
-                    above = syntax::parent(tree, above);
+                while Element::from((tree.table, above)).parent != above {
+                    above = Element::from((tree.table, above)).parent;
                     if matches!(
-                        syntax::kind(tree, above),
+                        Kind::from((tree.table, above)),
                         Kind::Node(Node::TypeSpec | Node::FuncDecl)
                     ) {
-                        return syntax::node_cell(tree, above);
+                        return self.cells.node_id(tree.file, above);
                     }
                 }
-                syntax::node_cell(tree, above)
+                self.cells.node_id(tree.file, above)
             },
         )
     }
@@ -131,13 +150,15 @@ impl<I: Instruments> SpecLookupServicePort for SpecLookupService<I> {
 
 /// Read specs from a Go syntax tree.
 #[derive(Clone, Debug)]
-pub(super) struct SpecLookupService<I> {
+pub(super) struct SpecLookupService<I, C> {
     /// Worker recorder.
     instruments: I,
+    /// Encoder selected for this worker.
+    cells: C,
 }
-impl<I: Instruments> SpecLookupService<I> {
+impl<I: Instruments, C: CellsServicePort> SpecLookupService<I, C> {
     /// Bind once per worker.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(instruments: I, cells: C) -> Self {
+        Self { instruments, cells }
     }
 }

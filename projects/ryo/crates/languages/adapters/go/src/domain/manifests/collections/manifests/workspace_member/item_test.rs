@@ -1,11 +1,11 @@
 //! The `workspace_member` item's cases, every row in full.
+
 use super::item::WorkspaceMemberItem;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::projects;
-use crate::fixtures::projects::{Reading, WITH_A_BROKEN_MANIFEST, WORKSPACE};
+use crate::fixtures::manifest as projects;
+use crate::fixtures::manifest::{Reading, WITH_A_BROKEN_MANIFEST, WORKSPACE};
 use ryo_language::Relation;
-
 /// The manifests and files of a repository: each file with its path and its text.
 type Input = &'static [(&'static str, &'static str)];
 /// What the item writes for it: every row, every column shown, and why it reads the relation only in part.
@@ -39,11 +39,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(files: Input) -> Value {
-    projects::reading::<WorkspaceMemberItem>(files)
+    projects::reading::<WorkspaceMemberItem, _>(&crate::fixtures::manifest::worker(), files)
 }
 
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    crate::fixtures::manifest::check(&WorkspaceMemberItem, Relation::WorkspaceMember, CASES);
+    crate::fixtures::manifest::check(
+        &crate::fixtures::manifest::worker(),
+        &WorkspaceMemberItem,
+        Relation::WorkspaceMember,
+        CASES,
+    );
 }

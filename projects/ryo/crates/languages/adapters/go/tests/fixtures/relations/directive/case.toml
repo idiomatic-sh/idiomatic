@@ -50,3 +50,9 @@ operation = "fill.directive"
 point = "symbols.intern"
 calls = 4
 counts = {}
+
+[[points]]
+operation = "fill.directive"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

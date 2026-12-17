@@ -1,6 +1,9 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
-use ryo_language::{ReasonName, SkippedDirectory, UnknownName, UnknownReason};
 
+use ryo_language::ReasonName;
+use ryo_language::UnknownName;
+use ryo_language::UnknownReason;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 /// The ending of the paths of go files.
 pub(crate) const EXTENSION: &str = ".go";
 
@@ -56,3 +59,8 @@ pub(crate) const UNKNOWN_REASONS: &[UnknownName] = &[
         text: ReasonName::literal("ambiguous-key"),
     },
 ];
+
+/// Reclaim per-file relation storage.
+pub(crate) const POINT_WORKER_RESET: &str = "go.worker.reset";
+/// Reclaim parser storage and reset the grammar state.
+pub(crate) const POINT_PARSER_RESET: &str = "go.parser.reset";

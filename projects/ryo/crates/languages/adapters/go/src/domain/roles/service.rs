@@ -1,20 +1,23 @@
 //! Implementation of `RolesServicePort`: `go/ast` field roles.
+
 use super::interface::RolesServicePort;
 use super::types::{AstField, Holding};
 use crate::domain::file_view::types::WalkedTree;
 use crate::domain::nodes::types::Node;
 use crate::domain::siblings::interface::SiblingsServicePort;
 use crate::domain::siblings::types::{DeclarationPart, Match, Standing, WantedSibling};
-use crate::domain::syntax::service as syntax;
 use crate::domain::syntax::types::{Kind, Leaf, Rootness};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSlice, Count, FieldCode, FieldNames, FileColumns, FileId, Instruments, NameText, PointName,
-    Position, TreeRead,
-};
-
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FieldCode;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use strum::IntoEnumIterator as _;
-
 /// Which of two roles an element plays: `then` when `holding` holds of it, `other` else.
 const fn either(holding: Holding, then: AstField, other: AstField) -> AstField {
     match holding {
@@ -34,7 +37,7 @@ fn none(count: Count) -> Holding {
 
 /// Whether the element at `at` is a node of kind `wanted`.
 fn is(tree: &WalkedTree<'_>, at: Position, wanted: Node) -> Holding {
-    if syntax::kind(tree, at) == Kind::Node(wanted) {
+    if Kind::from((tree.table, at)) == Kind::Node(wanted) {
         Holding::Holds
     } else {
         Holding::Fails
@@ -173,7 +176,7 @@ impl<I: Instruments, S: SiblingsServicePort> RolesService<I, S> {
             return AstField::TypeParams;
         }
         let unbracketed = |each: &Position| {
-            syntax::kind(tree, *each) == Kind::Node(Node::FieldList)
+            Kind::from((tree.table, *each)) == Kind::Node(Node::FieldList)
                 && self.siblings.opening(tree, *each) != Some(Token::Lbrack)
         };
         let lists = self
@@ -185,7 +188,7 @@ impl<I: Instruments, S: SiblingsServicePort> RolesService<I, S> {
         let receivers = self
             .siblings
             .siblings(tree, at)
-            .take_while(|each| named && syntax::kind(tree, *each) != Kind::Node(Node::Ident))
+            .take_while(|each| named && Kind::from((tree.table, *each)) != Kind::Node(Node::Ident))
             .filter(unbracketed)
             .count();
         if lists <= receivers {
@@ -200,9 +203,9 @@ impl<I: Instruments, S: SiblingsServicePort> RolesService<I, S> {
         let tagged = self
             .siblings
             .siblings(tree, at)
-            .filter(|each| syntax::is_token(tree, *each) == Leaf::Node)
+            .filter(|each| Leaf::from((tree.table, *each)) == Leaf::Node)
             .last()
-            .is_some_and(|each| syntax::kind(tree, each) == Kind::Node(Node::BasicLit))
+            .is_some_and(|each| Kind::from((tree.table, each)) == Kind::Node(Node::BasicLit))
             && usize::from(self.siblings.among(tree, at, WantedSibling::Node)) > 1;
         match (usize::from(self.siblings.nodes_after(tree, at)), tagged) {
             (0, true) => AstField::Tag,
@@ -258,10 +261,10 @@ impl<I: Instruments, S: SiblingsServicePort> RolesService<I, S> {
             .skip_while(|each| *each != at)
             .skip(1)
             .find(|each| {
-                syntax::is_token(tree, *each) == Leaf::Node
-                    || syntax::kind(tree, *each) == Kind::Token(Token::Else)
+                Leaf::from((tree.table, *each)) == Leaf::Node
+                    || Kind::from((tree.table, *each)) == Kind::Token(Token::Else)
             })
-            .is_none_or(|each| syntax::kind(tree, each) == Kind::Token(Token::Else));
+            .is_none_or(|each| Kind::from((tree.table, each)) == Kind::Token(Token::Else));
         if body {
             AstField::Body
         } else {
@@ -413,13 +416,14 @@ impl<I: Instruments, S: SiblingsServicePort> RolesService<I, S> {
 
     /// Read the field of a node or token, leaving roots and trivia unassigned.
     fn field_of(&self, tree: &WalkedTree<'_>, at: Position) -> AstField {
-        if syntax::is_root(tree, at) == Rootness::Root {
+        if Rootness::from((tree.table, at)) == Rootness::Root {
             return AstField::None;
         }
-        let Kind::Node(holder) = syntax::kind(tree, syntax::parent(tree, at)) else {
+        let Kind::Node(holder) = Kind::from((tree.table, Element::from((tree.table, at)).parent))
+        else {
             return AstField::None;
         };
-        match syntax::kind(tree, at) {
+        match Kind::from((tree.table, at)) {
             Kind::Token(Token::Comment) | Kind::Extra(_) => AstField::None,
             Kind::Token(spelled) => self.token_role(tree, at, holder, spelled),
             Kind::Node(_) => self.node_role(tree, at, holder),
@@ -521,31 +525,23 @@ impl<I: Instruments, S: SiblingsServicePort> RolesServicePort for RolesService<I
         )
     }
 
-    fn classify(&self, tree: &mut impl TreeRead, source: ByteSlice<'_>, file: FileId) -> Count {
+    fn classify(&self, tree: &WalkedTree<'_>, fields: &mut [FieldCode]) -> Count {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(RoleClassifier.classify)
         )));
+        // The column is detached only while the completed tree is being classified.
+        // Reject a stale or foreign slice before writing even its first element.
+        if fields.len() != usize::from(FileSummary::from(tree.table).elements) {
+            self.instruments.leave(start, &[]);
+            return Count::from(0_usize);
+        }
         let mut classified = 0_usize;
-        let classify = |table: &FileColumns, at: Position| {
-            self.field_bits(self.field_of(
-                &WalkedTree {
-                    table,
-                    source,
-                    file,
-                },
-                at,
-            ))
-        };
-
-        let mut fields = tree.take_fields();
-        for (index, field) in (0_u32..=u32::MAX).zip(&mut fields) {
-            *field = classify(tree.as_ref(), Position::from(index));
+        for (index, field) in (0_u32..=u32::MAX).zip(fields) {
+            *field = self.field_bits(self.field_of(tree, Position::from(index)));
             classified = classified.saturating_add(1);
         }
-        tree.publish_fields(fields);
-
         let total = Count::from(classified);
         self.instruments.leave(start, &[]);
         total

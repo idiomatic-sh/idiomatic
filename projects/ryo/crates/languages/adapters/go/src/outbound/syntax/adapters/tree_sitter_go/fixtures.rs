@@ -1,10 +1,10 @@
 //! What the conformance holds the adapter to, which only tests and the `fixtures` feature use: the library's own walk of a tree and
 //! its own reading of the items of a file.
+
 use super::writer;
 use crate::domain::grammar::interface::GrammarAssemblyServicePort as _;
 use crate::domain::grammar::types::{Concrete, GoText};
 use crate::fixtures::contract::QuietKit;
-
 pub(crate) mod oracle;
 pub(crate) mod walk;
 

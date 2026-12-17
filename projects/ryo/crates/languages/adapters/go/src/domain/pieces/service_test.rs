@@ -1,4 +1,6 @@
 //! The `pieces` service's cases: the nodes and tokens found are kept in the order of the file, and a string keeps its source span.
+
+use super::interface::NodePiecesServicePort as _;
 use super::interface::{PieceOrderingServicePort as _, PiecesServicePort};
 use super::types::AstPieces;
 use crate::cases;
@@ -9,9 +11,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use crate::domain::tree_shapes::interface::TreeShapesServicePort as _;
 use crate::fixtures::contract::QuietKit;
-use crate::fixtures::found;
+use crate::fixtures::reading as found;
 use std::borrow::Cow;
-
 mod ordering;
 
 /// What a row finds.

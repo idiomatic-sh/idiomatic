@@ -1,7 +1,11 @@
 //! Contract for the `roles` domain concept.
-use super::types::AstField;
-use ryo_language::{ByteSlice, Count, FieldCode, FieldNames, FileId, NameText, TreeRead};
 
+use super::types::AstField;
+use crate::domain::file_view::types::WalkedTree;
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::NameText;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 /// Operations for Go `go/ast` field roles.
 pub(crate) trait RolesServicePort {
     /// Encodes `field` into its element-table `FieldCode`.
@@ -11,6 +15,6 @@ pub(crate) trait RolesServicePort {
     /// The names indexed by the same field codes this classifier writes.
     fn vocabulary(&self) -> FieldNames;
 
-    /// Populate the written tree's field column in place.
-    fn classify(&self, tree: &mut impl TreeRead, source: ByteSlice<'_>, file: FileId) -> Count;
+    /// Populate the written tree's field column in place. A length mismatch leaves it untouched and returns zero.
+    fn classify(&self, tree: &WalkedTree<'_>, fields: &mut [FieldCode]) -> Count;
 }

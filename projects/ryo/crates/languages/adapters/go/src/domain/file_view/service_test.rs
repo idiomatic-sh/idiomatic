@@ -1,16 +1,25 @@
 //! Tests for `FileViewService`.
+
 use super::interface::FileViewServicePort;
 use super::types::{DottedBuffer, GoFillScratch, WalkedTree};
+use super::types::{GoFile, WalkWords};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::language::types::GoFileKind;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    ByteSpan, Cells, CellsService, Dictionaries, FileId, FileTrees as _, FrozenDictionary,
-    Instruments, NodeId, Position, SourceLocationRow, TextBytes, TreeRead, TreeWrite as _,
-};
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::SourceLocationRow;
+use ryo_language::TextBytes;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as _;
 use ryo_replay::PointProbe;
-
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy)]
 enum Scenario {
@@ -32,12 +41,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject(scenario: Input) -> Result<Value, Failure> {
     match scenario {
         Scenario::WordsReuse => {
-            let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+            let dictionaries = ryo_replay::provider::dictionaries(QuietKit);
             let base = FrozenDictionary::default();
             let mut dictionary = Dictionaries::layer(&dictionaries, &base);
             let mut scratch = GoFillScratch::default();
-            let words = super::factory::new(QuietKit, CellsService, Cells::node_id)
-                .words(&mut dictionary, &mut scratch);
+            let words = WalkWords::from((&mut dictionary, &mut scratch));
             let first = Dictionaries::intern(
                 &dictionaries,
                 &mut words.dictionary.borrow_mut(),
@@ -62,7 +70,7 @@ fn check<I>(service: &impl FileViewServicePort<I>, storage: I)
 where
     I: Instruments,
 {
-    let mut table = ryo_language::testing::trees::factory::new(storage.clone()).empty();
+    let mut table = ryo_replay::provider::trees(storage.clone()).empty();
     let writer = TreeRead::writer(&mut table, 3.into());
     writer.enter_node(1.into(), 0.into(), 0_u32.into());
     writer.token(2.into(), 0.into(), 3_u32.into(), 5_u32.into());
@@ -74,19 +82,17 @@ where
     };
     let mut scratch = GoFillScratch::default();
     assert_eq!(
-        service
-            .open(tree, &mut scratch, GoFileKind::Module)
-            .file_kind,
+        GoFile::from((tree, &mut scratch, GoFileKind::Module)).file_kind,
         GoFileKind::Module
     );
     let mut dictionary = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(storage),
+        &ryo_replay::provider::dictionaries(storage),
         &FrozenDictionary::default(),
     );
     scratch.dotted.0.push_str("pkg");
     let mut expected = DottedBuffer("pkg".to_owned());
     assert_eq!(
-        service.words(&mut dictionary, &mut scratch).dotted,
+        WalkWords::from((&mut dictionary, &mut scratch)).dotted,
         std::cell::RefCell::new(&mut expected)
     );
     let root = SourceLocationRow {

@@ -1,62 +1,45 @@
 //! The `comment` relation of the language: every comment, line or general, with its text without the delimiters, and whether `go/doc`
 //! reads it as documentation.
-use crate::domain::file_view::interface::FileViewServicePort;
+
 use crate::domain::file_view::types::GoFile;
+use crate::domain::file_view::types::WalkWords;
 use crate::domain::go_names::interface::GoNamesServicePort;
-use crate::domain::syntax::service::{node_cell, span_of};
 use crate::domain::syntax::types::{Kind, kind_bits};
 use crate::domain::tokens::types::Token;
-use ryo_language::{Comment, FillItem, Instruments, RelationsItem};
-
+use ryo_language::Comment;
+use ryo_language::Element;
+use ryo_language::RelationsItem;
 /// The reader the `parse` contract hands the `comment` relation to, which reads its rows from a file's tree.
-pub(super) struct CommentItem<I, V, R> {
+pub(super) struct CommentItem<I, R> {
     /// Worker recorder.
     instruments: I,
-    /// File access selected by the worker.
-    views: V,
     /// Bound domain reader.
     reader: R,
 }
-impl<I, V, R> CommentItem<I, V, R> {
+impl<I, R> CommentItem<I, R> {
     /// Bind the worker inputs.
-    pub(super) const fn new(instruments: I, views: V, reader: R) -> Self {
+    pub(super) const fn new(instruments: I, reader: R) -> Self {
         Self {
             instruments,
-            views,
             reader,
         }
     }
 }
 
-impl<
-    I: Instruments,
-    V: FileViewServicePort<I> + Send + Sync + 'static,
-    R: GoNamesServicePort + Send + Sync + 'static,
-> FillItem for CommentItem<I, V, R>
-{
-    type Instruments = I;
-    type File<'a> = GoFile<'a>;
-    type Relation = Comment;
-    ryo_language::fills! {
-        method CommentItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut ryo_language::Dictionary,
-            rows: &mut impl ryo_language::Rows<ryo_language::CommentRow>,
-        ) {
+ryo_language::fills! {
+    CommentItem<I,R:GoNamesServicePort> => Comment, file<'f>(GoFile<'f>) |file, words, rows, _kit, owner| {
             /// One row of the relation.
             type Row = <Comment as RelationsItem>::Row;
             let tree = file.tree;
-            let words = self.views.words(words, file.scratch);
+            let words = WalkWords::from((words,&mut *file.scratch));
             for &at in &tree.table[kind_bits(Kind::Token(Token::Comment))] {
                 rows.write(Row {
-                    id: node_cell(&tree, at),
-                    text: self.reader.comment_text(&tree, &words, at),
+                    id: owner.reader.node(&tree, at),
+                    text: owner.reader.comment_text(&tree, &words, at),
                     file: tree.file,
-                    span: span_of(&tree, at),
-                    doc: self.reader.documentation(&tree, at),
+                    span: Element::from((tree.table,at)).span,
+                    doc: owner.reader.documentation(&tree, at),
                 });
             }
-        }
     }
 }
