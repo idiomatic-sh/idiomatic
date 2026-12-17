@@ -1,0 +1,29 @@
+description = "Keep fixture constants private to the module that looks them up."
+why = "Tests should exercise the fixture lookup. Exporting its source data creates a second entry point."
+query = '''
+let constants = select id from "syntax-tree" where kind = "const";
+let exposed = select v.file as path from "visibility" as v join constants as c on v.declaration = c.id where v.text != "pub(self)";
+emit exposed subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "A fixture constant is visible outside its module."
+help = "Remove the visibility modifier and use the fixture lookup."
+
+[[scenarios]]
+id = "private"
+scenario = "Only the parent can call the lookup."
+given.files."values.rs" = "const CASES: &[Case] = &[ONE]; pub(super) fn expected() -> Case { CASES[0] }"
+
+[[scenarios]]
+id = "exposed"
+scenario = "A public constant bypasses the lookup."
+given.files."values.rs" = "pub const FIXTURES: &[Case] = &[ONE];"
+then.findings = [{ path = "values.rs" }]
+
+[[scenarios]]
+id = "crate-wide"
+scenario = "The table cannot be accessed from other components in the crate."
+given.files."values.rs" = "pub(crate) const ANSWERS: &[Case] = &[ONE];"
+then.findings = [{ path = "values.rs" }]

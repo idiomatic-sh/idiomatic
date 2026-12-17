@@ -149,6 +149,7 @@ templates = [
   { template = "language-relation-input", file = "tests/fixtures/relations/{relation}/input.*", description = "`tests/fixtures/relations/{relation}/input.*` of a language: `input.<extension>`, or `input.<file name>` for a file the language reads only by its whole name (`input.go.mod`)." },
 ]
 rules = [
+  { rule = "fixture-visibility", include = ["src/outbound/syntax/fixtures/trees/*.rs"], description = "Keep expected syntax trees private to the lookup." },
   { rule = "parser-pass-layout", include = ["src/outbound/syntax/adapters/*/passes.rs", "src/outbound/syntax/adapters/*/passes/*.rs"], description = "Keep passes private and declared by their parser." },
   { rule = "parser-pass-contract", include = ["src/outbound/syntax/adapters/*/passes/*.rs", "src/outbound/syntax/adapters/*/passes.rs"], description = "Reject arbitrary helpers and unrelated implementations in the parser pass collection." },
   { rule = "provider-syntax-kinds", include = ["src/domain/syntax.rs", "src/domain/syntax/types.rs", "src/domain/syntax/service.rs"], description = "Declare provider-specific kind conversions beside Kind and collect names under the syntax service point." },

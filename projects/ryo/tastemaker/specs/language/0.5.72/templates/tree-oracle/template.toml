@@ -16,7 +16,7 @@ count = { min = 1 }
 [[scenarios]]
 id = "defines-expectation"
 scenario = "The fixture supplies the required contract."
-given.files."src/outbound/syntax/fixtures/trees/sample.rs" = "const SCRIPTS: &[Script] = &[]; pub(super) fn tree_of(source: &str) -> Option<Piece> { todo_result() }"
+given.files."src/outbound/syntax/fixtures/trees/sample.rs" = "const SCRIPTS: &[Script] = &[CASE]; pub(super) fn tree_of(source: &str) -> Option<Piece> { SCRIPTS.iter().find(|item| item.source == source).map(|item| (item.build)()) }"
 
 [[scenarios]]
 id = "missing"
