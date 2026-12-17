@@ -246,6 +246,7 @@ pub fn new<
 ) -> Result<
     LanguageConnection<
         impl NumberedServicePort
+        + 'static
         + use<
             I,
             F,
@@ -264,6 +265,7 @@ pub fn new<
             Description,
         >,
         impl LinkedServicePort
+        + 'static
         + use<
             I,
             F,
