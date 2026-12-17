@@ -184,7 +184,6 @@ pub(crate) struct PrecollectedProviderOutput {
 }
 
 /// Mutable build accumulator threaded across relation sets during population construction.
-#[derive(Debug)]
 pub struct PopulationBuild<K>
 where
     K: Send + Sync + 'static,

@@ -61,8 +61,10 @@ type CrossFileStore = Store;
 const KIND_NAMES: [&str; 4] = ["blank", "root", "function", "call"];
 
 /// Two-shard `CrossFileSpread` running shard 1 before shard 0 to prove order restoration.
-#[derive(Clone, Copy, Default)]
-pub(crate) struct TwoShardSpread;
+#[derive(Clone, Copy)]
+pub(crate) struct TwoShardSpread {
+    pub(crate) expected: CrossFileJobs,
+}
 
 pub(crate) struct Pair<'a, R>(&'a TwoShardSpread, R);
 impl<'a, R> From<(&'a TwoShardSpread, R)> for Pair<'a, R> {
@@ -86,8 +88,8 @@ where
     R: Fn(ShardOrdinal, ShardCount) -> Result<JobAnswers<CrossFileStore>, CrossFileError> + Sync,
 {
     fn spread(self, jobs: CrossFileJobs) -> Result<JobAnswers<CrossFileStore>, CrossFileError> {
-        assert_eq!(jobs.group_count, Count::from(2_usize));
-        assert_eq!(jobs.registered_work, Count::from(128_usize));
+        assert_eq!(jobs.group_count, self.0.expected.group_count);
+        assert_eq!(jobs.registered_work, self.0.expected.registered_work);
         let width = self.0.width();
         let mut all = (self.1)(ShardOrdinal::from(1_u32), width)?;
         all += (self.1)(ShardOrdinal::from(0_u32), width)?;

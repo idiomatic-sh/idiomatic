@@ -64,6 +64,7 @@ use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::types::Presence;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::sync::Arc;
 
 /// Selected population resources or a read bound to those resources and one observer.
@@ -784,5 +785,12 @@ where
 impl From<(&FxHashMap<RuleOrdinal, ProjectReach>, RuleOrdinal)> for ProjectReach {
     fn from((reach, rule): (&FxHashMap<RuleOrdinal, ProjectReach>, RuleOrdinal)) -> Self {
         reach.get(&rule).copied().unwrap_or(Self::WholeProject)
+    }
+}
+
+impl<K: Send + Sync + 'static> Debug for PopulationBuild<K> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(PopulationBuild))
+            .finish_non_exhaustive()
     }
 }

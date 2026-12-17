@@ -50,7 +50,6 @@ pub enum RepeatSeeded {
 }
 
 /// Pure request inputs for evaluating one ready cross-file work entry.
-#[derive(Debug)]
 pub struct ReadyEntryInput<'a, S, H, O>
 where
     S: Tables,

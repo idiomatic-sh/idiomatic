@@ -29,6 +29,7 @@ use ryo_engine::scan::types::RequestPlace;
 use ryo_engine::scan::types::RowKeeping;
 use ryo_engine::scan::types::RuleAnswer;
 use ryo_engine::scan::types::ScanBinding;
+use ryo_engine::spread::types::CrossFileJobs;
 
 use crate::walk_fixture::DemoFileProject;
 use crate::{
@@ -291,7 +292,12 @@ fn check_receipt_budget_and_sharding(
 
     let budgeted = project::cross_file_service(
         port.clone(),
-        TwoShardSpread,
+        TwoShardSpread {
+            expected: CrossFileJobs {
+                group_count: Count::from(2_usize),
+                registered_work: Count::from(128_usize),
+            },
+        },
         SelectiveBudget {
             exceed_rule: Some(RuleOrdinal::from(0_u32)),
             read_error: None,

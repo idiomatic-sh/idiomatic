@@ -63,9 +63,11 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::{CellWord, Count};
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::trees::interface::TreesServicePort;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Deref;
 /// A selected shard policy or a worker session.
 pub(super) struct EvaluateService<P, B> {
@@ -777,5 +779,12 @@ where
                 partial: Vec::new(),
             })
         }
+    }
+}
+
+impl<S: Tables, H, O> Debug for ReadyEntryInput<'_, S, H, O> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ReadyEntryInput))
+            .finish_non_exhaustive()
     }
 }
