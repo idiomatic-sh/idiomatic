@@ -7,6 +7,7 @@ use instrumentation::Instruments;
 use instrumentation::PointName;
 use ryo_table::table::types::Position;
 /// Policy for reading and building expression classes.
+#[derive(Clone)]
 pub(super) struct ShapesService<I, K> {
     /// Caller's worker.
     instruments: I,

@@ -1149,14 +1149,15 @@ fn check(selector: &impl WalkServicePort) {
 }
 
 struct MultiArmLinks<I> {
+    source: FileId,
     instruments: I,
 }
 
 crate::fills! {
     MultiArmLinks<I> => ryo_relations::catalog::schema::TokenLink, file<'f>(CountingState<'f>) |_file, _words, _rows| {}
-        key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, _rows| {
+        key(Column::TokenLink(TokenLinkColumn::Source)) |file, _words, key, _rows, owner| {
             assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
-            file.file = FileId::from(1_u32);
+            file.file = owner.source;
         }
         key(Column::TokenLink(TokenLinkColumn::Target)) |file, _words, key, _rows| {
             assert_eq!(u64::from(key), 0x0000_0002_0000_0007_u64);
@@ -1228,9 +1229,11 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
         let mut words = crate::author::types_test::fixture_symbols::new(kit.clone())
             .layer(&FrozenDictionary::default());
         let links = MultiArmLinks {
+            source: FileId::from(1_u32),
             instruments: kit.clone(),
         };
-        crate::fills!(@bind &links,&mut rows,crate::walk::factory::new(&kit)).fill_key(
+        let selector = crate::walk::factory::new(&kit);
+        crate::fills!(@bind_keyed &links,&mut rows,&selector).fill_key(
             &mut file,
             &mut words,
             Column::TokenLink(column),
