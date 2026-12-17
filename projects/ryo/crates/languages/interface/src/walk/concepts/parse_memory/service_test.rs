@@ -292,7 +292,7 @@ where
         "fake",
         walk: move || walk.clone(),
         project: NoProject,
-        dictionaries: ryo_symbols::factory::new(instruments.clone()),
+        dictionaries: crate::author::types_test::fixture_symbols::new(instruments.clone()),
         instruments: instruments.clone(),
         register: &mut crate::walk::concepts::numbered::types::OrdinaryRegistration(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::author::types_test::fixture_trees::new(instruments.clone())),
     )

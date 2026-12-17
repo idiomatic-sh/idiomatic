@@ -417,7 +417,7 @@ fn visit_parses_once_per_file() {
     let storage = Recorder::default();
     let parses = Arc::new(AtomicUsize::new(0_usize));
     let observed = Arc::clone(&parses);
-    let dictionaries = ryo_symbols::factory::new(storage.clone());
+    let dictionaries = crate::author::types_test::fixture_symbols::new(storage.clone());
     let walk = NumberedWalk::try_from((
         move || CountingWalk {
             language: NativeExtension(".src"),
@@ -429,7 +429,7 @@ fn visit_parses_once_per_file() {
             ),
             recorder: chosen.clone(),
         },
-        ryo_symbols::factory::new(storage.clone()),
+        crate::author::types_test::fixture_symbols::new(storage.clone()),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         registered.clone(),
         crate::author::types_test::fixture_trees::new(registered.clone()),
@@ -546,14 +546,14 @@ fn detected_visits_use_the_same_recognition_policy_as_registration() {
         parses: Arc::default(),
         diagnostics: crate::author::concepts::diagnostics::factory::new(
             Off,
-            ryo_symbols::factory::new(Off),
+            crate::author::types_test::fixture_symbols::new(Off),
             ryo_relations::cells::factory::new(Off),
         ),
         recorder: Off,
     };
     let walk = NumberedWalk::try_from((
         factory,
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::author::types_test::fixture_trees::new(Off),
@@ -602,12 +602,12 @@ fn word_request_controls_token_word_population() {
             parses: Arc::clone(&parses),
             diagnostics: crate::author::concepts::diagnostics::factory::new(
                 chosen.clone(),
-                ryo_symbols::factory::new(chosen.clone()),
+                crate::author::types_test::fixture_symbols::new(chosen.clone()),
                 ryo_relations::cells::factory::new(Off),
             ),
             recorder: chosen.clone(),
         },
-        ryo_symbols::factory::new(storage.clone()),
+        crate::author::types_test::fixture_symbols::new(storage.clone()),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::author::types_test::fixture_trees::new(kit.clone()),
@@ -703,9 +703,9 @@ fn link_resolves_input_functions_in_the_callers_scope() {
     };
     let (name, _) = crate::link!(
         prepare(),
-        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,ryo_symbols::factory::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::author::types_test::fixture_symbols::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
         project: StubProjectUseCase,
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::author::types_test::fixture_symbols::new(Off),
         instruments: Off,
         register: &mut registrar,
     )
@@ -725,7 +725,7 @@ fn link_rejects_invalid_vocabulary_before_selecting_a_table_or_registering() {
         "empty",
         walk: || EmptyFixedWalk,
         project: StubProjectUseCase,
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::author::types_test::fixture_symbols::new(Off),
         instruments: Off,
         register: &mut registrar,
     );
@@ -740,7 +740,7 @@ fn link_rejects_invalid_vocabulary_before_selecting_a_table_or_registering() {
         "duplicate",
         walk: || DuplicateFixedWalk,
         project: StubProjectUseCase,
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::author::types_test::fixture_symbols::new(Off),
         instruments: Off,
         register: &mut registrar,
     );
@@ -764,9 +764,9 @@ fn link_macro_and_unavailable_capability_constant() {
     };
     let (name, build) = crate::link!(
         "sample",
-        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,ryo_symbols::factory::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::author::types_test::fixture_symbols::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
         project: StubProjectUseCase,
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::author::types_test::fixture_symbols::new(Off),
         instruments: Off,
         register: &mut registrar,
     )
@@ -781,9 +781,9 @@ fn link_macro_and_unavailable_capability_constant() {
     assert!(!build.as_ref().is_empty(), "records crate package version");
     let ordinary = crate::link!(
         "sample",
-        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,ryo_symbols::factory::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
+        walk: || CountingWalk { language: NativeExtension(".src"), parses: Arc::new(AtomicUsize::new(0_usize)), diagnostics:crate::author::concepts::diagnostics::factory::new(Off,crate::author::types_test::fixture_symbols::new(Off),ryo_relations::cells::factory::new(Off)),recorder: Off },
         project: StubProjectUseCase,
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::author::types_test::fixture_symbols::new(Off),
         instruments: Off,
         register: &mut OrdinaryRegistration(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::author::types_test::fixture_trees::new(Off)),
     )
@@ -889,13 +889,13 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
         file: FileId::from(3),
     };
     let mut words =
-        ryo_symbols::factory::new(kit.clone()).layer(&FrozenDictionary::default());
+        crate::author::types_test::fixture_symbols::new(kit.clone()).layer(&FrozenDictionary::default());
     let mut rows = ProjectFileRows::new();
     let answer = FillDispatch::filled(
         &CountingDiagnostics {
             diagnostics: crate::author::concepts::diagnostics::factory::new(
                 kit.clone(),
-                ryo_symbols::factory::new(kit.clone()),
+                crate::author::types_test::fixture_symbols::new(kit.clone()),
                 ryo_relations::cells::factory::new(Off),
             ),
             instruments: kit.clone(),
@@ -916,13 +916,13 @@ fn diagnostic_filler_lends_the_same_worker_to_the_nested_batch() {
         events: Arc::default(),
         expected: PointName::from(concat!(module_path!(), "::MethodDiagnostics.fill")),
     };
-    let mut method_words = ryo_symbols::factory::new(method_kit.clone())
+    let mut method_words = crate::author::types_test::fixture_symbols::new(method_kit.clone())
         .layer(&FrozenDictionary::default());
     let mut method_rows = ProjectFileRows::new();
     MethodDiagnostics {
         diagnostics: crate::author::concepts::diagnostics::factory::new(
             method_kit.clone(),
-            ryo_symbols::factory::new(method_kit.clone()),
+            crate::author::types_test::fixture_symbols::new(method_kit.clone()),
             ryo_relations::cells::factory::new(Off),
         ),
         instruments: method_kit.clone(),
@@ -1036,12 +1036,12 @@ fn preparing_a_custom_registration_defers_the_selected_policy() {
             parses: Arc::new(AtomicUsize::new(0)),
             diagnostics: crate::author::concepts::diagnostics::factory::new(
                 Off,
-                ryo_symbols::factory::new(Off),
+                crate::author::types_test::fixture_symbols::new(Off),
                 ryo_relations::cells::factory::new(Off),
             ),
             recorder: Off,
         },
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || LanguageRegistration::<Off>::symbol_table(&registrar),
         Off,
         crate::author::types_test::fixture_trees::new(Off),
@@ -1075,12 +1075,12 @@ fn binding_a_language_does_not_publish_it_before_registration() {
             parses: Arc::new(AtomicUsize::new(0)),
             diagnostics: crate::author::concepts::diagnostics::factory::new(
                 chosen.clone(),
-                ryo_symbols::factory::new(chosen.clone()),
+                crate::author::types_test::fixture_symbols::new(chosen.clone()),
                 ryo_relations::cells::factory::new(Off),
             ),
             recorder: chosen.clone(),
         },
-        ryo_symbols::factory::new(kit.clone()),
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
         || LanguageRegistration::<RegistrationProbe>::symbol_table(&registrar),
         kit.clone(),
         crate::author::types_test::fixture_trees::new(kit.clone()),
@@ -1107,10 +1107,10 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
     let chosen = kit.clone();
     let layers = Arc::new(AtomicUsize::new(0));
     let original = crate::link!("registered",
-        walk: move || CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),diagnostics:crate::author::concepts::diagnostics::factory::new(chosen.clone(),ryo_symbols::factory::new(chosen.clone()),ryo_relations::cells::factory::new(Off)),recorder: chosen.clone()},
+        walk: move || CountingWalk{language:NativeExtension(".src"),parses:Arc::new(AtomicUsize::new(0)),diagnostics:crate::author::concepts::diagnostics::factory::new(chosen.clone(),crate::author::types_test::fixture_symbols::new(chosen.clone()),ryo_relations::cells::factory::new(Off)),recorder: chosen.clone()},
         project:StubProjectUseCase,
         dictionaries: RegistrationDictionaries {
-            factory: ryo_symbols::factory::new(kit.clone()),
+            factory: crate::author::types_test::fixture_symbols::new(kit.clone()),
             layers: Arc::clone(&layers),
         },
         instruments:kit.clone(),
@@ -1234,7 +1234,7 @@ fn keyed_fill_dispatches_once_for_first_second_and_missing_arms() {
             step: Arc::default(),
             ordinal: u64::from(ordinal),
         };
-        let mut words = ryo_symbols::factory::new(kit.clone())
+        let mut words = crate::author::types_test::fixture_symbols::new(kit.clone())
             .layer(&FrozenDictionary::default());
         MultiArmLinks {
             instruments: kit.clone(),

@@ -124,7 +124,7 @@ fn symbols<I>(kit: I) -> (I, impl Dictionaries<Instruments = I>)
 where
     I: Instruments,
 {
-    let dictionaries = ryo_symbols::factory::new(kit.clone());
+    let dictionaries = crate::fixture_symbols::new(kit.clone());
     (kit, dictionaries)
 }
 /// Replay all four language interface services across the standard four-corpus matrix.
@@ -599,3 +599,6 @@ mod connection_builder;
 
 #[path = "../tests/support/author/recorder.rs"]
 mod author_replay;
+
+#[path="../tests/support/symbols/builder.rs"]
+mod fixture_symbols;

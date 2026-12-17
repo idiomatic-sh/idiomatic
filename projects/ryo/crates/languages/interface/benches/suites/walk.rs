@@ -319,7 +319,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     }
     let Ok(walk) = NumberedWalk::try_from((
         BatchWalkFactory::new(Off, files_map),
-        ryo_symbols::factory::new(Off),
+        crate::fixture_symbols::new(Off),
         || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::fixture_trees::new(Off),

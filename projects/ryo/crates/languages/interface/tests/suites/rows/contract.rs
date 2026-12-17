@@ -58,7 +58,7 @@ impl NumberedConsumer for WordCollector<'_> {
 /// Walks `samples` through `FixtureWalk` and returns `(declared_carries_kinds, observed_with_text_kinds)`.
 fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BTreeSet<String>) {
     let kit = PointLog::default();
-    let factory = FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone()));
+    let factory = FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone()));
     let provider = factory();
     let vocab = provider.vocabulary();
     let spelled: BTreeSet<String> = vocab
@@ -75,7 +75,7 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
 
     let walk = NumberedWalk::try_from((
         factory,
-        ryo_symbols::factory::new(kit.clone()),
+        crate::fixture_symbols::new(kit.clone()),
         || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),

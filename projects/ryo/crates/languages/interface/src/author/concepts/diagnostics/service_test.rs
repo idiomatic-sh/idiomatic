@@ -240,7 +240,7 @@ impl Rows<SyntaxErrorRow> for Kept {
 #[test]
 fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     let probe = BatchProbe::default();
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let service = super::factory::new(
         probe.clone(),
         dictionaries.clone(),
@@ -249,7 +249,7 @@ fn diagnostic_batch_preserves_order_and_metadata_and_skips_empty_files() {
     check(&service, probe);
 }
 fn check(service: &impl DiagnosticsServicePort, probe: BatchProbe) {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let file = FileId::from(7);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
     let mut rows = Kept::default();

@@ -21,7 +21,7 @@ fn construction_keeps_the_worker_that_supplied_the_vocabulary() {
     };
     let walk = NumberedWalk::try_from((
         workers,
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::author::types_test::fixture_trees::new(Off),
@@ -48,7 +48,7 @@ fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
     let mut selected = false;
     let result = NumberedWalk::try_from((
         || DuplicateFixedWalk,
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || {
             selected = true;
             SymbolTableService
@@ -71,7 +71,7 @@ fn a_language_whose_fixed_names_repeat_is_refused_at_link() {
 fn a_vocabulary_that_states_a_fixed_name_twice_is_refused_naming_it() {
     let result = NumberedWalk::try_from((
         || DuplicateFixedWalk,
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::author::types_test::fixture_trees::new(Off),
@@ -88,7 +88,7 @@ fn an_empty_fixed_name_is_refused_at_link() {
     let mut selected = false;
     let result = NumberedWalk::try_from((
         || EmptyFixedWalk,
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || {
             selected = true;
             SymbolTableService

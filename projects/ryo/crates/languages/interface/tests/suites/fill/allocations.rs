@@ -428,7 +428,7 @@ fn measure_fill() {
 
     let numbered = NumberedWalk::try_from((
         || PooledFillWalk,
-        ryo_symbols::factory::new(Off),
+        crate::fixture_symbols::new(Off),
         || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::fixture_trees::new(Off),

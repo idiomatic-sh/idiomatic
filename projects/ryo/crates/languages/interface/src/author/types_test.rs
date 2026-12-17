@@ -133,3 +133,6 @@ pub(crate) mod author_fixture;
 pub(crate) mod fixture_trees;
 #[path = "../../tests/support/terms/builder.rs"]
 pub(crate) mod fixture_terms;
+
+#[path="../../tests/support/symbols/builder.rs"]
+pub(crate) mod fixture_symbols;

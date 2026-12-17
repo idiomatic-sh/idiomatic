@@ -155,7 +155,7 @@ fn author_components_share_tree_symbols_and_names() {
 
 #[test]
 fn fixed_vocabulary_preserves_empty_slot_and_declaration_order_for_both_layers() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     check(&super::factory::new(dictionaries, Off));
 }
 
@@ -165,7 +165,7 @@ struct ExpectedWords<const N: usize>([&'static str; N]);
 
 impl<const N: usize> PartialEq<ExpectedWords<N>> for FrozenDictionary {
     fn eq(&self, other: &ExpectedWords<N>) -> bool {
-        let reader = ryo_symbols::factory::new(Off);
+        let reader = crate::author::types_test::fixture_symbols::new(Off);
         let words = reader.layer(self);
         u64::from(reader.count(&words)) == u64::try_from(N).expect("small fixture")
             && (0_u32..).zip(other.0).all(|(slot, text)| {
@@ -179,7 +179,7 @@ fn check(service: &impl AuthorServicePort) {
     assert_eq!(service.freeze(CheckedNames::default()), empty);
     let names = [NameText::from("zeta"), NameText::from("alpha")];
     let checked = CheckedNames::try_from(names.as_slice()).expect("distinct names");
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let expected = ExpectedWords(["", "zeta", "alpha"]);
     assert_eq!(service.freeze(checked), expected);
     let base = service.freeze(checked);
@@ -205,7 +205,7 @@ mod words;
 #[cfg(feature = "testing")]
 #[test]
 fn provider_dictionary_fixture_keeps_file_writes_out_of_the_shared_vocabulary() {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let frozen = FrozenDictionary::default();
     let mut file = dictionaries.layer(&frozen);
     let local = TextBytes::from(b"file-local".as_slice());

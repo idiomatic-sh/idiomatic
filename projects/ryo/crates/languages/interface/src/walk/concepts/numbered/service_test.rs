@@ -180,7 +180,7 @@ stub_walk!(
 fn a_parser_failure_propagates_library_error_through_numbered_walk() {
     let walk = NumberedWalk::try_from((
         || SpelledWalk,
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::author::types_test::fixture_trees::new(Off),
@@ -220,7 +220,7 @@ fn a_parser_failure_propagates_library_error_through_numbered_walk() {
 fn a_walk_that_returns_ok_without_calling_visit_is_refused_as_unsupported() {
     let walk = NumberedWalk::try_from((
         || ZeroVisitWalk,
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::author::types_test::fixture_trees::new(Off),
@@ -475,7 +475,7 @@ fn rejects_duplicate_visit_and_reuses_the_reader() {
             observed_resets_before_walk: Arc::clone(&seen),
             ..GatedWalk::recorded(&chosen, Metadata::Words)
         },
-        ryo_symbols::factory::new(kit.clone()),
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::author::types_test::fixture_trees::new(kit.clone()),
@@ -545,7 +545,7 @@ fn each_open_owns_one_worker_and_reuses_it_across_files() {
                 ..GatedWalk::recorded(&chosen, Metadata::Words)
             }
         },
-        ryo_symbols::factory::new(kit.clone()),
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::author::types_test::fixture_trees::new(kit.clone()),
@@ -612,7 +612,7 @@ fn changed_worker_vocabulary_or_configuration_cannot_reach_a_file() {
                     )
                 }
             },
-            ryo_symbols::factory::new(kit.clone()),
+            crate::author::types_test::fixture_symbols::new(kit.clone()),
             || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
             kit.clone(),
             crate::author::types_test::fixture_trees::new(kit.clone()),
@@ -640,7 +640,7 @@ fn explicit_vocabulary_reads_still_execute_the_registered_provider() {
     let chosen = kit.clone();
     let walk = NumberedWalk::try_from((
         move || GatedWalk::recorded(&chosen, Metadata::Words),
-        ryo_symbols::factory::new(kit.clone()),
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::author::types_test::fixture_trees::new(kit.clone()),
@@ -661,7 +661,7 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
         let chosen = kit.clone();
         NumberedWalk::try_from((
             move || GatedWalk::recorded(&chosen, metadata),
-            ryo_symbols::factory::new(kit.clone()),
+            crate::author::types_test::fixture_symbols::new(kit.clone()),
             || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
             kit.clone(),
             crate::author::types_test::fixture_trees::new(kit.clone()),
@@ -692,7 +692,7 @@ fn numbered_metadata_belongs_to_the_selected_walk_instance() {
     );
 
     for (walk, expected, carries) in [(&plain, b"root", false), (&words, b"word", true)] {
-        let dictionaries = ryo_symbols::factory::new(Off);
+        let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
         let mut reader = walk.open();
         let mut visit = test_visit("ok.demo", 0_u32, LanguageNaming::Detected);
         visit.words = WordRequest::Wanted;
@@ -732,7 +732,7 @@ fn wrapper_gates_detected_by_recognizes_and_resets_scratch_after_every_file() {
             observed_buf_cap_before_walk: Arc::clone(&capacity),
             ..GatedWalk::recorded(&chosen, Metadata::RecognitionOnly)
         },
-        ryo_symbols::factory::new(kit.clone()),
+        crate::author::types_test::fixture_symbols::new(kit.clone()),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::author::types_test::fixture_trees::new(kit.clone()),

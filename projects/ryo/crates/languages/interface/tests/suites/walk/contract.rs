@@ -333,8 +333,8 @@ where
 fn numbered_adapter_matches_local_expected_rows() {
     let kit = PointLog::default();
     let numbered = NumberedWalk::try_from((
-        FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
-        ryo_symbols::factory::new(kit.clone()),
+        FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone())),
+        crate::fixture_symbols::new(kit.clone()),
         || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
@@ -370,8 +370,8 @@ fn walk_refusals_and_partial_fills() {
         (WalkError::Unsupported, "unsupported stays Unsupported"),
     ] {
         let walk = NumberedWalk::try_from((
-            FixtureWalk::refusing(error, kit.clone(), ryo_symbols::factory::new(kit.clone())),
-            ryo_symbols::factory::new(kit.clone()),
+            FixtureWalk::refusing(error, kit.clone(), crate::fixture_symbols::new(kit.clone())),
+            crate::fixture_symbols::new(kit.clone()),
             || {
                 ryo_language::author::concepts::token_words::factory::new(
                     author_fixture::table(),
@@ -391,8 +391,8 @@ fn walk_refusals_and_partial_fills() {
     assert_eq!(got, want, "walk outcomes distinguish failure modes");
 
     let partial = NumberedWalk::try_from((
-        FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
-        ryo_symbols::factory::new(kit.clone()),
+        FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone())),
+        crate::fixture_symbols::new(kit.clone()),
         || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
@@ -427,8 +427,8 @@ fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'stati
     let kit = PointLog::default();
     let registrar = OrdinaryRegistration(table, crate::fixture_trees::new(Off));
     let numbered = NumberedWalk::try_from((
-        FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
-        ryo_symbols::factory::new(kit.clone()),
+        FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone())),
+        crate::fixture_symbols::new(kit.clone()),
         || LanguageRegistration::<PointLog>::symbol_table(&registrar),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),

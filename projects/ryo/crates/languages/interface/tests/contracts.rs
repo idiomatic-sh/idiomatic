@@ -33,3 +33,6 @@ mod author_fixture;
 
 #[path = "support/connection/builder.rs"]
 mod connection_builder;
+
+#[path="support/symbols/builder.rs"]
+mod fixture_symbols;

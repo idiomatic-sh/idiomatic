@@ -349,7 +349,7 @@ fn run_baseline(tree: &mut impl TreeRead, source: ByteSlice<'_>) -> bool {
 fn held(language: AllocatingLanguage) -> bool {
     let Ok(numbered) = NumberedWalk::try_from((
         move || language,
-        ryo_symbols::factory::new(Off),
+        crate::fixture_symbols::new(Off),
         || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::fixture_trees::new(Off),

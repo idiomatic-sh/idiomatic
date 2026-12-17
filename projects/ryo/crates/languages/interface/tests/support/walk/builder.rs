@@ -193,7 +193,7 @@ impl ReplayCase<RecordingKit> for ParseMemoryReplay {
             "bench-lang",
             walk: walk,
             project: ConnProject,
-            dictionaries: ryo_symbols::factory::new(kit.clone()),
+            dictionaries: crate::fixture_symbols::new(kit.clone()),
             instruments: kit.clone(),
             register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
         )
@@ -289,7 +289,7 @@ impl ReplayCase<RecordingKit> for ScratchReplay {
             "bench-lang",
             walk: walk,
             project: ConnProject,
-            dictionaries: ryo_symbols::factory::new(kit.clone()),
+            dictionaries: crate::fixture_symbols::new(kit.clone()),
             instruments: kit.clone(),
             register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
         )

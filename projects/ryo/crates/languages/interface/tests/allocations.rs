@@ -46,3 +46,6 @@ mod fixture_terms;
 
 #[path = "support/author/fake.rs"]
 mod author_fixture;
+
+#[path="support/symbols/builder.rs"]
+mod fixture_symbols;

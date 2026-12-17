@@ -199,8 +199,8 @@ where
 fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let kit = PointLog::default();
     let walk = NumberedWalk::try_from((
-        FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
-        ryo_symbols::factory::new(kit.clone()),
+        FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone())),
+        crate::fixture_symbols::new(kit.clone()),
         || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
@@ -379,7 +379,7 @@ fn record_then_verify_named_corpus() {
 fn declared_relation_folders() {
     let walk = FixtureWalk::new(
         PointLog::default(),
-        ryo_symbols::factory::new(PointLog::default()),
+        crate::fixture_symbols::new(PointLog::default()),
     );
     assert_eq!(
         resolve_relation_folder("token-link", &walk),

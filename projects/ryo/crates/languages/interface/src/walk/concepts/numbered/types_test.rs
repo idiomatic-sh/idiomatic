@@ -125,7 +125,7 @@ impl<Tree: TreeRead, V: ParsedVisitServicePort<StubWalk>> WalkUseCase
 fn numbered_walk_accessors_and_debug() {
     let numbered = NumberedWalk::try_from((
         || StubWalk,
-        ryo_symbols::factory::new(Off),
+        crate::author::types_test::fixture_symbols::new(Off),
         || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::author::types_test::fixture_trees::new(Off),

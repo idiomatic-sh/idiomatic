@@ -24,7 +24,7 @@ fn standalone_input_preserves_its_recorder() {
         worker: (),
     } = selected;
     let inputs = TextRoles {
-        dictionaries: ryo_symbols::factory::new(instruments.clone()),
+        dictionaries: crate::author::types_test::fixture_symbols::new(instruments.clone()),
         lookup: crate::author::types_test::fixture_trees::new(instruments.clone()),
         cells: CellsService,
         source: crate::author::concepts::trees::factory::new(
@@ -34,7 +34,7 @@ fn standalone_input_preserves_its_recorder() {
         ),
         diagnostics: crate::author::concepts::diagnostics::factory::new(
             instruments.clone(),
-            ryo_symbols::factory::new(instruments),
+            crate::author::types_test::fixture_symbols::new(instruments),
             ryo_relations::cells::factory::new(instrumentation::Off),
         ),
         relations: TargetRoles {
