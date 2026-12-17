@@ -1,0 +1,33 @@
+description = "A usage guide for the private provider fixture library."
+why = "Provider authors need a visible example of how to select the recorder."
+content = '''
+{% if scaffold | default(false) -%}
+# idiomatic-sh-ryo-provider-fixtures
+
+Provider tests and benchmarks use this development dependency to assemble Ryo host services with their selected recorder. The collector keeps emitted rows and partial reports separate from the expected answers owned by each provider.
+
+## Usage example
+
+```rust
+use instrumentation::Off;
+use ryo_provider_fixtures::collect;
+
+let observed = collect(Off);
+assert!(observed.rows().is_empty());
+assert!(observed.partials().is_empty());
+```
+{% endif -%}
+'''
+
+[given]
+file = "README.md"
+
+[[scenarios]]
+id = "present"
+scenario = "A usage guide has its own place."
+given.files.'README.md' = "# Provider fixtures"
+
+[[scenarios]]
+id = "missing"
+scenario = "The library must have a guide."
+then.findings = [{ rule = "#count", path = "." }]

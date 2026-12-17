@@ -1,3 +1,7 @@
+## 0.3.48
+
+Place the provider fixture library above the application edges. Only development dependencies can point back to it.
+
 ## 0.3.47
 
 Bind the language SDK service contracts to their inbound and outbound roles. Verify the same provider test builder path in benchmarks.
