@@ -18,8 +18,7 @@ use ryo_operators::{worker::interface::WorkerServicePort as _, prefix::interface
 use ryo_operators::prepare::concepts::{step_snapshot, prefix_pattern_snapshot, prefix_snapshot};
 use ryo_operators::snapshot;
 use ryo_operators::run::concepts::{prefix_match, prefix_pattern_walk, prefix_pattern_eval, prefix_eval, prefix_materialize, prefix_union};
-use ryo_table::table::interface::TableServicePort as _;
-use ryo_tree::trees::interface::TreesServicePort as _;
+use ryo_table::row_lookup::types::IndexSpare;
 use ryo_tree::tree_read::types::Presence;
 use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
 
@@ -71,9 +70,13 @@ assert_eq!(
 );
 
 let kit = instrumentation::Off;
-let tables = ryo_table::factory::new(kit, ryo_table::row_lookup::types::IndexSpare::default());
-let trees = ryo_tree::factory::new(kit, tables.row_lookup());
-let lookup = trees.lookup().clone();
+let indexes = ryo_table::row_lookup::factory::new(kit, IndexSpare::default());
+let lookup = ryo_tree::tree_lookup::factory::new(
+    kit,
+    indexes,
+    ryo_tree::numbering::factory::new(kit),
+    ryo_tree::tree_text::factory::new(kit),
+);
 let codec = move |kit: instrumentation::Off| {
     let steps = step_snapshot::factory::new(kit);
     let patterns = prefix_pattern_snapshot::factory::new(kit);
