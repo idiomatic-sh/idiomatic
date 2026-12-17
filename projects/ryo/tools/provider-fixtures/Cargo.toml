@@ -1,0 +1,22 @@
+[package]
+name = "idiomatic-sh-ryo-provider-fixtures"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+publish = false
+description = "Ryo host wiring and typed row observations for provider tests and benchmarks"
+
+[lib]
+name = "ryo_provider_fixtures"
+
+[dependencies]
+idiomatic-instrumentation = { path = "../../../../tools/perf/instrumentation/interface" }
+idiomatic-sh-ryo-relations = { path = "../../crates/kernel/relations" }
+idiomatic-sh-ryo-symbols = { path = "../../crates/kernel/symbols" }
+idiomatic-sh-ryo-table = { path = "../../crates/kernel/table/interface" }
+idiomatic-sh-ryo-tree = { path = "../../crates/kernel/tree" }
+
+[lints]
+workspace = true

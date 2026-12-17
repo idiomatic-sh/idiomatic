@@ -1,5 +1,5 @@
 //! Check the fixture edge with actual kernel ports and a known one-column relation.
-use crate::provider::{catalog, collect, dictionaries, trees};
+use crate::{catalog, collect, dictionaries, trees};
 use instrumentation::Off;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::schema::AnalyzedSourceRow;

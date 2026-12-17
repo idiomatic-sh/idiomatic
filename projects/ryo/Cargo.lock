@@ -1532,6 +1532,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-ryo-provider-fixtures"
+version = "0.2.0"
+dependencies = [
+ "idiomatic-instrumentation",
+ "idiomatic-sh-ryo-relations",
+ "idiomatic-sh-ryo-symbols",
+ "idiomatic-sh-ryo-table",
+ "idiomatic-sh-ryo-tree",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-python"
 version = "0.2.0"
 dependencies = [
@@ -1616,10 +1627,6 @@ dependencies = [
  "cpu-time",
  "divan",
  "idiomatic-instrumentation",
- "idiomatic-sh-ryo-relations",
- "idiomatic-sh-ryo-symbols",
- "idiomatic-sh-ryo-table",
- "idiomatic-sh-ryo-tree",
  "serde",
  "serde_json",
  "sha2",

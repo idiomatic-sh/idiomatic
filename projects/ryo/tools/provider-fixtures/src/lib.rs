@@ -1,5 +1,8 @@
 //! Test and benchmark composition for language providers.
 //! The application chooses the instrumentation. Providers receive only host ports and rows.
+#![cfg_attr(doc, doc = include_str!("../README.md"))]
+#[cfg(test)]
+mod lib_test;
 use instrumentation::Instruments;
 use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::Relation;
