@@ -1,28 +1,51 @@
 //! Restore multi-corpus inputs, construct lowering services, and replay syntax kind vocabulary checks.
+
 use crate::builder;
-use instrumentation::{Instruments, Off};
-use ryo_operators::RuleOrdinal;
+use crate::graph as setup;
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::expansion::types::RuleRole;
 use ryo_plan::lower::errors::PlanError;
+use ryo_plan::lower::errors::WrittenText;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::{
-    DeclaredShape, LowerRequest, PackPrograms, PackRule, Plan, RuleContext, RuleId, RuleRole,
-    WrittenText,
-};
-use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::DeclaredShape;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::PackPrograms;
+use ryo_plan::lower::types::PackRule;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::RuleContext;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+use ryo_replay::Capture;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
+use ryo_ryoql::check::types::NamedRelationSchema;
+use ryo_ryoql::check::types::QueryRequest;
 use ryo_ryoql::parse::interface::ParseServicePort as _;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    NamedRelationSchema, ProgramIdentityService, ProgramLineService, ProgramTextService,
-    QueryModuleCatalog, QueryRequest, QuerySourceId, QuerySyntaxService, QueryText,
-    QueryTokensService, QueryView, RuleProgram, RuleText, RyoQlSyntaxEnv, RyoQlSyntaxService,
-};
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QueryText;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryBundle;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleSource;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ShapeColumn;
 use std::marker::PhantomData;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+use std::path::PathBuf;
 
 /// Locate the multi-corpus replay subject directory.
 pub(crate) fn subject_dir() -> PathBuf {
@@ -53,26 +76,10 @@ pub(crate) struct CorpusInputs {
     pub requests: Vec<QueryRequest>,
 }
 
-/// Syntax environment with zero-cost instrumentation for fixture preparation.
-pub(crate) struct PrepSyntaxEnv;
-
-impl RyoQlSyntaxEnv for PrepSyntaxEnv {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = Off;
-}
-
 /// Load a module catalog from a tab-separated inventory file, or `-` for empty.
 fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog, ReplayError> {
     if list_path == "-" {
-        return ryo_ql_syntax::query_module_catalog_try_new([])
+        return QueryModuleCatalog::try_from(vec![])
             .map_err(|error| ReplayError::new(error.to_string()));
     }
     let inventory = text(capture, list_path)?;
@@ -84,12 +91,14 @@ fn catalog_from(capture: &Capture, list_path: &str) -> Result<QueryModuleCatalog
                 .split_once('\t')
                 .ok_or_else(|| ReplayError::new("missing fragment identity or path"))?;
             let body = text(capture, path)?;
-            ryo_ql_syntax::query_module_source_try_new(id.into(), body.into())
-                .map_err(|error| ReplayError::new(error.to_string()))
+            QueryModuleSource::try_from(QueryModuleText {
+                id: id.into(),
+                text: body.into(),
+            })
+            .map_err(|error| ReplayError::new(error.to_string()))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    ryo_ql_syntax::query_module_catalog_try_new(fragments)
-        .map_err(|error| ReplayError::new(error.to_string()))
+    QueryModuleCatalog::try_from(fragments).map_err(|error| ReplayError::new(error.to_string()))
 }
 
 /// Load any optional declared named relation schema from `named-schema.capture`.
@@ -174,10 +183,7 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
             .ok_or_else(|| ReplayError::new("missing root fragment list"))?;
         roots.push((id.to_owned(), file.to_owned(), frags.to_owned()));
     }
-    let parser = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<PrepSyntaxEnv>::new(grammar(), Off),
-        Off,
-    );
+    let parser = ryo_ryoql::factory::new(setup::reader(Off), Off);
     let shared_catalog = catalog_from(capture, "fragments.list")?;
     let parsed_modules = parser
         .modules(&shared_catalog)
@@ -191,8 +197,12 @@ pub(crate) fn load_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError
         rule_texts.push(RuleText::Written(QueryText::from(body.to_owned())));
         let modules = catalog_from(capture, frags)?;
         requests.push(QueryRequest {
-            text: ryo_ql_syntax::with_modules(id.as_str().into(), body.into(), &modules)
-                .map_err(|error| ReplayError::new(error.to_string()))?,
+            text: RyoQlQuery::try_from(QueryBundle {
+                id: id.as_str().into(),
+                text: body.into(),
+                catalog: &modules,
+            })
+            .map_err(|error| ReplayError::new(error.to_string()))?,
             named: named.clone(),
             hosted: Vec::new(),
             observations: Vec::new(),
@@ -392,10 +402,7 @@ pub(crate) fn control_programs(
     capture: &Capture,
     paths: &[&str],
 ) -> Result<Vec<RuleProgram>, ReplayError> {
-    let parser = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<PrepSyntaxEnv>::new(grammar(), Off),
-        Off,
-    );
+    let parser = ryo_ryoql::factory::new(setup::reader(Off), Off);
     let roots = paths
         .iter()
         .map(|path| {
@@ -425,26 +432,10 @@ pub(crate) fn control_pack(capture: &Capture, paths: &[&str]) -> Result<CorpusIn
 /// Load the control module in isolation so the root has a single fragment instance.
 pub(crate) fn fragment_inputs(capture: &Capture) -> Result<CorpusInputs, ReplayError> {
     let mut inputs = control_inputs(capture, "controls/invoke.ryoql")?;
-    let parser = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<PrepSyntaxEnv>::new(grammar(), Off),
-        Off,
-    );
+    let parser = ryo_ryoql::factory::new(setup::reader(Off), Off);
     let catalog = catalog_from(capture, "controls/module.list")?;
     inputs.pack.fragments = parser
         .modules(&catalog)
         .map_err(|error| ReplayError::new(error.to_string()))?;
     Ok(inputs)
-}
-
-/// Wire the grammar for this fixture.
-pub(crate) const fn grammar() -> <PrepSyntaxEnv as RyoQlSyntaxEnv>::Documents {
-    ProgramTextService::new(
-        ProgramLineService::new(
-            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-            QueryTokensService::new(Off),
-            Off,
-        ),
-        ProgramIdentityService::new(Off),
-        Off,
-    )
 }

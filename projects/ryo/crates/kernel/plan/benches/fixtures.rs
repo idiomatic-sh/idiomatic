@@ -1,27 +1,40 @@
 //! Construct plan replay inputs and independent counterexamples.
+
+use crate::graph as setup;
 use crate::suites::kind_check::CorpusInputs;
-use instrumentation::{Instruments, Off};
-use ryo_operators::{
-    CaptureSeparator, CompareService, ConstantEntry, ConstantEntryKey, EdgeKeys, FunctionItems,
-    LiteralText, OperatorCall, OperatorCatalogService, OperatorItems, OperatorLookup, OperatorName,
-    OptionalColumn, PlanConstant, PlanNumber, WholeNumber,
-};
-use ryo_plan::KindCheckService;
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::compare::types::ConstantEntry;
+use ryo_operators::compare::types::ConstantEntryKey;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operands::types::CaptureSeparator;
+use ryo_operators::operands::types::EdgeKeys;
+use ryo_operators::operands::types::OptionalColumn;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorLookup;
+use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_plan::arguments::interface::ArgumentsServicePort;
-use ryo_plan::arguments::types::{
-    ArgKey, ArgKeyRef, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
-};
+use ryo_plan::arguments::types::ArgKey;
+use ryo_plan::arguments::types::ArgKeyRef;
+use ryo_plan::arguments::types::GivenArgs;
+use ryo_plan::arguments::types::LoweredArg;
+use ryo_plan::arguments::types::LoweredArgValue;
+use ryo_plan::arguments::types::OperatorSpelling;
 use ryo_plan::captures::interface::CapturesServicePort;
 use ryo_plan::deduplication::interface::DeduplicationServicePort;
 use ryo_plan::expansion::interface::ExpansionServicePort;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
-use ryo_plan::lower::types::{LowerParts, PlanLoweringError};
+use ryo_plan::lower::concepts::merge::interface::MergeServicePort;
+use ryo_plan::lower::errors::PlanLoweringError;
+use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::operators::interface::OperatorsServicePort;
 use ryo_plan::parsers::interface::ParsersServicePort;
 use ryo_plan::text_ops::interface::TextOpsServicePort;
-use ryo_relations::CatalogService;
-use ryo_replay::{RecordingKit, ReplayError};
-use ryo_ryoql::Argument;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayError;
+use ryo_ryoql::query_syntax::types::Argument;
 use ryo_table::table::types::ColumnName;
 
 /// Change one placement, keeping the scope counts, rule identities and rows intact.
@@ -82,92 +95,14 @@ pub(crate) struct PackInput<X> {
     pub(crate) inputs: CorpusInputs,
 }
 
-/// Concrete merge session wiring real domain collaborators over `I`.
-pub(crate) struct Environment<I> {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<Off>,
-    /// Recorder for merge and normalization.
-    instruments: I,
+pub(crate) fn service(kit: impl Instruments) -> impl LowerServicePort {
+    setup::lower_with(
+        kit.clone(),
+        ryo_plan::lower::concepts::canonical::factory::new(kit.clone()),
+        setup::passes(kit.clone()),
+        setup::partition(kit),
+    )
 }
-
-impl<I> MergeSessionsServicePort for Environment<I>
-where
-    I: Instruments,
-{
-    fn merge(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
-/// Construct the production lowerer over the supplied measuring kit.
-pub(crate) fn service<I>(kit: I) -> impl LowerServicePort
-where
-    I: Instruments,
-{
-    ryo_plan::factory::new(LowerParts {
-        sessions: Environment {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-            instruments: kit.clone(),
-        },
-        expand: build_expansion(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
-            kit.clone(),
-        ),
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), Off),
-            kit.clone(),
-        ),
-        typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(kit.clone()).catalog(),
-            ryo_plan::factory::new(kit.clone()).sessions(),
-        ))
-        .typing(),
-        passes: ryo_plan::factory::new(kit.clone()).passes(),
-        partition: ryo_plan::factory::new(kit.clone()).partition(),
-        instruments: kit,
-    })
-    .lower()
-}
-
-/// Wire the row parser and text builder to the same argument policy.
-fn operator_calls<I>(
-    arguments: impl ArgumentsServicePort + Clone,
-    kit: I,
-) -> impl OperatorsServicePort
-where
-    I: Instruments,
-{
-    let parsers = ryo_plan::factory::new((arguments.clone(), kit.clone())).parsers();
-    let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), kit.clone())).text_ops();
-    ryo_plan::factory::new((arguments, parsers, text, kit)).operator_calls()
-}
-
-/// Build the fixture expander with the selected instruments.
-pub(crate) fn build_expansion<I>(
-    catalog: CatalogService,
-    operators: OperatorCatalogService<Off>,
-    kit: I,
-) -> impl ExpansionServicePort
-where
-    I: Instruments,
-{
-    let arguments = ryo_plan::factory::new(kit.clone()).arguments();
-    let calls = operator_calls(arguments.clone(), kit.clone());
-    ryo_plan::factory::new((catalog, operators, arguments, calls, kit)).expansion()
-}
-
 /// Replay the same policies used by the expander, with direct access to each contract.
 pub(crate) struct DecodingInput<A, P, T, B> {
     /// Projection with repeated arguments from the corpus control query.
@@ -261,12 +196,16 @@ pub(crate) fn decoders(
     impl TextOpsServicePort,
     impl OperatorsServicePort,
 > {
-    let reader = ryo_plan::factory::new(kit.clone()).arguments();
-    let parser = ryo_plan::factory::new((reader.clone(), kit.clone())).parsers();
+    let reader = ryo_plan::arguments::factory::new(kit.clone());
+    let parser = ryo_plan::parsers::factory::new(reader.clone(), kit.clone());
     let text_builder =
-        ryo_plan::factory::new((reader.clone(), parser.clone(), kit.clone())).text_ops();
-    let calls = ryo_plan::factory::new((reader.clone(), parser.clone(), text_builder.clone(), kit))
-        .operator_calls();
+        ryo_plan::text_ops::factory::new(reader.clone(), parser.clone(), kit.clone());
+    let calls = ryo_plan::operators::factory::new(
+        reader.clone(),
+        parser.clone(),
+        text_builder.clone(),
+        kit,
+    );
     Decoders {
         reader,
         parser,
@@ -588,9 +527,5 @@ where
 
 /// Bind the production graph to the replay's clock before preparation.
 pub(crate) fn pack_expansion(kit: impl Instruments) -> impl ExpansionServicePort {
-    build_expansion(
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        kit,
-    )
+    setup::expansion(setup::relations(Off), setup::operators(Off), kit)
 }

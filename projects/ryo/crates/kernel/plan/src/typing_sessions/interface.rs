@@ -1,6 +1,6 @@
 //! Session contracts for the owner of a borrowed statement checker.
 
-use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort;
+use crate::statement_typing::interface::StatementTypingServicePort;
 use instrumentation::Instruments;
 
 /// Bind a fresh statement checker for a single query.

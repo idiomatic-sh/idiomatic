@@ -1,21 +1,35 @@
 //! Construct worker bindings and comparison rows from lowered plans and intermediate graph steps.
+use crate::graph as setup;
+use crate::prepare;
 use instrumentation::Off;
-use ryo_operators::operator_catalog::service as operator_catalog;
-use ryo_operators::prepare::service as prepare;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::OwnedLogicalProgram;
-use ryo_operators::{
-    Comparator, CompareService, FunctionItems, KernelsService, OperatorCall,
-    OperatorCatalogService, OperatorItems, PlanConstant, PlanExpression, PlanNodeId, Prepare as _,
-    PrepareService, RowCondition, SelectedColumns, SourceAlias, StepScope,
-};
-use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, Plan, PlanRelation, RelationSource, RuleEmit, WorkerRule,
-};
-use ryo_plan::partition::types::{RuleCut, RuleSlice};
-use ryo_replay::{OracleChecks, ReplayError};
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_plan::expansion::types::PlanRelation;
+use ryo_plan::expansion::types::RelationSource;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::WorkerRule;
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
+use ryo_replay::OracleChecks;
+use ryo_replay::ReplayError;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::Count;
+
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::types::{PreparedNode, PreparedOverview};
 
 /// Format a [`RuleCut`] deterministically for oracle verification.
 pub(crate) fn format_cut(cut: &RuleCut) -> String {
@@ -147,7 +161,8 @@ pub(crate) fn verify_scan(
         && col.alias == source.alias
         && let PlanExpression::Literal(PlanConstant::Text(kind)) = test.right.as_ref()
     {
-        let names = operator_catalog::items(selected)
+        let names = selected
+            .as_ref()
             .iter()
             .filter_map(|item| {
                 let PlanExpression::Column(column) = &item.value else {
@@ -157,7 +172,7 @@ pub(crate) fn verify_scan(
                     .then_some(column.column.as_ref())
             })
             .collect::<Vec<_>>();
-        if names.len() == operator_catalog::items(selected).len() {
+        if names.len() == selected.as_ref().len() {
             found.push(format!(
                 "{prefix}\tsource={}\talias={}\tcolumns={}\t{}={}",
                 usize::from(source.step),
@@ -182,12 +197,10 @@ pub(crate) fn verify_shared(expected: &[String], actual: &Plan, checks: &mut Ora
         && let (SelectedColumns::Items(unfolded_columns), SelectedColumns::Items(direct_columns)) =
             (&unfolded.columns, &direct.columns)
         && std::ptr::eq(unfolded_test.as_ref(), direct_test.as_ref())
-        && std::ptr::eq(
-            operator_catalog::items(unfolded_columns),
-            operator_catalog::items(direct_columns),
-        )
+        && std::ptr::eq(unfolded_columns.as_ref(), direct_columns.as_ref())
     {
-        let names = operator_catalog::items(unfolded_columns)
+        let names = unfolded_columns
+            .as_ref()
             .iter()
             .map(|item| item.name.as_ref())
             .collect::<Vec<_>>()
@@ -203,31 +216,21 @@ pub(crate) fn verify_widening(
     graph: &OwnedLogicalProgram,
     checks: &mut OracleChecks,
 ) {
-    let lists = prepare::borrow_owned_lists(graph);
-    let program = prepare::build_borrowed_logical(graph, &lists);
-    let prepare = PrepareService::new(
-        KernelsService::new(
-            &OperatorCatalogService::new(OperatorItems::all(), Off),
-            CompareService::new(FunctionItems::all(), Off),
-            ryo_symbols::factory::new(Off),
-            Off,
-        ),
-        ryo_symbols::factory::new(Off),
-        Off,
-    );
-    let mut dict = InternServicePort::layer(
-        &ryo_symbols::factory::new(Off),
-        &FrozenDictionary::default(),
-    );
+    let logical = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let lists = logical.borrow_owned_lists(graph);
+    let program = logical.build_borrowed_logical(graph, &lists);
+    let prepare = prepare::preparation(Off);
+    let mut dict = InternServicePort::layer(&prepare::symbols(Off), &FrozenDictionary::default());
     let mut found = Vec::new();
     if let Ok(prepared) = prepare.prepare(&program, &[], &mut dict) {
-        for index in 0..usize::from(prepare::node_count(&prepared)) {
+        for index in 0..usize::from(PreparedOverview::from(&prepared).node_count) {
             let id = PlanNodeId::from(u32::try_from(index).unwrap_or(u32::MAX));
-            if let OperatorCall::Select(scan) = prepare::call(&prepared, id)
+            if let OperatorCall::Select(scan) = PreparedNode::from((&prepared, id)).call
                 && scan.sources.len() == 1
                 && matches!(scan.condition, RowCondition::Tested(_))
             {
-                let names = prepare::shape(&prepared, id)
+                let names = PreparedNode::from((&prepared, id))
+                    .shape
                     .as_ref()
                     .iter()
                     .map(|column| column.name.as_ref())

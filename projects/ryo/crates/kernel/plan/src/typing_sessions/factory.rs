@@ -1,6 +1,6 @@
 //! Construct a session owner without copying its recorder.
 use super::service::TypingSessionsService;
-use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort;
+use crate::statement_typing::interface::StatementTypingServicePort;
 use crate::typing_sessions::interface::TypingSessionsServicePort;
 use instrumentation::Instruments;
 
@@ -11,7 +11,7 @@ pub fn new<I, F, S>(
 ) -> impl TypingSessionsServicePort<Instruments = I>
 where
     I: Instruments,
-    F: Fn(I) -> S + Send + Sync,
+    F: Fn() -> S + Send + Sync,
     S: StatementTypingServicePort,
 {
     TypingSessionsService::new(instruments, statements)

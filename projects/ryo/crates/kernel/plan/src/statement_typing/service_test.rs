@@ -2,7 +2,7 @@
 use crate::cases;
 use crate::cases_test::graph as setup;
 use crate::lower::errors::WrittenText;
-use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort;
+use crate::statement_typing::interface::StatementTypingServicePort;
 use crate::typing::errors::TypingError;
 use crate::typing::types::{LocatedFault, PreparedTyping, TypedQuery, TypingRefusal};
 use instrumentation::Off;

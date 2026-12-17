@@ -1,22 +1,30 @@
 //! Replay for pack expansion step and relation counts.
+
 use crate::builder;
 use crate::fixtures::{Decoders, DecodingInput, PackInput};
 use crate::suites::kind_check;
 use crate::suites::kind_check::CorpusInputs;
 use instrumentation::Instruments;
-use ryo_operators::operator_catalog::service as operator_catalog;
-use ryo_operators::{
-    Comparator, LiteralText, OperatorCall, ParameterName, PlanConstant, PlanExpression,
-    RowCondition, SelectedColumns, SourceAlias,
-};
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::ParameterName;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_plan::arguments::interface::ArgumentsServicePort;
 use ryo_plan::captures::interface::CapturesServicePort;
 use ryo_plan::deduplication::interface::DeduplicationServicePort;
 use ryo_plan::expansion::interface::{ExpandRequest, ExpansionServicePort};
-use ryo_plan::expansion::service as expansion;
 use ryo_plan::expansion::types::ExpandedPack;
+use ryo_plan::expansion::types::RelationSource;
+use ryo_plan::expansion::types::RuleEmit;
+use ryo_plan::lower::errors::PlanLoweringError;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::{LowerRequest, Plan, PlanLoweringError, RelationSource, RuleEmit};
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::Plan;
 use ryo_plan::operators::interface::OperatorsServicePort;
 use ryo_plan::parsers::interface::ParsersServicePort;
 use ryo_plan::text_ops::interface::TextOpsServicePort;
@@ -25,7 +33,8 @@ use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
-use ryo_ryoql::{Expression, RuleProgram};
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::query_syntax::types::Expression;
 use ryo_table::table::schema::Shape;
 use std::marker::PhantomData;
 
@@ -184,7 +193,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for ExpandPa
                 let RuleEmit::Written(emit) = &rule.emit else {
                     return format!("missing emit for {id}");
                 };
-                let shape = ryo_plan::expansion::service::shape(&actual.steps, emit.step);
+                let shape = &actual.steps[emit.step];
                 let names = Shape::as_ref(shape)
                     .iter()
                     .map(|column| column.name.as_ref())
@@ -245,7 +254,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for PackOutp
         let mut found = Vec::new();
         if let ([rule], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
             && let RuleEmit::Written(emit) = &rule.emit
-            && ryo_plan::expansion::service::emit(&actual.steps, rule.ordinal) == &rule.emit
+            && &actual.steps[rule.ordinal] == &rule.emit
         {
             let keys = emit
                 .key
@@ -306,7 +315,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for RuleScop
         Self::Prepared: 'a,
     {
         let steps = match (actual.rules.as_slice(), actual.unplanned.as_slice()) {
-            ([_], []) => expansion::calls(&actual.steps),
+            ([_], []) => &actual.steps[..],
             _ => &[],
         };
         builder::verify_scan("bound-scan", "DIRECT-INPUT", expected, steps, checks);
@@ -356,8 +365,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for Relation
             actual.unplanned.as_slice(),
             actual.relations.as_slice(),
         ) && let RelationSource::Catalog(Relation::SyntaxTree) = relation.source
-            && let [OperatorCall::Base(input), OperatorCall::Select(_)] =
-                expansion::calls(&actual.steps)
+            && let [OperatorCall::Base(input), OperatorCall::Select(_)] = &actual.steps[..]
         {
             let columns = Shape::as_ref(&relation.shape)
                 .iter()
@@ -396,7 +404,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for SelectCo
         Self::Prepared: 'a,
     {
         let steps = match (actual.rules.as_slice(), actual.unplanned.as_slice()) {
-            ([_], []) => expansion::calls(&actual.steps),
+            ([_], []) => &actual.steps[..],
             _ => &[],
         };
         builder::verify_scan("written-filter", "DIRECT-INPUT", expected, steps, checks);
@@ -430,7 +438,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for JoinSele
                 OperatorCall::Base(_),
                 OperatorCall::Base(_),
                 OperatorCall::Select(join),
-            ] = expansion::calls(&actual.steps)
+            ] = &actual.steps[..]
             && let [left, right] = join.sources.as_slice()
             && let (SourceAlias::Written(lhs), SourceAlias::Written(rhs)) =
                 (&left.alias, &right.alias)
@@ -443,7 +451,8 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for JoinSele
             && second.alias == right.alias
             && let SelectedColumns::Items(outputs) = &join.columns
         {
-            let projected = operator_catalog::items(outputs)
+            let projected = outputs
+                .as_ref()
                 .iter()
                 .map(|item| {
                     if let PlanExpression::Column(column) = &item.value
@@ -503,7 +512,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for Fragment
         Self::Prepared: 'a,
     {
         let steps = match (actual.rules.as_slice(), actual.unplanned.as_slice()) {
-            ([_], []) => expansion::calls(&actual.steps),
+            ([_], []) => &actual.steps[..],
             _ => &[],
         };
         builder::verify_scan("fragment-scan", "DIRECT-INPUT", expected, steps, checks);

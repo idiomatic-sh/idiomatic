@@ -1,34 +1,44 @@
 //! Replay marking passes directly over real captured expanded steps.
+
 use crate::builder;
+use crate::graph as setup;
 use crate::suites::kind_check;
 use crate::suites::kind_check::CorpusInputs;
 use divan::Bencher;
 use instrumentation::Off;
-use ryo_operators::operator_catalog::service as operator_catalog;
-use ryo_operators::{
-    Comparator, CompareService, CountMark, ExistsMark, FunctionItems, OperatorCall,
-    OperatorCatalogService, OperatorItems, PlanConstant, PlanExpression, ProbeMark, RowCondition,
-    RuleOrdinal, SelectedColumns, SourceAlias,
-};
-use ryo_plan::KindCheckService;
-use ryo_plan::expansion::service as expansion;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ExistsMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::expansion::types::Readers;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::interface::{
-    LowerServicePort as _, MergeServicePort, MergeSessionsServicePort,
-};
-use ryo_plan::lower::types::{LowerParts, LowerRequest};
+use ryo_plan::lower::concepts::merge::interface::MergeServicePort;
+use ryo_plan::lower::interface::LowerServicePort as _;
+use ryo_plan::lower::types::LowerRequest;
 use ryo_plan::partition::interface::PartitionServicePort;
 use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::interface::PassesServicePort;
-use ryo_relations::CatalogService;
-use ryo_replay::{
-    Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
-};
+use ryo_replay::Capture;
+use ryo_replay::Counterexample;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
 use std::collections::BTreeSet;
 use std::hint;
 use std::marker::PhantomData;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
+use std::sync::Mutex;
+use std::sync::PoisonError;
 
 /// Real intermediate [`Steps`] captured outside timing for direct pass and partition replay.
 pub(crate) struct CapturedSteps {
@@ -72,65 +82,22 @@ impl<P: PartitionServicePort> PartitionServicePort for CapturePartition<P> {
     }
 }
 
-/// Environment capturing real intermediate [`Steps`] without recording instrumentation.
-struct CaptureEnv {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<Off>,
-    /// Recorder for merge and normalization.
-    instruments: Off,
-}
-
-impl MergeSessionsServicePort for CaptureEnv {
-    fn merge(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
 /// Capture the real unmarked pack [`Steps`] and marked per-rule [`Steps`] outside timing.
 pub(crate) fn capture_steps(inputs: &CorpusInputs) -> Result<CapturedSteps, ReplayError> {
     let saved_pack = Arc::new(Mutex::new(None));
     let saved_rules = Arc::new(Mutex::new(Vec::new()));
-    let runner = ryo_plan::factory::new(LowerParts {
-        sessions: CaptureEnv {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-            instruments: Off,
-        },
-        expand: crate::fixtures::build_expansion(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
-            Off,
-        ),
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), Off),
-            Off,
-        ),
-        typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(Off).catalog(),
-            ryo_plan::factory::new(Off).sessions(),
-        ))
-        .typing(),
-        passes: CapturePasses {
+    let runner = setup::lower_with(
+        Off,
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        CapturePasses {
             saved: Arc::clone(&saved_pack),
-            inner: ryo_plan::factory::new(Off).passes(),
+            inner: setup::passes(Off),
         },
-        partition: CapturePartition {
+        CapturePartition {
             saved: Arc::clone(&saved_rules),
-            inner: ryo_plan::factory::new(Off).partition(),
+            inner: setup::partition(Off),
         },
-        instruments: Off,
-    })
-    .lower();
+    );
     let plan = runner.lower(LowerRequest {
         packs: std::slice::from_ref(&inputs.pack),
         hosted: &[],
@@ -213,7 +180,7 @@ where
 
 /// Verify pass marks summary against the captured `PASSES` oracle row.
 fn verify_passes(check_name: &str, expected: &[String], actual: &Steps, checks: &mut OracleChecks) {
-    let step_calls = expansion::calls(actual);
+    let step_calls = &actual[..];
     let mut selects = 0_usize;
     let mut probed = 0_usize;
     let mut filtered = 0_usize;
@@ -317,7 +284,7 @@ where
 pub(crate) fn passes_mark(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = kind_check::default_inputs()?;
     let captured = capture_steps(&inputs)?;
-    let passes = ryo_plan::factory::new(Off).passes();
+    let passes = setup::passes(Off);
     bencher
         .with_inputs(|| vec![captured.pack.clone(); usize::from(size)])
         .bench_local_values(|mut batch| {
@@ -389,7 +356,7 @@ impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for SemijoinsRe
         Self::Prepared: 'a,
     {
         verify_passes("archived-mark-counts", summary, actual, checks);
-        let found = expansion::calls(actual)
+        let found = actual[..]
             .iter()
             .enumerate()
             .filter_map(|(index, call)| {
@@ -410,10 +377,10 @@ impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for SemijoinsRe
 /// ordering inputs through their row-preserving paths in the unmarked DAG.
 fn ordering_inputs(steps: &Steps) -> BTreeSet<usize> {
     let mut observed = BTreeSet::new();
-    let graph = expansion::calls(steps);
+    let graph = &steps[..];
     for index in (0..graph.len()).rev() {
         let step = index.into();
-        let feeds_order = expansion::readers(steps, step).iter().any(|reader| {
+        let feeds_order = steps[Readers(step)].iter().any(|reader| {
             let target = usize::from(*reader);
             let Some(consumer) = graph.get(target) else {
                 return false;
@@ -442,7 +409,7 @@ fn ordering_inputs(steps: &Steps) -> BTreeSet<usize> {
 /// supplies existence only. Derive its ordinal before any passes run.
 fn projected_probes(steps: &Steps) -> Vec<String> {
     let observed = ordering_inputs(steps);
-    expansion::calls(steps)
+    steps[..]
         .iter()
         .enumerate()
         .filter_map(|(index, call)| {
@@ -458,7 +425,7 @@ fn projected_probes(steps: &Steps) -> Vec<String> {
             let RowCondition::Tested(_) = &select.condition else {
                 return None;
             };
-            let columns = operator_catalog::items(columns);
+            let columns = columns.as_ref();
             let mut aliases = columns.iter().filter_map(|item| {
                 if let PlanExpression::Column(column) = &item.value {
                     Some(&column.alias)
@@ -575,7 +542,7 @@ impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for AxisExistsR
         Self::Prepared: 'a,
     {
         let mut found = Vec::new();
-        for call in expansion::calls(actual) {
+        for call in &actual[..] {
             if let OperatorCall::Axis(axis) = call {
                 found.push(format!(
                     "AXIS\tdirection={:?}\texists={:?}",
@@ -608,7 +575,7 @@ impl<P: PassesServicePort + 'static> ReplayCase<RecordingKit, P> for FilterExpre
         Self::Prepared: 'a,
     {
         let mut found = Vec::new();
-        for call in expansion::calls(actual) {
+        for call in &actual[..] {
             let OperatorCall::Select(join) = call else {
                 continue;
             };

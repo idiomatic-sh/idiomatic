@@ -2,7 +2,7 @@
 
 use crate::cases::{TestEventLog, count_enters, count_leaves};
 use crate::cases_test::graph as setup;
-use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort as _;
+use crate::statement_typing::interface::StatementTypingServicePort as _;
 use crate::typing_sessions::interface::TypingSessionsServicePort;
 
 use crate::lower::errors::WrittenText;
@@ -15,12 +15,15 @@ use ryo_table::table::types::ColumnName;
 fn repeated_checks_borrow_the_recorders_selected_for_each_owner() {
     let first = TestEventLog::default();
     let second = TestEventLog::default();
-    let left = super::factory::new(first.clone(), setup::statement_typing);
+    let left_log = first.clone();
+    let left = super::factory::new(first.clone(), move || {
+        setup::statement_typing(left_log.clone())
+    });
     assert_ne!(first, second);
     check(&left, &first, 0);
     assert_eq!(second.events(), Vec::new());
     check(
-        &super::factory::new(second.clone(), setup::statement_typing),
+        &super::factory::new(second.clone(), || setup::statement_typing(second.clone())),
         &second,
         0,
     );
@@ -35,7 +38,7 @@ fn check(
     expected: &TestEventLog,
     previous: usize,
 ) {
-    let run = "ryo_plan::typing::concepts::statement_typing::service::run_typing";
+    let run = "ryo_plan::statement_typing::service::run_typing";
     assert_eq!(service.instruments(), expected);
     assert_eq!(count_enters(&expected.events(), run), previous);
     assert_eq!(count_leaves(&expected.events(), run), previous);

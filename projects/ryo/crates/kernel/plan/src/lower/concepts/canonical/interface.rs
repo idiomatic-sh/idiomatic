@@ -16,7 +16,9 @@ pub trait SelectNormalizationServicePort {
 }
 
 /// Normalize equivalent predicates and source names for graph merging.
-pub trait MergeKeyServicePort {
+pub trait CanonicalServicePort:
+    SelectNormalizationServicePort + ScanConditionServicePort + ProjectionColumnsServicePort
+{
     /// Normalize a copy intended solely for key comparison.
     fn normalize_key(&self, select: &mut SelectArguments);
     /// Identify previously normalized sources.
@@ -63,13 +65,4 @@ pub trait ScanConditionServicePort {
         alias: &SourceAlias,
         canonical: &SourceAlias,
     ) -> PlanExpression;
-}
-
-/// Combine the operations required for a complete lowering session.
-pub trait CanonicalServicePort:
-    MergeKeyServicePort
-    + SelectNormalizationServicePort
-    + ScanConditionServicePort
-    + ProjectionColumnsServicePort
-{
 }

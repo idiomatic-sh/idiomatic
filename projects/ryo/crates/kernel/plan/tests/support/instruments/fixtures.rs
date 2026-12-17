@@ -1,128 +1,80 @@
 //! Local collaborator fixtures for `ryo_plan` instrumentation contract tests.
-use crate::inputs::{self, FixtureSyntaxEnv};
+
+use crate::graph as setup;
+use crate::inputs;
 use crate::recorder::EventLog;
-use instrumentation::{Instruments, Off};
-use ryo_operators::operator_catalog::service as operator_catalog;
-use ryo_operators::{
-    CompareService, FunctionItems, OperatorCall, OperatorCatalogService, OperatorItems, ProbeMark,
-    RuleOrdinal, StepNumber,
-};
-use ryo_plan::KindCheckService;
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::StepNumber;
 use ryo_plan::arguments::interface::ArgumentsServicePort;
 use ryo_plan::expansion::interface::ExpandRequest;
 use ryo_plan::expansion::interface::ExpansionServicePort;
-use ryo_plan::expansion::service as expansion_service;
+use ryo_plan::expansion::types::RuleRole;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
-use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, LowerParts, PackPrograms, PackRule, RuleContext, RuleId, RuleRole,
-    WorkerRule, WrittenText,
-};
+use ryo_plan::lower::concepts::merge::interface::MergeServicePort;
+use ryo_plan::lower::errors::WrittenText;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::schema::RuleId;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::BindingSlice;
+use ryo_plan::lower::types::PackPrograms;
+use ryo_plan::lower::types::PackRule;
+use ryo_plan::lower::types::RuleContext;
+use ryo_plan::lower::types::WorkerRule;
 use ryo_plan::operators::interface::OperatorsServicePort;
 use ryo_plan::typing::interface::TypingServicePort;
 use ryo_plan::typing_sessions::interface::TypingSessionsServicePort;
-use ryo_relations::CatalogService;
-use ryo_relations::description::types::{KindVocabularies, KindVocabulary, KindWord, LanguageName};
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::description::types::KindVocabularies;
+use ryo_relations::description::types::KindVocabulary;
+use ryo_relations::description::types::KindWord;
+use ryo_relations::description::types::LanguageName;
+use ryo_ryoql::check::interface::CheckServicePort as _;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::check::types::QueryRequest;
 use ryo_ryoql::parse::interface::ParseServicePort as _;
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, CheckedQuery, ConditionSitesService,
-    ObservationInputsService, QueryRequest, QuerySourceId, QueryView, RyoQlSyntaxService,
-    ValidationService,
-};
+use ryo_ryoql::query_tokens::types::QuerySourceId;
+use ryo_ryoql::query_tokens::types::QueryView;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryBundle;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleSource;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
 use ryo_table::table::types::Count;
 
-/// Environment wiring real domain services with [`EventLog`] for contract verification.
-pub(crate) struct PlanEnv<S>(S);
-
-/// Selected by the external caller for this fixture's graph.
-pub(crate) trait MergeSessions: Send + Sync {
-    fn session(&self) -> impl MergeServicePort;
+pub(crate) fn standard_merge(
+    merge: impl Instruments,
+    normalization: impl Instruments,
+) -> impl MergeServicePort + Send + Sync {
+    setup::merge(
+        setup::relations(Off),
+        setup::operators(Off),
+        merge,
+        ryo_plan::lower::concepts::canonical::factory::new(normalization),
+    )
 }
-
-/// Use the planner's standard services with caller-selected recorders.
-pub(crate) struct StandardMerge<M, N> {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<Off>,
-    /// Recorder for merge.
-    instruments: M,
-    /// Recorder for normalization.
-    normalization: N,
-}
-
-impl<S: MergeSessions> MergeSessionsServicePort for PlanEnv<S> {
-    fn merge(&self) -> impl MergeServicePort {
-        self.0.session()
-    }
-}
-
-impl<M: Instruments, N: Instruments> MergeSessions for StandardMerge<M, N> {
-    fn session(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.normalization).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
-/// Environment wiring `ryo_ryoql::CheckService` for fixture checking.
-struct RyoqlCheckEnv;
-
-impl CheckEnv for RyoqlCheckEnv {
-    type Syntax = RyoQlSyntaxService<FixtureSyntaxEnv>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Instruments = Off;
-    type Conditions = ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ObservationInputsService<Self::Instruments>;
-    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-}
-
-/// Bind the built-in graph to separate merge and normalization recorders.
-pub(crate) fn standard_merge<M, N>(merge: M, normalization: N) -> StandardMerge<M, N>
-where
-    M: Instruments,
-    N: Instruments,
-{
-    StandardMerge {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-        instruments: merge,
-        normalization,
-    }
-}
-
-/// Construct a recording lowerer with the selected merge provider.
-pub(crate) fn plan_service<S>(log: EventLog, sessions: S) -> impl LowerServicePort
-where
-    S: MergeSessions,
-{
-    ryo_plan::factory::new(LowerParts {
-        sessions: PlanEnv(sessions),
-        expand: expansion(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
+pub(crate) fn plan_service(
+    log: EventLog,
+    merge: impl MergeServicePort + Send + Sync,
+) -> impl LowerServicePort {
+    let parts = setup::lower_parts(
+        log.clone(),
+        merge,
+        setup::passes(log.clone()),
+        setup::partition(log.clone()),
+    );
+    ryo_plan::lower::factory::new(
+        log.clone(),
+        parts,
+        setup::stages(
             log.clone(),
+            ryo_plan::lower::concepts::canonical::factory::new(log),
         ),
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), Off),
-            log.clone(),
-        ),
-        typing: typing_checker(ryo_plan::factory::new(log.clone()).sessions()),
-        passes: ryo_plan::factory::new(log.clone()).passes(),
-        partition: ryo_plan::factory::new(log.clone()).partition(),
-        instruments: log,
-    })
-    .lower()
+    )
 }
-
 /// Build neutral syntax kind vocabularies containing `alpha_node`.
 pub(crate) fn alpha_kinds() -> KindVocabularies {
     KindVocabularies(vec![KindVocabulary {
@@ -135,24 +87,21 @@ pub(crate) fn alpha_kinds() -> KindVocabularies {
 
 /// Build a two-rule pack containing one accepted rule and one unknown-kind refused rule.
 pub(crate) fn mixed_pack(valid_rule: &str, bad_kind_rule: &str) -> PackPrograms {
-    let fragment = ryo_ql_syntax::query_module_source_try_new(
-        "shared/filter".into(),
-        "input nodes: relation<id: node, kind: symbol, file: file, span: span>;
+    let fragment = QueryModuleSource::try_from(QueryModuleText {
+        id: "shared/filter".into(),
+        text: "input nodes: relation<id: node,kind: symbol,file: file,span: span>;
 param wanted: string;
-output relation<id: node, file: file, span: span>;
-let hits = select d.id, d.file, d.span from nodes as d where d.kind = $wanted;
+output relation<id: node,file: file,span: span>;
+let hits = select d.id,d.file,d.span from nodes as d where d.kind = $wanted;
 return hits;
 "
         .into(),
-    )
+    })
     .expect("filter module");
-    let catalog = ryo_ql_syntax::query_module_catalog_try_new([fragment]).expect("filter catalog");
-    let modules = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<FixtureSyntaxEnv>::new(inputs::grammar(), Off),
-        Off,
-    )
-    .modules(&catalog)
-    .expect("parsed filter module");
+    let catalog = QueryModuleCatalog::try_from(vec![fragment]).expect("filter catalog");
+    let modules = ryo_ryoql::factory::new(setup::reader(Off), Off)
+        .modules(&catalog)
+        .expect("parsed filter module");
     PackPrograms {
         rules: vec![
             PackRule {
@@ -198,24 +147,16 @@ pub(crate) fn first_binding_and_step() -> (BindingNumber, StepNumber) {
 
 /// Front-end check one query string through `ryo_ryoql::CheckService`.
 pub(crate) fn check_query(source: &str) -> CheckedQuery {
-    let checker = CheckService::<RyoqlCheckEnv>::new(
-        RyoQlSyntaxService::<FixtureSyntaxEnv>::new(inputs::grammar(), Off),
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        ConditionSitesService::new(Off),
-        ObservationInputsService::new(Off),
-        ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
-            Off,
-        ),
-        Off,
-    );
-    let modules = ryo_ql_syntax::query_module_catalog_try_new([]).expect("empty module catalog");
+    let checker = setup::checker(Off);
+    let modules = QueryModuleCatalog::try_from(vec![]).expect("empty module catalog");
     checker
         .check(QueryRequest {
-            text: ryo_ql_syntax::with_modules("contract".into(), source.into(), &modules)
-                .expect("query text"),
+            text: RyoQlQuery::try_from(QueryBundle {
+                id: "contract".into(),
+                text: source.into(),
+                catalog: &modules,
+            })
+            .expect("query text"),
             named: Vec::new(),
             hosted: Vec::new(),
             observations: Vec::new(),
@@ -224,44 +165,20 @@ pub(crate) fn check_query(source: &str) -> CheckedQuery {
 }
 
 /// Wire the row parser and text builder to the same argument policy.
-fn operator_calls<I>(
-    arguments: impl ArgumentsServicePort + Clone,
-    kit: I,
-) -> impl OperatorsServicePort
-where
-    I: Instruments,
-{
-    let parsers = ryo_plan::factory::new((arguments.clone(), kit.clone())).parsers();
-    let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), kit.clone())).text_ops();
-    ryo_plan::factory::new((arguments, parsers, text, kit)).operator_calls()
-}
-
-/// Build the fixture expander with the selected instruments.
-fn expansion<I>(
-    catalog: CatalogService,
-    operators: OperatorCatalogService<Off>,
-    kit: I,
-) -> impl ExpansionServicePort
-where
-    I: Instruments,
-{
-    let arguments = ryo_plan::factory::new(kit.clone()).arguments();
-    let calls = operator_calls(arguments.clone(), kit.clone());
-    ryo_plan::factory::new((catalog, operators, arguments, calls, kit)).expansion()
-}
-
 /// Attach the selected session owner to the standard query catalog.
-pub(crate) fn typing_checker(sessions: impl TypingSessionsServicePort) -> impl TypingServicePort {
-    ryo_plan::factory::new((
-        ryo_relations::factory::new(sessions.instruments().clone()).catalog(),
-        sessions,
-    ))
-    .typing()
+pub(crate) fn typing_checker(
+    kit: impl Instruments,
+    sessions: impl TypingSessionsServicePort,
+) -> impl TypingServicePort {
+    let catalog = setup::relations(Off);
+    let description = catalog.description();
+    let terms = catalog.terms();
+    ryo_plan::factory::new(catalog, description, terms, sessions, kit)
 }
 
 /// Collect all probe ordinals in step order.
 pub(crate) fn probe_sides(steps: &Steps) -> Vec<usize> {
-    expansion_service::calls(steps)
+    steps[..]
         .iter()
         .filter_map(|call| {
             if let OperatorCall::Select(select) = call
@@ -277,8 +194,8 @@ pub(crate) fn probe_sides(steps: &Steps) -> Vec<usize> {
 
 /// Expand both queries without first running any marking passes.
 pub(crate) fn unmarked_steps(pack: &PackPrograms) -> Steps {
-    let ops = OperatorCatalogService::new(OperatorItems::all(), Off);
-    expansion(CatalogService, ops, Off)
+    let ops = setup::operators(Off);
+    setup::expansion(setup::relations(Off), ops, Off)
         .expand(ExpandRequest {
             pack,
             hosted: &[],
@@ -290,16 +207,12 @@ pub(crate) fn unmarked_steps(pack: &PackPrograms) -> Steps {
 
 /// Build the real expansion graph with the supplied recorder.
 pub(crate) fn pack_expander(log: EventLog) -> impl ExpansionServicePort {
-    expansion(
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        log,
-    )
+    setup::expansion(setup::relations(Off), setup::operators(Off), log)
 }
 
 /// Inspect the projected columns of the first projection in an expanded pack.
 pub(crate) fn projected(steps: &Steps) -> Vec<&str> {
-    expansion_service::calls(steps)
+    steps[..]
         .iter()
         .find_map(|call| {
             if let OperatorCall::Project(project) = call {
@@ -313,11 +226,11 @@ pub(crate) fn projected(steps: &Steps) -> Vec<&str> {
 
 /// Inspect the literal cells of the first rows step in output order.
 pub(crate) fn row_cells(steps: &Steps) -> Vec<Vec<&str>> {
-    expansion_service::calls(steps)
+    steps[..]
         .iter()
         .find_map(|call| {
             if let OperatorCall::Rows(rows) = call {
-                let arguments = operator_catalog::arguments(rows);
+                let arguments = rows.as_ref();
                 Some(
                     arguments
                         .rows
@@ -334,7 +247,7 @@ pub(crate) fn row_cells(steps: &Steps) -> Vec<Vec<&str>> {
 
 /// Inspect the input and output names of a span-bounds call.
 pub(crate) fn bounds(steps: &Steps) -> [&str; 3] {
-    expansion_service::calls(steps)
+    steps[..]
         .iter()
         .find_map(|call| {
             if let OperatorCall::SpanBounds(bounds) = call {

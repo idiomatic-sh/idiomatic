@@ -1,7 +1,7 @@
 //! Typing service: validates column kinds, scopes, closed words, and literal regexes in `judge`.
 use crate::lower::constants::PlanCount;
 use crate::lower::constants::PlanPoint;
-use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort as _;
+use crate::statement_typing::interface::StatementTypingServicePort as _;
 use crate::typing::errors::TypingError;
 use crate::typing::interface::TypingServicePort;
 use crate::typing::types::{

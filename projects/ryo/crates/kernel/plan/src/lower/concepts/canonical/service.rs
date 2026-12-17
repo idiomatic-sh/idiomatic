@@ -4,7 +4,7 @@ use super::types::{
     UnwrittenMode,
 };
 use crate::lower::concepts::canonical::interface::CanonicalServicePort;
-use crate::lower::concepts::canonical::interface::MergeKeyServicePort;
+
 use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort;
 use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
 use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
@@ -132,21 +132,10 @@ fn cmp_const_entry(left: &ConstantEntry, right: &ConstantEntry) -> Ordering {
         .then_with(|| cmp_constant(&left.value, &right.value))
 }
 
-/// Stable ordering of constant variants in canonical predicates.
-fn constant_rank(constant: &PlanConstant) -> ConstantRank {
-    ConstantRank(match constant {
-        PlanConstant::Absent => 0_u8,
-        PlanConstant::Number(_) => 1_u8,
-        PlanConstant::Text(_) => 2_u8,
-        PlanConstant::List(_) => 3_u8,
-        PlanConstant::Map(_) => 4_u8,
-    })
-}
-
 /// Deterministic total ordering over [`PlanConstant`].
 fn cmp_constant(left: &PlanConstant, right: &PlanConstant) -> Ordering {
-    constant_rank(left)
-        .cmp(&constant_rank(right))
+    ConstantRank::from(left)
+        .cmp(&ConstantRank::from(right))
         .then_with(|| match (left, right) {
             (PlanConstant::Number(lhs), PlanConstant::Number(rhs)) => cmp_number(*lhs, *rhs),
             (PlanConstant::Text(lhs), PlanConstant::Text(rhs)) => lhs.as_ref().cmp(rhs.as_ref()),
@@ -175,27 +164,10 @@ fn cmp_exprs(left: &[PlanExpression], right: &[PlanExpression]) -> Ordering {
         .unwrap_or_else(|| left.len().cmp(&right.len()))
 }
 
-/// Stable ordering of expression variants in canonical predicates.
-fn expression_rank(expr: &PlanExpression) -> ExpressionRank {
-    ExpressionRank(match expr {
-        PlanExpression::Column(_) => 0_u8,
-        PlanExpression::Literal(_) => 1_u8,
-        PlanExpression::Number(_) => 2_u8,
-        PlanExpression::List(_) => 3_u8,
-        PlanExpression::Compare(_) => 4_u8,
-        PlanExpression::In(_) => 5_u8,
-        PlanExpression::NotIn(_) => 6_u8,
-        PlanExpression::Call(_) => 7_u8,
-        PlanExpression::Not(_) => 8_u8,
-        PlanExpression::And(_) => 9_u8,
-        PlanExpression::Or(_) => 10_u8,
-    })
-}
-
 /// Deterministic total ordering over [`PlanExpression`].
 fn cmp_expr(left: &PlanExpression, right: &PlanExpression) -> Ordering {
-    expression_rank(left)
-        .cmp(&expression_rank(right))
+    ExpressionRank::from(left)
+        .cmp(&ExpressionRank::from(right))
         .then_with(|| match (left, right) {
             (PlanExpression::Column(lhs), PlanExpression::Column(rhs)) => cmp_col(lhs, rhs),
             (PlanExpression::Literal(lhs), PlanExpression::Literal(rhs)) => cmp_constant(lhs, rhs),
@@ -752,7 +724,7 @@ impl<I: Instruments> SelectNormalizationServicePort for CanonicalService<I> {
     }
 }
 
-impl<I: Instruments> MergeKeyServicePort for CanonicalService<I> {
+impl<I: Instruments> CanonicalServicePort for CanonicalService<I> {
     fn normalize_key(&self, select: &mut SelectArguments) {
         if select_has_canonical_aliases(select) == Presence::Absent {
             canonicalize_select_in_place(select, UnwrittenMode::NormalizeForKey);
@@ -825,5 +797,3 @@ impl<I: Instruments> ScanConditionServicePort for CanonicalService<I> {
         }
     }
 }
-
-impl<I: Instruments> CanonicalServicePort for CanonicalService<I> {}

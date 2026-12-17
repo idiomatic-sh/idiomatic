@@ -1,14 +1,16 @@
 //! The last value of a repeated named argument wins.
+
 use crate::fixtures;
 use crate::inputs;
 use instrumentation::Off;
 use ryo_plan::arguments::interface::ArgumentsServicePort;
-use ryo_plan::arguments::types::{ArgKeyRef, GivenArgPresence};
+use ryo_plan::arguments::types::ArgKeyRef;
+use ryo_plan::arguments::types::GivenArgPresence;
 use ryo_plan::deduplication::interface::DeduplicationServicePort;
 
 #[test]
 fn repeated_columns_are_replaced_in_place() {
-    check(&ryo_plan::factory::new(Off).arguments());
+    check(&ryo_plan::arguments::factory::new(Off));
     let query = include_str!("../../fixtures/lower/django/controls/repeated.ryoql");
     let pack = fixtures::mixed_pack(query, "let refused = ;");
     let steps = fixtures::unmarked_steps(&pack);

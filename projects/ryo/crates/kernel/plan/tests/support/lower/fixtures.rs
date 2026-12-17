@@ -38,7 +38,7 @@ use ryo_ryoql::query_tokens::types::QueryText;
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::{
     schema::{QueryModuleCatalog, QueryModuleSource},
-    types::ModuleText,
+    types::QueryModuleText,
 };
 use ryo_table::table::types::ColumnName;
 use std::collections::HashMap;
@@ -197,7 +197,7 @@ pub(crate) fn parse_modules(modules: &[(&str, &str)]) -> ParsedModules {
         modules
             .iter()
             .map(|&(id, src)| {
-                QueryModuleSource::try_from(ModuleText {
+                QueryModuleSource::try_from(QueryModuleText {
                     id: id.into(),
                     text: src.into(),
                 })

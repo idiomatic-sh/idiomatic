@@ -1,57 +1,38 @@
 //! Replay typed query checks (accepted corpus queries and a type-mismatch refusal) via `judge`.
+
 use crate::builder;
+use crate::graph as setup;
 use crate::suites::kind_check;
-use crate::suites::kind_check::PrepSyntaxEnv;
-use instrumentation::{Instruments, Off};
-use ryo_operators::{OperatorCatalogService, OperatorItems};
+use instrumentation::Instruments;
+use instrumentation::Off;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::JudgedQuery;
 use ryo_plan::typing::interface::TypingServicePort;
-use ryo_plan::typing::types::{LocatedFault, TypedQuery};
-use ryo_relations::CatalogService;
+use ryo_plan::typing::types::LocatedFault;
+use ryo_plan::typing::types::TypedQuery;
 use ryo_relations::description::types::KindVocabularies;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
-use ryo_ryoql::ryo_ql_syntax::service as ryo_ql_syntax;
-use ryo_ryoql::{
-    Check as _, CheckEnv, CheckService, CheckedQuery, ConditionSitesService,
-    ObservationInputsService, QueryRequest, RyoQlSyntaxService, ValidationService,
-};
+use ryo_replay::Capture;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
+use ryo_ryoql::check::interface::CheckServicePort as _;
+use ryo_ryoql::check::types::CheckedQuery;
+use ryo_ryoql::check::types::QueryRequest;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryBundle;
+use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
 use std::marker::PhantomData;
 
 /// Query with a deliberate type mismatch (`kind` compared to a number) used to verify refusal.
 const TYPE_MISMATCH_QUERY: &str = "let hits = select id, file, span from \"syntax-tree\" where kind = 1;\nemit hits subject \"file\" key(\"span\");";
 
-/// Check environment with zero-cost instrumentation for fixture preparation.
-struct PrepCheckEnv;
-
-impl CheckEnv for PrepCheckEnv {
-    type Syntax = RyoQlSyntaxService<PrepSyntaxEnv>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Instruments = Off;
-    type Conditions = ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ObservationInputsService<Self::Instruments>;
-    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-}
-
 /// Front-check a single request outside the timed measurement region.
 pub(crate) fn check_one(request: QueryRequest) -> Result<CheckedQuery, ReplayError> {
-    let checker = CheckService::<PrepCheckEnv>::new(
-        RyoQlSyntaxService::new(kind_check::grammar(), Off),
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        ConditionSitesService::new(Off),
-        ObservationInputsService::new(Off),
-        ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
-            Off,
-        ),
-        Off,
-    );
+    let checker = setup::checker(Off);
     checker
         .check(request)
         .map_err(|error| ReplayError::new(error.to_string()))
@@ -65,14 +46,14 @@ pub(crate) fn check_queries(requests: &[QueryRequest]) -> Result<Vec<CheckedQuer
 /// Restore the corpus queries followed by the recorded type-mismatch control.
 fn typing_queries(requests: &[QueryRequest]) -> Result<Vec<CheckedQuery>, ReplayError> {
     let mut checked = check_queries(requests)?;
-    let empty_modules = ryo_ql_syntax::query_module_catalog_try_new([])
+    let empty_modules = QueryModuleCatalog::try_from(vec![])
         .map_err(|error| ReplayError::new(error.to_string()))?;
     let bad_request = QueryRequest {
-        text: ryo_ql_syntax::with_modules(
-            "typing-control".into(),
-            TYPE_MISMATCH_QUERY.into(),
-            &empty_modules,
-        )
+        text: RyoQlQuery::try_from(QueryBundle {
+            id: "typing-control".into(),
+            text: TYPE_MISMATCH_QUERY.into(),
+            catalog: &empty_modules,
+        })
         .map_err(|error| ReplayError::new(error.to_string()))?,
         named: Vec::new(),
         hosted: Vec::new(),
@@ -227,12 +208,16 @@ pub(super) fn prepare_typed<L>(
 where
     L: TypingServicePort,
 {
-    let modules = ryo_ql_syntax::query_module_catalog_try_new([])
+    let modules = QueryModuleCatalog::try_from(vec![])
         .map_err(|error| ReplayError::new(error.to_string()))?;
     let text = kind_check::text(capture, path)?;
     let query = check_one(QueryRequest {
-        text: ryo_ql_syntax::with_modules("typed-control".into(), text.into(), &modules)
-            .map_err(|error| ReplayError::new(error.to_string()))?,
+        text: RyoQlQuery::try_from(QueryBundle {
+            id: "typed-control".into(),
+            text: text.into(),
+            catalog: &modules,
+        })
+        .map_err(|error| ReplayError::new(error.to_string()))?,
         named: Vec::new(),
         hosted: Vec::new(),
         observations: Vec::new(),
@@ -566,9 +551,5 @@ impl<L: TypingServicePort + 'static> ReplayCase<RecordingKit, L> for ReplaceType
 
 /// Construct a checker at the selected replay point.
 pub(crate) fn typing_service(kit: impl Instruments) -> impl TypingServicePort {
-    ryo_plan::factory::new((
-        ryo_relations::factory::new(kit.clone()).catalog(),
-        ryo_plan::factory::new(kit).sessions(),
-    ))
-    .typing()
+    setup::typing(setup::relations(kit.clone()), setup::sessions(kit))
 }

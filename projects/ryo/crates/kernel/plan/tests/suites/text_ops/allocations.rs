@@ -19,9 +19,9 @@ fn decode_bounds_within_output_budget() {
         let mut allocated = 0_u64;
         for _ in 0..n {
             let binding = crate::blocks();
-            let arguments = ryo_plan::factory::new(Off).arguments();
-            let parsers = ryo_plan::factory::new((arguments.clone(), Off)).parsers();
-            let service = ryo_plan::factory::new((arguments, parsers, Off)).text_ops();
+            let arguments = ryo_plan::arguments::factory::new(Off);
+            let parsers = ryo_plan::parsers::factory::new(arguments.clone(), Off);
+            let service = ryo_plan::text_ops::factory::new(arguments, parsers, Off);
 
             assert_eq!(crate::blocks(), binding);
             let (mut given, operator, expected) = inputs::bounds();

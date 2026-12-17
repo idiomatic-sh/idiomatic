@@ -6,6 +6,7 @@ use crate::expansion::types::Readers;
 use crate::expansion::types::RuleEmit;
 use crate::expansion::types::StepReplacement;
 use crate::expansion::types::{SharedSteps, Steps, StepsInner};
+use instrumentation::Off;
 use ryo_operators::operands::types::StepInputs;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::UnionArguments;
@@ -126,7 +127,7 @@ fn steps_round_trips_inner_and_exposes_fallbacks() {
 
 #[test]
 fn shared_steps_hash_cons_and_remap_inputs() {
-    let state = factory::new(instrumentation::Off);
+    let state = factory::new(Off);
     let mut shared = SharedSteps::default();
     let first = state.intern_shared(&mut shared, OperatorCall::Base(RelationInput::from(0_u32)));
     let duplicate =

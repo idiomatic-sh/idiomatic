@@ -47,54 +47,54 @@ fn type_select_produces_projected_columns_in_order() {
     assert_eq!(names, vec!["id", "file", "span"]);
 }
 
-#[test]
-fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
-    struct RefusingResolver;
+struct RefusingResolver;
 
-    impl ResolveServicePort for RefusingResolver {
-        fn find_step<'s>(
-            &self,
-            state: &'s TypingState<'_>,
-            name: &StepName,
-        ) -> Result<&'s TypedStep, TypingError> {
-            setup::resolve(Off).find_step(state, name)
-        }
-        /// Resolve a relation name against catalog, named declarations, hosted tables, or observations.
-        fn resolve_relation_step(
-            &self,
-            state: &TypingState<'_>,
-            name: RelationLookupKey<'_>,
-            span: QuerySpan,
-        ) -> Result<TypedStep, TypingError> {
-            setup::resolve(Off).resolve_relation_step(state, name, span)
-        }
-        /// Resolve a relation-valued call argument into its [`TypedStep`].
-        fn call_input(
-            &self,
-            state: &TypingState<'_>,
-            call: &Call,
-            slot: SlotName,
-        ) -> Result<TypedStep, TypingError> {
-            setup::resolve(Off).call_input(state, call, slot)
-        }
-        /// Extract a step's assigned [`StepIdentity`], if any.
-        fn step_identity(&self, name: &StepName) -> Result<StepIdentity, UnresolvedResolve> {
-            setup::resolve(Off).step_identity(name)
-        }
-
-        fn resolve_source(
-            &self,
-            state: &TypingState<'_>,
-            source: &QuerySource,
-        ) -> Result<TypedStep, TypingError> {
-            assert_eq!(state.steps, Vec::<TypedStep>::new());
-            Err(TypingError::UnknownStep {
-                name: WrittenText::from(String::from("hidden")),
-                span: source.span,
-            })
-        }
+impl ResolveServicePort for RefusingResolver {
+    fn find_step<'s>(
+        &self,
+        state: &'s TypingState<'_>,
+        name: &StepName,
+    ) -> Result<&'s TypedStep, TypingError> {
+        setup::resolve(Off).find_step(state, name)
+    }
+    /// Resolve a relation name against catalog, named declarations, hosted tables, or observations.
+    fn resolve_relation_step(
+        &self,
+        state: &TypingState<'_>,
+        name: RelationLookupKey<'_>,
+        span: QuerySpan,
+    ) -> Result<TypedStep, TypingError> {
+        setup::resolve(Off).resolve_relation_step(state, name, span)
+    }
+    /// Resolve a relation-valued call argument into its [`TypedStep`].
+    fn call_input(
+        &self,
+        state: &TypingState<'_>,
+        call: &Call,
+        slot: SlotName,
+    ) -> Result<TypedStep, TypingError> {
+        setup::resolve(Off).call_input(state, call, slot)
+    }
+    /// Extract a step's assigned [`StepIdentity`], if any.
+    fn step_identity(&self, name: &StepName) -> Result<StepIdentity, UnresolvedResolve> {
+        setup::resolve(Off).step_identity(name)
     }
 
+    fn resolve_source(
+        &self,
+        state: &TypingState<'_>,
+        source: &QuerySource,
+    ) -> Result<TypedStep, TypingError> {
+        assert_eq!(state.steps, Vec::<TypedStep>::new());
+        Err(TypingError::UnknownStep {
+            name: WrittenText::from(String::from("hidden")),
+            span: source.span,
+        })
+    }
+}
+
+#[test]
+fn select_propagates_a_replacement_resolvers_refusal_before_checking_filters() {
     let checked = cases::check_query(ALPHA_ROOT_QUERY);
     let state = lower_fixture::typing_state(&checked);
     let step = &checked.linked.steps[0];

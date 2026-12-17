@@ -14,7 +14,7 @@ pub mod schema;
 mod schema_test;
 mod service;
 #[cfg(test)]
-pub(crate) mod service_test;
+mod service_test;
 /// Public plan request and output types.
 pub mod types;
 #[cfg(test)]

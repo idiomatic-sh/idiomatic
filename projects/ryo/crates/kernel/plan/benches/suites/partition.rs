@@ -1,30 +1,50 @@
 //! Replay file/cross-file cut analysis directly over real captured rule steps.
+
 use crate::builder;
+use crate::graph as setup;
+use crate::suites::kind_check;
 use crate::suites::kind_check::CorpusInputs;
-use crate::suites::lower::{LowerInput, LowerReplay, PrimaryExpected};
-use crate::suites::{kind_check, lower, passes};
+use crate::suites::lower;
+use crate::suites::lower::LowerInput;
+use crate::suites::lower::LowerReplay;
+use crate::suites::lower::PrimaryExpected;
+use crate::suites::passes;
 use divan::Bencher;
-use instrumentation::{Instruments, Off};
-use ryo_operators::{
-    Comparator, CompareService, FunctionItems, OperatorCall, OperatorCatalogService, OperatorItems,
-    PlanExpression, RowCondition, RuleOrdinal, StepScope, SubjectScope,
-};
-use ryo_plan::KindCheckService;
+use instrumentation::Instruments;
+use instrumentation::Off;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::SubjectScope;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
-use ryo_plan::lower::types::{LowerParts, LowerRequest, Plan};
+use ryo_plan::lower::concepts::merge::interface::MergeServicePort;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::Plan;
 use ryo_plan::partition::interface::PartitionServicePort;
-use ryo_plan::partition::types::{CrossingBound, NodeDemand, PartitionedRule, RuleCut, RuleSlice};
-use ryo_relations::CatalogService;
-use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayCase, ReplayError,
-};
+use ryo_plan::partition::types::CrossingBound;
+use ryo_plan::partition::types::NodeDemand;
+use ryo_plan::partition::types::PartitionedRule;
+use ryo_plan::partition::types::RuleCut;
+use ryo_plan::partition::types::RuleSlice;
+use ryo_replay::Capture;
+use ryo_replay::ComponentKit;
+use ryo_replay::Counterexample;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
 use ryo_table::table::schema::Shape;
 use std::collections::VecDeque;
 use std::hint;
 use std::marker::PhantomData;
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
+use std::sync::PoisonError;
 
 /// Stub [`PartitionServicePort`] returning precomputed [`PartitionedRule`] results during verification.
 struct ReplayPartition<P> {
@@ -45,54 +65,17 @@ impl<P: PartitionServicePort> PartitionServicePort for ReplayPartition<P> {
     }
 }
 
-/// Environment replaying precomputed [`PartitionedRule`] values to unpack typed fields.
-struct UnpackEnv {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<Off>,
-    /// Recorder for merge and normalization.
-    instruments: Off,
-}
-
-impl MergeSessionsServicePort for UnpackEnv {
-    fn merge(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
 /// Unpack typed [`RuleCut`], [`RuleSlice`], and scopes from precomputed [`PartitionedRule`] values.
 fn unpack_partitions(inputs: &CorpusInputs, results: Vec<PartitionedRule>) -> Plan {
-    let operators = OperatorCatalogService::new(OperatorItems::all(), Off);
-    let compare = CompareService::new(FunctionItems::all(), Off);
-    let runner = ryo_plan::factory::new(LowerParts {
-        sessions: UnpackEnv {
-            catalog: CatalogService,
-            operators: operators.clone(),
-            instruments: Off,
-        },
-        expand: crate::fixtures::build_expansion(CatalogService, operators, Off),
-        kind_check: KindCheckService::new(CatalogService, compare, Off),
-        typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(Off).catalog(),
-            ryo_plan::factory::new(Off).sessions(),
-        ))
-        .typing(),
-        passes: ryo_plan::factory::new(Off).passes(),
-        partition: ReplayPartition {
+    let runner = setup::lower_with(
+        Off,
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        setup::passes(Off),
+        ReplayPartition {
             queue: Mutex::new(results.into()),
-            fallback: ryo_plan::factory::new(Off).partition(),
+            fallback: setup::partition(Off),
         },
-        instruments: Off,
-    })
-    .lower();
+    );
     runner.lower(LowerRequest {
         packs: std::slice::from_ref(&inputs.pack),
         hosted: &[],
@@ -248,7 +231,7 @@ where
 pub(crate) fn partition_cut(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayError> {
     let inputs = kind_check::default_inputs()?;
     let captured = passes::capture_steps(&inputs)?;
-    let partition = ryo_plan::factory::new(Off).partition();
+    let partition = setup::partition(Off);
     bencher.bench_local(|| {
         for (ordinal, _, steps) in captured.rules.iter().cycle().take(usize::from(size)) {
             let partitioned = partition.cut(hint::black_box(steps), hint::black_box(*ordinal));

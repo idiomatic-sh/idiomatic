@@ -1,12 +1,12 @@
 //! Resolve an ordered projection with a source index other than zero.
+
 use crate::builder;
 use crate::fixtures::PackInput;
 use crate::suites::expansion as packs;
-use ryo_operators::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_plan::expansion::interface::ExpansionServicePort;
-use ryo_plan::expansion::service as expansion;
 use ryo_plan::expansion::types::ExpandedPack;
-use ryo_plan::lower::types::RuleEmit;
+use ryo_plan::expansion::types::RuleEmit;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };
@@ -39,7 +39,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for Operator
                 OperatorCall::Base(_),
                 OperatorCall::Select(_),
                 OperatorCall::Project(project),
-            ] = expansion::calls(&actual.steps)
+            ] = &actual.steps[..]
         {
             let columns = project
                 .columns

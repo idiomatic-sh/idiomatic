@@ -28,6 +28,8 @@ pub mod parsers;
 pub mod partition;
 /// Marking passes over expanded steps.
 pub mod passes;
+/// Check a prepared query in declaration order.
+pub mod statement_typing;
 /// Typed operator call builders for span, text, render, prefix, and subtree-class operators.
 pub mod text_ops;
 /// Typed validation run by `LowerServicePort::judge`.

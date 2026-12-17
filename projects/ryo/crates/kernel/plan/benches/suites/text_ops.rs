@@ -1,10 +1,10 @@
 //! Resolve span, text and tree transformations.
+
 use crate::builder;
 use crate::fixtures::PackInput;
 use crate::suites::expansion as packs;
-use ryo_operators::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_plan::expansion::interface::ExpansionServicePort;
-use ryo_plan::expansion::service as expansion;
 use ryo_plan::expansion::types::ExpandedPack;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -37,7 +37,7 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for TextCall
                 OperatorCall::Base(_),
                 OperatorCall::Select(_),
                 OperatorCall::SpanBounds(bounds),
-            ] = expansion::calls(&actual.steps)
+            ] = &actual.steps[..]
         {
             found.push(format!(
                 "BOUNDS\tfrom={}\tspan={}\tstart={}\tend={}",

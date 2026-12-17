@@ -1,4 +1,5 @@
 //! Object and positional rows both match the declared column order.
+
 use crate::fixtures;
 use crate::inputs;
 use instrumentation::Off;
@@ -7,8 +8,8 @@ use ryo_plan::parsers::interface::ParsersServicePort;
 
 #[test]
 fn rows_follow_the_written_header() {
-    let arguments = ryo_plan::factory::new(Off).arguments();
-    let service = ryo_plan::factory::new((arguments, Off)).parsers();
+    let arguments = ryo_plan::arguments::factory::new(Off);
+    let service = ryo_plan::parsers::factory::new(arguments, Off);
     check(&service);
     let query = include_str!("../../fixtures/lower/django/controls/rows.ryoql");
     let pack = fixtures::mixed_pack(query, "let refused = ;");

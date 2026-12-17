@@ -1,14 +1,25 @@
 //! Verify statement dispatch through a fresh borrowed session per query.
+
 use super::typing;
 use super::typing::TypedControl;
+use crate::graph as setup;
+use ryo_plan::statement_typing::interface::StatementTypingServicePort;
 use ryo_plan::typing::interface::TypingServicePort;
-use ryo_plan::typing::types::{LocatedFault, PreparedTyping, TypedQuery, TypingRefusal};
-use ryo_plan::typing_sessions::interface::{StatementTypingServicePort, TypingSessionsServicePort};
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use ryo_plan::typing::types::LocatedFault;
+use ryo_plan::typing::types::PreparedTyping;
+use ryo_plan::typing::types::TypedQuery;
+use ryo_plan::typing::types::TypingRefusal;
+use ryo_plan::typing_sessions::interface::TypingSessionsServicePort;
+use ryo_replay::Capture;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::Ordering;
 
 /// Observe the selected session while the checker prepares the real catalog and vocabulary.
 struct ObservedSessions<S> {
@@ -53,17 +64,10 @@ pub(crate) fn observed_checker(
 ) -> (impl TypingServicePort + use<>, Arc<AtomicUsize>) {
     let runs = Arc::new(AtomicUsize::new(0));
     let owner = ObservedSessions {
-        sessions: ryo_plan::factory::new(
-            kit.at_point("ryo_plan::typing_sessions::service::session"),
-        )
-        .sessions(),
+        sessions: setup::sessions(kit.at_point("ryo_plan::typing_sessions::service::session")),
         runs: Arc::clone(&runs),
     };
-    let checker = ryo_plan::factory::new((
-        ryo_relations::factory::new(owner.instruments().clone()).catalog(),
-        owner,
-    ))
-    .typing();
+    let checker = setup::typing(setup::relations(owner.instruments().clone()), owner);
     (checker, runs)
 }
 

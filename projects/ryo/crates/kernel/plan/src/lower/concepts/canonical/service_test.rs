@@ -1,6 +1,6 @@
 //! Unit tests for predicate canonicalization and alpha-equivalence.
 use crate::cases::{TestEventLog, count_enters, count_leaves};
-use crate::lower::concepts::canonical::interface::MergeKeyServicePort;
+use crate::lower::concepts::canonical::interface::CanonicalServicePort;
 use crate::lower::concepts::canonical::interface::ProjectionColumnsServicePort;
 use crate::lower::concepts::canonical::interface::ScanConditionServicePort;
 use crate::lower::concepts::canonical::interface::SelectNormalizationServicePort;
@@ -244,7 +244,7 @@ fn canonical_contract() {
 fn check(
     service: &(
          impl SelectNormalizationServicePort
-         + MergeKeyServicePort
+         + CanonicalServicePort
          + ProjectionColumnsServicePort
          + ScanConditionServicePort
      ),

@@ -1,6 +1,6 @@
 //! Keep a recorder and its chosen statement builder for repeated query checks.
 
-use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort;
+use crate::statement_typing::interface::StatementTypingServicePort;
 use crate::typing_sessions::interface::TypingSessionsServicePort;
 use instrumentation::Instruments;
 
@@ -25,7 +25,7 @@ impl<I: Instruments, F> TypingSessionsService<I, F> {
 impl<I, F, S> TypingSessionsServicePort for TypingSessionsService<I, F>
 where
     I: Instruments,
-    F: Fn(I) -> S + Send + Sync,
+    F: Fn() -> S + Send + Sync,
     S: StatementTypingServicePort,
 {
     type Instruments = I;
@@ -36,7 +36,6 @@ where
 
     fn session(&self) -> impl StatementTypingServicePort {
         let point = concat!(module_path!(), stringify!(::), stringify!(session)).into();
-        self.instruments
-            .measure(point, || (self.statements)(self.instruments.clone()))
+        self.instruments.measure(point, || (self.statements)())
     }
 }

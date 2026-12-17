@@ -8,7 +8,7 @@ use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::terms::interface::TermsServicePort;
 
 /// Build the checker with caller-selected query preparation and session dependencies.
-pub fn new(
+pub(crate) fn new(
     catalog: impl CatalogServicePort + Send + Sync,
     description: impl DescriptionServicePort + Send + Sync,
     terms: impl TermsServicePort + Send + Sync,

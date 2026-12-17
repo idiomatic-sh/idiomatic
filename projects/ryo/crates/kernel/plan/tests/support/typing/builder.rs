@@ -2,39 +2,14 @@
 
 use instrumentation::Instruments;
 use instrumentation::Off;
-use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
-use ops::kernel_prepare::interface::KernelPrepareServicePort;
-use ops::kernel_prepare::interface::OperatorShapeServicePort;
-use ops::kernel_prepare::types::PreparedStep;
-use ops::kernels::concepts::recipe_binding::interface::RecipeBindingServicePort;
-use ops::prepare::concepts::demands;
-use ops::prepare::concepts::graph_binding;
-use ops::prepare::concepts::prefix_anchors;
-use ops::prepare::concepts::prefix_compilation;
-use ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
-use ops::prepare::concepts::prefix_expand;
-use ops::prepare::concepts::prefix_fields;
-use ops::prepare::concepts::prefix_joins;
-use ops::prepare::concepts::prefix_patterns;
-use ops::prepare::concepts::prefix_predicates;
-use ops::prepare::concepts::prefix_probes;
-use ops::prepare::concepts::prefix_semijoins;
-use ops::prepare::concepts::stop_meta;
-use ops::prepare::concepts::subgraph;
-use ops::scalar_bindings::interface::ScalarBindingsServicePort;
-use ryo_operators as ops;
+use ryo_operators::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use ryo_operators::compare::interface::CompareServicePort;
-use ryo_operators::kernels::types::SelectionPolicies;
 use ryo_operators::operator_catalog::concepts::operator_bindings;
-use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
-use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
-use ryo_operators::prepare::interface::PrepareServicePort;
-use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::scalar_bindings::interface::ScalarBindingsServicePort;
 use ryo_operators::scalar_selection;
 use ryo_operators::scalar_selection::interface::ScalarSelectionServicePort;
-use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::arguments::interface::ArgumentsServicePort;
 use ryo_plan::deduplication::interface::DeduplicationServicePort;
 use ryo_plan::expansion::concepts as ex;
@@ -64,7 +39,9 @@ use ryo_plan::partition::concepts::partition_demand::interface::PartitionDemandS
 use ryo_plan::partition::concepts::pushdown::interface::PushdownServicePort;
 use ryo_plan::partition::concepts::subtree::interface::SubtreeServicePort;
 use ryo_plan::partition::interface::PartitionServicePort;
+use ryo_plan::passes::concepts::{axis_marks, plan_expressions, reachability, select_marks};
 use ryo_plan::passes::interface::PassesServicePort;
+use ryo_plan::statement_typing::interface::StatementTypingServicePort;
 use ryo_plan::typing::concepts as ty;
 use ryo_plan::typing::concepts::calls::interface::CallsServicePort;
 use ryo_plan::typing::concepts::checks::interface::ChecksServicePort;
@@ -75,11 +52,9 @@ use ryo_plan::typing::concepts::pattern_typing::interface::PatternTypingServiceP
 use ryo_plan::typing::concepts::reshape::interface::ReshapeServicePort;
 use ryo_plan::typing::concepts::resolve::interface::ResolveServicePort;
 use ryo_plan::typing::concepts::select::interface::SelectServicePort;
-use ryo_plan::typing::concepts::statement_typing::interface::StatementTypingServicePort;
 use ryo_plan::typing::interface::TypingServicePort;
 use ryo_plan::typing_sessions::interface::TypingSessionsServicePort;
 use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_relations::terms::collections::vocabularies;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CallBinding;
 use ryo_ryoql::check::types::CheckCatalogs;
@@ -88,10 +63,6 @@ use ryo_ryoql::check::types::ModuleChecks;
 use ryo_ryoql::expanding::interface::ExpandingServicePort;
 use ryo_ryoql::program_text::interface::ProgramTextServicePort;
 use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
-use ryo_symbols::intern::interface::InternServicePort as SymbolIntern;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellWord;
 
 /// Assemble the root and fragment grammar.
 pub(crate) fn grammar<I>(kit: I) -> impl ProgramTextServicePort
@@ -168,7 +139,7 @@ where
             ),
         },
         InputChecks {
-            conditions: ryo_ryoql::conditions::factory::new(kit.clone()),
+            conditions: ryo_ryoql::kind_conditions::factory::new(kit.clone()),
             inputs: ryo_ryoql::observation_inputs::factory::new(kit.clone()),
             validation: ryo_ryoql::validation::factory::new(
                 relations(kit.clone()),
@@ -183,7 +154,7 @@ where
             rooting: ryo_ryoql::rooting::factory::new(operators(kit.clone()), kit.clone()),
         },
         CallBinding {
-            binding: ryo_ryoql::binding::factory::new(kit.clone()),
+            binding: ryo_ryoql::fragment_binding::factory::new(kit.clone()),
             remapping: ryo_ryoql::remapping::factory::new(kit.clone()),
         },
         kit,
@@ -259,7 +230,7 @@ pub(crate) fn select(kit: impl Instruments) -> impl SelectServicePort {
     )
 }
 pub(crate) fn statement_typing(kit: impl Instruments) -> impl StatementTypingServicePort {
-    ty::statement_typing::factory::new(
+    ryo_plan::statement_typing::factory::new(
         resolve(kit.clone()),
         kit.clone(),
         select(kit.clone()),
@@ -322,7 +293,7 @@ pub(crate) fn subtree(kit: impl Instruments) -> impl SubtreeServicePort {
 }
 
 pub(crate) fn sessions<I: Instruments>(kit: I) -> impl TypingSessionsServicePort<Instruments = I> {
-    ryo_plan::typing_sessions::factory::new(kit, statement_typing)
+    ryo_plan::typing_sessions::factory::new(kit.clone(), move || statement_typing(kit.clone()))
 }
 pub(crate) fn typing<I: Instruments>(
     catalog: impl CatalogServicePort + Send + Sync,
@@ -331,7 +302,7 @@ pub(crate) fn typing<I: Instruments>(
     let description = catalog.description();
     let terms = catalog.terms();
     let kit = sessions.instruments().clone();
-    ryo_plan::typing::factory::new(catalog, description, terms, sessions, kit)
+    ryo_plan::factory::new(catalog, description, terms, sessions, kit)
 }
 pub(crate) fn partition(kit: impl Instruments) -> impl PartitionServicePort {
     ryo_plan::partition::factory::new(
@@ -343,8 +314,6 @@ pub(crate) fn partition(kit: impl Instruments) -> impl PartitionServicePort {
     )
 }
 pub(crate) fn passes(kit: impl Instruments) -> impl PassesServicePort {
-    use ryo_plan::passes::concepts::{axis_marks, plan_expressions, reachability, select_marks};
-
     let expressions = plan_expressions::factory::new(kit.clone());
     let analysis = reachability::factory::new(kit.clone(), expressions.clone());
     let axes = axis_marks::factory::new(kit.clone(), expressions.clone(), analysis.clone());
@@ -398,18 +367,20 @@ pub(crate) fn merge(
     kit: impl Instruments,
     normalization: impl CanonicalServicePort + Clone + Send + Sync,
 ) -> impl MergeServicePort + Send + Sync {
+    let keys = normalization.clone();
+    let projections = normalization.clone();
     low::merge::factory::new(
         ex::state::factory::new(kit.clone()),
         MergePasses {
             bases: low::bases::factory::new(catalog, kit.clone()),
             widening: low::cse::factory::new(kit.clone(), normalization.clone()),
-            interner: low::intern::factory::new(kit.clone(), normalization.clone()),
-            projections: low::unfold::factory::new(kit.clone(), normalization.clone()),
+            interner: low::intern::factory::new(kit.clone(), normalization),
+            projections: low::unfold::factory::new(kit.clone(), projections),
             split: split(kit.clone()),
         },
         operators,
         kit,
-        normalization,
+        keys,
     )
 }
 pub(crate) fn stages(
@@ -465,98 +436,5 @@ pub(crate) fn lower_with(
         normalization.clone(),
     );
     let parts = lower_parts(kit.clone(), merge, passes, partition);
-    ryo_plan::factory::new(kit.clone(), parts, stages(kit, normalization))
-}
-
-#[derive(Clone)]
-struct Recipes<R>(R);
-impl<R: RecipeBindingServicePort> OperatorShapeServicePort<OperatorCall> for Recipes<R> {
-    fn shape_of(&self, call: &OperatorCall, inputs: &[&Shape]) -> Result<Shape, OperatorFault> {
-        self.0.shape_of(call, inputs)
-    }
-}
-impl<R: RecipeBindingServicePort> KernelPrepareServicePort for Recipes<R> {
-    fn prepare(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        inputs: &[&Shape],
-        kind_words: &[CellWord],
-        symbols: &mut Dictionary,
-    ) -> Result<PreparedStep, OperatorFault> {
-        self.0.bind(program, node, inputs, kind_words, symbols)
-    }
-}
-pub(crate) fn preparation(kit: impl Instruments) -> impl PrepareServicePort {
-    let words = symbols(kit.clone());
-    let catalog = ops::operator_catalog::factory::new(
-        ops::operator_catalog::concepts::operator_bindings::factory::new(kit.clone()),
-        kit.clone(),
-    );
-    let recipes = ops::kernels::concepts::recipe_binding::factory::new(
-        &catalog,
-        compare(kit.clone()),
-        ops::compare::concepts::binding::factory::new(kit.clone(), words.clone()),
-        kit.clone(),
-        SelectionPolicies {
-            planner: ops::operator_catalog::concepts::select_execution::factory::new(kit.clone()),
-            access: ops::kernels::concepts::selection_access::factory::new(kit.clone()),
-        },
-        ops::kernels::concepts::select_uniqueness::factory::new(kit.clone()),
-    );
-    planner(
-        Recipes(recipes),
-        words.clone(),
-        relations(kit.clone()),
-        prefix_compiler(words, kit.clone()),
-        kit,
-    )
-}
-/// Select each prefix stage explicitly for the test worker.
-pub(crate) fn prefix_compiler<I, W>(words: W, kit: I) -> impl PrefixCompilationServicePort + Sync
-where
-    I: Instruments,
-    W: SymbolIntern,
-{
-    let fields = prefix_fields::factory::new(kit.clone());
-    let predicates = prefix_predicates::factory::new(kit.clone());
-    let patterns = prefix_patterns::factory::new(
-        kit.clone(),
-        words.clone(),
-        predicates.clone(),
-        fields.clone(),
-    );
-    let anchors = prefix_anchors::factory::new(kit.clone(), fields);
-    let probes = prefix_probes::factory::new(kit.clone());
-    let semijoins = prefix_semijoins::factory::new(kit.clone(), patterns.clone(), probes.clone());
-    let joins = prefix_joins::factory::new(kit.clone(), patterns.clone(), semijoins.clone());
-    let expand = prefix_expand::factory::new(kit.clone(), words, predicates, anchors.clone());
-    prefix_compilation::factory::new(kit, patterns, anchors, probes, semijoins, joins, expand)
-}
-/// Assemble preparation for tests and replay using the same worker instruments in every stage.
-pub(crate) fn planner(
-    kernels: impl KernelPrepareServicePort,
-    dictionaries: impl SymbolIntern,
-    catalog: impl CatalogServicePort + Sync,
-    prefixes: impl PrefixCompilationServicePort + Sync,
-    kit: impl Instruments,
-) -> impl PrepareServicePort {
-    ops::prepare::factory::new(
-        graph_binding::factory::new(
-            kernels,
-            demands::factory::new(dictionaries, kit.clone()),
-            catalog,
-            kit.clone(),
-        ),
-        stop_meta::factory::new(kit.clone()),
-        subgraph::factory::new(kit.clone()),
-        prefixes,
-        kit,
-    )
-}
-pub(crate) fn symbols(kit: impl Instruments) -> impl SymbolIntern {
-    ryo_symbols::factory::new(
-        kit.clone(),
-        ryo_symbols::lookup::factory::new(kit.clone(), ryo_symbols::history::factory::new(kit)),
-    )
+    ryo_plan::lower::factory::new(kit.clone(), parts, stages(kit, normalization))
 }

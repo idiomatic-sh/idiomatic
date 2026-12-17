@@ -1,4 +1,5 @@
 //! Binding the complete marking graph has no heap cost.
+use crate::graph as setup;
 use dhat::Profiler;
 use instrumentation::Off;
 
@@ -20,8 +21,7 @@ fn bind_marking_passes_without_allocating() {
     assert_eq!(crate::live_bytes(), retained);
     for n in [256_u32, 1024] {
         for _ in 0..n {
-            let _passes =
-                std::hint::black_box(ryo_plan::factory::new(std::hint::black_box(Off)).passes());
+            let _passes = std::hint::black_box(setup::passes(std::hint::black_box(Off)));
         }
         assert_eq!(crate::blocks(), before);
         assert_eq!(crate::live_bytes(), retained);

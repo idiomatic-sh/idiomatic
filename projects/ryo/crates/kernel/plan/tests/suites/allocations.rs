@@ -13,3 +13,21 @@ mod passes;
 mod text_ops;
 #[path = "typing_sessions/allocations.rs"]
 mod typing_sessions;
+
+#[path = "lower/allocations.rs"]
+mod lower;
+
+#[path = "typing/allocations.rs"]
+mod typing;
+
+#[path = "kind_check/allocations.rs"]
+mod kind_check;
+
+#[path = "partition/allocations.rs"]
+mod partition;
+
+#[path = "instruments/allocations.rs"]
+mod instruments;
+
+#[path = "statement_typing/allocations.rs"]
+mod statement_typing;

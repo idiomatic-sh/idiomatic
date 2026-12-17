@@ -1,15 +1,24 @@
 //! Contract tests verifying every measuring point and outcome of `ryo_plan`.
+
 use crate::fixtures;
-use crate::fixtures::MergeSessions;
-use crate::recorder::{Event, EventLog, IsolatedRecorder};
+use crate::recorder::Event;
+use crate::recorder::EventLog;
+use crate::recorder::IsolatedRecorder;
 use instrumentation::Instruments as _;
-use ryo_operators::RuleOrdinal;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_plan::expansion::types::RuleEmit;
 use ryo_plan::expansion::types::Steps;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort};
-use ryo_plan::lower::types::{
-    LowerRequest, MergeKeys, PackPrograms, Plan, PreparedLogical, RuleEmit, SharedPlanData,
-    SplitRuleSteps, WorkerRule,
-};
+use ryo_plan::lower::concepts::merge::interface::MergeServicePort;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::MergeKeys;
+use ryo_plan::lower::types::PackPrograms;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::PreparedLogical;
+use ryo_plan::lower::types::SharedPlanData;
+use ryo_plan::lower::types::SplitRuleSteps;
+use ryo_plan::lower::types::StepNodes;
+use ryo_plan::lower::types::WorkerRule;
 use std::collections::BTreeSet;
 
 /// Expected nested point for merge.
@@ -42,7 +51,7 @@ fn plan_enters_every_point() {
 
     let worker_rules = fixtures::first_worker_rule();
     let (binding, step) = fixtures::first_binding_and_step();
-    let first_node = service.logical(&plan, &worker_rules, |_, nodes| nodes[(binding, step)]);
+    let first_node = StepNodes::from(service.logical(&plan, &worker_rules))[(binding, step)];
     assert_eq!(u32::from(first_node), 0_u32);
 
     let accepted_checked = fixtures::check_query(
@@ -98,14 +107,14 @@ fn assert_recorded_plan_events(events: &[Event]) {
         "relations.catalog.resolve",
         "relations.description.columns",
         "ryo_plan::typing_sessions::service::session",
-        "ryo_plan::typing::concepts::statement_typing::service::run_typing",
-        "ryo_plan::typing::concepts::patterns::service::type_replace",
+        "ryo_plan::statement_typing::service::run_typing",
+        "ryo_plan::typing::concepts::pattern_typing::service::type_replace",
         "ryo_plan::typing::concepts::graph::service::type_axis",
         "ryo_plan::typing::concepts::grouping::service::type_span_bounds",
         "ryo_plan::typing::concepts::reshape::service::type_reshape",
         "ryo_plan::typing::concepts::checks::service::output_headings",
         "ryo_plan::typing::concepts::resolve::service::resolve_source",
-        "ryo_plan::typing::concepts::conditions::service::check_conditions",
+        "ryo_plan::typing::concepts::condition_typing::service::check_conditions",
         "ryo_plan::typing::concepts::calls::service::type_call",
         "ryo_plan::typing::concepts::select::service::type_select",
         "plan.passes.uses",
@@ -223,10 +232,11 @@ fn check_merge(service: &impl LowerServicePort, pack: &PackPrograms) {
     });
     assert_eq!(plan.rules.len(), 1);
     assert_eq!(plan.unplanned.len(), 1);
-    service.logical(&plan, &fixtures::first_worker_rule(), |_, nodes| {
+    {
+        let nodes = StepNodes::from(service.logical(&plan, &fixtures::first_worker_rule()));
         let (binding, step) = fixtures::first_binding_and_step();
         assert_eq!(u32::from(nodes[(binding, step)]), 0_u32);
-    });
+    };
 }
 
 const AUDIT_PACK: &str = "test.audit.pack";
@@ -236,15 +246,6 @@ const AUDIT_GRAPH: &str = "test.audit.graph";
 struct Audited<S> {
     inner: S,
     audit: EventLog,
-}
-
-impl<S: MergeSessions> MergeSessions for Audited<S> {
-    fn session(&self) -> impl MergeServicePort {
-        Audited {
-            inner: self.inner.session(),
-            audit: self.audit.clone(),
-        }
-    }
 }
 
 impl<S: MergeServicePort> MergeServicePort for Audited<S> {

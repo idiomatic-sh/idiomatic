@@ -1,9 +1,11 @@
 //! Verify the shared domain helper against an independently known result.
 
-#[path = "../tests/support/lower/graph.rs"]
+#[path = "../tests/support/typing/builder.rs"]
 pub(crate) mod graph;
 #[path = "../tests/support/lower/fixtures.rs"]
 pub(crate) mod lower_fixture;
+#[path = "../tests/support/operators/builder.rs"]
+pub(crate) mod prepare;
 #[test]
 fn succeeds() {
     assert_eq!(

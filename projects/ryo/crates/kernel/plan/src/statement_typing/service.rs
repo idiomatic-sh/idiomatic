@@ -4,8 +4,8 @@ use crate::typing::concepts::resolve::interface::ResolveServicePort;
 use crate::typing::concepts::calls::interface::CallsServicePort;
 use crate::typing::concepts::checks::interface::ChecksServicePort;
 
+use crate::statement_typing::interface::StatementTypingServicePort;
 use crate::typing::concepts::select::interface::SelectServicePort;
-use crate::typing::concepts::statement_typing::interface::StatementTypingServicePort;
 use crate::typing::errors::TypingError;
 use crate::typing::types::{LocatedFault, PreparedTyping, TypedQuery, TypingRefusal, TypingState};
 use instrumentation::Instruments;

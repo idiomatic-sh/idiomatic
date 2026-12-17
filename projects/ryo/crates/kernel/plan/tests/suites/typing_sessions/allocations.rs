@@ -1,4 +1,5 @@
 //! Binding borrowed statement sessions has no heap cost.
+use crate::graph as setup;
 use dhat::Profiler;
 use instrumentation::Off;
 use ryo_plan::typing_sessions::interface::TypingSessionsServicePort as _;
@@ -18,7 +19,7 @@ fn bind_repeated_statements_without_allocating() {
     drop(calibration);
     let before = crate::blocks();
     let retained = crate::live_bytes();
-    let sessions = ryo_plan::factory::new(Off).sessions();
+    let sessions = setup::sessions(Off);
     assert_eq!(crate::blocks(), before);
     for n in [256_u32, 1024] {
         for _ in 0..n {

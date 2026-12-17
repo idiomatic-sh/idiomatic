@@ -1,5 +1,7 @@
 //! Verify probe side selection through the public marking graph.
+
 use crate::fixtures;
+use crate::graph as setup;
 use instrumentation::Off;
 use ryo_plan::passes::interface::PassesServicePort as _;
 
@@ -16,6 +18,6 @@ fn only_the_unused_right_join_input_becomes_a_probe() {
     );
     let mut steps = fixtures::unmarked_steps(&pack);
     assert_eq!(fixtures::probe_sides(&steps), Vec::<usize>::new());
-    ryo_plan::factory::new(Off).passes().mark(&mut steps);
+    setup::passes(Off).mark(&mut steps);
     assert_eq!(fixtures::probe_sides(&steps), [1]);
 }

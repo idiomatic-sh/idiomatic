@@ -5,6 +5,7 @@ use crate::cases::{ALPHA_ROOT_QUERY, TestEventLog, count_enters, count_leaves};
 use crate::cases_test::graph as setup;
 use crate::cases_test::lower_fixture;
 use crate::cases_test::lower_fixture::pack_rule;
+use crate::cases_test::prepare;
 use crate::expansion::types::RuleEmit;
 use crate::lower::concepts::cse::service as cse;
 use crate::lower::interface::LowerServicePort as _;
@@ -72,8 +73,9 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
         let logical = service.logical(&plan, &rules);
         let inputs = LogicalInputs::from(&logical);
         let program = service.program(&logical, &inputs);
-        let prepare = setup::preparation(Off);
-        let mut dict = InternServicePort::layer(&setup::symbols(Off), &FrozenDictionary::default());
+        let prepare = prepare::preparation(Off);
+        let mut dict =
+            InternServicePort::layer(&prepare::symbols(Off), &FrozenDictionary::default());
         let prepared = prepare
             .prepare(&program, &[], &mut dict)
             .expect("merged CSE program must prepare cleanly");
@@ -143,8 +145,9 @@ fn projection_widening_preserves_distinct_projection_via_wrapper() {
         let logical = service.logical(&plan, &rules);
         let inputs = LogicalInputs::from(&logical);
         let program = service.program(&logical, &inputs);
-        let prepare = setup::preparation(Off);
-        let mut dict = InternServicePort::layer(&setup::symbols(Off), &FrozenDictionary::default());
+        let prepare = prepare::preparation(Off);
+        let mut dict =
+            InternServicePort::layer(&prepare::symbols(Off), &FrozenDictionary::default());
         let prepared = prepare
             .prepare(&program, &[], &mut dict)
             .expect("merged Distinct-wrapper program must prepare cleanly");
@@ -250,8 +253,9 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
         let logical = service.logical(&plan, &rules);
         let inputs = LogicalInputs::from(&logical);
         let program = service.program(&logical, &inputs);
-        let prepare = setup::preparation(Off);
-        let mut dict = InternServicePort::layer(&setup::symbols(Off), &FrozenDictionary::default());
+        let prepare = prepare::preparation(Off);
+        let mut dict =
+            InternServicePort::layer(&prepare::symbols(Off), &FrozenDictionary::default());
         let prepared = prepare
             .prepare(&program, &[], &mut dict)
             .expect("merged program must prepare cleanly");

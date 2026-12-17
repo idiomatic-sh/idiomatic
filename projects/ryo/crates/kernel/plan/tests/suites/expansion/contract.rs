@@ -3,7 +3,7 @@ use crate::fixtures;
 use crate::recorder::{Event, EventLog};
 use ryo_plan::expansion::interface::{ExpandRequest, ExpansionServicePort as _};
 use ryo_plan::expansion::types::ExpandedFailure;
-use ryo_plan::lower::types::PlanLoweringError;
+use ryo_plan::lower::errors::PlanLoweringError;
 
 #[test]
 fn failure_in_one_root_does_not_contaminate_the_next_pack() {

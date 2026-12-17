@@ -1,17 +1,36 @@
 //! Lowered calls and independently specified answers for the public planning ports.
+
+use crate::graph as setup;
 use instrumentation::Off;
-use ryo_operators::{
-    CapturedText, ConstantEntry, ConstantEntryKey, ConstantRow, LiteralText, OperatorCall,
-    OperatorLookup, OperatorName, PlanConstant, ProjectArguments, SpanBoundsArguments, StepNumber,
-};
-use ryo_plan::arguments::types::{
-    ArgKey, GivenArgs, LoweredArg, LoweredArgValue, OperatorSpelling,
-};
+use ryo_operators::compare::types::ConstantEntry;
+use ryo_operators::compare::types::ConstantEntryKey;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::operands::types::CapturedText;
+use ryo_operators::operands::types::ConstantRow;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorLookup;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::operator_catalog::types::SpanBoundsArguments;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::arguments::types::ArgKey;
+use ryo_plan::arguments::types::GivenArgs;
+use ryo_plan::arguments::types::LoweredArg;
+use ryo_plan::arguments::types::LoweredArgValue;
+use ryo_plan::arguments::types::OperatorSpelling;
 use ryo_ryoql::parse::interface::ParseServicePort as _;
+use ryo_ryoql::parse::types::RuleProgram;
+use ryo_ryoql::parse::types::RuleText;
+use ryo_ryoql::query_syntax::types::Argument;
+use ryo_ryoql::query_syntax::types::Expression;
+use ryo_ryoql::query_tokens::types::QueryText;
 use ryo_ryoql::{
-    Argument, Expression, ProgramIdentityService, ProgramLineService, ProgramTextService,
-    QuerySyntaxService, QueryText, QueryTokensService, RuleProgram, RuleText, RyoQlSyntaxEnv,
-    RyoQlSyntaxService,
+    check::{
+        interface::CheckServicePort as _,
+        types::{CheckedQuery, QueryRequest},
+    },
+    ryo_ql_syntax::schema::RyoQlQuery,
 };
 use ryo_table::table::types::ColumnName;
 
@@ -120,28 +139,9 @@ pub(crate) fn captures() -> (GivenArgs<'static>, Vec<CapturedText>) {
     (given, expected)
 }
 
-/// Environment wiring `ryo_ryoql::RyoQlSyntaxService` for fixture parsing.
-pub(crate) struct FixtureSyntaxEnv;
-
-impl RyoQlSyntaxEnv for FixtureSyntaxEnv {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = Off;
-}
-
 /// Parse one rule string through `ryo_ryoql::factory::new`.
 pub(crate) fn parse_rule(source: &str) -> RuleProgram {
-    let parser = ryo_ryoql::factory::new(
-        RyoQlSyntaxService::<FixtureSyntaxEnv>::new(grammar(), Off),
-        Off,
-    );
+    let parser = ryo_ryoql::factory::new(setup::reader(Off), Off);
     let rule_text = RuleText::Written(QueryText::from(source.to_owned()));
     parser
         .rules(&[&rule_text])
@@ -150,20 +150,6 @@ pub(crate) fn parse_rule(source: &str) -> RuleProgram {
         .expect("one parsed rule")
 }
 
-/// Wire the grammar for this fixture.
-pub(crate) const fn grammar() -> <FixtureSyntaxEnv as RyoQlSyntaxEnv>::Documents {
-    ProgramTextService::new(
-        ProgramLineService::new(
-            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-            QueryTokensService::new(Off),
-            Off,
-        ),
-        ProgramIdentityService::new(Off),
-        Off,
-    )
-}
-
-/// The projection follows the input select in the repeated-argument control.
 pub(crate) fn projection_arguments(source: &str) -> Vec<Argument> {
     let RuleProgram::Parsed(parsed) = parse_rule(source) else {
         panic!("parsed projection")
@@ -172,4 +158,20 @@ pub(crate) fn projection_arguments(source: &str) -> Vec<Argument> {
         panic!("projection call")
     };
     call.arguments.clone()
+}
+
+/// Standalone query with a known two-column output.
+pub(crate) fn sample_query() -> CheckedQuery {
+    let query = RyoQlQuery::try_from(QueryText::from(String::from(
+        "let n = select file, span from \"syntax-tree\";\nemit n subject \"file\" key(\"span\");",
+    )))
+    .expect("valid query text");
+    setup::checker(Off)
+        .check(QueryRequest {
+            text: query,
+            named: Vec::new(),
+            hosted: Vec::new(),
+            observations: Vec::new(),
+        })
+        .expect("checked query")
 }

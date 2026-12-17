@@ -1,10 +1,10 @@
 //! Decode named and positional rows in the requested column order.
+
 use crate::builder;
 use crate::fixtures::PackInput;
 use crate::suites::expansion as packs;
-use ryo_operators::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_plan::expansion::interface::ExpansionServicePort;
-use ryo_plan::expansion::service as expansion;
 use ryo_plan::expansion::types::ExpandedPack;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
@@ -33,9 +33,9 @@ impl<X: ExpansionServicePort + 'static> ReplayCase<RecordingKit, X> for Constant
     {
         let mut found = Vec::new();
         if let ([_], []) = (actual.rules.as_slice(), actual.unplanned.as_slice())
-            && let [OperatorCall::Rows(rows)] = expansion::calls(&actual.steps)
+            && let [OperatorCall::Rows(rows)] = &actual.steps[..]
         {
-            let args = ryo_operators::operator_catalog::service::arguments(rows);
+            let args = rows.as_ref();
             let columns = args
                 .columns
                 .iter()

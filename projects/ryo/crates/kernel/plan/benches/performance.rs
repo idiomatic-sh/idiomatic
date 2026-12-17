@@ -1,4 +1,6 @@
 //! Replay multi-corpus plan lowering and measure each public operation at two input sizes.
+use crate::graph as setup;
+
 use divan::Divan;
 use ryo_replay::{RecordingKit, ReplayError, Suite};
 use std::io;
@@ -11,11 +13,21 @@ use suites::expansion::{
     PackOutputsReplay, RelationInputsReplay, RuleScopesReplay, SelectConditionsReplay,
 };
 use suites::kind_check::{KindCheckReplay, UnknownKindReplay};
-use suites::lower::{
-    BASE_INPUTS, BaseKeysReplay, BaseProjectionsReplay, CheckKindsReplay, FullJudgment,
-    JudgeReplay, JudgeTarget, LogicalReplay, LowerReplay, NormalizeSelectReplay, QueryPack,
-    ReachableSteps, StepInternerReplay, WidenReplay, WorkerMergeReplay,
-};
+use suites::lower::BASE_INPUTS;
+use suites::lower::BaseKeysReplay;
+use suites::lower::BaseProjectionsReplay;
+use suites::lower::CheckKindsReplay;
+use suites::lower::FullJudgment;
+use suites::lower::JudgeReplay;
+use suites::lower::JudgeTarget;
+use suites::lower::LogicalReplay;
+use suites::lower::LowerReplay;
+use suites::lower::NormalizeSelectReplay;
+use suites::lower::QueryPack;
+use suites::lower::ReachableSteps;
+use suites::lower::StepInternerReplay;
+use suites::lower::WidenReplay;
+use suites::lower::WorkerMergeReplay;
 use suites::operators::OperatorCallsReplay;
 use suites::parsers::ConstantRowsReplay;
 use suites::partition::{
@@ -33,6 +45,10 @@ use suites::typing::{
     SourceTypesReplay, StatementTypesReplay, TypingReplay,
 };
 use suites::typing_sessions::StatementSessionReplay;
+#[path = "../tests/support/typing/builder.rs"]
+mod graph;
+#[path = "../tests/support/operators/builder.rs"]
+pub(crate) mod prepare;
 
 #[path = "../tests/support/lower/builder.rs"]
 mod builder;
@@ -85,10 +101,10 @@ fn replay_core_plans(suite: &mut Suite, subject_dir: &Path) -> Result<(), Replay
         fixtures::service(<FullJudgment as JudgeTarget>::kit(kit))
     })?;
     suite.run_corpus_matrix_with::<PassesReplay<RecordingKit>, _>(subject_dir, |kit| {
-        ryo_plan::factory::new(kit).passes()
+        setup::passes(kit)
     })?;
     suite.run_corpus_matrix_with::<PartitionReplay<RecordingKit>, _>(subject_dir, |kit| {
-        ryo_plan::factory::new(kit).partition()
+        setup::partition(kit)
     })?;
     suite.run_corpus_matrix_with::<ExpansionReplay<RecordingKit>, _>(
         subject_dir,
@@ -105,7 +121,7 @@ fn replay_core_plans(suite: &mut Suite, subject_dir: &Path) -> Result<(), Replay
     suite
         .run_corpus_matrix_with::<TypingReplay<RecordingKit>, _>(subject_dir, fixtures::service)?;
     suite.run_corpus_matrix_with::<SemijoinsReplay, _>(subject_dir, |kit| {
-        ryo_plan::factory::new(kit.at_point("plan.passes.semijoins")).passes()
+        setup::passes(kit.at_point("plan.passes.semijoins"))
     })?;
     suite.run_corpus_matrix_with::<JudgeReplay<ReachableSteps>, _>(subject_dir, |kit| {
         fixtures::service(<ReachableSteps as JudgeTarget>::kit(kit))
@@ -149,9 +165,9 @@ fn replay_partition_and_merge(suite: &mut Suite, subject_dir: &Path) -> Result<(
         )
     })?;
     suite.run_corpus_matrix_with::<KeyedDemandReplay, _>(subject_dir, |kit| {
-        fixtures::service(
-            kit.at_point("ryo_plan::partition::concepts::demand::service::collect_keyed_domains"),
-        )
+        fixtures::service(kit.at_point(
+            "ryo_plan::partition::concepts::partition_demand::service::collect_keyed_domains",
+        ))
     })?;
     suite.run_corpus_matrix_with::<NodeOriginReplay, _>(subject_dir, |kit| {
         fixtures::service(
@@ -208,22 +224,17 @@ fn replay_partition_and_merge(suite: &mut Suite, subject_dir: &Path) -> Result<(
 /// Verify passes and typing across the captured corpora.
 fn replay_passes_and_typing(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<ProbeAnalysisReplay, _>(subject_dir, |kit| {
-        ryo_plan::factory::new(
+        setup::passes(
             kit.at_point("ryo_plan::passes::concepts::reachability::service::find_probes"),
         )
-        .passes()
     })?;
     suite.run_corpus_matrix_with::<AxisExistsReplay, _>(subject_dir, |kit| {
-        ryo_plan::factory::new(
-            kit.at_point("ryo_plan::passes::concepts::axis_marks::service::mark_axes"),
-        )
-        .passes()
+        setup::passes(kit.at_point("ryo_plan::passes::concepts::axis_marks::service::mark_axes"))
     })?;
     suite.run_corpus_matrix_with::<FilterExpressionsReplay, _>(subject_dir, |kit| {
-        ryo_plan::factory::new(
+        setup::passes(
             kit.at_point("ryo_plan::passes::concepts::expressions::service::mark_pushdowns"),
         )
-        .passes()
     })?;
     replay_expansion_components(suite, subject_dir)?;
     suite.run_corpus_matrix_with::<StatementSessionReplay, _>(subject_dir, |kit| {
@@ -236,7 +247,7 @@ fn replay_passes_and_typing(suite: &mut Suite, subject_dir: &Path) -> Result<(),
     })?;
     suite.run_corpus_matrix_with::<StatementTypesReplay, _>(subject_dir, |kit| {
         suites::typing::typing_service(
-            kit.at_point("ryo_plan::typing::concepts::statement_typing::service::run_typing"),
+            kit.at_point("ryo_plan::statement_typing::service::run_typing"),
         )
     })?;
     suite.run_corpus_matrix_with::<CallTypesReplay, _>(subject_dir, |kit| {
@@ -246,7 +257,7 @@ fn replay_passes_and_typing(suite: &mut Suite, subject_dir: &Path) -> Result<(),
     })?;
     suite.run_corpus_matrix_with::<ConditionTypesReplay, _>(subject_dir, |kit| {
         suites::typing::typing_service(
-            kit.at_point("ryo_plan::typing::concepts::conditions::service::check_conditions"),
+            kit.at_point("ryo_plan::typing::concepts::condition_typing::service::check_conditions"),
         )
     })?;
     suite.run_corpus_matrix_with::<SourceTypesReplay, _>(subject_dir, |kit| {
@@ -276,7 +287,7 @@ fn replay_passes_and_typing(suite: &mut Suite, subject_dir: &Path) -> Result<(),
     })?;
     suite.run_corpus_matrix_with::<ReplaceTypesReplay, _>(subject_dir, |kit| {
         suites::typing::typing_service(
-            kit.at_point("ryo_plan::typing::concepts::patterns::service::type_replace"),
+            kit.at_point("ryo_plan::typing::concepts::pattern_typing::service::type_replace"),
         )
     })?;
     Ok(())
@@ -342,22 +353,17 @@ fn main() -> IoResult<()> {
 /// Measure topological classification and both class confinement outcomes.
 fn replay_locality(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<TopologicalReplay, _>(subject_dir, |kit| {
-        ryo_plan::factory::new(
-            kit.at_point("ryo_plan::partition::concepts::classify::service::classify"),
-        )
-        .partition()
+        setup::partition(kit.at_point("ryo_plan::partition::concepts::classify::service::classify"))
     })?;
     suite.run_corpus_matrix_with::<ConfinedClassReplay, _>(subject_dir, |kit| {
-        ryo_plan::factory::new(
+        setup::partition(
             kit.at_point("ryo_plan::partition::concepts::subtree::service::is_local_class"),
         )
-        .partition()
     })?;
     suite.run_corpus_matrix_with::<EscapedClassReplay, _>(subject_dir, |kit| {
-        ryo_plan::factory::new(
+        setup::partition(
             kit.at_point("ryo_plan::partition::concepts::subtree::service::is_local_class"),
         )
-        .partition()
     })?;
     Ok(())
 }

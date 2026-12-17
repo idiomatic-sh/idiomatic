@@ -9,4 +9,3 @@ pub mod pattern_typing;
 pub mod reshape;
 pub mod resolve;
 pub mod select;
-pub mod statement_typing;

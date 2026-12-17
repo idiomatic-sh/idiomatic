@@ -1,29 +1,44 @@
 //! Replay lowering, logical program merging, and typed query judgment across the four corpora.
+
+use crate::builder;
+use crate::fixtures;
+use crate::graph as setup;
+use crate::suites::kind_check;
 use crate::suites::kind_check::CorpusInputs;
-use crate::suites::{kind_check, typing};
-use crate::{builder, fixtures};
+use crate::suites::typing;
 use divan::Bencher;
-use instrumentation::{Instruments, Off};
-use ryo_operators::PlanNodeId;
+use instrumentation::Instruments;
+use instrumentation::Off;
 use ryo_operators::prepare::types::OwnedLogicalProgram;
-use ryo_plan::expansion::service as expansion;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::expansion::types::Steps;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::interface::LowerServicePort;
-use ryo_plan::lower::types::{
-    BindingNumber, JudgedQuery, LowerRequest, Plan, StepNodes, WorkerRule,
-};
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::lower::types::JudgedQuery;
+use ryo_plan::lower::types::LowerRequest;
+use ryo_plan::lower::types::Plan;
+use ryo_plan::lower::types::StepNodes;
+use ryo_plan::lower::types::WorkerRule;
 use ryo_plan::passes::interface::PassesServicePort as _;
 use ryo_relations::description::types::KindVocabularies;
-use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayCase, ReplayError,
-};
-use ryo_ryoql::CheckedQuery;
+use ryo_replay::Capture;
+use ryo_replay::ComponentKit;
+use ryo_replay::Counterexample;
+use ryo_replay::OperationId;
+use ryo_replay::OracleChecks;
+use ryo_replay::Preparation;
+use ryo_replay::RecordingKit;
+use ryo_replay::ReplayCase;
+use ryo_replay::ReplayError;
+use ryo_ryoql::check::types::CheckedQuery;
 use ryo_table::table::types::Count;
 use std::collections::BTreeSet;
 use std::hint;
 use std::marker::PhantomData;
+
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_plan::lower::types::LogicalInputs;
 
 /// Base iteration count for paired Divan growth benchmarks; large size is `4 * BASE_INPUTS`.
 pub(crate) const BASE_INPUTS: u16 = 4;
@@ -170,9 +185,8 @@ where
     }
 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state
-            .service
-            .logical(&state.plan, &state.worker_rules, |_program, nodes| nodes)
+        let logical = state.service.logical(&state.plan, &state.worker_rules);
+        StepNodes::from(logical)
     }
 
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
@@ -387,14 +401,13 @@ pub(crate) fn logical(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayE
     let (worker_rules, _) = builder::build_worker_rules(&plan);
     bencher.bench_local(|| {
         for _iteration in 0..size {
-            let nodes = planner.logical(
-                hint::black_box(&plan),
-                hint::black_box(&worker_rules),
-                |program, map| {
-                    let _program = hint::black_box(program);
-                    map
-                },
-            );
+            let nodes = {
+                let logical =
+                    planner.logical(hint::black_box(&plan), hint::black_box(&worker_rules));
+                let lists = LogicalInputs::from(&logical);
+                let _program = hint::black_box(planner.program(&logical, &lists));
+                StepNodes::from(logical)
+            };
             drop(hint::black_box(nodes));
         }
     });
@@ -710,11 +723,11 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for WidenReplay 
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        state
-            .service
-            .logical(&state.plan, &state.worker_rules, |program, _nodes| {
-                ryo_operators::prepare::service::capture_logical(program)
-            })
+        let logical = state.service.logical(&state.plan, &state.worker_rules);
+        let lists = LogicalInputs::from(&logical);
+        let program = state.service.program(&logical, &lists);
+        ryo_operators::prepare::concepts::logical_program::factory::new(Off)
+            .capture_logical(&program)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -739,7 +752,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for NormalizeSel
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let inputs = kind_check::control_inputs(capture, "controls/direct.ryoql")?;
         let mut before = crate::suites::passes::capture_steps(&inputs)?.pack;
-        ryo_plan::factory::new(Off).passes().mark(&mut before);
+        setup::passes(Off).mark(&mut before);
         Ok(Preparation {
             prepared: (
                 LowerInput {
@@ -770,13 +783,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for NormalizeSel
             _ => &[],
         };
         let (output, input) = expected;
-        builder::verify_scan(
-            "written-scan",
-            "DIRECT-INPUT",
-            input,
-            expansion::calls(before),
-            checks,
-        );
+        builder::verify_scan("written-scan", "DIRECT-INPUT", input, &before[..], checks);
         builder::verify_scan("normalized-scan", "DIRECT-OUTPUT", output, steps, checks);
     }
 }

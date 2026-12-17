@@ -6,7 +6,7 @@ pub(crate) mod constants;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
-pub mod factory;
+pub(crate) mod factory;
 /// Typing interface.
 pub mod interface;
 mod service;

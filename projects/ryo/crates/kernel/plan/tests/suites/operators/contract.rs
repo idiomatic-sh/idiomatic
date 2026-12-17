@@ -1,14 +1,16 @@
 //! A projection keeps authored column order.
-use crate::{fixtures, inputs};
+
+use crate::fixtures;
+use crate::inputs;
 use instrumentation::Off;
 use ryo_plan::operators::interface::OperatorsServicePort;
 
 #[test]
 fn project_preserves_column_order() {
-    let arguments = ryo_plan::factory::new(Off).arguments();
-    let parsers = ryo_plan::factory::new((arguments.clone(), Off)).parsers();
-    let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), Off)).text_ops();
-    let service = ryo_plan::factory::new((arguments, parsers, text, Off)).operator_calls();
+    let arguments = ryo_plan::arguments::factory::new(Off);
+    let parsers = ryo_plan::parsers::factory::new(arguments.clone(), Off);
+    let text = ryo_plan::text_ops::factory::new(arguments.clone(), parsers.clone(), Off);
+    let service = ryo_plan::operators::factory::new(arguments, parsers, text, Off);
     check(&service);
     let query = include_str!("../../fixtures/lower/django/controls/project.ryoql");
     let pack = fixtures::mixed_pack(query, "let refused = ;");

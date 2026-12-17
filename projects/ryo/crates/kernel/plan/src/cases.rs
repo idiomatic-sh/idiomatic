@@ -11,7 +11,7 @@ use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::RelationInput;
 use ryo_ryoql::ryo_ql_syntax::{
     schema::{QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery},
-    types::ModuleText,
+    types::QueryModuleText,
 };
 
 use ryo_relations::description::types::HostedRelation;
@@ -127,7 +127,7 @@ pub(crate) fn check_query_with(
         modules
             .iter()
             .map(|&(id, src)| {
-                QueryModuleSource::try_from(ModuleText {
+                QueryModuleSource::try_from(QueryModuleText {
                     id: id.into(),
                     text: src.into(),
                 })

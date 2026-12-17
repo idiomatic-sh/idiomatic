@@ -1,8 +1,11 @@
 //! Internal helper types for predicate canonicalization.
+
 use rustc_hash::FxHashMap;
 use ryo_operators::compare::types::AliasName;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
 use ryo_operators::compare::types::SourceAlias;
 use ryo_operators::operator_catalog::types::SelectArguments;
 use ryo_operators::steps::types::StepNumber;
@@ -70,3 +73,35 @@ pub(super) struct ConstantRank(pub u8);
 /// Relative ordering of expression variants in canonical predicates.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ExpressionRank(pub u8);
+
+impl From<&PlanConstant> for ConstantRank {
+    /// Stable ordering of constant variants in canonical predicates.
+    fn from(constant: &PlanConstant) -> Self {
+        ConstantRank(match constant {
+            PlanConstant::Absent => 0_u8,
+            PlanConstant::Number(_) => 1_u8,
+            PlanConstant::Text(_) => 2_u8,
+            PlanConstant::List(_) => 3_u8,
+            PlanConstant::Map(_) => 4_u8,
+        })
+    }
+}
+
+impl From<&PlanExpression> for ExpressionRank {
+    /// Stable ordering of expression variants in canonical predicates.
+    fn from(expr: &PlanExpression) -> Self {
+        ExpressionRank(match expr {
+            PlanExpression::Column(_) => 0_u8,
+            PlanExpression::Literal(_) => 1_u8,
+            PlanExpression::Number(_) => 2_u8,
+            PlanExpression::List(_) => 3_u8,
+            PlanExpression::Compare(_) => 4_u8,
+            PlanExpression::In(_) => 5_u8,
+            PlanExpression::NotIn(_) => 6_u8,
+            PlanExpression::Call(_) => 7_u8,
+            PlanExpression::Not(_) => 8_u8,
+            PlanExpression::And(_) => 9_u8,
+            PlanExpression::Or(_) => 10_u8,
+        })
+    }
+}

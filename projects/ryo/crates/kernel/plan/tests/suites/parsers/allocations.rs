@@ -19,8 +19,8 @@ fn decode_rows_within_output_budget() {
         let initial = crate::blocks();
         for _ in 0..n {
             let binding = crate::blocks();
-            let arguments = ryo_plan::factory::new(Off).arguments();
-            let service = ryo_plan::factory::new((arguments, Off)).parsers();
+            let arguments = ryo_plan::arguments::factory::new(Off);
+            let service = ryo_plan::parsers::factory::new(arguments, Off);
 
             assert_eq!(crate::blocks(), binding);
             let (mut given, columns, expected) = inputs::rows();
