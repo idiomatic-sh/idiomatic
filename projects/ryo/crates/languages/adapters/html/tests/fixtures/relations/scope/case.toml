@@ -51,3 +51,10 @@ operation = "fill.scope"
 point = "tree.text.property"
 calls = 12
 counts = {}
+
+[[points]]
+# One encoded row for each independently expected tuple in expected.rs.
+operation = "fill.scope"
+point = "relations.cells.encode-row"
+calls = 2
+counts = {}

@@ -1,10 +1,17 @@
 //! Local test support for the HTML language crate: typed fixture expectations, in-memory
 //! `TableFill` sink, oracle row types, and quiet measuring kit.
 
-use ryo_language::{
-    CellWord, Instruments, Integer, KindBits, MeasurementCount, Offset, OutcomeName, PointName,
-    Position, Relation, TableFill,
-};
+use ryo_language::CellWord;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TableFillServicePort as TableFill;
 
 /// Measuring kit that records nothing, for tests that do not inspect points.
 #[derive(Clone, Copy, Debug, Default)]

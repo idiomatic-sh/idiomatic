@@ -8,11 +8,28 @@ use crate::domain::syntax::types::{Kind, Property};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
 use crate::outbound::syntax::fixtures::contract;
-use ryo_language::{
-    ByteSlice, ByteSpan, Comment, Count, Dictionaries, Element, FieldRequest, FileId, FileSummary,
-    FileTrees, FrozenDictionary, NameText, NodeId, Offset, Position, SourcePath, Symbol, TextBytes,
-    TextId, TreeRead, TreeWrite as _, WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Comment;
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
 use ryo_replay::PointProbe;
 
 type Input = &'static str;
@@ -32,7 +49,7 @@ where
     V: FileViewServicePort<QuietKit>,
 {
     // A known tree keeps the ordered traversal contract independent of the parser layout.
-    let mut sample = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut sample = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut sample, Count::from(3_usize));
     builder.enter_node(1.into(), 0.into(), 0.into());
     builder.token(2.into(), 0.into(), 0.into(), 1.into());
@@ -63,7 +80,7 @@ where
         source: ByteSlice::from(source.as_slice()),
         fields: FieldRequest::Wanted,
     };
-    let mut storage = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut storage = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let writer = TreeRead::writer(&mut storage, Count::from(32_usize));
     contract::read(&contracts::syntax(), writer, &request).expect("HTML syntax");
     let mut scratch = HtmlScratch::default();
@@ -107,7 +124,7 @@ where
         NameText::from(" hi ")
     );
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     assert_eq!(
@@ -125,13 +142,13 @@ fn numbered(scale: u64, file: FileId, at: Position) -> NodeId {
 fn subject(input: Input) -> Value {
     let view = super::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
         1000_u64,
         |scale, file, at| numbered(*scale, file, at),
     );
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let symbol = view.word(&mut words, NameText::from(input));
@@ -146,8 +163,8 @@ fn succeeds() {
     crate::domain::relations::collections::relations::fixtures::contract::check::<Comment>(&answer);
     check(&super::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
         1000_u64,
         |scale, file, at| numbered(*scale, file, at),
     ));

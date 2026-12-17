@@ -3,7 +3,6 @@
 use crate::domain::file_view::types::HtmlFile;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::Prose;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
 
 /// The item the engine's fill of the `prose` relation is registered on.
 pub(super) struct ProseItem<I, V> {
@@ -23,23 +22,12 @@ impl<I, V> ProseItem<I, V> {
     }
 }
 
-impl<I, V> FillItem for ProseItem<I, V>
-where
-    I: Instruments,
-    V: WalkedValuesServicePort<I> + 'static,
-{
-    type Instruments = I;
-    type Relation = Prose;
-    type File<'a> = HtmlFile<'a>;
-
-    ryo_language::fills! {
-        method ProseItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            for row in self.values.prose_rows(file, words){rows.write(row);}
+ryo_language::fills! {
+    ProseItem<I, V: WalkedValuesServicePort<I>> => Prose,
+    file<'f>(HtmlFile<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.values.prose_rows(file, words) {
+            rows.write(row);
         }
+
     }
 }

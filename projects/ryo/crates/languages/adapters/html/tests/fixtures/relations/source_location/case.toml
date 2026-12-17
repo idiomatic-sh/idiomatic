@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "e4e181007c2aecf8ea3a551acb7c132abdc22ed92b33ccf5cc74edc41fe8dac7"
 
 [components]
+"worker.reset" = "src/domain/buffers/service.rs"
 "html.lexical" = "src/outbound/syntax/adapters/swc_html_parser/writer.rs"
 "fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
 
 [operations]
+"worker.reset" = 1
 "html.lexical" = 1
 "fill.source_location" = 1
 
@@ -27,14 +29,30 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"worker.reset" = ["decoded-rows"]
 "html.lexical" = ["decoded-rows"]
 "fill.source_location" = ["decoded-rows"]
 
 [entry_clocks]
+"worker.reset" = "ryo_html::domain::buffers::service::BuffersService.reset_after_file"
 "html.lexical" = "ryo_html::outbound::syntax::adapters::swc_html_parser::writer::service::LexicalWriter.lexical"
 
 [[points]]
 operation = "html.lexical"
 point = "ryo_html::outbound::syntax::adapters::swc_html_parser::writer::service::LexicalWriter.lexical"
 calls = 1
+counts = {}
+
+[[points]]
+operation = "worker.reset"
+point = "ryo_html::domain::buffers::service::BuffersService.reset_after_file"
+calls = 1
+# Reading source locations populates the line index. No offsets may survive the file.
+counts = { remaining_line_offsets = 0, remaining_text_bytes = 0 }
+
+[[points]]
+# One encoded row for each independently expected tuple in expected.rs.
+operation = "fill.source_location"
+point = "relations.cells.encode-row"
+calls = 43
 counts = {}

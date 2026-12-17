@@ -2,21 +2,33 @@
 use super::contract::{self, Cell};
 use super::{conformance, relations};
 use crate::support::contract::FixtureLanguage;
-use ryo_language::{PrimaryFileRole, Relation, SourcePath};
-use ryo_replay::rows::{CapturedPath, PathQuery, RowProvider};
+use ryo_language::Relation;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_replay::rows::{CapturedPath, PathQuery, RowOracle, RowProvider};
 use ryo_replay::{ComponentKit, Counterexample, OperationId, ReplayError, Suite};
 use std::collections::BTreeSet;
 use std::path::Path;
 
 /// Compose the real provider and use its conformance row decoder for one requested relation.
+#[derive(Default)]
 pub(crate) struct Provider;
-impl RowProvider for Provider {
-    type Selection = Relation;
-    type Port = FixtureLanguage;
-    type Cell = Cell;
-    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
+impl Provider {
+    /// Bind the language to the replay recorder.
+    pub(crate) fn open(
+        _family: Self,
+        kit: ComponentKit,
+    ) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, ReplayError>
+    {
         FixtureLanguage::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
+}
+impl RowOracle for Provider {
+    type Selection = Relation;
+    type Cell = Cell;
     fn expected(selection: Relation, _file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
         relations::catalog_fixtures()
             .into_iter()
@@ -24,8 +36,12 @@ impl RowProvider for Provider {
             .map(|fixture| fixture.expected.reading.rows)
             .ok_or_else(|| ReplayError::new("missing relation oracle"))
     }
+}
+impl<W: WalkEngineServicePort, P: LinkedServicePort> RowProvider<LanguageConnection<W, P>>
+    for Provider
+{
     fn read(
-        port: &FixtureLanguage,
+        port: &LanguageConnection<W, P>,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
@@ -49,8 +65,9 @@ impl RowProvider for Provider {
 pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     let root = Path::new(manifest_dir).join("tests/fixtures/relations");
     let mut suite = Suite::from_env(std::io::stdout())?;
-    suite.run::<CapturedPath<ProjectRole>>(
+    suite.run_with::<CapturedPath<ProjectRole, _>, _>(
         Path::new(manifest_dir).join("tests/fixtures/paths/case.toml"),
+        ryo_replay::rows::bind(Provider::open),
     )?;
     ryo_replay::vocabulary_case!(
         suite,
@@ -98,19 +115,30 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         Scope at "ryo_html::domain::walked_values::service::WalkedValuesService.scope_rows" => ("rows.scope", "scope", "input.html"),
         Reference at "ryo_html::domain::walked_values::service::WalkedValuesService.reference_rows" => ("rows.reference", "reference", "input.html"),
     );
+
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SourceLocation at "ryo_html::domain::buffers::service::BuffersService.reset_after_file" => ("worker.reset", "source_location", "input.html"),
+    );
     suite.finish()
 }
 
 /// The project reader decides whether an explicit path is source or configuration.
 struct ProjectRole;
-impl PathQuery for ProjectRole {
+impl<W: WalkEngineServicePort, P: LinkedServicePort> PathQuery<LanguageConnection<W, P>>
+    for ProjectRole
+{
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("project.primary_role");
     const POINT: &'static str =
         "ryo_html::inbound::use_cases::project::use_case::ProjectContract.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(port: &FixtureLanguage, path: &str) -> &'static str {
-        match port.project().primary_role(SourcePath::from(path)) {
+    fn classify(port: &LanguageConnection<W, P>, path: &str) -> &'static str {
+        match port
+            .as_ref()
+            .project
+            .as_ref()
+            .primary_role(SourcePath::from(path))
+        {
             PrimaryFileRole::Configuration => "configuration",
             PrimaryFileRole::Source => "source",
         }

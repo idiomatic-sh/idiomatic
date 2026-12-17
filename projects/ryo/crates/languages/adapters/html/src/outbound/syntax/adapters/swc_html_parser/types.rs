@@ -2,7 +2,8 @@
 
 use crate::domain::syntax::types::Property;
 use crate::domain::tokens::types::Token;
-use ryo_language::{NameText, Offset};
+use ryo_language::NameText;
+use ryo_language::Offset;
 
 /// One compact lexical token recorded while the parser consumes the tokenizer stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

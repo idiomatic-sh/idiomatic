@@ -1,7 +1,8 @@
 //! Contract for resolving HTML document URLs against `<base href>` or the file path.
 
 use super::types::{LinkTarget, Targeting, Whose};
-use ryo_language::{SourcePath, WrittenTarget};
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::SourcePath;
 
 /// Operations computing a document's effective base and resolving written URLs.
 pub(crate) trait BasesServicePort {

@@ -1,10 +1,16 @@
 //! Contract for reading a walked HTML `FileColumns`, properties, spans, and interned symbols.
 use super::types::{HtmlFile, HtmlScratch};
 use crate::domain::syntax::types::{Kind, Property};
-use ryo_language::{
-    ByteSpan, Dictionary, FileColumns, FileId, Instruments, NameText, NodeId, Position, Symbol,
-    WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::connection::types::WalkRequest;
 
 /// Operations reading a walked HTML `FileColumns` and converting cells for relation fills.
 pub(crate) trait FileViewServicePort<I>

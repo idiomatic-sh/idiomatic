@@ -4,11 +4,24 @@ use super::types::{HtmlFile, HtmlScratch, ViewPorts};
 use crate::domain::syntax::constants::{EMPTY, TARGET_PROPERTY};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Property};
-use ryo_language::{
-    ByteSpan, Dictionaries, Dictionary, Element, FileColumns, FileId, FileSummary, Instruments,
-    NameText, NodeId, PointName, Position, PropertyId, PropertyText, Symbol, TextBytes, TreeLookup,
-    WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::PropertyId;
+use ryo_language::PropertyText;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::connection::types::WalkRequest;
 
 /// Reads the completed tree and converts node positions for a worker.
 #[derive(Clone, Debug)]

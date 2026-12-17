@@ -5,9 +5,13 @@ use super::constants::{
 };
 use super::interface::BasesServicePort;
 use super::types::{Base, BasePath, LinkTarget, RelativePathShape, Targeting, Whose};
-use ryo_language::{
-    Instruments, NameText, PointName, SourcePath, TargetReach, Targets, WrittenTarget,
-};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as Targets;
+use ryo_language::author::concepts::targets::types::TargetReach;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::SourcePath;
 
 /// Resolve document bases and links with their selected policies.
 #[derive(Debug)]

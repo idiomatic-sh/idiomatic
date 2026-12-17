@@ -69,3 +69,10 @@ operation = "fill.reference"
 point = "tree.text.property"
 calls = 58
 counts = {}
+
+[[points]]
+# One encoded row for each independently expected tuple in expected.rs.
+operation = "fill.reference"
+point = "relations.cells.encode-row"
+calls = 7
+counts = {}

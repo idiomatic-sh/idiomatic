@@ -5,24 +5,50 @@ use super::fixtures;
 use super::fixtures::{CountingKit, FillProbe, FillSummary, UnsupportedNamedVisitor};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
-use crate::domain::file_view::types::HtmlScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase as _};
-use ryo_language::{
-    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldCode, FieldRequest, FileId,
-    FileRelation, FileTrees, FillExtent, Fillers, Flag, KindBits, LanguageNaming, NameRef,
-    NameText, NoteRequest, Recognition, Relation, SourcePath, Symbols, TextCarriage, TreeRead,
-    VisitRequest, WalkError, WalkRequest, WalkVocabulary, WordRequest,
-};
+use crate::lib_test::observe::Observe as _;
+use ryo_language::AbsenceCause;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::KindBits;
+use ryo_language::NameRef;
+use ryo_language::NameText;
+use ryo_language::Relation;
+use ryo_language::TextCarriage;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use std::sync::atomic::Ordering;
 use strum::IntoEnumIterator as _;
 
-/// Scenarios exercised against `WalkUseCase` and `Fillers`.
+/// Scenarios exercised against `WalkUseCase` and `FillersServicePort`.
 #[derive(Clone, Copy, Debug)]
 enum Given {
     /// The caller can select a file that the native language would skip.
@@ -144,26 +170,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// Runs `spells` for a concrete `Fillers` implementation.
+/// Runs `spells` for a concrete `FillersServicePort` implementation.
 fn spells_for<W>(walk: &W, kind: KindBits) -> TextCarriage
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     walk.spells(kind)
 }
 
-/// Runs `vocabulary` for a concrete `Fillers` implementation.
+/// Runs `vocabulary` for a concrete `FillersServicePort` implementation.
 fn vocabulary_for<W>(walk: &W) -> WalkVocabulary
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     walk.vocabulary()
 }
 
-/// Runs `coverage` for a concrete `Fillers` implementation.
+/// Runs `coverage` for a concrete `FillersServicePort` implementation.
 fn coverage_for<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     walk.coverage(relation)
 }
@@ -182,7 +208,7 @@ fn probe_unsupported_named<W>(
     unknown: FileRelation,
 ) -> Result<&'static str, WalkError>
 where
-    W: WalkProviderServicePort<Instruments = QuietKit, Scratch = HtmlScratch>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.html"),
@@ -190,15 +216,15 @@ where
         source: ByteSlice::from(b"<p>hi</p>".as_slice()),
         fields: FieldRequest::Wanted,
     };
-    let mut scratch = HtmlScratch::default();
-    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut scratch = instance.parser_scratch();
+    let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
         unknown,
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, tree, &mut scratch, &mut visitor).walk(request)?;
+    W::UseCase::from((instance, tree, &mut scratch, &mut visitor)).walk(request)?;
     if visitor.unsupported == Flag::Raised {
         Ok("unsupported")
     } else {
@@ -221,7 +247,7 @@ fn classify_fill(summary: &FillSummary) -> &'static str {
 /// Verifies that the numbered walk wrapper refuses non-HTML paths under `LanguageNaming::Detected`.
 fn probe_declines_other_path() -> Result<&'static str, WalkError> {
     let linked = contracts::linked().map_err(|_err| WalkError::Library)?;
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.as_ref().open();
     let mut symbols = Symbols::default();
     reader.visit(
         VisitRequest {
@@ -249,7 +275,7 @@ fn probe_error_closes_span() -> &'static str {
     let result = FillProbe::new(
         &bad,
         storage.clone(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(storage.clone())),
+        FileTrees::empty(&ryo_provider_fixtures::trees(storage.clone())),
     )
     .fill(
         SourcePath::from("sample.html"),
@@ -274,7 +300,7 @@ fn probe_error_closes_span() -> &'static str {
 /// Checks that `vocabulary` names every kind and field at its numeric code.
 fn probe_vocabulary<W>(instance: &W) -> &'static str
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     let vocab = vocabulary_for(instance);
     let kinds_ok = syntax_types::kinds().all(|kind| {
@@ -333,7 +359,7 @@ fn probe_demand_columns() -> Result<&'static str, WalkError> {
     let summary = FillProbe::new(
         &contracts::worker(kit.clone(), kit.clone()),
         kit.clone(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone())),
+        FileTrees::empty(&ryo_provider_fixtures::trees(kit.clone())),
     )
     .fill(
         SourcePath::from("sample.html"),
@@ -363,7 +389,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let Ok(linked) = contracts::linked() else {
                 return Ok("link-failed");
             };
-            let _reader = linked.walk().open();
+            let _reader = linked.as_ref().walk.as_ref().open();
             Ok("opened")
         }
         Given::Spells => {
@@ -400,7 +426,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
             let summary = FillProbe::new(
                 &instance,
                 QuietKit,
-                FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+                FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
             )
             .fill(
                 SourcePath::from("sample.html"),
@@ -424,7 +450,7 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
                 FillProbe::new(
                     &bad,
                     QuietKit,
-                    FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit)),
+                    FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
                 )
                 .fill(
                     SourcePath::from("sample.html"),
