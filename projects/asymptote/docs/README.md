@@ -196,6 +196,8 @@ crates/core/src/lint.rs:88:5: cargo-clippy/clippy::needless_pass_by_value: this 
 2 new, 0 resolved
 ```
 
+When a `new` line-fingerprinted finding and a `resolved` record share the same `(tool, rule, path, level, standing)` (because editing or wrapping the line, editing an inline comment, or renaming its enclosing item changed the line's fingerprint), `check` prints a `note:` before the summary line (and annotates the matching lines under `--format github`): for an in-source ignore, `asymptote down` re-keys it directly; for a baselined finding, fix it, keep the baselined line unchanged, or re-baseline with `asymptote up --reason <why>` and `asymptote down`. Ignore syntax and scope are defined by each underlying tool (for example, Tastemaker scopes an inline `// ignore:` to that single line — where editing the comment also shifts the line's fingerprint — whereas a `// ignore:` on its own line covers the entire next item).
+
 The summary line goes on with `, <n> unjudged: a tool did not run, or a rule was not evaluated` when records could not
 be judged, and with `; perf: <n> regressed, <n> unseeded, <n> improved, <n> resolved, <n> held` when a perf tool
 measured. A tool that failed is said on stderr, `<tool>: failed: <why>`, in every format and under `--quiet` too.
@@ -318,7 +320,7 @@ so snapshots stay one in 64 operations. `--plan` previews planned additions or c
 anything; `-n` (`--dry-run`) says on stderr what either would write and writes nothing.
 
 `down` also records each new finding an in-source ignore suppresses, as a suppressed record whose reason is
-`ignored in the source`: a finding fixed or ignored in the source with its reason is resolved.
+`ignored in the source`: a finding fixed or ignored in the source with its reason is resolved, and an existing in-source ignore whose line fingerprint shifted is re-keyed in one `down` operation without `asymptote up --reason`.
 
 `up` refuses a finding outside the workspace, `cannot accept a finding outside the workspace: <path>`: a path that is
 absolute, climbs out of the product, or leads out of it through a link, which `check` names by where it leads.
