@@ -94,10 +94,20 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 **Provider migration · 2026-12-17**
 
-- Full workspace scan at `7596c71bb` recorded 5,497 findings and 12 suppressions. Against the earlier 4,669, 44 test-import findings disappeared and the new provider checks added 872. Language interface, compiler and kernel had zero findings. The remaining work was 2,744 provider findings, 1,219 in Engine, 851 in workflows and 683 at the edges. This is an intermediate baseline before the latest rule corrections.
-- Local evidence at `c40616d6b` covers 328 shared and 403 Ryo definitions. The empty-enum rule correction removed four Go type-only findings and retained both concrete scratch selections. The contract role rejects local modules and aliases that shadow dependency names.
-- A Go integration run passed 806 replay checks after moving reader timing to the provider declaration. Recheck after the worker changes. The replay runner now loads expected rows independently of the selected port. Verify the final provider from the actual stack before counting it as migrated.
-- Both reviewers checked the implementation changes. Keep remote CI separate from package evidence. Recheck the full workspace and report the net changes after integrating the provider assets.
+| Open PR | Local verification |
+|---|---|
+| [Provider rules #1147](https://github.com/idiomatic-sh/idiomatic/pull/1147) | A disposable CSS copy rejected a substitute reader macro, an aliased production fixture import and a direct kernel import. |
+| [Language bindings #1148](https://github.com/idiomatic-sh/idiomatic/pull/1148) | 277 unit, six allocation, 19 contract and 33 UI cases, one doctest, 48 component operations and 124 audited captures. Moving the same measurement to the dispatcher failed the caller-location test. |
+| [Typed runner #1149](https://github.com/idiomatic-sh/idiomatic/pull/1149) | 93 unit tests, three integration tests and two doctests. The oracle loads independently before opening the selected port. Root CI caught dependencies from the shared runner to the kernel. Ryo now owns that wiring. |
+| [Fixture package #1150](https://github.com/idiomatic-sh/idiomatic/pull/1150) | Closed spec and workspace scenarios, strict Clippy, collector regression and README doctest passed. The package is unpublished. Renaming the dependency cannot bypass the runtime or build restrictions. |
+| [Go #1151](https://github.com/idiomatic-sh/idiomatic/pull/1151) | 80 unit tests, integration checks, 74 selected component operations and 74 audited captures. The reset test checks retained capacity. Skipping the selected reset left two strings where the test expected one. |
+| [CSS #1152](https://github.com/idiomatic-sh/idiomatic/pull/1152) | 25 unit tests, five integration tests, 22 operations and 22 audited captures. Skipping reset retained 17 decoded bytes and two spans and failed the replay. |
+| [JSON #1153](https://github.com/idiomatic-sh/idiomatic/pull/1153) | 25 unit tests, integration checks, 20 operations and 20 audited captures. Skipping reset left two decoded bytes and two spans and failed the replay. |
+
+- **Local evidence.** Go, CSS and JSON passed focused TM with zero findings and suppressions, strict Clippy, tests, README examples and replay controls. Removing the owned return guarantee failed each borrowed-selector doctest. Go and JSON now require complete answers on every column reuse sample, as CSS already did. Claude Code Opus and Agy Neon reviewed the changes.
+- **Workspace evidence.** The expanded provider checks raised the earlier 4,669 findings to 5,497 at `7596c71bb`, 5,773 at `bd4cf62a1` and 5,800 at `f5a58714d`. A full scan at `645a99b70` removed 411 findings and added 50, leaving **5,439 findings and 12 suppressions**. This predates the final Go fixture fix and JSON migration. Of the additions, 21 are missing fixture dependencies, four are Go fixture calls and 25 concern construction in Go and CSS factories. See the [cross-crate reproduction](TASTEMAKER.md#asset-bugs). Keep the raw counts until a new scan replaces them.
+- **Remote evidence.** Root checks passed on #1147–#1153 through the JSON implementation at `cadcc07e4`. Full Ryo CI is still open, including downstream callers. Recheck the exact stack tip before declaring a provider migrated.
+- **Next.** Finish HTML, Markdown, TOML, Python, Rust and TypeScript against the same host. Recheck factory ownership across providers before moving through Engine, Query and the edges. Hold performance work until enforcement passes.
 
 **Compiler and provider boundaries · 2026-12-17**
 
