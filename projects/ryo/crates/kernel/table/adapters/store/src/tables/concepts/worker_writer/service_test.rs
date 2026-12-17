@@ -170,42 +170,42 @@ where
     // Use separate writers so each publication depends on one command only.
     let before_single = service.open_pooled(&prepared, two);
     let empty_single = before_single.finish();
-    assert_eq!(RowCount::from(&empty_single), empty);
+    assert_eq!(RowCount::from(&*empty_single), empty);
     let mut single = service.open_pooled(&prepared, two);
     single.row(&[single_word]);
     let single_table = single.finish();
-    assert_eq!(RowCount::from(&single_table), one);
+    assert_eq!(RowCount::from(&*single_table), one);
     assert_eq!(reader.open(&single_table).cell(first, column), single_word);
 
     let before_selected = service.open_pooled(&prepared, two);
     let empty_selected = before_selected.finish();
-    assert_eq!(RowCount::from(&empty_selected), empty);
+    assert_eq!(RowCount::from(&*empty_selected), empty);
     let mut selected = service.open_pooled(&prepared, two);
     selected.gather([gathered_words.into_iter()].into_iter(), two);
     let gathered = selected.finish();
-    assert_eq!(RowCount::from(&gathered), two);
+    assert_eq!(RowCount::from(&*gathered), two);
     let view = reader.open(&gathered);
     assert_eq!(view.cell(first, column), gathered_words[0]);
     assert_eq!(view.cell(1.into(), column), gathered_words[1]);
 
     let before_appended = service.open_pooled(&prepared, two);
     let empty_appended = before_appended.finish();
-    assert_eq!(RowCount::from(&empty_appended), empty);
+    assert_eq!(RowCount::from(&*empty_appended), empty);
     let mut appended = service.open_pooled(&prepared, two);
     appended.append([[tail].into_iter()].into_iter(), one);
     let appended_table = appended.finish();
-    assert_eq!(RowCount::from(&appended_table), one);
+    assert_eq!(RowCount::from(&*appended_table), one);
     assert_eq!(reader.open(&appended_table).cell(first, column), tail);
 
     let width = Count::from(0);
     let copied_cells = vec![5_u64.into()];
     let before_prefix = service.open_prefix(&prepared, width, one);
     let empty_prefix = before_prefix.finish();
-    assert_eq!(RowCount::from(&empty_prefix), empty);
+    assert_eq!(RowCount::from(&*empty_prefix), empty);
     let mut prefix = service.open_prefix(&prepared, width, one);
     TableWriteServicePort::column(&mut prefix, copied_cells);
     let prefix_table = prefix.finish();
-    assert_eq!(RowCount::from(&prefix_table), one);
+    assert_eq!(RowCount::from(&*prefix_table), one);
     assert_single_column(&prefix_table, CellWord::from(5_u64), Count::from(0));
     let empty_column = Vec::<CellWord>::new();
     assert_eq!(service.open_retained(&prepared, two).take(), empty_column);
@@ -216,11 +216,11 @@ where
     cells.push(4_u64.into());
     let before_retained = service.open_retained(&prepared, two);
     let empty_retained = before_retained.finish();
-    assert_eq!(RowCount::from(&empty_retained), empty);
+    assert_eq!(RowCount::from(&*empty_retained), empty);
     let mut retained = service.open_retained(&prepared, two);
     TableFillServicePort::column(&mut retained, cells);
     let retained_table = retained.finish();
-    assert_eq!(RowCount::from(&retained_table), one);
+    assert_eq!(RowCount::from(&*retained_table), one);
     assert_single_column(&retained_table, CellWord::from(4_u64), Count::from(2));
     let submitted = vec![single_word];
     let blank = service.open_filler(&prepared);

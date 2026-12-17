@@ -7,7 +7,7 @@ use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::schema::Shape;
 
 /// Bind an immutable block for cross-worker reads.
-pub(crate) fn new<I>(
+pub fn new<I>(
     shape: Shape,
     rows: Box<[LocatedAnswer]>,
     kit: &I,

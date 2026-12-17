@@ -7,6 +7,7 @@ use crate::tables::types_test;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::pack_tables::interface::PackTablesServicePort as _;
+use ryo_table::row_lookup::interface::FilePostingsServicePort;
 use ryo_table::row_lookup::interface::RowLookupServicePort;
 use ryo_table::row_lookup::types::{ColumnIndex, IndexKey, IndexSpare};
 use ryo_table::table::interface::TableServicePort as _;
@@ -177,12 +178,12 @@ fn check(service: &impl KeptIndexesServicePort) {
     let keys = [5_u64, 7, 5].map(IndexKey::from);
     assert_eq!(
         service.get_or_build(&kept, 2.into(), keys.into_iter()),
-        None
+        Err(2.into())
     );
     let expected = types_test::table().row_lookup().build(keys.into_iter());
     assert_eq!(
         service.get_or_build(&kept, 1.into(), keys.into_iter()),
-        Some(&expected)
+        Ok(&expected)
     );
     let index = service
         .get_or_build(&kept, 1.into(), keys.into_iter())
@@ -209,16 +210,10 @@ impl<L: RowLookupServicePort> RowLookupServicePort for ObservedLookup<L> {
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
         self.lookup.build(keys)
     }
-    fn build_in(
-        &self,
-        buffers: &mut IndexSpare,
-        keys: impl ExactSizeIterator<Item = IndexKey>,
-    ) -> ColumnIndex {
-        self.lookup.build_in(buffers, keys)
-    }
-    fn recycle_in(&self, buffers: &mut IndexSpare, index: ColumnIndex) -> Count {
-        self.lookup.recycle_in(buffers, index)
-    }
+    type File<'a>
+        = ObservedFile<'a, L>
+    where
+        Self: 'a;
     fn get<'a>(&self, index: &'a ColumnIndex, key: IndexKey) -> MatchedRows<'a> {
         self.lookup.get(index, key)
     }
@@ -240,7 +235,7 @@ fn each_storage_owner_returns_its_postings_once_on_final_release() {
         lookup: services.clone().row_lookup(),
         returns: Arc::clone(&returns),
     };
-    let factory = crate::factory::new(
+    let factory = types_test::graph::bind(
         types_test::pool::new(Off),
         services.clone().row_key(),
         lookup,
@@ -295,5 +290,23 @@ fn each_storage_owner_returns_its_postings_once_on_final_release() {
             drop(bound);
         }
         assert_eq!(history(), vec![retained; prior.len() + 1]);
+    }
+}
+
+/// Delegate each file session to the selected lookup.
+struct ObservedFile<'a, L: RowLookupServicePort + 'a>(L::File<'a>);
+impl<'a, L: RowLookupServicePort> From<(&'a ObservedLookup<L>, &'a mut IndexSpare)>
+    for ObservedFile<'a, L>
+{
+    fn from((lookup, spare): (&'a ObservedLookup<L>, &'a mut IndexSpare)) -> Self {
+        Self(L::File::from((&lookup.lookup, spare)))
+    }
+}
+impl<L: RowLookupServicePort> FilePostingsServicePort for ObservedFile<'_, L> {
+    fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
+        self.0.build(keys)
+    }
+    fn give_back(&mut self, index: ColumnIndex) -> Count {
+        self.0.give_back(index)
     }
 }

@@ -6,7 +6,7 @@ use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort;
 
 /// Open a view by cloning only the shared handles.
-pub(crate) fn new<I>(
+pub fn new<I>(
     block: &PackedTable,
     kit: &I,
 ) -> impl PackedReaderServicePort + StoredReadServicePort + use<I>

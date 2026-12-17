@@ -20,20 +20,20 @@ pub(crate) struct RoomId(pub u128);
 
 /// Monotonic room-scoped sequence stamp minted by a `WorkerRoom`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct RoomStamp {
+pub struct RoomStamp {
     /// Worker room that minted this stamp.
-    pub room: RoomId,
+    pub(crate) room: RoomId,
     /// Monotonic sequence number within `room`.
-    pub seq: SequenceNumber,
+    pub(crate) seq: SequenceNumber,
 }
 
 /// Half-open `[start, end)` range of matching entries inside one piece column posting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct PiecePostingBounds {
     /// Inclusive lower bound in the posting order.
-    pub start: Count,
+    pub(crate) start: Count,
     /// Exclusive upper bound in the posting order.
-    pub end: Count,
+    pub(crate) end: Count,
 }
 
 /// Whether a posting binary search finds the inclusive lower bound or exclusive upper bound.
@@ -56,61 +56,61 @@ pub(crate) enum Posting {
 
 /// A packed table as one worker store reads it, keeping first-probe postings for the store's life.
 #[derive(Debug)]
-pub(crate) struct PieceBlock {
+pub struct PieceBlock {
     /// Stable domain identifier of the `PackedTable` backing this piece block.
-    pub packed_id: PackedId,
+    pub(crate) packed_id: PackedId,
     /// Canonical interned shape of this packed piece.
-    pub shape: Shape,
+    pub(crate) shape: Shape,
     /// Number of rows in this piece.
-    pub rows: RowCount,
+    pub(crate) rows: RowCount,
     /// Home file ordinal for piece pruning.
-    pub home: HomeFile,
+    pub(crate) home: HomeFile,
     /// Shared compact per-column word storage with stable `WordsId`s.
-    pub columns: Arc<[Arc<StoredWords>]>,
+    pub(crate) columns: Arc<[Arc<StoredWords>]>,
     /// Lazily built per-column postings (`OnceCell` per column avoids holding any `RefCell` across callbacks).
-    pub postings: OnceCell<Box<[OnceCell<Posting>]>>,
+    pub(crate) postings: OnceCell<Box<[OnceCell<Posting>]>>,
     /// Lazily built identity row ordinals (`0..rows`) for `rows_of` on constant, sequence, or ordered columns.
-    pub identity_rows: OnceCell<Box<[RowNumber]>>,
+    pub(crate) identity_rows: OnceCell<Box<[RowNumber]>>,
 }
 
 /// Reusable scratch buffers for `WorkerTablesServicePort::distinct`.
 #[derive(Debug, Default)]
-pub(crate) struct DistinctScratch {
+pub struct DistinctScratch {
     /// Seen words for single-column distinct.
-    pub seen: FxHashSet<CellWord>,
+    pub(crate) seen: FxHashSet<CellWord>,
     /// Row sort order for multi-column distinct.
-    pub order: Vec<RowNumber>,
+    pub(crate) order: Vec<RowNumber>,
     /// Surviving distinct row ordinals.
-    pub kept: Vec<RowNumber>,
+    pub(crate) kept: Vec<RowNumber>,
 }
 
 /// Shared worker-local state held behind one `Rc` across a `Store` and its tables.
 #[derive(Debug, Default)]
-pub(crate) struct WorkerRoom {
+pub struct WorkerRoom {
     /// Unique 128-bit identity for this worker room.
-    pub room_id: RoomId,
+    pub(crate) room_id: RoomId,
     /// Monotonic sequence counter minting stable packed, table, and population IDs within this room.
-    pub next_id: Cell<SequenceNumber>,
+    pub(crate) next_id: Cell<SequenceNumber>,
     /// Weak cache of live `PieceBlock` instances keyed by stable `PackedId` so released populations
     /// drop their piece postings and column references immediately.
-    pub piece_blocks: RefCell<FxHashMap<PackedId, Weak<PieceBlock>>>,
+    pub(crate) piece_blocks: RefCell<FxHashMap<PackedId, Weak<PieceBlock>>>,
     /// Cached canonical empty `PackedTable` blocks keyed by content-hashed `Shape`.
-    pub empty_packs: RefCell<FxHashMap<SchemaHash, Vec<EmptyPackEntry>>>,
+    pub(crate) empty_packs: RefCell<FxHashMap<SchemaHash, Vec<EmptyPackEntry>>>,
     /// Content-hashed schema interner for transfer and receipt.
-    pub schemas: RefCell<SchemaInterner>,
+    pub(crate) schemas: RefCell<SchemaInterner>,
     /// Reusable scratch for `WorkerTablesServicePort::distinct`.
-    pub distinct: RefCell<DistinctScratch>,
+    pub(crate) distinct: RefCell<DistinctScratch>,
     /// Reusable sorted key scratch vectors returned when the last `DistinctKeys` clone drops.
-    pub key_scratch: RefCell<Vec<Vec<CellWord>>>,
+    pub(crate) key_scratch: RefCell<Vec<Vec<CellWord>>>,
 }
 
 /// One cached empty `PackedTable` sharing its immutable schema, stable ID, and empty column slice.
 #[derive(Debug)]
 pub(crate) struct EmptyPackEntry {
     /// Stable domain identifier shared by repeated empty packs of this shape.
-    pub id: PackedId,
+    pub(crate) id: PackedId,
     /// Interned canonical shape of the empty packed block.
-    pub shape: Shape,
+    pub(crate) shape: Shape,
     /// Shared all-null constant column slice with stable `WordsId`s.
-    pub columns: Arc<[Arc<StoredWords>]>,
+    pub(crate) columns: Arc<[Arc<StoredWords>]>,
 }

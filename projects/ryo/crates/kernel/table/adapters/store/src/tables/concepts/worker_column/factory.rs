@@ -4,7 +4,7 @@ use super::service::WorkerColumnService;
 use instrumentation::Instruments;
 
 /// Bind dependencies to read and lazily translate borrowed provider data.
-pub(crate) fn new<I>(instruments: I) -> impl WorkerColumnServicePort
+pub fn new<I>(instruments: I) -> impl WorkerColumnServicePort
 where
     I: Instruments,
 {

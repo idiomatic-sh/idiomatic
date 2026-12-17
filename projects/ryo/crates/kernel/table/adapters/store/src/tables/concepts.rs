@@ -1,35 +1,35 @@
-//! Private sub-concepts decomposing the store's tables implementation.
+//! Components selected by the caller when opening a worker store.
 
 /// Borrow submitted answers and the two trailing location columns.
-pub(crate) mod answer_reader;
+pub mod answer_reader;
 /// Packed answer rows reported per rule and file.
-pub(crate) mod answer_rows;
+pub mod answer_rows;
 /// Bind an answer location to each submitted row.
-pub(crate) mod answer_writer;
+pub mod answer_writer;
 /// Row deduplication and sorted unique-key iteration.
-pub(crate) mod distinct;
+pub mod distinct;
 /// Lazy per-column index storage and lookup.
-pub(crate) mod kept_indexes;
+pub mod kept_indexes;
 /// Multi-piece population assembly, routing, and equality.
-pub(crate) mod packed_population;
+pub mod packed_population;
 /// Sendable packed table blocks and schema interning.
-pub(crate) mod packed_table;
+pub mod packed_table;
 /// Narrow word-encoding variants for packed columns.
-pub(crate) mod packed_words;
+pub mod packed_words;
 /// Worker-local prepared step shapes and fill spares.
-pub(crate) mod prepared_shape;
+pub mod prepared_shape;
 /// Worker-local store and `PackTablesServicePort` implementation.
-pub(crate) mod store;
+pub mod store;
 /// `Copy` column cursors and lent-column translation cache.
-pub(crate) mod worker_column;
+pub mod worker_column;
 /// `Copy` table readers, piece iterators, and raw fill readers.
-pub(crate) mod worker_reader;
+pub mod worker_reader;
 /// Worker-local shared room and cached piece postings.
-pub(crate) mod worker_room;
+pub mod worker_room;
 /// Worker-local table handle and storage variants.
-pub(crate) mod worker_table;
+pub mod worker_table;
 /// Table writers, language fillers, and validated fills.
-pub(crate) mod worker_writer;
+pub mod worker_writer;
 
 /// Positional reads over a packed block.
-pub(crate) mod packed_reader;
+pub mod packed_reader;

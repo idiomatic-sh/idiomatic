@@ -7,6 +7,7 @@ use crate::tables::concepts::worker_column::interface::WorkerColumnServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort;
 use instrumentation::Instruments;
 use ryo_table::column_pool::interface::ColumnPoolServicePort;
+use std::ops::Deref;
 
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
@@ -15,7 +16,9 @@ use ryo_table::table::types::RowCount;
 use std::rc::Rc;
 
 /// Manage table lifetimes and their worker-local resources.
-pub(crate) trait WorkerTableServicePort: Sized {
+pub trait WorkerTableServicePort: Sized {
+    /// Worker-owned lease whose final release returns storage.
+    type Table: Clone + Deref<Target = WorkerTable<Self>>;
     /// Configured worker-bound column pool.
     type Pool: ColumnPoolServicePort;
     /// Instrumentation shared by this worker.
@@ -39,7 +42,7 @@ pub(crate) trait WorkerTableServicePort: Sized {
         shape: Shape,
         rows: RowCount,
         columns: Vec<Vec<CellWord>>,
-    ) -> WorkerTable<Self>;
+    ) -> Self::Table;
     /// Publish columns with their existing retention charge.
     fn wrap_owned_with_retained(
         self: &Rc<Self>,
@@ -47,11 +50,11 @@ pub(crate) trait WorkerTableServicePort: Sized {
         rows: RowCount,
         columns: Vec<Vec<CellWord>>,
         retained_cells: Count,
-    ) -> WorkerTable<Self>;
+    ) -> Self::Table;
     /// Share validated provider data without copying it.
-    fn wrap_filled(self: &Rc<Self>, filled: Rc<FilledInner>) -> WorkerTable<Self>;
+    fn wrap_filled(self: &Rc<Self>, filled: Rc<FilledInner>) -> Self::Table;
     /// Publish a collection of files for lazy reading.
-    fn wrap_population(self: &Rc<Self>, population: Population) -> WorkerTable<Self>;
+    fn wrap_population(self: &Rc<Self>, population: Population) -> Self::Table;
     /// Borrow the worker-bound column pool.
     fn pool(&self) -> &Self::Pool;
     /// Access this worker’s instrumentation.
@@ -70,7 +73,7 @@ pub(crate) trait WorkerTableServicePort: Sized {
 /// the last handle gives columns back through `P::give` (or to its `PreparedShape` spare).
 ///
 #[derive(Debug)]
-pub(crate) struct WorkerTable<C: WorkerTableServicePort> {
+pub struct WorkerTable<C> {
     /// Shared inner table state (`None` only during `Drop`).
     pub(crate) inner: Option<Rc<WorkerTableInner<C>>>,
 }

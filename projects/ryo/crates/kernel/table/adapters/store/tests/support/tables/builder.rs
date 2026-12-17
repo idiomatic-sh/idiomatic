@@ -282,8 +282,12 @@ where
 
 /// Keep these timings independent of a particular production pooling policy.
 pub(crate) fn stores(kit: impl Instruments) -> impl TablesServicePort + Clone + Send {
-    let table = ryo_table::factory::new(kit.clone(), IndexSpare::default());
-    ryo_store::factory::new(
+    let table = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_key::factory::new(kit.clone()),
+        ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default()),
+    );
+    crate::graph::bind(
         crate::pool::new(kit.clone()),
         table.clone().row_key(),
         table.clone().row_lookup(),

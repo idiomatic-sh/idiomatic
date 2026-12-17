@@ -16,7 +16,7 @@ pub(crate) struct ReadAsks(pub u32);
 
 /// Internal representation of a borrowed column cursor.
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum ColumnCursor<'c> {
+pub enum ColumnCursor<'c> {
     /// Computed or already-translated column slice.
     Owned(&'c [CellWord]),
     /// Lent numeric/span/file/flag provider column slice (never copied or translated).
@@ -42,12 +42,27 @@ pub(crate) enum ColumnCursor<'c> {
 
 /// Per-column threshold-triggered translation cache shared across views of a lent filled table.
 #[derive(Debug)]
-pub(crate) struct ColumnCache {
+pub struct ColumnCache {
     /// Per-column lazily translated run-namespace word buffers.
-    pub cells: Vec<OnceCell<Vec<CellWord>>>,
+    pub(crate) cells: Vec<OnceCell<Vec<CellWord>>>,
     /// Per-column lent read counters triggering translation thresholds.
-    pub reads: Vec<Cell<ReadAsks>>,
+    pub(crate) reads: Vec<Cell<ReadAsks>>,
 }
 
 /// Node with a file ordinal encoded in its high half.
 pub(crate) struct NodeWord(pub CellWord);
+
+/// Whether the provider's symbol identifiers require translation.
+#[derive(Debug, Clone, Copy)]
+pub enum WordTranslation<'a> {
+    /// The original identifiers are already usable.
+    Original,
+    /// Translate provider identifiers through this dictionary.
+    Mapped(&'a WordMap),
+}
+
+impl<'a> From<Option<&'a WordMap>> for WordTranslation<'a> {
+    fn from(map: Option<&'a WordMap>) -> Self {
+        map.map_or(Self::Original, Self::Mapped)
+    }
+}

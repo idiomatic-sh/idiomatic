@@ -13,10 +13,10 @@ use crate::tables::concepts::prepared_shape::types::PreparedShape;
 use crate::tables::concepts::worker_column::types::NodeWord;
 use crate::tables::concepts::worker_reader::interface::WorkerReaderServicePort;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::TableStorage;
 use crate::tables::concepts::worker_writer::interface::WorkerWriterServicePort;
-use crate::tables::concepts::worker_writer::types::ValidatedFill;
+
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::{StoreOutcome, StorePoint};
 use instrumentation::Instruments;
@@ -40,14 +40,14 @@ pub(super) struct StoreService<C, I, D, W, E, T, B, S, A, R, H>
 where
     C: WorkerTableServicePort<Kit = I>,
     I: Instruments,
-    D: DistinctServicePort<C, Table = WorkerTable<C>>,
+    D: DistinctServicePort<C, Table = C::Table>,
     W: WorkerWriterServicePort<C>,
     E: PackedWordsServicePort,
     T: TableServicePort,
     B: PackedTableServicePort,
     S: PreparedShapeServicePort,
     A: AnswerRowsServicePort,
-    R: WorkerReaderServicePort<C, Table = WorkerTable<C>>,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
 {
     /// Injected context.
     context: Rc<C>,
@@ -72,14 +72,14 @@ impl<C, I, D, W, E, T, B, S, A, R, H> StoreService<C, I, D, W, E, T, B, S, A, R,
 where
     C: WorkerTableServicePort<Kit = I>,
     I: Instruments,
-    D: DistinctServicePort<C, Table = WorkerTable<C>>,
+    D: DistinctServicePort<C, Table = C::Table>,
     W: WorkerWriterServicePort<C>,
     E: PackedWordsServicePort,
     T: TableServicePort,
     B: PackedTableServicePort,
     S: PreparedShapeServicePort,
     A: AnswerRowsServicePort,
-    R: WorkerReaderServicePort<C, Table = WorkerTable<C>>,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
 {
     /// Retain this worker's configured inputs.
     pub(super) fn new(
@@ -201,14 +201,14 @@ impl<C, I, D, W, E, T, B, S, A, R, H> StoreServicePort
 where
     C: WorkerTableServicePort<Kit = I>,
     I: Instruments,
-    D: DistinctServicePort<C, Table = WorkerTable<C>>,
+    D: DistinctServicePort<C, Table = C::Table>,
     W: WorkerWriterServicePort<C>,
     E: PackedWordsServicePort,
     T: TableServicePort,
     B: PackedTableServicePort,
     S: PreparedShapeServicePort,
     A: AnswerRowsServicePort,
-    R: WorkerReaderServicePort<C, Table = WorkerTable<C>>,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
 {
     fn pack_columns(
         &self,
@@ -287,16 +287,16 @@ impl<C, I, D, W, E, T, B, S, A, R, H> PackTablesServicePort
 where
     C: WorkerTableServicePort<Kit = I>,
     I: Instruments,
-    D: DistinctServicePort<C, Table = WorkerTable<C>>,
+    D: DistinctServicePort<C, Table = C::Table>,
     W: WorkerWriterServicePort<C>,
     E: PackedWordsServicePort,
     T: TableServicePort,
     B: PackedTableServicePort,
     S: PreparedShapeServicePort,
     A: AnswerRowsServicePort,
-    R: WorkerReaderServicePort<C, Table = WorkerTable<C>>,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
 {
-    type Table = WorkerTable<C>;
+    type Table = C::Table;
     type Packed = PackedTable;
     fn packed<'a>(
         &self,
@@ -325,7 +325,7 @@ where
         columns: impl IntoIterator<Item = PackedColumn, IntoIter: ExactSizeIterator>,
     ) -> Result<PackedTable, TableError> {
         let start = self.instruments.enter(StorePoint::TablesPack.into());
-        let rows = RowCount::from(table);
+        let rows = RowCount::from(&**table);
         let Some(inner) = table.inner.as_deref() else {
             self.instruments
                 .outcome(StorePoint::TablesPack.into(), StoreOutcome::Refused.into());
@@ -362,14 +362,14 @@ impl<C, I, D, W, E, T, B, S, A, R, H> WorkerTablesServicePort
 where
     C: WorkerTableServicePort<Kit = I>,
     I: Instruments,
-    D: DistinctServicePort<C, Table = WorkerTable<C>>,
+    D: DistinctServicePort<C, Table = C::Table>,
     W: WorkerWriterServicePort<C>,
     E: PackedWordsServicePort,
     T: TableServicePort,
     B: PackedTableServicePort,
     S: PreparedShapeServicePort,
     A: AnswerRowsServicePort,
-    R: WorkerReaderServicePort<C, Table = WorkerTable<C>>,
+    R: WorkerReaderServicePort<C, Table = C::Table>,
 {
     type Reader<'t>
         = R::Reader<'t>
@@ -384,7 +384,7 @@ where
         = R::Pieces<'t>
     where
         Self: 't;
-    type Validated = ValidatedFill<C>;
+    type Validated = W::Validated;
     type DistinctKeys = DistinctKeys;
 
     fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t>
@@ -473,11 +473,11 @@ where
         }
     }
 
-    fn bound(&self, slot: &Self::Validated) -> WorkerTable<C> {
+    fn bound(&self, slot: &Self::Validated) -> C::Table {
         slot.context.wrap_filled(Rc::clone(&slot.inner))
     }
 
-    fn distinct(&mut self, table: Self::Table) -> WorkerTable<C> {
+    fn distinct(&mut self, table: Self::Table) -> C::Table {
         self.distinct.distinct(table)
     }
 
@@ -539,7 +539,7 @@ where
     }
 
     fn release(&mut self, table: Self::Table) {
-        let rows = RowCount::from(&table);
+        let rows = RowCount::from(&*table);
         let start = self.instruments.enter(StorePoint::TablesRelease.into());
         drop(table);
         self.context
@@ -560,7 +560,7 @@ where
         &mut self,
         shape: &PreparedShape,
         pieces: &[&PackedTable],
-    ) -> Result<WorkerTable<C>, TableError> {
+    ) -> Result<C::Table, TableError> {
         let start = self.instruments.enter(StorePoint::TablesPopulation.into());
         let result = self.context.population().assemble(&shape.shape, pieces);
         match result {

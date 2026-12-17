@@ -28,6 +28,7 @@ use ryo_table::table_write::interface::TableWriteServicePort;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
+use std::ops::Deref;
 use std::rc::Rc;
 use types_test::SpanProbe;
 
@@ -42,7 +43,7 @@ fn pair_shape() -> Shape {
 fn open_store() -> impl WorkerTablesServicePort<
     Packed = PackedTable,
     Prepared = PreparedShape,
-    Table = WorkerTable<impl WorkerTableServicePort>,
+    Table = impl Clone + Deref<Target = WorkerTable<impl WorkerTableServicePort>>,
 > {
     let stores = types_test::stores(types_test::pool::new(Off), Off);
     stores.worker(WorkerShare(Count::from(1)))
@@ -350,18 +351,15 @@ fn worker_publishes_and_receives_the_same_ordered_rows() {
     );
 }
 
-fn check<C>(
+fn check<C, T>(
     service: &mut (
              impl StoreServicePort
-             + WorkerTablesServicePort<
-        Packed = PackedTable,
-        Table = WorkerTable<C>,
-        Prepared = PreparedShape,
-    >
+             + WorkerTablesServicePort<Packed = PackedTable, Table = T, Prepared = PreparedShape>
          ),
     probe: &SpanProbe,
 ) where
     C: WorkerTableServicePort,
+    T: Clone + Deref<Target = WorkerTable<C>>,
 {
     let shape = types_test::test_shape(&[("symbol", CellKind::Symbol)]);
     let width = Count::from(1);
@@ -373,14 +371,7 @@ fn check<C>(
     let key = CellWord::from(9_u64);
     assert_eq!(service.prepare(&shape).shape, shape);
     let prepared = service.prepare(&shape);
-    let empty_column = Vec::<CellWord>::new();
-    assert_eq!(service.write(&prepared, rows).take(), empty_column);
-    assert_eq!(
-        service.write_prefix(&prepared, width, rows).take(),
-        empty_column
-    );
-    assert_eq!(service.write_retained(&prepared, rows).take(), empty_column);
-    assert_eq!(service.write_filled(&prepared).take(), empty_column);
+    check_empty_writers(service, &prepared, width, rows);
     let mut writer = service.write(&prepared, rows);
     TableWriteServicePort::column(&mut writer, vec![symbol, other, symbol]);
     let table = writer.finish();
@@ -391,7 +382,7 @@ fn check<C>(
     let keys = vec![other, symbol];
     assert_eq!(service.each_key(&table, column).collect::<Vec<_>>(), keys);
     assert_eq!(
-        RowCount::from(&service.distinct(table.clone())),
+        RowCount::from(&*service.distinct(table.clone())),
         RowCount::from(2)
     );
     assert_eq!(service.reach(&table, column), KeyReach::EveryPiece);
@@ -416,13 +407,13 @@ fn check<C>(
     assert_eq!(
         service
             .population(&prepared, &pieces)
-            .map(|pop| RowCount::from(&pop)),
+            .map(|pop| RowCount::from(&*pop)),
         Ok(rows)
     );
     assert_eq!(
         service
             .population(&incompatible, &pieces)
-            .map(|pop| RowCount::from(&pop)),
+            .map(|pop| RowCount::from(&*pop)),
         Err(TableError::ShapesDiffer)
     );
     let mut retained = service.write_retained(&prepared, 1.into());
@@ -445,7 +436,10 @@ fn check<C>(
     assert_ne!(service.words_bound(submitted), installed);
     service.bind_words(submitted, translations);
     assert_eq!(service.words_bound(submitted), installed);
-    assert_eq!(RowCount::from(&service.bound(submitted)), RowCount::from(1));
+    assert_eq!(
+        RowCount::from(&*service.bound(submitted)),
+        RowCount::from(1)
+    );
     assert_eq!(service.raw(submitted).column(column).at(0.into()), symbol);
     let translated = service.bound(submitted);
     let unchanged = service.bound(control);
@@ -539,4 +533,21 @@ fn distinct_preserves_first_occurrence_order() {
     assert_eq!(reader.cell(0.into(), column), symbol);
     assert_eq!(reader.cell(1.into(), column), origin);
     assert_eq!(service.read(&table).rows(), RowCount::from(3));
+}
+
+/// Every writer mode starts with a fresh empty column.
+fn check_empty_writers(
+    service: &mut impl WorkerTablesServicePort<Prepared = PreparedShape>,
+    prepared: &PreparedShape,
+    width: Count,
+    rows: RowCount,
+) {
+    let empty_column = Vec::<CellWord>::new();
+    assert_eq!(service.write(prepared, rows).take(), empty_column);
+    assert_eq!(
+        service.write_prefix(prepared, width, rows).take(),
+        empty_column
+    );
+    assert_eq!(service.write_retained(prepared, rows).take(), empty_column);
+    assert_eq!(service.write_filled(prepared).take(), empty_column);
 }

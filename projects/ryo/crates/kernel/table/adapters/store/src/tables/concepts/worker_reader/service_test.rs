@@ -1,7 +1,7 @@
 //! Unit tests for `WorkerReader`, `ColumnReader` `Copy`, namespace parity, reserved words, bind order, and borrow proof.
 use super::super::kept_indexes::interface::KeptIndexesServicePort as _;
 use super::super::worker_column::types::ColumnCache;
-use super::super::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use super::super::worker_table::interface::WorkerTableServicePort;
 use super::super::worker_table::types::FilledInner;
 use super::interface::WorkerReaderServicePort;
 use super::service::WorkerReader;
@@ -355,7 +355,7 @@ where
     PhantomData::<WorkerReader<'_, C>>.require_local();
 }
 
-fn check<C>(service: &impl WorkerReaderServicePort<C, Table = WorkerTable<C>>, context: &Rc<C>)
+fn check<C>(service: &impl WorkerReaderServicePort<C, Table = C::Table>, context: &Rc<C>)
 where
     C: WorkerTableServicePort<Kit = Off>,
 {

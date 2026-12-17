@@ -1,6 +1,7 @@
 //! Unit tests for `WorkerWriter`, `FillWriter` and `ValidatedFill` type state.
+use super::service::FillLease;
 use super::service::{FillWriter, WorkerWriter};
-use super::types::{ValidatedFill, WriteState};
+use super::types::WriteState;
 use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
 use crate::tables::concepts::worker_column::types::ColumnCache;
 use crate::tables::concepts::worker_room::types::WorkerRoom;
@@ -41,7 +42,7 @@ fn writer_filler_and_validated_fill_accessors_hold_state() {
     TableFillServicePort::column(&mut filler, col);
     assert_eq!(filler.submitted.len(), 1);
 
-    let validated = ValidatedFill::from_parts(
+    let validated = FillLease::from_parts(
         Rc::new(FilledInner {
             shape,
             rows: RowCount::from(0),

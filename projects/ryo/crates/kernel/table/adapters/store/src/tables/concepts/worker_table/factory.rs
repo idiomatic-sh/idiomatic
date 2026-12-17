@@ -10,7 +10,7 @@ use ryo_table::column_pool::interface::ColumnPoolServicePort;
 
 use std::rc::Rc;
 /// Bind dependencies to manage table lifetimes and their worker-local resources.
-pub(crate) fn new<P, I, R, X, L, A>(
+pub fn new<P, I, R, X, L, A>(
     pool: P,
     instruments: I,
     rooms: Rc<R>,

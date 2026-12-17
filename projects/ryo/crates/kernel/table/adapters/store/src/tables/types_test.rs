@@ -29,9 +29,12 @@ use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::cell::RefCell;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::ops::Deref;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 use std::thread::Thread;
+#[path = "../../tests/support/store/builder.rs"]
+pub(crate) mod graph;
 
 /// Constructs a `Shape` from `(name, kind)` pairs for unit tests.
 pub(crate) fn test_shape(columns: &[(&str, CellKind)]) -> Shape {
@@ -64,7 +67,11 @@ fn store_point_converts_to_stable_point_names() {
 }
 
 pub(crate) fn table() -> impl TableServicePort {
-    ryo_table::factory::new(Off, IndexSpare::default())
+    ryo_table::factory::new(
+        Off,
+        ryo_table::row_key::factory::new(Off),
+        ryo_table::row_lookup::factory::new(Off, IndexSpare::default()),
+    )
 }
 pub(crate) fn indexes() -> impl KeptIndexesServicePort {
     kept_indexes::factory::new(RefCell::new(table().row_lookup()), Off)
@@ -104,12 +111,16 @@ pub(crate) fn stores(
     Store = impl WorkerTablesServicePort<
         Packed = PackedTable,
         Prepared = PreparedShape,
-        Table = WorkerTable<impl WorkerTableServicePort>,
+        Table = impl Clone + Deref<Target = WorkerTable<impl WorkerTableServicePort>>,
     >,
 > + Clone
 + Send {
-    let table = ryo_table::factory::new(kit.clone(), IndexSpare::default());
-    crate::factory::bind(
+    let table = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_key::factory::new(kit.clone()),
+        ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default()),
+    );
+    graph::bind(
         pool,
         table.clone().row_key(),
         table.clone().row_lookup(),
@@ -205,9 +216,9 @@ pub(crate) fn worker_operations<C>(
     context: Rc<C>,
     probe: &SpanProbe,
 ) -> Operations<
-    impl DistinctServicePort<C, Table = WorkerTable<C>>,
+    impl DistinctServicePort<C, Table = C::Table>,
     impl PreparedShapeServicePort,
-    impl WorkerReaderServicePort<C, Table = WorkerTable<C>>,
+    impl WorkerReaderServicePort<C, Table = C::Table>,
     impl WorkerWriterServicePort<C>,
     impl AnswerRowsServicePort,
 >

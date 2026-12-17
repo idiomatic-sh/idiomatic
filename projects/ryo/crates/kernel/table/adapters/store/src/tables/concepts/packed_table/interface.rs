@@ -4,7 +4,7 @@ use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::table::types::{FileRenumbering, WordRenumbering};
 
 /// Remap carried tables into a worker’s file and symbol namespaces.
-pub(crate) trait PackedTableServicePort {
+pub trait PackedTableServicePort {
     /// Reader bound to a shared immutable block.
     type Reader: StoredReadServicePort + 'static;
     /// Open the reader without allocating or decoding columns.

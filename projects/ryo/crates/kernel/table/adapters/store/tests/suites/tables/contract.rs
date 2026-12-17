@@ -28,8 +28,12 @@ fn stores(
     pool: impl ColumnPoolServicePort,
     kit: impl Instruments,
 ) -> impl TablesServicePort + Clone + Send {
-    let table = ryo_table::factory::new(kit.clone(), IndexSpare::default());
-    crate::subject::factory::new(
+    let table = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_key::factory::new(kit.clone()),
+        ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default()),
+    );
+    crate::graph::bind(
         pool,
         table.clone().row_key(),
         table.clone().row_lookup(),
@@ -509,7 +513,11 @@ fn a_lent_column_is_translated_once_inside_the_store() {
         Err(error) => panic!("filled failed: {error:?}"),
     };
     let dict: Vec<Half> = (0..rows).map(|row| Half::from(row + 500)).collect();
-    let dictionary = ryo_table::factory::new(kit.clone(), IndexSpare::default());
+    let dictionary = ryo_table::factory::new(
+        kit.clone(),
+        ryo_table::row_key::factory::new(kit.clone()),
+        ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default()),
+    );
     store.bind_words(&slot, {
         dictionary.word_map(
             WordRenumbering(&dict),

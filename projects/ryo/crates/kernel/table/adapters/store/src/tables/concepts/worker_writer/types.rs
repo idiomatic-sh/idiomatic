@@ -1,7 +1,5 @@
 //! `WorkerWriter`, `FillWriter` and `ValidatedFill` types.
 
-use crate::tables::concepts::kept_indexes::interface::KeptIndexesServicePort as _;
-use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::FilledInner;
 
 use ryo_table::table::schema::Shape;
@@ -30,37 +28,16 @@ pub(crate) enum RetentionMode {
 #[derive(Debug)]
 pub(crate) struct FillerParts {
     /// Declared shape of the fill.
-    pub shape: Shape,
+    pub(crate) shape: Shape,
     /// Columns submitted by the language provider.
-    pub submitted: Vec<Vec<CellWord>>,
+    pub(crate) submitted: Vec<Vec<CellWord>>,
 }
 
 /// Shared validated language fill holding original raw columns and a once-installed `WordMap`.
 #[derive(Debug)]
-pub(crate) struct ValidatedFill<C: WorkerTableServicePort> {
+pub struct ValidatedFill<C> {
     /// Shared validated filled table payload.
     pub(crate) inner: Rc<FilledInner>,
     /// Shared worker context binding tables created from this fill.
     pub(crate) context: Rc<C>,
-}
-
-impl<C: WorkerTableServicePort> Clone for ValidatedFill<C> {
-    fn clone(&self) -> Self {
-        Self {
-            inner: Rc::clone(&self.inner),
-            context: Rc::clone(&self.context),
-        }
-    }
-}
-
-impl<C: WorkerTableServicePort> Drop for ValidatedFill<C> {
-    fn drop(&mut self) {
-        if let Some(filled) = Rc::get_mut(&mut self.inner) {
-            self.context.indexes().recycle(&mut filled.indexes);
-            let columns = core::mem::take(&mut filled.columns);
-            if !columns.is_empty() {
-                self.context.return_fill_columns(columns);
-            }
-        }
-    }
 }

@@ -5,7 +5,7 @@ use crate::tables::concepts::packed_population::interface::PackedPopulationServi
 use crate::tables::concepts::packed_words::types::{PackedPrefix, Words};
 use crate::tables::concepts::worker_column::types::NodeWord;
 use crate::tables::concepts::worker_room::interface::WorkerRoomServicePort as _;
-use crate::tables::concepts::worker_table::interface::{WorkerTable, WorkerTableServicePort};
+use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use crate::tables::concepts::worker_table::types::{FilledInner, TableStorage};
 use crate::tables::constants::NULL_WORD;
 use crate::tables::types::StorePoint;
@@ -81,7 +81,7 @@ where
     /// Deduplicates rows of `storage` in input order, reusing `WorkerRoom::distinct` scratch without cloning.
     /// Returns `None` (zero heap allocations) when every row is already distinct.
     #[must_use = "discarding the deduplicated table drops its pooled columns"]
-    fn deduplicate_storage(&self, storage: &TableStorage) -> Option<WorkerTable<C>> {
+    fn deduplicate_storage(&self, storage: &TableStorage) -> Option<C::Table> {
         match storage {
             TableStorage::Owned(owned) => self.distinct_columns(
                 &owned.shape,
@@ -117,7 +117,7 @@ where
         width: Count,
         rows: RowCount,
         view: RowsView<'_>,
-    ) -> Option<WorkerTable<C>> {
+    ) -> Option<C::Table> {
         if usize::from(rows) <= 1 {
             return None;
         }
@@ -197,7 +197,7 @@ where
         source_width: Count,
         kept: &[RowNumber],
         view: RowsView<'_>,
-    ) -> WorkerTable<C> {
+    ) -> C::Table {
         let width = Count::from(shape.as_ref().len());
         let out_rows = RowCount::from(kept.len());
         let mut out_cols = self.context.pool().list(width);
@@ -258,15 +258,15 @@ where
     I: Instruments,
     G: RowKeyServicePort,
 {
-    type Table = WorkerTable<C>;
+    type Table = C::Table;
     fn distinct(&self, table: Self::Table) -> Self::Table {
-        let rows_in = RowCount::from(&table);
+        let rows_in = RowCount::from(&*table);
         let start = self.instruments.enter(StorePoint::TablesDistinct.into());
         let result = match table.inner.as_deref() {
             Some(inner) => self.deduplicate_storage(&inner.storage).unwrap_or(table),
             None => table,
         };
-        let rows_out = RowCount::from(&result);
+        let rows_out = RowCount::from(&*result);
         self.context.rooms().leave_rows(start, rows_in, rows_out);
         result
     }

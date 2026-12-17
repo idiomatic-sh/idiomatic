@@ -14,7 +14,7 @@ use std::cell::RefMut;
 use std::rc::Rc;
 
 /// Own the worker’s interned shapes, caches and scratch buffers.
-pub(crate) trait WorkerRoomServicePort {
+pub trait WorkerRoomServicePort {
     /// Token returned when a measured operation begins.
     type Start;
     /// Clone the worker’s shared scratch state.

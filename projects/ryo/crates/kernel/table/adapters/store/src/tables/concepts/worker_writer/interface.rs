@@ -1,7 +1,8 @@
 //! Operations for worker writer.
 use super::types::ValidatedFill;
 use crate::tables::concepts::prepared_shape::types::PreparedShape;
-use crate::tables::concepts::worker_table::interface::WorkerTable;
+use std::ops::Deref;
+
 use crate::tables::concepts::worker_table::interface::WorkerTableServicePort;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
 use ryo_table::table_fill::interface::TableFillServicePort;
@@ -11,11 +12,13 @@ use ryo_table::table::types::Count;
 use ryo_table::table::types::RowCount;
 
 /// Open pooled, retained and provider-owned table writers.
-pub(crate) trait WorkerWriterServicePort<C: WorkerTableServicePort> {
+pub trait WorkerWriterServicePort<C: WorkerTableServicePort> {
     /// Incremental table builder bound to this worker.
-    type Writer: TableWriteServicePort<Table = WorkerTable<C>> + TableFillServicePort;
+    type Writer: TableWriteServicePort<Table = C::Table> + TableFillServicePort;
+    /// Shared provider data leased through its originating worker.
+    type Validated: Clone + Deref<Target = ValidatedFill<C>>;
     /// Provider builder capable of validating submitted columns.
-    type Filler: FillWriterServicePort<Validated = ValidatedFill<C>>;
+    type Filler: FillWriterServicePort<Validated = Self::Validated>;
     /// Take writable columns from the worker pool.
     fn open_pooled(&self, prepared: &PreparedShape, room: RowCount) -> Self::Writer;
     /// Acquire only the prefix that will be copied, leaving tails to be adopted.

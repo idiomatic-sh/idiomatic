@@ -56,13 +56,13 @@ where
         kept: &'a KeptIndexes,
         column: ColumnNumber,
         keys: K,
-    ) -> Option<&'a ColumnIndex>
+    ) -> Result<&'a ColumnIndex, ColumnNumber>
     where
         K: ExactSizeIterator<Item = IndexKey>,
     {
         let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        let slot = kept.slots.get(col_idx)?;
-        Some(slot.get_or_init(|| {
+        let slot = kept.slots.get(col_idx).ok_or(column)?;
+        Ok(slot.get_or_init(|| {
             let start = self.instruments.enter(StorePoint::ReaderIndex.into());
             let key_iter = keys;
             let row_count = key_iter.len();
