@@ -48,7 +48,9 @@ pub struct BaseRoles<L, B> {
 
 /// Worker policies for structural keys, flow reparsing, and literal decoding.
 #[derive(Debug, Clone)]
-pub struct FlowRoles<K, S, D> {
+pub struct FlowRoles<K, S, D, F> {
+    /// Translate flow graph values with the vocabulary selected at registration.
+    pub flow_words: F,
     /// Index keys for the current file.
     pub keys: K,
     /// Read the same input while constructing the flow graph.

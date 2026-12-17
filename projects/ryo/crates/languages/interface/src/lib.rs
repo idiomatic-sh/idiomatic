@@ -3,7 +3,9 @@
 
 // Provider vocabulary is limited to contracts and data. Implementation selection stays at the edge.
 pub use instrumentation::{CountName, Instruments, MeasurementCount, OutcomeName, PointName};
+pub use ryo_operators::operator_catalog::errors::{RenderContext, RenderReason};
 pub use ryo_operators::prepare::types::{ColumnSet, Demand};
+pub use ryo_operators::render_rows::types::{RenderOutcome, RenderRequest};
 pub use ryo_operators::run::types::TextCarriage;
 pub use ryo_relations::catalog::interface::CatalogServicePort;
 pub use ryo_relations::catalog::schema::{

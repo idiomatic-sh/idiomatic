@@ -1,5 +1,7 @@
 //! Verify that typed text policies keep each caller-selected capability.
 use super::types::{BaseRoles, ExpansionRoles, FlowRoles, TargetRoles, TextRoles, WalkSelection};
+use crate::author::concepts::flow::interface::FlowServicePort as _;
+use crate::author::concepts::flow::types::FlowEdgeKind;
 use crate::author::concepts::names::interface::NamesServicePort as _;
 use crate::author::concepts::source_trees::interface::SourceTreesServicePort as _;
 use crate::author::concepts::targets::interface::TargetsServicePort as _;
@@ -82,6 +84,7 @@ fn link_and_document_policies_resolve_the_selected_path() {
 #[test]
 fn flow_reparse_uses_the_valid_utf8_prefix() {
     let roles = FlowRoles {
+        flow_words: crate::author::concepts::flow::factory::new(Off),
         keys: crate::author::concepts::keys::factory::new(Off),
         flow_source: crate::author::concepts::source_trees::factory::new(
             Off,
@@ -90,6 +93,10 @@ fn flow_reparse_uses_the_valid_utf8_prefix() {
         ),
         decoded: crate::author::types_test::fixture_inputs::decoded(Off),
     };
+    assert_eq!(
+        <&str>::from(roles.flow_words.flow_edge_word(FlowEdgeKind::Join)),
+        "join"
+    );
     let input = ByteSlice::from(b"word\xff".as_slice());
     assert_eq!(
         roles.flow_source.readable_text(input).0,
