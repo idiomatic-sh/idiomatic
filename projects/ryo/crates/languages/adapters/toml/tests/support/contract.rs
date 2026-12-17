@@ -3,6 +3,7 @@
 use super::tables_fake::ColumnSink;
 use super::wiring;
 use ryo_language::ByteSpan;
+use ryo_language::CatalogServicePort as _;
 use ryo_language::CellKind;
 use ryo_language::CellWord;
 use ryo_language::CellsServicePort;
@@ -36,6 +37,7 @@ use ryo_language::Value;
 use ryo_language::author::errors::FixedNamesError;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageConnection;
@@ -603,3 +605,33 @@ where
 }
 
 ryo_replay::provider_fixture!(provider);
+
+/// Plan every supported non-tree fill before measuring parser or writer work.
+pub(super) fn full_demands(
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
+) -> Vec<(Relation, Demand)> {
+    let walk = linked.as_ref().walk.as_ref();
+    let catalog = ryo_provider_fixtures::catalog(QuietKit);
+    let reads: Vec<_> = catalog
+        .all()
+        .iter()
+        .copied()
+        .filter(|rel| {
+            walk.coverage(*rel) == Coverage::Answers
+                && !matches!(
+                    rel,
+                    Relation::SyntaxTree
+                        | Relation::SyntaxChild
+                        | Relation::SemanticSyntax
+                        | Relation::SemanticChild
+                )
+        })
+        .map(|rel| (rel, all_columns(catalog.kinds(rel).len())))
+        .collect();
+    assert_eq!(
+        reads.len(),
+        7,
+        "the generated lockfile exercises seven provider relations"
+    );
+    reads
+}

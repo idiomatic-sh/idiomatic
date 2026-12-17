@@ -1,10 +1,10 @@
-//! Linear growth check over generated TOML lock files of size N and 4N: verifies non-refused fills,
+//! Linear growth check over generated TOML lock files of size N and 4N: verifies complete fills,
 //! positive per-relation row counts, and linear element and row scaling.
 use super::contract;
 use super::contract::QuietKit;
 use super::tables_fake::CheckFile;
 use super::tables_fake::ColumnSink;
-use ryo_language::CatalogServicePort as _;
+use ryo_language::Demand;
 use ryo_language::FileId;
 use ryo_language::FileSummary;
 use ryo_language::Relation;
@@ -14,9 +14,9 @@ use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
-use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
@@ -51,21 +51,7 @@ fn walk_all_rows(
     source: &str,
 ) -> Result<(usize, BTreeMap<Relation, usize>), String> {
     let walk = linked.as_ref().walk.as_ref();
-    let answered: Vec<Relation> = ryo_provider_fixtures::catalog(QuietKit)
-        .all()
-        .iter()
-        .copied()
-        .filter(|rel| {
-            walk.coverage(*rel) == Coverage::Answers
-                && !matches!(
-                    rel,
-                    Relation::SyntaxTree
-                        | Relation::SyntaxChild
-                        | Relation::SemanticSyntax
-                        | Relation::SemanticChild
-                )
-        })
-        .collect();
+    let answered = contract::full_demands(linked);
     let mut reader = walk.open();
 
     let mut symbols = Symbols::default();
@@ -141,7 +127,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
 /// Inspect the selected worker's output while the file is borrowed.
 struct RowCounts<'a> {
     /// Non-tree relations this reader answers.
-    answered: &'a [Relation],
+    answered: &'a [(Relation, Demand)],
     /// Number of syntax tree elements.
     elements: &'a mut usize,
     /// Number of rows demanded from each relation.
@@ -164,14 +150,13 @@ impl CheckFile for RowCounts<'_> {
         } = self;
 
         *elements = usize::from(FileSummary::from(file.tree).elements);
-        for &rel in answered {
+        for (rel, demand) in answered {
+            let rel = *rel;
             sink.recycle();
-            let demand =
-                contract::all_columns(ryo_provider_fixtures::catalog(QuietKit).kinds(rel).len());
-            let answer = super::tables_fake::fill(facts, rel, &demand, file.fact_words, sink);
+            let answer = super::tables_fake::fill(facts, rel, demand, file.fact_words, sink);
             assert!(
-                !matches!(answer, FactAnswer::Refused(_)),
-                "growth fill unexpectedly refused {rel:?}: {answer:?}"
+                matches!(answer, FactAnswer::Answered(FillExtent::Asked)),
+                "incomplete growth fill for {rel:?}: {answer:?}"
             );
             let count = sink.columns.first().map_or(0, Vec::len);
             let _: Option<usize> = per_relation.insert(rel, count);

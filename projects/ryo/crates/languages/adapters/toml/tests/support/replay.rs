@@ -1,6 +1,6 @@
 //! Independent component selections for the provider's existing typed conformance fixtures.
 use super::contract::Cell;
-use super::{conformance, relations};
+use super::{conformance, contract, relations};
 use crate::support::contract::FixtureLanguage;
 use ryo_language::Relation;
 use ryo_language::author::types::PrimaryFileRole;
@@ -47,7 +47,16 @@ impl<W: WalkEngineServicePort, P: LinkedServicePort> RowProvider<LanguageConnect
         bytes: &[u8],
     ) -> Result<Vec<Vec<Cell>>, ReplayError> {
         conformance::read_catalog_fixture(port, selection, shown, bytes, &mut BTreeSet::new())
-            .map(|reading| reading.rows)
+            .and_then(|reading| {
+                if contract::matches_answer(selection, reading.answer.as_ref()) {
+                    Ok(reading.rows)
+                } else {
+                    Err(format!(
+                        "unexpected fill answer for {selection:?}: {:?}",
+                        reading.answer
+                    ))
+                }
+            })
             .map_err(ReplayError::new)
     }
 }

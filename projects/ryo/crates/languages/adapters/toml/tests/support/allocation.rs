@@ -21,12 +21,11 @@ use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
-use ryo_language::connection::types::Coverage;
-use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FieldRequest;
 use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::{FactAnswer, FillExtent};
 use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::walk::concepts::parse_memory::interface::ParseMemoryServicePort as _;
 use ryo_language::walk::concepts::parse_memory::types::HeapBytes;
@@ -85,33 +84,10 @@ impl TableFill for NonReusingSink {
     }
 }
 
-/// Collects all non-tree catalog relations answered by `linked`.
-fn non_tree_answered(
-    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
-) -> Vec<Relation> {
-    let walk = linked.as_ref().walk.as_ref();
-    ryo_provider_fixtures::catalog(QuietKit)
-        .all()
-        .iter()
-        .copied()
-        .filter(|rel| {
-            walk.coverage(*rel) == Coverage::Answers
-                && !matches!(
-                    rel,
-                    Relation::SyntaxTree
-                        | Relation::SyntaxChild
-                        | Relation::SemanticSyntax
-                        | Relation::SemanticChild
-                )
-        })
-        .collect()
-}
-
 /// Runs one file walk + full catalog fill reusing `reader`, `tree`, `symbols`, and `sink`.
 fn walk_and_fill<R>(
     reader: &mut R,
-    answered: &[Relation],
-
+    answered: &[(Relation, Demand)],
     symbols: &mut Symbols,
     sink: &mut ColumnSink,
     path: &str,
@@ -283,21 +259,12 @@ fn paired_allocation_comparison(
 struct FillSample<'a> {
     /// Target relation to fill.
     rel: Relation,
+    /// Full-column selection planned outside the measured walk.
+    demand: &'a Demand,
     /// Virtual TOML path supplied to the parser.
     path: &'a str,
     /// Source text to walk.
     src: &'a str,
-}
-
-/// The allocation check requested for a single fill.
-#[derive(Clone, Copy)]
-enum FillMode {
-    /// Prepare storage for subsequent measured calls.
-    Warmup,
-    /// Record allocations and retained bytes during the fill.
-    Measure,
-    /// Check all entry columns are answered.
-    Columns,
 }
 
 /// Walks one file and fills a single catalog relation, optionally measuring fill-only DHAT stats.
@@ -306,7 +273,7 @@ fn fill_one_relation<R>(
     symbols: &mut Symbols,
     sink: &mut ColumnSink,
     sample: FillSample<'_>,
-    mode: FillMode,
+    measure: bool,
 ) -> Result<(usize, u64, usize), String>
 where
     R: NumberedReader,
@@ -323,7 +290,6 @@ where
         notes: NoteRequest::Unwanted,
         words: WordRequest::Unwanted,
     };
-    let demand = contract::all_columns(ryo_provider_fixtures::catalog(QuietKit).kinds(rel).len());
     let mut rows = 0_usize;
     let mut fill_blocks = 0_u64;
     let mut fill_retained = 0_usize;
@@ -334,8 +300,8 @@ where
         Reuse {
             sink,
             rel,
-            demand: &demand,
-            mode,
+            demand: sample.demand,
+            measure,
             rows: &mut rows,
             fill_blocks: &mut fill_blocks,
             fill_retained: &mut fill_retained,
@@ -401,7 +367,7 @@ fn a_second_files_fill_allocates_no_column(
     linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
 ) -> Result<(), String> {
     let walk = linked.as_ref().walk.as_ref();
-    let answered = non_tree_answered(linked);
+    let answered = contract::full_demands(linked);
 
     let warmup_source = growth::generated_lockfile(48);
     let first_source = growth::generated_lockfile(16);
@@ -415,7 +381,8 @@ fn a_second_files_fill_allocates_no_column(
     let mut symbols = Symbols::default();
     let mut sink = ColumnSink::default();
 
-    for &rel in &answered {
+    for (rel, demand) in &answered {
+        let rel = *rel;
         let (warm, first, second) = if rel == Relation::SyntaxError {
             (syntax_err_warmup, syntax_err_first, syntax_err_second)
         } else {
@@ -431,10 +398,11 @@ fn a_second_files_fill_allocates_no_column(
             &mut sink,
             FillSample {
                 rel,
+                demand,
                 path: "reuse.toml",
                 src: warm,
             },
-            FillMode::Warmup,
+            false,
         )?;
         let (first_rows, _, _) = fill_one_relation(
             &mut reader,
@@ -442,10 +410,11 @@ fn a_second_files_fill_allocates_no_column(
             &mut sink,
             FillSample {
                 rel,
+                demand,
                 path: "reuse.toml",
                 src: first,
             },
-            FillMode::Warmup,
+            false,
         )?;
         let (second_rows, fill_blocks, fill_retained) = fill_one_relation(
             &mut reader,
@@ -453,10 +422,11 @@ fn a_second_files_fill_allocates_no_column(
             &mut sink,
             FillSample {
                 rel,
+                demand,
                 path: "reuse.toml",
                 src: second,
             },
-            FillMode::Measure,
+            true,
         )?;
         assert!(
             warm_rows > 0 && first_rows > 0 && second_rows > first_rows,
@@ -495,10 +465,11 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
         &mut sink,
         FillSample {
             rel: Relation::Entry,
+            demand: &contract::all_columns(expected_cols),
             path: "Cargo.lock",
             src: &source,
         },
-        FillMode::Columns,
+        false,
     )?;
     assert!(
         row_count > expected_cols * 10,
@@ -657,7 +628,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
         let linked = contract::provider(QuietKit)
             .map_err(|err| format!("ryo_toml::factory::new failed: {err}"))?;
         let walk = linked.as_ref().walk.as_ref();
-        let answered = non_tree_answered(&linked);
+        let answered = contract::full_demands(&linked);
         let small_source = growth::generated_lockfile(32);
         let large_source = growth::generated_lockfile(128);
         let mut reader = walk.open();
@@ -737,7 +708,7 @@ pub(super) fn check_allocations(manifest_dir: &str) -> Result<(), String> {
 /// Inspect a complete set of answered relations.
 struct Batch<'a> {
     /// Catalog relations advertised by this worker.
-    answered: &'a [Relation],
+    answered: &'a [(Relation, Demand)],
     /// Reusable column buffers for this series of fills.
     sink: &'a mut ColumnSink,
     /// Total rows emitted across all requested relations.
@@ -756,14 +727,13 @@ impl CheckFile for Batch<'_> {
             rows_written,
         } = self;
 
-        for &rel in answered {
+        for (rel, demand) in answered {
+            let rel = *rel;
             sink.recycle();
-            let demand =
-                contract::all_columns(ryo_provider_fixtures::catalog(QuietKit).kinds(rel).len());
-            let answer = super::tables_fake::fill(facts, rel, &demand, file.fact_words, sink);
+            let answer = super::tables_fake::fill(facts, rel, demand, file.fact_words, sink);
             assert!(
-                !matches!(answer, FactAnswer::Refused(_)),
-                "allocation fill unexpectedly refused {rel:?}: {answer:?}"
+                matches!(answer, FactAnswer::Answered(FillExtent::Asked)),
+                "incomplete allocation fill for {rel:?}: {answer:?}"
             );
             *rows_written += sink.columns.first().map_or(0, Vec::len);
         }
@@ -778,8 +748,8 @@ struct Reuse<'a> {
     rel: Relation,
     /// Columns requested from this relation.
     demand: &'a Demand,
-    /// Check to apply to this sample.
-    mode: FillMode,
+    /// Whether to measure the allocations in this fill.
+    measure: bool,
     /// Rows emitted by the last fill.
     rows: &'a mut usize,
     /// Allocations during the measured fill.
@@ -798,25 +768,19 @@ impl CheckFile for Reuse<'_> {
             sink,
             rel,
             demand,
-            mode,
+            measure,
             rows,
             fill_blocks,
             fill_retained,
         } = self;
 
         sink.recycle();
-        let before = matches!(mode, FillMode::Measure).then(HeapStats::get);
+        let before = measure.then(HeapStats::get);
         let answer = super::tables_fake::fill(facts, rel, demand, file.fact_words, sink);
         assert!(
-            !matches!(answer, FactAnswer::Refused(_)),
-            "column reuse fill refused {rel:?}: {answer:?}"
+            matches!(answer, FactAnswer::Answered(FillExtent::Asked)),
+            "incomplete column reuse fill for {rel:?}: {answer:?}"
         );
-        if matches!(mode, FillMode::Columns) {
-            assert!(
-                matches!(answer, FactAnswer::Answered(_)),
-                "column crossing fill must answer: {answer:?}"
-            );
-        }
         if let Some(before) = before {
             let after = HeapStats::get();
             *fill_blocks = after.total_blocks.saturating_sub(before.total_blocks);
@@ -859,7 +823,7 @@ impl CheckFile for Negative<'_> {
         );
         let after = HeapStats::get();
         assert!(
-            matches!(answer, FactAnswer::Answered(_)),
+            matches!(answer, FactAnswer::Answered(FillExtent::Asked)),
             "negative control fill must answer: {answer:?}"
         );
         *control_blocks = after.total_blocks.saturating_sub(before.total_blocks);

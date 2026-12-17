@@ -548,6 +548,11 @@ fn check_source_reader() {
         ),
     );
     assert_eq!(log.0.load(Ordering::Relaxed), 1);
+    assert_eq!(
+        view_kit.0.load(Ordering::Relaxed),
+        0,
+        "file views cannot replace the selected prefix reader"
+    );
     assert!(usize::from(FileSummary::from(plain.as_ref()).elements) > 1);
     assert_eq!(
         FileSummary::from(plain.as_ref()).elements,
