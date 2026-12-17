@@ -1,33 +1,54 @@
 //! Unit tests for `FileVisitService`, `compute_file_demand`, `resolve_file_demand`, and `execute.close`.
+use super::types::GroupPreparation;
 use super::types::{GroupKey, ScanScratch, ScanScratchCore};
-use crate::HostValue;
-use crate::scan::concepts::answers::types::{AnswerText, AnswerWord, RowKeeping};
+use crate::answers::interface::AnswersServicePort as _;
+use crate::answers::types::AnswerText;
+use crate::answers::types::AnswerWord;
+use crate::host_tables::interface::HostTablesServicePort;
+use crate::host_tables::types::HostValue;
 use crate::scan::concepts::demand::interface::DemandServicePort as _;
-use crate::scan::concepts::file_relations::interface::HostTables;
 use crate::scan::concepts::file_visit::interface::FileVisitServicePort;
 use crate::scan::concepts::file_visit::types::FilePreparation;
-use crate::scan::concepts::outcomes::types::{BindingPlace, OpenCounters};
+use crate::scan::concepts::{
+    catalog_snapshot, crossing_origins, file_inputs, file_relations, upfront_fill,
+};
 use crate::scan::errors::FileRefusal;
-use crate::scan::interface::WorkerState as _;
+use crate::scan::interface::WorkerStateServicePort as _;
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::service_test::{dictionaries, fake_store, graph, runner};
+use crate::scan::types::BindingPlace;
+use crate::scan::types::OpenCounters;
+use crate::scan::types::RowKeeping;
 use crate::scan::types::{
     BindingLayout, EnabledRule, EnabledRules, FileLanguage, HostSource, JobRules, RequestPlace,
     ScanBinding, ScanInputs, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
-use crate::screen::interface::{ScreenFile, ScreenServicePort as Screen};
+use crate::scan::{
+    concepts::file_visit::interface::FilePreparationServicePort, service_test::prepare_visit,
+};
+use crate::screen::interface::{ScreenCleanupServicePort, ScreenSessionServicePort};
+use crate::screen::interface::{ScreenFileServicePort, ScreenServicePort as Screen};
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use instrumentation::recording::Recorder;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::LanguageNumber;
-use ryo_operators::{HostedNumber, OperatorFault, PreparedProgram, RuleOrdinal};
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
 use ryo_programs::bind::interface::BindServicePort;
-use ryo_programs::{BindEntry, BindRequest, BoundPrograms, Programs, RuleRefusal};
-use ryo_relations::{CatalogService, TermsService};
+use ryo_programs::bind::types::BindEntry;
+use ryo_programs::bind::types::BindRequest;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::load::errors::RuleRefusal;
+use ryo_programs::load::types::Programs;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::TextCount;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -43,7 +64,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 struct NoopHost;
-impl HostTables for NoopHost {
+impl HostTablesServicePort for NoopHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
@@ -73,12 +94,12 @@ impl BindServicePort for RefusingBind {
                 result: Err(RuleRefusal::Operator(OperatorFault::MissingInput)),
             })
             .collect();
-        ryo_programs::bound_programs(
-            PreparedProgram::default(),
-            StepNodes::from(BTreeMap::new()),
-            Vec::new(),
-            entries,
-        )
+        BoundPrograms::from(ryo_programs::bind::types::BoundParts {
+            plan: PreparedProgram::default(),
+            nodes: StepNodes::from(BTreeMap::new()),
+            inputs: Vec::new(),
+            bindings: entries,
+        })
     }
 }
 
@@ -95,30 +116,32 @@ impl Screen for EmptyScreen {
     ) -> Screens {
         Screens::empty()
     }
-    fn contents<F>(
-        &self,
-        _screens: &Screens,
-        _bindings: &[BindingNumber],
-        _file: &F,
-        _scratch: &mut ScreenScratch,
-        _verdicts: &mut [Verdict],
-    ) where
-        F: ScreenFile,
-    {
-    }
-    fn checks<F>(
-        &self,
-        _screens: &Screens,
-        _bindings: &[BindingNumber],
-        _file: &F,
-        _scratch: &mut ScreenScratch,
-        _verdicts: &mut [Verdict],
-    ) where
-        F: ScreenFile,
-    {
+    type Session<'a, F>
+        = EmptyScreen
+    where
+        F: ScreenFileServicePort + 'a;
+    type Cleanup<'a> = EmptyScreen;
+}
+impl<F> From<(&Self, &F, &mut ScreenScratch)> for EmptyScreen {
+    fn from(_: (&Self, &F, &mut ScreenScratch)) -> Self {
+        Self
     }
 }
-
+impl From<(&Self, &mut ScreenScratch)> for EmptyScreen {
+    fn from(_: (&Self, &mut ScreenScratch)) -> Self {
+        Self
+    }
+}
+impl ScreenSessionServicePort for EmptyScreen {
+    fn contents(&mut self, _: &Screens, _: &[BindingNumber], verdicts: &mut [Verdict]) {
+        verdicts.fill(Verdict::Skip);
+    }
+    fn checks(&mut self, _: &Screens, _: &[BindingNumber], _: &mut [Verdict]) {}
+}
+impl ScreenCleanupServicePort for EmptyScreen {
+    fn clear_ephemeral_words(&mut self, _: TextCount) {}
+    fn end_file_and_shrink(&mut self) {}
+}
 #[derive(Clone, Default)]
 struct RecordingInstruments {
     entered: Arc<Mutex<Vec<String>>>,
@@ -146,7 +169,7 @@ impl Instruments for RecordingInstruments {
 }
 
 fn assert_interned_demand_borrows_without_cloning<S, L, H>(
-    core: &ScanScratchCore<'_, S, L, H>,
+    core: &ScanScratchCore<'_, S, L, H, impl RunServicePort<S>>,
     enabled: &[EnabledRule],
 ) where
     S: WorkerTablesServicePort,
@@ -202,15 +225,15 @@ fn assert_interned_demand_borrows_without_cloning<S, L, H>(
 
 #[test]
 fn prepare_open_common_vs_individual_demand_and_close_point() {
-    let seed_dict_service = ryo_symbols::factory::new(Off);
+    let seed_dict_service = dictionaries(Off);
     let mut seed_dict = seed_dict_service.layer(&FrozenDictionary::default());
     let absent = seed_dict_service.reserve(&mut seed_dict, TextBytes::from(&b""[..]));
-    let programs = ryo_programs::programs(
-        seed_dict_service.freeze(seed_dict),
-        absent,
-        Vec::new(),
-        Vec::new(),
-    );
+    let programs = Programs::from(ryo_programs::load::types::ProgramParts {
+        symbols: seed_dict_service.freeze(seed_dict),
+        absent: absent,
+        catalogs: Vec::new(),
+        rules: Vec::new(),
+    });
     let requirements = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
         programs: &programs,
@@ -236,24 +259,11 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
         languages: &[],
         targets: &targets,
         paths: &[],
-        hosted: &hosts,
     };
 
     let recorder = RecordingInstruments::default();
-    let visit = super::factory::new(
-        FilePreparation {
-            stores: Store::default(),
-            bind: RefusingBind,
-            prepare_screens: EmptyScreen,
-        },
-        crate::scan::service_test::fake_store::trees(Off).locate(),
-        CatalogService,
-        TermsService,
-        ryo_symbols::factory::new(recorder.clone()),
-        crate::scan::service_test::fake_store::table(recorder.clone()),
-        recorder.clone(),
-    );
-    let frozen = visit.share(inputs);
+    let visit = visit_service(recorder.clone());
+    let frozen = prepare_visit(&visit, &hosts).share(inputs);
     let core = visit.open_core(
         &frozen,
         WorkerShare(Count::from(1_usize)),
@@ -269,7 +279,7 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
     assert_interned_demand_borrows_without_cloning(&core, &enabled);
 
     let counters = core.open_counters;
-    let scratch: ScanScratch<'_, _, _, _, (), RecordingInstruments> =
+    let scratch: ScanScratch<'_, _, _, _, (), RecordingInstruments, _> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), recorder.clone());
     assert_eq!(
         scratch.open_counters().requirement_bindings,
@@ -300,23 +310,27 @@ fn prepare_open_common_vs_individual_demand_and_close_point() {
 )]
 #[test]
 fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
-    let dict_a_service = ryo_symbols::factory::new(Off);
+    let dict_a_service = dictionaries(Off);
     let mut dict_a = dict_a_service.layer(&FrozenDictionary::default());
     let absent_a = dict_a_service.reserve(&mut dict_a, TextBytes::from(&b""[..]));
     let word_a = dict_a_service.intern(&mut dict_a, TextBytes::from(&b"alpha"[..]));
-    let prog_a = ryo_programs::programs(
-        dict_a_service.freeze(dict_a),
-        absent_a,
-        Vec::new(),
-        Vec::new(),
-    );
+    let prog_a = Programs::from(ryo_programs::load::types::ProgramParts {
+        symbols: dict_a_service.freeze(dict_a),
+        absent: absent_a,
+        catalogs: Vec::new(),
+        rules: Vec::new(),
+    });
 
-    let beta_words = ryo_symbols::factory::new(Off);
+    let beta_words = dictionaries(Off);
     let mut dict_b = beta_words.layer(&FrozenDictionary::default());
     let absent_b = beta_words.reserve(&mut dict_b, TextBytes::from(&b""[..]));
     let word_b = beta_words.intern(&mut dict_b, TextBytes::from(&b"beta"[..]));
-    let prog_b =
-        ryo_programs::programs(beta_words.freeze(dict_b), absent_b, Vec::new(), Vec::new());
+    let prog_b = Programs::from(ryo_programs::load::types::ProgramParts {
+        symbols: beta_words.freeze(dict_b),
+        absent: absent_b,
+        catalogs: Vec::new(),
+        rules: Vec::new(),
+    });
     assert_eq!(word_a, word_b, "both loads must share the same TextId");
 
     let req_a = ScreenRequirements::for_programs(&prog_a);
@@ -364,23 +378,10 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
         languages: &[],
         targets: &targets,
         paths: &[],
-        hosted: &hosts,
     };
 
-    let visit = super::factory::new(
-        FilePreparation {
-            stores: Store::default(),
-            bind: RefusingBind,
-            prepare_screens: EmptyScreen,
-        },
-        crate::scan::service_test::fake_store::trees(Off).locate(),
-        CatalogService,
-        TermsService,
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        Off,
-    );
-    let frozen = visit.share(inputs);
+    let visit = visit_service(Off);
+    let frozen = prepare_visit(&visit, &hosts).share(inputs);
     let core = visit.open_core(
         &frozen,
         WorkerShare(Count::from(1_usize)),
@@ -400,32 +401,31 @@ fn two_groups_in_one_worker_have_isolated_answer_words_at_same_text_id() {
 
     let bytes_a = dict_a_service.text(&group_a.dictionary, word_a);
     let bytes_b = beta_words.text(&group_b.dictionary, word_b);
-    let id_a = group_a
-        .answer_words
-        .with_write(|inner| inner.intern_symbol_bytes(bytes_a))
+    let answers = crate::answers::factory::new(Off);
+    let id_a = answers
+        .intern_symbol(&group_a.answer_words, bytes_a)
         .expect("utf8 a");
-    let id_b = group_b
-        .answer_words
-        .with_write(|inner| inner.intern_symbol_bytes(bytes_b))
+    let id_b = answers
+        .intern_symbol(&group_b.answer_words, bytes_b)
         .expect("utf8 b");
 
     assert_eq!(
-        group_a
-            .answer_words
-            .read()
-            .text(CellWord::from(u64::from(u32::from(id_a)))),
+        answers.text(
+            &answers.read(&group_a.answer_words),
+            CellWord::from(u64::from(u32::from(id_a)))
+        ),
         AnswerWord::Known(AnswerText::from("alpha".to_owned()))
     );
     assert_eq!(
-        group_b
-            .answer_words
-            .read()
-            .text(CellWord::from(u64::from(u32::from(id_b)))),
+        answers.text(
+            &answers.read(&group_b.answer_words),
+            CellWord::from(u64::from(u32::from(id_b)))
+        ),
         AnswerWord::Known(AnswerText::from("beta".to_owned()))
     );
 
     let counters = core.open_counters;
-    let scratch: ScanScratch<'_, _, _, _, (), Off> =
+    let scratch: ScanScratch<'_, _, _, _, (), Off, _> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
     scratch.close();
 }
@@ -435,7 +435,7 @@ struct CountingHost {
     fills: AtomicUsize,
 }
 
-impl HostTables for CountingHost {
+impl HostTablesServicePort for CountingHost {
     fn shapes(&self) -> &[Shape] {
         &self.shapes
     }
@@ -453,10 +453,15 @@ impl HostTables for CountingHost {
 }
 
 fn empty_test_programs() -> Programs {
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
-    ryo_programs::programs(dict_service.freeze(dict), absent, Vec::new(), Vec::new())
+    Programs::from(ryo_programs::load::types::ProgramParts {
+        symbols: dict_service.freeze(dict),
+        absent: absent,
+        catalogs: Vec::new(),
+        rules: Vec::new(),
+    })
 }
 
 fn hosted_test_binding(load: usize, host_src: HostSource) -> ScanBinding {
@@ -472,19 +477,7 @@ fn hosted_test_binding(load: usize, host_src: HostSource) -> ScanBinding {
 
 fn counting_host_visit_service() -> impl FileVisitServicePort<Store, Locate = impl LocateServicePort>
 {
-    super::factory::new(
-        FilePreparation {
-            stores: Store::default(),
-            bind: RefusingBind,
-            prepare_screens: EmptyScreen,
-        },
-        crate::scan::service_test::fake_store::trees(Off).locate(),
-        CatalogService,
-        TermsService,
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        Off,
-    )
+    visit_service(Off)
 }
 
 fn counting_symbol_host() -> CountingHost {
@@ -532,13 +525,12 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
     }];
     let hosts = [counting_symbol_host()];
     let visit = counting_host_visit_service();
-    let shared = visit.share_with_hosts(ScanInputs {
+    let shared = prepare_visit(&visit, &hosts).share_with_hosts(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &[],
         targets: &targets,
         paths: &[],
-        hosted: &hosts,
     });
     assert_eq!(hosts[0].fills.load(Ordering::SeqCst), 2_usize);
 
@@ -568,12 +560,12 @@ fn share_with_hosts_materializes_host_tables_once_per_group_across_workers() {
             let text_id = TextId::from(u32::try_from(u64::from(cell)).expect("u32 text id"));
             let wg = core.groups.get(&key).expect("worker group");
             assert_eq!(
-                ryo_symbols::factory::new(Off).text(&wg.dictionary, text_id),
+                dictionaries(Off).text(&wg.dictionary, text_id),
                 TextBytes::from(&b"shared_host_token"[..]),
             );
         }
         let counters = core.open_counters;
-        let scratch: ScanScratch<'_, _, _, _, (), Off> =
+        let scratch: ScanScratch<'_, _, _, _, (), Off, _> =
             ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
         scratch.close();
     }
@@ -618,26 +610,13 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         }])],
         fills: AtomicUsize::new(0_usize),
     }];
-    let visit = super::factory::new(
-        FilePreparation {
-            stores: Store::default(),
-            bind: RefusingBind,
-            prepare_screens: EmptyScreen,
-        },
-        crate::scan::service_test::fake_store::trees(Off).locate(),
-        CatalogService,
-        TermsService,
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-        Off,
-    );
-    let shared = visit.share_with_hosts(ScanInputs {
+    let visit = visit_service(Off);
+    let shared = prepare_visit(&visit, &hosts).share_with_hosts(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &[],
         targets: &targets,
         paths: &[],
-        hosted: &hosts,
     });
     assert_eq!(hosts[0].fills.load(Ordering::SeqCst), 1_usize);
 
@@ -678,7 +657,7 @@ fn share_with_hosts_mixed_language_groups_do_not_poison_host_refusals() {
         "unclaimed group with no hosted bindings must not attach empty or refused host tables"
     );
     let counters = core.open_counters;
-    let scratch: ScanScratch<'_, _, _, _, (), Off> =
+    let scratch: ScanScratch<'_, _, _, _, (), Off, _> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
     scratch.close();
 }
@@ -720,13 +699,12 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
     ];
     let hosts = [counting_symbol_host()];
     let visit = counting_host_visit_service();
-    let shared = visit.share_with_hosts(ScanInputs {
+    let shared = prepare_visit(&visit, &hosts).share_with_hosts(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &[],
         targets: &targets,
         paths: &[],
-        hosted: &hosts,
     });
     assert_eq!(hosts[0].fills.load(Ordering::SeqCst), 1_usize);
     let k0 = GroupKey {
@@ -761,7 +739,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
     );
     visit.ensure_language_groups_opened(&mut core, lang1);
     let counters = core.open_counters;
-    let mut scratch: ScanScratch<'_, _, _, _, (), Off> =
+    let mut scratch: ScanScratch<'_, _, _, _, (), Off, _> =
         ScanScratch::from_parts(Some(core), counters, Vec::new(), Off);
     let core_ref = scratch.core_mut().expect("core present");
     assert_eq!(core_ref.groups.len(), 1_usize);
@@ -773,19 +751,7 @@ fn share_with_hosts_deduplicates_across_sibling_languages_and_opens_worker_group
 #[test]
 fn worker_preparation_defers_until_the_requested_language() {
     let recorder = Recorder::default();
-    let service = super::factory::new(
-        FilePreparation {
-            stores: Store::default(),
-            bind: RefusingBind,
-            prepare_screens: EmptyScreen,
-        },
-        crate::scan::service_test::fake_store::trees(Off).locate(),
-        CatalogService,
-        TermsService,
-        ryo_symbols::factory::new(recorder.clone()),
-        crate::scan::service_test::fake_store::table(recorder.clone()),
-        recorder.clone(),
-    );
+    let service = visit_service(recorder.clone());
 
     check(&service);
     let snapshot = recorder.snapshot().expect("balanced preparation and open");
@@ -819,39 +785,43 @@ fn check(service: &impl FileVisitServicePort<Store>) {
         language: FileLanguage::Unclaimed,
         bindings: &places,
     }];
-    let inputs = |active| ScanInputs::<NoopHost> {
+    let inputs = |active| ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &[],
         targets: active,
         paths: &[],
-        hosted: &[],
     };
     let expected = FxHashSet::from_iter([FileLanguage::Unclaimed]);
-    assert_eq!(service.share(inputs(&targets)).target_languages, expected);
     assert_eq!(
-        service
+        prepare_visit(&service, &[] as &[NoopHost])
+            .share(inputs(&targets))
+            .target_languages,
+        expected
+    );
+    assert_eq!(
+        prepare_visit(&service, &[] as &[NoopHost])
             .share_with_hosts(inputs(&targets))
             .frozen
             .target_languages,
         expected
     );
     assert_eq!(
-        service
+        prepare_visit(&service, &[] as &[NoopHost])
             .share_with_hosts(inputs(&[]))
             .frozen
             .target_languages,
         FxHashSet::default()
     );
     let share = WorkerShare(Count::from(1_usize));
-    let frozen = service.share(inputs(&targets));
+    let frozen = prepare_visit(&service, &[] as &[NoopHost]).share(inputs(&targets));
     assert_eq!(
         service
             .open_core(&frozen, share, JobRules(&places))
             .open_counters,
         OpenCounters::default()
     );
-    let shared = service.share_with_hosts(inputs(&targets));
+    let shared = prepare_visit(&service, &[] as &[NoopHost]).share_with_hosts(inputs(&targets));
     assert_eq!(
         service
             .open_core_with_hosts(&shared, share, JobRules(&places))
@@ -869,4 +839,37 @@ fn check(service: &impl FileVisitServicePort<Store>) {
     assert_eq!(core.groups.len(), 1);
     service.ensure_language_groups_opened(&mut core, FileLanguage::Unclaimed);
     assert_eq!(core.groups.len(), 1);
+}
+
+fn visit_service<I: Instruments>(
+    kit: I,
+) -> impl FileVisitServicePort<Store, Locate = impl LocateServicePort> {
+    let trees = fake_store::trees(kit.clone());
+    let hosts = file_relations::factory::new(
+        dictionaries(kit.clone()),
+        fake_store::table(kit.clone()),
+        kit.clone(),
+    );
+    let inputs = file_inputs::factory::new(hosts.clone(), trees.lookup().clone(), kit.clone());
+    let groups = GroupPreparation {
+        catalog: catalog_snapshot::factory::new(graph::relations(kit.clone()), kit.clone()),
+        upfront: upfront_fill::factory::new(inputs, kit.clone()),
+        registrar: crossing_origins::factory::new(kit.clone()),
+    };
+    let recorder = kit.clone();
+    super::factory::new(
+        FilePreparation {
+            stores: Store::default(),
+            bind: RefusingBind,
+            prepare_screens: EmptyScreen,
+        },
+        trees.locate(),
+        groups,
+        graph::terms(kit.clone()),
+        dictionaries(kit.clone()),
+        fake_store::table(kit.clone()),
+        hosts,
+        move |store| runner(store, recorder.clone()),
+        kit,
+    )
 }

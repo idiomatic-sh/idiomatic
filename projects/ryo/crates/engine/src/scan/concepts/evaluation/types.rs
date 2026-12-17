@@ -10,9 +10,9 @@ use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServi
 use std::collections::BTreeMap;
 
 /// Immutable per-file inputs bundled for `EvaluationService::run_evaluation_phase`.
-pub(super) struct EvalFileView<'a, P, O> {
+pub(super) struct EvalFileView<'a> {
     /// File request being evaluated.
-    pub(super) file: &'a ScanFile<'a, P, O>,
+    pub(super) file: &'a ScanFile<'a>,
     /// Pre-resolved file demand.
     pub(super) demand: &'a FileDemand,
     /// Raw source bytes (or empty when unreadable/missing).

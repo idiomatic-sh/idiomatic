@@ -4,7 +4,10 @@ use ryo_engine::completeness::types::CompletenessInputs;
 use ryo_engine::selection::interface::SelectionServicePort as _;
 use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
-use ryo_operators::{OperatorCatalog, OperatorCatalogService, OperatorItems, OperatorName};
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
+use ryo_operators::OperatorCatalogService;
+use ryo_operators::OperatorItems;
+use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_replay::{
     Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
 };

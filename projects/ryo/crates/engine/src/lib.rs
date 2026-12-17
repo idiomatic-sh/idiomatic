@@ -1,91 +1,25 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
-pub use completeness::types::CompletenessParts;
-pub use completeness::types::{IncompleteRead, IncompleteScope};
-pub use cross_file::concepts::carry::types::{FileHandover, Handover, TransferVocabulary};
-pub use cross_file::concepts::missing::interface::MissingContribution;
-pub use cross_file::concepts::population::interface::PopulationServicePort;
-pub use cross_file::concepts::population::service::{
-    PopulationParts, ProjectPopulation, ProjectSourceParts,
-};
-pub use cross_file::concepts::population::types::ClosedPopulations;
-pub use cross_file::concepts::source_read::interface::CrossFileSource;
-pub use cross_file::concepts::source_read::types::ProjectSource;
-pub use cross_file::concepts::spread::interface::CrossFileSpread;
-pub use cross_file::concepts::spread::service::SerialSpread;
-pub use cross_file::concepts::spread::types::{CrossFileJobs, JobAnswers};
-pub use cross_file::errors::CrossFileError;
-pub use cross_file::interface::CrossFileServicePort;
-pub use cross_file::service::{CrossFileEnv, CrossFileParts};
-pub use cross_file::types::{
-    BudgetCheck, ClosedRule, CrossFileAnswer, CrossFileAnswers, CrossFileOutcome, CrossFilePartial,
-    CrossFileRequest, CrossFileRun, Handovers, PartialPlace, ProjectAuthority, ProjectInputs,
-    ProjectReach, ProjectRoot, RequestDependencies, RequestFile, RequestUnread, ShardCount,
-    ShardOrdinal,
-};
-pub use ryo_tree::tree_read::types::Presence;
-pub use scan::concepts::answers::types::{
-    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerText, AnswerWord,
-    AnswerWords, AnswerWordsRead, NodeOrigin, PublishAnswers, RowKeeping,
-};
-pub use scan::concepts::crossing_origins::interface::ProjectTables;
-pub use scan::concepts::crossing_origins::types::{
-    CarriedBlock, CarriedInput, CarrySource, CarryTable, CrossingOutput, CutFrontier,
-    FileTablesRequest, ProjectFileRead, WitnessAvailability,
-};
-pub use scan::concepts::fact_access::interface::FactAccess;
-pub use scan::concepts::fact_access::types::NoFactSource;
-pub use scan::concepts::file_lend::interface::WholeFileOpeners;
-pub use scan::concepts::file_relations::interface::HostTables;
-pub use scan::concepts::file_relations::types::HostValue;
-pub use scan::concepts::file_visit::types::{FrozenScan, ScanScratch, SharedScan};
-pub use scan::concepts::outcomes::types::{
-    BindingPlace, FileAnswers, OpenCounters, PartialRead, PartialRelation, RuleAnswer, RuleCount,
-    RuleOutcome, ScanCounters, ScanResult,
-};
-pub use scan::concepts::screening_pass::interface::ScreeningPassServicePort;
-pub use scan::concepts::screening_pass::types::{FileLend, LentWalk, ScreenedFile, ScreenedRule};
-pub use scan::errors::{
-    BindingRefusal, FileRefusal, PartialCause, ProjectRefusal, ProviderFault, ScanError,
-};
-pub use scan::interface::{CrossFileSink, ScanServicePort, ScanWorkers, WorkerState};
-pub use scan::service::ScanEnv;
-pub use scan::types::{
-    BindingLayout, EnabledRule, EnabledRules, ExecutablePermission, FileBytes, FileLanguage,
-    FileRead, HostSource, InputReadFailure, JobRules, ManifestRole, ProjectNotes, RequestPlace,
-    ScanBinding, ScanFile, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, SelectionNumber,
-    SyntaxGate,
-};
-pub use screen::concepts::clauses::interface::ClausesServicePort;
-pub use screen::concepts::compile::types::WitnessProgram;
-pub use screen::concepts::cost::types::WitnessFamily;
-pub use screen::concepts::exact::interface::ExactServicePort;
-pub use screen::concepts::exact::types::LocationColumn;
-pub use screen::concepts::probe::interface::ProbeServicePort;
-pub use screen::concepts::proved_nodes::interface::ProvedNodes;
-pub use screen::concepts::screen_plan::interface::ScreenPlan;
-pub use screen::concepts::screen_results::interface::ScreenResults;
-pub use screen::concepts::witness_run::interface::WitnessRunServicePort;
-pub use screen::interface::{ScreenFile, ScreenServicePort};
-pub use screen::types::{
-    Availability, Completeness, DomainDemand, Facts, LocatedNodes, NodeSet, Numbering, Occupancy,
-    Offered, ParseRecovery, PositionWords, ProjectionCoverage, RelationOffer, RowsKnown,
-    ScreenLanguage, ScreenParts, ScreenRequirements, ScreenScratch, ScreenTarget, ScreenWord,
-    Screens, Verdict, WordMatch, WordScan,
-};
-pub use selection::types::ScanParts;
-pub use selection::types::ScreeningPassInputs;
-
 /// Shared policy for incomplete operator inputs during file and project evaluation.
 pub mod completeness;
 /// Cross-file evaluation: handover transfer, project population joining, last-reader release,
 /// repeat memoization, rule budgets, and shard spreading.
 pub mod cross_file;
 pub mod factory;
-mod rule_budget;
+pub mod rule_budget;
 /// Per-file scanning: call preparation, worker setup, screening pass, lazy fills, answers, and carry.
 pub mod scan;
+pub mod scan_family;
+pub mod whole_file_openers;
 /// File screening: owner-side screen preparation and two-pass per-file screening.
 pub mod screen;
-pub mod selection;
+pub mod answers;
+pub mod project_tables;
+pub mod host_tables;
+pub mod missing;
+pub mod source_read;
+pub mod spread;
+
+#[cfg(test)]
+extern crate self as ryo_engine;

@@ -8,7 +8,7 @@ use crate::scan::{errors::FileRefusal, types::HostSource};
 use rustc_hash::FxHashMap;
 use std::collections::BTreeMap;
 /// Worker behavior supplied to the scan factory.
-pub(crate) trait DemandServicePort: Send + Sync {
+pub trait DemandServicePort: Send + Sync {
     /// Resolves per-file demand, interning by `(language, selection)` and borrowing directly without
     /// cloning on cache hit.
     #[must_use = "Use the borrowed FileDemand to drive the file visit."]

@@ -10,7 +10,7 @@ use instrumentation::{Instruments, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::completeness::interface::CompletenessServicePort as Classifier;
 use ryo_operators::completeness::types::AbsenceSensitivity;
-use ryo_operators::file_run::interface::FileRunServicePort;
+use ryo_operators::file_run::interface::FileSessionServicePort;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
@@ -195,8 +195,8 @@ impl<'a, R, P, Op, Input, Context> From<(&'a P, &'a mut R, &'a Op, &'a mut Input
     }
 }
 
-impl<R, I: Instruments, Op, S, Input, Context> RestrictionServicePort<S>
-    for RestrictionReader<'_, CompletenessService<I>, R, Op, Input, Context>
+impl<R, P: Classifier, Op, S, Input, Context> RestrictionServicePort<S>
+    for RestrictionReader<'_, P, R, Op, Input, Context>
 where
     S: Tables,
     R: Run<S>,
@@ -498,10 +498,10 @@ impl From<CompletenessPoint> for PointName {
 impl<S: Tables, P, R: Run<S>, Op, Input: PlanInputs<S>, Context: Resources> SessionServicePort<S>
     for RestrictionReader<'_, P, R, Op, Input, Context>
 {
-    fn session<'a>(&'a mut self) -> impl FileRunServicePort<Table = S::Table> + 'a
+    fn session<'a>(&'a mut self) -> impl FileSessionServicePort<Table = S::Table> + 'a
     where
         S: 'a,
     {
-        self.runner.file()(self.inputs, self.resources).into_session()
+        self.runner.file()(self.inputs, self.resources)
     }
 }

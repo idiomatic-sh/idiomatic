@@ -39,7 +39,8 @@ spec = "idiomatic.ryo/kernel"
 include = ["crates/kernel"]
 
 [[specs]]
-spec = "idiomatic.ryo/domain-adapter-crate"
+spec = "idiomatic.ryo/domain-crate"
+params = { surface = "domain" }
 include = ["crates/engine"]
 
 [[specs]]

@@ -1,7 +1,8 @@
-//! Cross-file crossing projection deduplication, per-file carry batching, and `ProjectTables` port.
+//! Cross-file crossing projection deduplication, per-file carry batching, and `ProjectTablesServicePort` port.
 
+pub mod factory;
 pub mod interface;
-pub mod service;
+pub(crate) mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

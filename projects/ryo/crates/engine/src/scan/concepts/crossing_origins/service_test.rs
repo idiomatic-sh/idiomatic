@@ -1,17 +1,30 @@
 //! Unit tests for `CrossingRegistry` and `CarryBatch`.
+use super::interface::CrossingOriginsServicePort as _;
 use super::service;
 use super::types::{
-    BatchPopulation, CarriedBlock, CarriedInput, CarryBatch, CarryRestriction, CarryTableOwnership,
-    CrossingOutput, CrossingRegistry, CrossingSlot, StageCarry,
+    BatchPopulation, CarryBatch, CarryRestriction, CarryTableOwnership, CrossingOutput,
+    CrossingRegistry, CrossingSlot, StageCarry,
 };
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::service_test::worker;
+use crate::scan::types::{CarriedBlock, CarriedInput};
+use instrumentation::Off;
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::SubjectScope;
+use ryo_operators::steps::types::StepNumber;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{
-    ColumnSet, FileBuffers, PreparedProgram, RuleOrdinal, StepNumber, StepScope, SubjectScope,
-};
 use ryo_plan::lower::types::{BindingNumber, StepNodes};
 use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, RuleCut};
-use ryo_programs::{BindEntry, BoundCrossing, BoundEmit, BoundRule, RuleReads};
+use ryo_programs::bind::types::BindEntry;
+use ryo_programs::bind::types::BoundCrossing;
+use ryo_programs::bind::types::BoundEmit;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::BoundRule;
+use ryo_programs::bind::types::RuleReads;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowCount, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
@@ -66,22 +79,23 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
             crossings: Box::new([BoundCrossing { keys: Box::new([]) }]),
         }),
     };
-    let bound = ryo_programs::bound_programs(
-        PreparedProgram::default(),
-        step_nodes,
-        Vec::new(),
-        vec![
+    let bound = BoundPrograms::from(ryo_programs::bind::types::BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: step_nodes,
+        inputs: Vec::new(),
+        bindings: vec![
             make_entry(
                 binding_a,
                 vec![shared_crossing.clone(), demanded_crossing.clone()],
             ),
             make_entry(binding_b, vec![shared_crossing, demanded_crossing]),
         ],
-    );
+    });
 
     let mut registry = CrossingRegistry::default();
-    registry.register_binding(&bound, binding_a);
-    registry.register_binding(&bound, binding_b);
+    let origins = super::factory::new(Off);
+    origins.register(&mut registry, &bound, binding_a);
+    origins.register(&mut registry, &bound, binding_b);
     let out_a = registry.output_of(CrossingSlot {
         binding: binding_a,
         index: Count::from(0_usize),
@@ -109,7 +123,7 @@ fn registry_deduplicates_unrestricted_identical_crossings_and_skips_demanded() {
 fn carry_batch_shares_only_unrestricted_registered_outputs() {
     type TestStore = Store;
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("id".to_owned()),
         kind: CellKind::Number,

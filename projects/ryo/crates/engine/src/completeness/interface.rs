@@ -4,7 +4,7 @@ use super::types::NamedPartial;
 use crate::scan::types::PartialRead;
 use ryo_operators::completeness::interface::CompletenessServicePort as Classifier;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
-use ryo_operators::file_run::interface::FileRunServicePort;
+use ryo_operators::file_run::interface::FileSessionServicePort;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
@@ -47,6 +47,7 @@ pub trait RestrictionServicePort<S: Tables>: SessionServicePort<S> {
     ///
     /// # Errors
     /// Propagates the first failed operator demand.
+    /// Bound results belong to this program. End the worker request before changing programs.
     fn restrict_uncertain(
         &mut self,
         plan: &PreparedProgram,
@@ -58,7 +59,7 @@ pub trait RestrictionServicePort<S: Tables>: SessionServicePort<S> {
 /// Open one measured demand on the current frame.
 pub trait SessionServicePort<S: Tables> {
     /// Bind the two file ports to the same selected worker.
-    fn session<'a>(&'a mut self) -> impl FileRunServicePort<Table = S::Table> + 'a
+    fn session<'a>(&'a mut self) -> impl FileSessionServicePort<Table = S::Table> + 'a
     where
         S: 'a;
 }

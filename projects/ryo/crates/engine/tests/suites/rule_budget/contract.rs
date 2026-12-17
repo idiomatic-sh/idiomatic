@@ -1,7 +1,7 @@
 //! Caller-selected budget measurements are isolated per engine.
 use crate::recorder::PointLog;
 use crate::subject::BudgetCheck;
-use crate::subject::cross_file::interface::RuleBudgetServicePort as _;
+use crate::subject::rule_budget::interface::RuleBudgetServicePort as _;
 use crate::subject::selection::interface::SelectionServicePort as _;
 
 #[test]

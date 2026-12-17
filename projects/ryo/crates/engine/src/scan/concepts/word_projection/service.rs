@@ -1,21 +1,22 @@
 //! Per-file lend completeness, field refresh, group partitioning, and position-word projection helpers.
-use crate::scan::concepts::answers::types::AbsentWord;
-use crate::scan::concepts::fact_access::interface::FactAccess;
+use super::interface::{FieldWordsServicePort, FileEntryGrouperServicePort};
 use crate::scan::concepts::file_inputs::types::WordSlice;
 use crate::scan::concepts::file_visit::types::{FrozenScan, GroupKey, PreparedGroup};
 use crate::scan::concepts::screening_pass::types::{
     FieldVocabulary, FileLend, LendState, WordProjectionMode,
 };
 use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
+use crate::scan::types::AbsentWord;
 use crate::scan::types::{ScanFile, ScanPoint};
-use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
-use crate::screen::concepts::word_demand::interface::WordDemand as _;
+use crate::screen::types::ScreenDemand;
 use crate::screen::types::{
     Completeness, NonAsciiBareWord, ParseRecovery, ProjectionCoverage, Verdict,
 };
 use instrumentation::Instruments;
-use ryo_language::{NameText, SyntaxCompleteness};
-use ryo_programs::TreeNeed;
+use ryo_language::NameText;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
+use ryo_programs::bind::types::TreeNeed;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
@@ -67,9 +68,9 @@ where
 
 /// Groups active non-refused enabled bindings of `file` by `(load, language)`.
 #[must_use = "Iterate the grouped bindings to screen each target group."]
-fn group_entries_for_file<H, P, O>(
+fn group_entries_for_file<H>(
     shared: &FrozenScan<'_, H>,
-    file: &ScanFile<'_, P, O>,
+    file: &ScanFile<'_>,
 ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
     let mut by_group: BTreeMap<GroupKey, Vec<GroupRuleEntry>> = BTreeMap::new();
     for (rule_idx, enabled) in file.rules.rules.iter().enumerate() {
@@ -102,10 +103,9 @@ pub(crate) fn contents_needs_position_words(
     group: &PreparedGroup,
     entries: &[GroupRuleEntry],
 ) -> Presence {
-    if entries
-        .iter()
-        .any(|entry| group.screens.has_word_clauses(entry.binding) == Presence::Present)
-    {
+    if entries.iter().any(|entry| {
+        ScreenDemand::from((&group.screens, entry.binding)).has_word_clauses == Presence::Present
+    }) {
         Presence::Present
     } else {
         Presence::Absent
@@ -137,17 +137,20 @@ pub(crate) fn surviving_word_demand(
         if verdict == Verdict::Skip {
             continue;
         }
-        let gate_needs_words = ryo_programs::gate_reads(&group.bound, entry.binding)
-            .is_ok_and(|gate| gate.gate_tree.contains(&TreeNeed::Words));
+        let gate_needs_words =
+            ryo_programs::bind::types::BoundGateReadsView::from((&group.bound, entry.binding))
+                .0
+                .is_ok_and(|gate| gate.gate_tree.contains(&TreeNeed::Words));
         if gate_needs_words
-            || group
-                .screens
-                .tree_needs(entry.binding)
+            || ScreenDemand::from((&group.screens, entry.binding))
+                .tree_needs
                 .contains(&TreeNeed::Words)
         {
             needs_words = true;
         }
-        if group.screens.needs_word_interning(entry.binding) == Presence::Present {
+        if ScreenDemand::from((&group.screens, entry.binding)).needs_word_interning
+            == Presence::Present
+        {
             needs_words = true;
             needs_intern = true;
         }
@@ -193,27 +196,28 @@ pub(crate) fn is_normalizable_bare_word(spelling: NameText<'_>) -> NonAsciiBareW
     }
 }
 
-/// Group admitted file entries by load and language before screening.
-#[derive(Debug)]
-pub(crate) struct FileEntryGrouper<I> {
-    /// Measuring adapter supplied at construction.
+/// Bind projection policy once per worker.
+pub(super) struct WordProjectionService<D, I> {
+    dictionaries: D,
     instruments: I,
 }
 
-impl<I> FileEntryGrouper<I>
-where
-    I: Instruments,
-{
-    /// Bind the recorder when the scan service is built.
-    pub(crate) const fn new(instruments: I) -> Self {
-        Self { instruments }
+impl<D, I> WordProjectionService<D, I> {
+    pub(super) const fn new(dictionaries: D, instruments: I) -> Self {
+        Self {
+            dictionaries,
+            instruments,
+        }
     }
+}
 
-    /// Group admitted file entries by load and language before screening.
-    pub(crate) fn group<H, P, O>(
+impl<D: InternServicePort, I: Instruments> FileEntryGrouperServicePort
+    for WordProjectionService<D, I>
+{
+    fn group<H>(
         &self,
         shared: &FrozenScan<'_, H>,
-        file: &ScanFile<'_, P, O>,
+        file: &ScanFile<'_>,
     ) -> BTreeMap<GroupKey, Vec<GroupRuleEntry>> {
         self.instruments
             .measure(ScanPoint::ScanGroupEntries.into(), || {
@@ -222,19 +226,8 @@ where
     }
 }
 
-/// Bind spelling translation for this worker's file relations.
-#[derive(Debug)]
-pub(crate) struct FieldWords<D> {
-    /// Worker vocabulary.
-    dictionaries: D,
-}
-impl<D: InternServicePort> FieldWords<D> {
-    /// Install the selected dictionary operations once.
-    pub(crate) fn new(dictionaries: D) -> Self {
-        Self { dictionaries }
-    }
-    /// Interns per-file grammar field words when the language does not have a fixed field vocabulary.
-    pub(crate) fn refresh_file_fields<F>(
+impl<D: InternServicePort, I: Instruments> FieldWordsServicePort for WordProjectionService<D, I> {
+    fn refresh_file_fields<F>(
         &self,
         lend: &FileLend<'_, '_, F>,
         vocab: FieldVocabulary,
@@ -256,7 +249,7 @@ impl<D: InternServicePort> FieldWords<D> {
                         .intern(dict, TextBytes::from(<&str>::from(*name).as_bytes()))
                 })
                 .collect();
-            *buf = WordSlice::from_ids(ids);
+            *buf = WordSlice::from_iter(ids);
         } else {
             *buf = WordSlice::default();
         }

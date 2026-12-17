@@ -6,23 +6,22 @@ use super::types::{
     GroupLayoutKey, QueuedFrontier, QueuedFrontierKind, ResolvedRuleGroup, RuleDispatchState,
     RuleLoopContext, RuleOutputs, RuleTarget,
 };
-use crate::completeness::service::CoverageService;
-use crate::scan::concepts::answers::service::{CertifiedLocationContext, LocationPublisher};
-use crate::scan::concepts::answers::types::AnswerPlace;
+use crate::answers::interface::{AnswersServicePort, LocationsServicePort as _};
+use crate::answers::types::AnswerPlace;
+use crate::answers::types::CertifiedLocationContext;
+use crate::completeness::interface::CompletenessServicePort as _;
+use crate::completeness::types::NamedPartial;
 use crate::scan::concepts::crossing_origins::service as crossing_origins;
 use crate::scan::concepts::crossing_origins::service::FilteredCrossing;
 use crate::scan::concepts::crossing_origins::types::{
-    CarriedInput, CarryRestriction, CarryTableOwnership, CrossingOutput, CrossingSlot, KeyWordTest,
+    CarryRestriction, CarryTableOwnership, CrossingOutput, CrossingSlot, KeyWordTest,
     NodeColumnRole, NodeKeyFilter, StageCarry,
 };
-use crate::scan::concepts::fact_access::interface::FactAccess;
 use crate::scan::concepts::file_relations::types::ExtentBounds;
 use crate::scan::concepts::file_visit::types::{FrozenScan, GroupKey, GroupWorkerState};
 use crate::scan::concepts::outcomes::service as outcomes;
 use crate::scan::concepts::outcomes::service::FrontierPublisher;
-use crate::scan::concepts::outcomes::types::{
-    FileAnswers, PartialRead, RuleAnswer, RuleOutcome, ScanCounters,
-};
+use crate::scan::concepts::rule_eval::interface::NodeWorkerServicePort as _;
 use crate::scan::concepts::rule_eval::interface::{NodeFactoryServicePort, RuleEvalServicePort};
 use crate::scan::concepts::rule_eval::types::{
     LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext,
@@ -31,19 +30,29 @@ use crate::scan::constants::{
     MSG_BINDING_MISSING, MSG_BINDING_OUT_OF_RANGE, MSG_TARGET_NOT_PREPARED,
 };
 use crate::scan::errors::{BindingRefusal, FileRefusal};
+use crate::scan::types::CarriedInput;
+use crate::scan::types::FileAnswers;
+use crate::scan::types::PartialRead;
+use crate::scan::types::RuleAnswer;
+use crate::scan::types::RuleOutcome;
+use crate::scan::types::ScanCounters;
 use crate::scan::types::{
     BindingLayout, EnabledRule, FileBytes, FileLanguage, ScanOutcome, ScanPoint, SyntaxGate,
 };
-use crate::screen::concepts::screen_results::interface::ScreenResults as _;
+use crate::screen::types::LocatedNodesIter;
 use crate::screen::types::Verdict;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
-use ryo_operators::{FileBuffers, PreparedProgram, StepCount};
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::types::StepCount;
 use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, NodeDemand, RuleCut};
-use ryo_programs::BoundKey;
+use ryo_programs::bind::types::BoundKey;
 use ryo_relations::catalog::types::NodeExtent;
 use ryo_relations::cells::types::FileId;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextLookup;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -82,11 +91,13 @@ fn push_carried_input(
 }
 
 /// Adds `buffers`' current `step_runs` and `nodes_made` into `counters` before an `ended()` reset.
-pub(crate) fn flush_buffer_counts<S>(buffers: &FileBuffers<S>, counters: &mut ScanCounters)
-where
+pub(crate) fn flush_buffer_counts<S, Exec: RunServicePort<S>>(
+    buffers: &Exec,
+    counters: &mut ScanCounters,
+) where
     S: Tables,
 {
-    let run_counts = ryo_operators::run::service::counts(buffers);
+    let run_counts = buffers.counts();
     counters.step_runs = StepCount::from(
         u64::from(counters.step_runs).saturating_add(u64::from(run_counts.step_runs)),
     );
@@ -96,12 +107,12 @@ where
 }
 
 /// Resolves `enabled`'s prepared group, worker group, layout, and dense binding ordinal.
-fn resolve_rule_group<'a, 's, S, H>(
+fn resolve_rule_group<'a, 's, S, H, Exec: RunServicePort<S>>(
     enabled: &EnabledRule,
     language: FileLanguage,
     shared: &'s FrozenScan<'s, H>,
-    groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
-) -> Result<ResolvedRuleGroup<'a, 's, S>, BindingRefusal>
+    groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, Exec>>,
+) -> Result<ResolvedRuleGroup<'a, 's, S, Exec>, BindingRefusal>
 where
     S: Tables,
 {
@@ -133,14 +144,6 @@ where
     })
 }
 
-/// Only split rules publish cross-file frontiers.
-fn cut_presence(cut: &RuleCut) -> Presence {
-    match cut {
-        RuleCut::Split(_) => Presence::Present,
-        RuleCut::FileLocal | RuleCut::ProjectOnly => Presence::Absent,
-    }
-}
-
 /// Result of pre-evaluating a crossing's [`CrossingBound`] before gathering the crossing step.
 enum ResolvedBound {
     /// Bound proved zero rows can match; skip gathering the crossing step.
@@ -153,10 +156,6 @@ enum ResolvedBound {
 
 /// Constructed sub-service owning per-rule dispatch and an injected node factory.
 pub(crate) struct RuleDispatchService<Nodes, I> {
-    /// Publishes exact screen candidates.
-    publisher: LocationPublisher<I>,
-    /// Determines partial reads before dispatch.
-    coverage: CoverageService<I>,
     /// Split frontier publication and accounting.
     frontiers: FrontierPublisher<I>,
     /// Per-rule operator evaluation sub-service.
@@ -176,22 +175,11 @@ impl<Nodes, I> RuleDispatchService<Nodes, I>
 where
     I: Instruments,
 {
-    /// Use the same syntax worker for selection and deferred materialization.
-    pub(crate) fn prefix<S>(&self) -> &Nodes::Prefix
-    where
-        S: Tables,
-        Nodes: NodeFactoryServicePort<S, I>,
-    {
-        self.eval.prefix()
-    }
-
     /// Constructs a [`RuleDispatchService`] owning `nodes`, and `instruments`.
     #[must_use = "Store RuleDispatchService inside EvaluationService."]
     pub(crate) fn new(nodes: Nodes, instruments: I) -> Self {
         Self {
             frontiers: FrontierPublisher::new(instruments.clone()),
-            coverage: CoverageService::new(instruments.clone()),
-            publisher: LocationPublisher::new(instruments.clone()),
             eval: nodes,
             instruments,
         }
@@ -238,25 +226,24 @@ pub(super) struct FileRuleService<
     S: Tables,
     F: FactAccess,
     H,
-    P,
-    O,
     Loc,
     I,
+    Exec: RunServicePort<S>,
 > {
     /// Shared dispatch collaborators.
     pub(super) dispatch: &'a RuleDispatchService<Nodes, I>,
     /// File inputs and screening verdicts.
-    pub(super) loop_ctx: &'a RuleLoopContext<'data, S, P, O>,
+    pub(super) loop_ctx: &'a RuleLoopContext<'data, S>,
     /// Optional provider for lazy fills.
     pub(super) lent: &'a mut Option<LentFile<'f, F>>,
     /// Exclusive loan of the worker and publication destinations.
-    pub(super) state: &'a mut RuleDispatchState<'state, 'scan, S, H>,
+    pub(super) state: &'a mut RuleDispatchState<'state, 'scan, S, H, Exec>,
     /// Span locator for this file.
     pub(super) locate: &'a mut Loc,
 }
 
-impl<Nodes, S, F, H, P, O, Loc, I> RuleDispatchServicePort
-    for FileRuleService<'_, '_, '_, '_, '_, Nodes, S, F, H, P, O, Loc, I>
+impl<Nodes, S, F, H, Loc, I, Exec: RunServicePort<S>> RuleDispatchServicePort
+    for FileRuleService<'_, '_, '_, '_, '_, Nodes, S, F, H, Loc, I, Exec>
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
@@ -306,11 +293,29 @@ where
             }
         };
 
-        let partials =
-            dispatch
-                .coverage
-                .collect_rule_partials(key, layout, group, binding_num, loop_ctx);
-
+        let layout_partials = match layout {
+            BindingLayout::Selected(layout) => loop_ctx
+                .populated
+                .partials
+                .get(&GroupLayoutKey { group: key, layout })
+                .map_or(&[][..], Vec::as_slice),
+            BindingLayout::NoneNeeded => &[],
+        };
+        let named = loop_ctx
+            .group_named
+            .get(&key)
+            .into_iter()
+            .flat_map(|result| &result.partials)
+            .map(|entry| NamedPartial {
+                relation: &entry.relation,
+                partial: &entry.value,
+            });
+        let partials = dispatch.eval.classifier().collect_rule_partials(
+            &group.bound,
+            binding_num,
+            layout_partials,
+            named,
+        );
         let verdict = loop_ctx
             .verdicts
             .get(usize::from(rule_idx))
@@ -326,7 +331,7 @@ where
             binding_num,
             enabled,
             verdict,
-            is_cut: cut_presence(ryo_programs::bound_cut(&group.bound, binding_num)),
+            is_cut: known_cut,
             loop_ctx,
             tree_ref,
             paths: shared.paths,
@@ -365,15 +370,16 @@ where
 }
 
 /// A resolved binding borrows the worker only until this rule returns.
-struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, P, O, Loc, I> {
+struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, Loc, I, Exec: RunServicePort<S>>
+{
     /// Shared dispatch collaborators.
     dispatch: &'a RuleDispatchService<Nodes, I>,
     /// Prepared group and binding identity.
-    target: &'a RuleTarget<'a, S, P, O>,
+    target: &'a RuleTarget<'a, S>,
     /// Optional provider loan for lazy reads.
     lent: &'a mut Option<LentFile<'f, F>>,
     /// Worker buffers and screen scratch.
-    worker_group: &'a mut GroupWorkerState<S>,
+    worker_group: &'a mut GroupWorkerState<S, Exec>,
     /// Span locator bound to the file.
     locate: &'a mut Loc,
     /// Publication destinations.
@@ -381,16 +387,17 @@ struct ResolvedRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, P, O, Loc, I
 }
 
 /// Only a rule that survives screening needs the resolved input tables.
-struct ActiveRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, P, O, Loc, I> {
+struct ActiveRuleService<'a, 'f, Nodes, S: Tables, F: FactAccess, Loc, I, Exec: RunServicePort<S>> {
     /// Resolved rule and its borrowed worker.
-    rule: ResolvedRuleService<'a, 'f, Nodes, S, F, P, O, Loc, I>,
+    rule: ResolvedRuleService<'a, 'f, Nodes, S, F, Loc, I, Exec>,
     /// Immutable file view shared across recursive demands.
     eval_ctx: NodeEvalContext<'a, S>,
     /// Merged plan of this binding.
     plan: &'a PreparedProgram,
 }
 
-impl<Nodes, S, F, P, O, Loc, I> ResolvedRuleService<'_, '_, Nodes, S, F, P, O, Loc, I>
+impl<Nodes, S, F, Loc, I, Exec: RunServicePort<S>>
+    ResolvedRuleService<'_, '_, Nodes, S, F, Loc, I, Exec>
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
@@ -451,13 +458,21 @@ where
         let mut active = ActiveRuleService {
             eval_ctx,
             rule: self,
-            plan: ryo_programs::bound_plan(&target.group.bound),
+            plan: ryo_programs::bind::types::BoundPlanView::from((&target.group.bound)).0,
         };
 
-        match ryo_programs::bound_cut(&target.group.bound, target.binding_num) {
-            RuleCut::Split(split_cut) => active.evaluate_cut_rule(split_cut, partials),
-            RuleCut::FileLocal => active.evaluate_local_rule(partials),
-            RuleCut::ProjectOnly => {
+        match ryo_programs::bind::types::BoundCutView::from((
+            &target.group.bound,
+            target.binding_num,
+        ))
+        .0
+        {
+            Err(err) => {
+                RuleAnswer::Refused(FileRefusal::Unbound(BindingRefusal::from(err.to_string())))
+            }
+            Ok(RuleCut::Split(split_cut)) => active.evaluate_cut_rule(split_cut, partials),
+            Ok(RuleCut::FileLocal) => active.evaluate_local_rule(partials),
+            Ok(RuleCut::ProjectOnly) => {
                 outcomes::inc_rule(&mut active.rule.outputs.counters.empty);
                 RuleAnswer::Empty {
                     partial: Vec::new(),
@@ -520,16 +535,24 @@ where
             && target.is_cut == Presence::Absent
             && target.layout == BindingLayout::NoneNeeded
             && partials.is_empty()
-            && let Some(located) = self
-                .worker_group
-                .screen_scratch
-                .located(&target.group.screens, target.binding_num)
-                .next()
+            && let Some(located) = LocatedNodesIter::from((
+                &self.worker_group.screen_scratch,
+                &target.group.screens,
+                target.binding_num,
+            ))
+            .next()
         {
             let answer_words = &self.worker_group.answer_words;
             let buffers = &mut self.worker_group.buffers;
             let counters = &mut *outputs.counters;
-            let emit_desc = ryo_programs::bound_emit(&target.group.bound, target.binding_num);
+            let Ok(emit_desc) = ryo_programs::bind::types::BoundEmitView::from((
+                &target.group.bound,
+                target.binding_num,
+            ))
+            .0
+            else {
+                return Err(partials);
+            };
             let file_id: FileId = target.loop_ctx.file.file;
             let source_bytes: FileBytes<'_> = target.loop_ctx.source_bytes;
             let ctx = CertifiedLocationContext {
@@ -541,12 +564,13 @@ where
                 paths: target.paths,
                 tree: target.tree_ref,
             };
-            let res = self
-                .dispatch
-                .publisher
-                .publish(answer_words, buffers, &ctx, |span| {
-                    (self.locate)(span, source_bytes)
-                });
+            let mut locate = |span| (self.locate)(span, source_bytes);
+            let res = <Nodes::Publisher as AnswersServicePort>::Locations::from((
+                self.dispatch.eval.publisher(),
+                buffers,
+                &mut locate,
+            ))
+            .publish_locations(answer_words, &ctx);
             return Ok(match res {
                 Ok(rows) if usize::from(rows.rows()) > 0_usize => {
                     outcomes::inc_rule(&mut counters.certified);
@@ -574,7 +598,8 @@ where
     }
 }
 
-impl<Nodes, S, F, P, O, Loc, I> ActiveRuleService<'_, '_, Nodes, S, F, P, O, Loc, I>
+impl<Nodes, S, F, Loc, I, Exec: RunServicePort<S>>
+    ActiveRuleService<'_, '_, Nodes, S, F, Loc, I, Exec>
 where
     S: Tables,
     Nodes: NodeFactoryServicePort<S, I>,
@@ -621,11 +646,7 @@ where
                 self.rule.target.verdict,
                 Verdict::Absent | Verdict::DeferredEmpty
             )
-            && self
-                .rule
-                .worker_group
-                .screen_scratch
-                .absent(self.rule.target.binding_num)
+            && self.rule.worker_group.screen_scratch[self.rule.target.binding_num]
                 .get(usize::from(crossing_idx))
                 == Some(&Presence::Absent)
         {
@@ -688,7 +709,7 @@ where
 
     /// Reborrow the worker for one node while keeping recursive demands independent.
     fn node_execution(&mut self) -> impl RuleEvalServicePort<S> {
-        crate::scan::concepts::rule_eval::factory::new(
+        Nodes::Worker::new(
             &self.rule.dispatch.eval,
             &self.eval_ctx,
             self.rule.worker_group,
@@ -705,7 +726,19 @@ where
     ) -> RuleAnswer<S> {
         let target = self.rule.target;
         let instruments = &self.rule.dispatch.instruments;
-        let bound_crossings = ryo_programs::crossings(&target.group.bound, target.binding_num);
+        let bound_crossings = match ryo_programs::bind::types::BoundCrossingsView::from((
+            &target.group.bound,
+            target.binding_num,
+        ))
+        .0
+        {
+            Ok(crossings) => crossings,
+            Err(err) => {
+                return RuleAnswer::Refused(FileRefusal::Unbound(BindingRefusal::from(
+                    err.to_string(),
+                )));
+            }
+        };
         let carry_start = instruments.enter(ScanPoint::RuleCarry.into());
         let crossing_count = Count::from(split_cut.crossing.len());
         let mut inputs_carried: Option<Vec<CarriedInput>> = None;
@@ -769,10 +802,8 @@ where
                             &self.rule.worker_group.buffers,
                             self.rule.outputs.counters,
                         );
-                        ryo_operators::run::service::ended(&mut self.rule.worker_group.buffers);
-                        ryo_operators::run::service::request_ended(
-                            &mut self.rule.worker_group.buffers,
-                        );
+                        self.rule.worker_group.buffers.ended();
+                        self.rule.worker_group.buffers.request_ended();
                         carry_error = Some(refusal);
                         break;
                     }
@@ -803,21 +834,23 @@ where
         bound_keys: &[BoundKey],
         partials: &mut Vec<PartialRead>,
     ) -> Result<Option<FilteredCrossing<S::Table>>, FileRefusal> {
-        let node = ryo_programs::node(
+        let node = ryo_programs::bind::types::BoundNodeView::from((
             &self.rule.target.group.bound,
             self.rule.target.binding_num,
             crossing.step,
-        );
+        ))
+        .0
+        .map_err(|err| FileRefusal::Unbound(BindingRefusal::from(err.to_string())))?;
         if partials.is_empty()
             && self.eval_ctx.syntax_rejected == Presence::Absent
             && matches!(
-                ryo_operators::run::service::table(&self.rule.worker_group.buffers, node),
-                ryo_operators::NodeTable::Empty
+                self.rule.worker_group.buffers.table(node),
+                ryo_operators::run::types::NodeTable::Empty
             )
         {
             return Ok(None);
         }
-        let shape = ryo_operators::prepare::service::shape(self.plan, node);
+        let shape = ryo_operators::prepare::types::PreparedNode::from((self.plan, node)).shape;
         let key_filter = if partials.is_empty() {
             match self.resolve_crossing_bound(shape, &crossing.bound, partials)? {
                 ResolvedBound::Empty => return Ok(None),
@@ -868,12 +901,16 @@ where
         match bound {
             CrossingBound::All => Ok(ResolvedBound::Unfiltered),
             CrossingBound::BelowAncestorDomain(domain_step) => {
-                let domain_node = ryo_programs::node(
+                let domain_node = ryo_programs::bind::types::BoundNodeView::from((
                     &self.rule.target.group.bound,
                     self.rule.target.binding_num,
                     *domain_step,
-                );
-                let domain_shape = ryo_operators::prepare::service::shape(self.plan, domain_node);
+                ))
+                .0
+                .map_err(|err| FileRefusal::Unbound(BindingRefusal::from(err.to_string())))?;
+                let domain_shape =
+                    ryo_operators::prepare::types::PreparedNode::from((self.plan, domain_node))
+                        .shape;
                 let Some(id_col) =
                     crossing_origins::find_node_column(domain_shape, NodeColumnRole::Id)
                 else {
@@ -961,11 +998,13 @@ where
     ) -> Result<Vec<Position>, FileRefusal> {
         let mut out = match demand {
             NodeDemand::Column { step, column, keys } => {
-                let step_node = ryo_programs::node(
+                let step_node = ryo_programs::bind::types::BoundNodeView::from((
                     &self.rule.target.group.bound,
                     self.rule.target.binding_num,
                     *step,
-                );
+                ))
+                .0
+                .map_err(|err| FileRefusal::Unbound(BindingRefusal::from(err.to_string())))?;
                 let Some(MaterializedCut { table, rows }) = self
                     .node_execution()
                     .evaluate_cut_step(step_node, partials)?
@@ -979,7 +1018,7 @@ where
                 for key in keys {
                     match self.rule.dispatch.eval.find_word(
                         &self.rule.worker_group.dictionary,
-                        ryo_plan::partition::service::bytes(&key.text),
+                        TextBytes::from(&key.text),
                     ) {
                         TextLookup::Found(word) => {
                             key_words.push(KeyWordTest {
@@ -1061,7 +1100,20 @@ where
         let target = self.rule.target;
         let instruments = &self.rule.dispatch.instruments;
         let rule_eval_start = instruments.enter(ScanPoint::RuleEvaluate.into());
-        let emit_desc = ryo_programs::bound_emit(&target.group.bound, target.binding_num);
+        let emit_desc = match ryo_programs::bind::types::BoundEmitView::from((
+            &target.group.bound,
+            target.binding_num,
+        ))
+        .0
+        {
+            Ok(emit) => emit,
+            Err(err) => {
+                instruments.leave(rule_eval_start, &[]);
+                return RuleAnswer::Refused(FileRefusal::Unbound(BindingRefusal::from(
+                    err.to_string(),
+                )));
+            }
+        };
         let local_req = LocalEmitRequest {
             emit_desc,
             rows: target.enabled.rows,
@@ -1071,8 +1123,8 @@ where
         let ans = match evaluated {
             Err(refusal) => {
                 flush_buffer_counts(&self.rule.worker_group.buffers, self.rule.outputs.counters);
-                ryo_operators::run::service::ended(&mut self.rule.worker_group.buffers);
-                ryo_operators::run::service::request_ended(&mut self.rule.worker_group.buffers);
+                self.rule.worker_group.buffers.ended();
+                self.rule.worker_group.buffers.request_ended();
                 outcomes::inc_rule(&mut self.rule.outputs.counters.refused);
                 instruments.outcome(ScanPoint::RuleEvaluate.into(), ScanOutcome::Refused.into());
                 RuleAnswer::Refused(refusal)

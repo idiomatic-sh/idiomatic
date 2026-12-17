@@ -1,5 +1,7 @@
 //! Replay suite index for `ryo_engine`.
 
+/// Publish rows from a captured source path and symbol.
+pub(crate) mod answers;
 /// Completeness policy for missing operator inputs.
 pub(crate) mod completeness;
 /// Cross-file replay and synthetic growth benchmark.

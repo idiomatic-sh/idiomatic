@@ -1,10 +1,11 @@
 //! Default unbounded rule budget adapter always answering `BudgetCheck::Fits`.
 
-use crate::cross_file::interface::RuleBudgetServicePort;
-use crate::cross_file::types::{BudgetCheck, CrossFileOutcome, CrossFilePoint};
+use super::interface::RuleBudgetServicePort;
+use super::types::BudgetCheck;
+use crate::cross_file::types::{CrossFileOutcome, CrossFilePoint};
 use instrumentation::Instruments;
-use ryo_language::ToolMessage;
-use ryo_operators::RuleOrdinal;
+use ryo_language::author::types::ToolMessage;
+use ryo_operators::prepare::types::RuleOrdinal;
 
 /// Rule budget that always permits every cross-file rule to run while recording the budget point.
 #[derive(Clone, Debug)]

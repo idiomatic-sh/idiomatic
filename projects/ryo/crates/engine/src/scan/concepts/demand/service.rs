@@ -3,25 +3,29 @@
 //! per-file `FileFactCache` slots so partial-column optimizations work without under-filling
 //! shared tables or caching key-narrowed rows.
 use super::interface::DemandServicePort;
-use crate::scan::concepts::answers::types::AnswerText;
+use crate::answers::types::AnswerText;
+use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, InitialRefusal, PreparedGroup, SelectionKey,
 };
-use crate::scan::concepts::outcomes::types::BindingPlace;
 use crate::scan::constants::{
     MSG_BINDING_MISSING, MSG_BINDING_OUT_OF_RANGE, MSG_TARGET_NOT_PREPARED,
 };
 use crate::scan::errors::{BindingRefusal, FileRefusal};
+use crate::scan::types::BindingPlace;
 use crate::scan::types::{EnabledRules, FileLanguage, HostSource, ScanOutcome, ScanPoint};
-use crate::screen::concepts::screen_plan::interface::ScreenPlan as _;
+use crate::screen::types::ScreenDemand;
 use instrumentation::Instruments;
 use rustc_hash::FxHashMap;
-use ryo_language::FileRelation;
-use ryo_operators::{ColumnSet, Demand};
+use ryo_language::connection::types::FileRelation;
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::Demand;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::RuleCut;
-use ryo_programs::{BoundPrograms, InputSource, TreeNeed};
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::InputSource;
+use ryo_programs::bind::types::TreeNeed;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::Count;
@@ -54,7 +58,7 @@ fn extend_unique_columns(acc: &mut Vec<ColumnNumber>, extra: &[ColumnNumber]) {
 /// [`Demand::Exists`] if `target` has zero columns).
 #[must_use = "Pass the full-width Demand into CatalogFillRequest."]
 pub(crate) fn full_columns(catalog: &CatalogSnapshot, target: Relation) -> Demand {
-    let width = catalog.kinds(target).len();
+    let width = CatalogView::from((catalog, target)).kinds.len();
     if width == 0_usize {
         return Demand::Exists;
     }
@@ -106,8 +110,14 @@ fn collect_group_demand<'a>(
     let mut borrowed: Option<&'a Demand> = None;
     let mut merged: Option<Vec<ColumnNumber>> = None;
 
-    for entry in ryo_operators::prepare::service::demands(ryo_programs::bound_plan(bound)) {
-        if ryo_programs::input(bound, entry.input) != InputSource::Filled(target) {
+    for entry in ryo_operators::prepare::types::PreparedOverview::from(
+        ryo_programs::bind::types::BoundPlanView::from((bound)).0,
+    )
+    .demands
+    {
+        if ryo_programs::bind::types::BoundInputView::from((bound, entry.input)).0
+            != InputSource::Filled(target)
+        {
             continue;
         }
         saw_match = Presence::Present;
@@ -230,12 +240,13 @@ fn accumulate_binding_demand<H>(
     lang_decls: &'static [FileRelation],
     accum: &mut DemandAccumulator,
 ) -> Result<(), BindingRefusal> {
-    let reads = ryo_programs::reads(&group.bound, binding_num)
+    let reads = ryo_programs::bind::types::BoundReadsView::from((&group.bound, binding_num))
+        .0
         .map_err(|err| BindingRefusal::from(err.to_string()))?;
     accum.demand.has_plan = Presence::Present;
     if matches!(
-        ryo_programs::bound_cut(&group.bound, binding_num),
-        RuleCut::Split(_)
+        ryo_programs::bind::types::BoundCutView::from((&group.bound, binding_num)).0,
+        Ok(RuleCut::Split(_))
     ) {
         accum.demand.has_cut = Presence::Present;
     }
@@ -251,7 +262,7 @@ fn accumulate_binding_demand<H>(
             .state()
             .languages
             .iter()
-            .flat_map(|lang| lang.connection.walk().named_declarations())
+            .flat_map(|lang| lang.vocabulary.declarations)
             .find(|candidate| <&str>::from(candidate.name) == decl_name.as_ref())
         {
             let key = AnswerText::from(<&str>::from(schema.name).to_owned());
@@ -267,12 +278,15 @@ fn accumulate_binding_demand<H>(
             TreeNeed::Words => {}
         }
     }
-    let gate_tree = ryo_programs::gate_reads(&group.bound, binding_num)
-        .map_or(reads.tree.as_ref(), |gate| gate.gate_tree);
-    for &need in gate_tree
-        .iter()
-        .chain(group.screens.tree_needs(binding_num).iter())
-    {
+    let gate_tree =
+        ryo_programs::bind::types::BoundGateReadsView::from((&group.bound, binding_num))
+            .0
+            .map_or(reads.tree.as_ref(), |gate| gate.gate_tree);
+    for &need in gate_tree.iter().chain(
+        ScreenDemand::from((&group.screens, binding_num))
+            .tree_needs
+            .iter(),
+    ) {
         match need {
             TreeNeed::Fields => accum.demand.needs_fields = Presence::Present,
             TreeNeed::Words => accum.demand.needs_words = Presence::Present,
@@ -348,7 +362,7 @@ fn compute_file_demand<H>(
             .state()
             .languages
             .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
-            .map_or(&[], |lang| lang.connection.walk().named_declarations()),
+            .map_or(&[], |lang| lang.vocabulary.declarations),
         FileLanguage::Unclaimed => &[],
     };
 

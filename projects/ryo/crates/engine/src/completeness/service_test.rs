@@ -2,11 +2,14 @@
 use super::interface::{CompletenessServicePort, RestrictionServicePort as _};
 use super::service;
 use super::service::EmptinessProof;
+use super::types::NamedPartial;
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::completeness::types::CompletenessParts;
 use crate::scan::service_test;
 use crate::scan::service_test::fake_store::{Store, TestTable};
+use crate::scan::types::PartialRead;
 use instrumentation::Off;
+use ryo_operators::completeness::interface::CompletenessServicePort as Classifier;
 use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
 use ryo_operators::file_resources::types::CapturePath;
@@ -51,6 +54,8 @@ use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_programs::bind::types::BoundPrograms;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -64,7 +69,7 @@ use ryo_table::table::types::{
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::trees::interface::TreesServicePort;
@@ -290,19 +295,19 @@ fn two_input_program(
     (plan, left, right, top)
 }
 
-fn antijoin_program() -> (PreparedProgram, PlanNodeId, PlanNodeId, PlanNodeId) {
+fn antijoin_program(scope: StepScope) -> (PreparedProgram, PlanNodeId, PlanNodeId, PlanNodeId) {
     let anti_call = OperatorCall::Antijoin(AntijoinArguments {
         left: 0_usize.into(),
         right: 1_usize.into(),
         left_on: vec![ColumnName::from("file".to_owned())],
         right_on: vec![ColumnName::from("file".to_owned())],
     });
-    two_input_program(&anti_call, StepScope::PerFile)
+    two_input_program(&anti_call, scope)
 }
 
 #[test]
 fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() {
-    let (plan, left, right, anti) = antijoin_program();
+    let (plan, _left, right, anti) = antijoin_program(StepScope::PerFile);
     let trees = service_test::fake_store::trees(Off);
     let runner = service_test::runner(
         Store::default().worker(WorkerShare(Count::from(1_usize))),
@@ -346,7 +351,15 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     }
 
     // In cross-file phase, only file 1 is withheld and file 2 survives.
+    // Seeded restrictions are request-scoped. Release those seeds before changing programs.
     completeness.runner.clear_file_memo();
+    completeness.runner.request_ended();
+    assert!(matches!(completeness.runner.table(anti), NodeTable::Absent));
+    let (plan, left, right, anti) = antijoin_program(StepScope::CrossFile);
+    let incomplete = [IncompleteRead {
+        input: right,
+        scope: IncompleteScope::File(FileId::from(1_u32)),
+    }];
     let mut cross_inputs = DummyInputs {
         tree: TreesServicePort::empty(&trees),
         after_last_file: true,
@@ -473,7 +486,7 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
         operators: service_test::test_catalog(),
         classifier: super::factory::new(Off),
     };
-    let (plan, _left, right, anti) = antijoin_program();
+    let (plan, _left, right, anti) = antijoin_program(StepScope::PerFile);
     let mut inputs = DummyInputs {
         tree: TreesServicePort::empty(&trees),
         after_last_file: false,
@@ -507,7 +520,15 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
         completeness.runner.as_ref().read(&table).rows(),
         RowCount::from(0_usize)
     );
+    // Seeded restrictions are request-scoped. Release those seeds before changing programs.
     completeness.runner.clear_file_memo();
+    completeness.runner.request_ended();
+    assert!(matches!(completeness.runner.table(anti), NodeTable::Absent));
+    let (plan, _left, right, anti) = antijoin_program(StepScope::CrossFile);
+    let incomplete = [IncompleteRead {
+        input: right,
+        scope: IncompleteScope::File(FileId::from(1_u32)),
+    }];
     let mut cross_inputs = DummyInputs {
         tree: TreesServicePort::empty(&trees),
         after_last_file: true,
@@ -548,4 +569,36 @@ fn check(policy: &impl CompletenessServicePort) {
         policy.sensitivity_of(OperatorName::AsOf),
         AbsenceSensitivity::OrderedRight(Count::from(1_usize))
     );
+}
+
+/// Substitute only the sensitivity decision. The real restriction traversal
+/// and the same worker loans must produce all observed policy calls.
+pub(crate) fn classified(policy: impl Classifier) -> impl CompletenessServicePort {
+    Selected(policy)
+}
+struct Selected<P>(P);
+impl<P: Classifier> Classifier for Selected<P> {
+    fn sensitivity_of(&self, name: OperatorName) -> AbsenceSensitivity {
+        self.0.sensitivity_of(name)
+    }
+}
+impl<P: Classifier> CompletenessServicePort for Selected<P> {
+    type Restriction<'a, S, R, Op, Input, Context>
+        = service::RestrictionReader<'a, Self, R, Op, Input, Context>
+    where
+        Self: 'a,
+        S: Tables,
+        R: Run<S> + 'a,
+        Op: OperatorCatalogServicePort + 'a,
+        Input: PlanInputs<S> + 'a,
+        Context: Resources + 'a;
+    fn collect_rule_partials<'a>(
+        &self,
+        bound: &BoundPrograms,
+        binding_num: BindingNumber,
+        layout_partials: &[PartialRead],
+        named: impl Iterator<Item = NamedPartial<'a>>,
+    ) -> Vec<PartialRead> {
+        super::factory::new(Off).collect_rule_partials(bound, binding_num, layout_partials, named)
+    }
 }

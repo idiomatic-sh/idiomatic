@@ -2,35 +2,56 @@
 //! incomplete-read propagation, column-based row location, and file-local emit publication.
 use super::interface::RuleEvalServicePort;
 use super::types::{LentFile, LocalEmitRequest, MaterializedCut, NodeEvalContext};
-use crate::completeness::service::RestrictedFrame;
-use crate::completeness::types::{CompletenessParts, IncompleteRead, IncompleteScope};
-use crate::scan::concepts::answers::types::{
-    AbsentWord, AdmittedFiles, AnswerEmit, AnswerPlace, AnswerTable, AnswerWords, NodeOrigin,
-    PublishAnswers,
-};
+use crate::answers::interface::AnswersSessionServicePort as _;
+use crate::answers::types::AdmittedFiles;
+use crate::answers::types::AnswerEmit;
+use crate::answers::types::AnswerPlace;
+use crate::answers::types::AnswerPlaces;
+use crate::answers::types::AnswerWords;
+use crate::answers::types::NodeOrigin;
+use crate::answers::types::PublishAnswers;
+use crate::completeness::interface::{RestrictionServicePort as _, SessionServicePort as _};
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_table::table::types::Count;
+
+use crate::completeness::types::{IncompleteRead, IncompleteScope};
+use crate::scan::concepts::catalog_snapshot::types::CapturedName;
+use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::crossing_origins::service as crossing_origins;
-use crate::scan::concepts::fact_access::interface::FactAccess;
-use crate::scan::concepts::file_inputs::service::CatalogWords;
+use crate::scan::concepts::file_inputs::interface::{
+    FileInputsServicePort, FilePlanServicePort as _,
+};
 use crate::scan::concepts::file_inputs::types::{
     FileFactCache, FileInputs, FileResources, LentProvider, RunWordsView,
 };
 use crate::scan::concepts::file_relations::types::CatalogSnapshot;
 use crate::scan::concepts::file_visit::types::GroupWorkerState;
-use crate::scan::concepts::outcomes::types::{PartialRead, RuleAnswer};
 use crate::scan::concepts::screening_pass::types::LentWalk;
 use crate::scan::constants::NULL_WORD;
 use crate::scan::errors::FileRefusal;
+use crate::scan::types::AbsentWord;
+use crate::scan::types::PartialRead;
+use crate::scan::types::RuleAnswer;
 use crate::scan::types::{FileBytes, ScanOutcome, ScanPoint};
 use crate::screen::types::{Completeness, ParseRecovery, ProjectionCoverage};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
-use ryo_operators::OperatorCatalog;
-use ryo_operators::completeness::interface::CompletenessServicePort;
-use ryo_operators::{
-    BoundSource, FieldWords, FileBuffers, NodeTable, OperatorFault, OperatorName, PlanNodeId,
-    PreparedProgram, Run,
-};
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
+use ryo_operators::run::types::TraversalFieldWords as FieldWords;
+
+use crate::answers::interface::AnswersServicePort;
+use crate::completeness::interface::CompletenessServicePort;
+use ryo_operators::file_resources::interface::FileResourcesServicePort as _;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::prepare::types::BoundSource;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::types::NodeTable;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::catalog::types::{Relation, RowScope, TreeReading};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::RelationName;
@@ -39,7 +60,7 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::interface::TableServicePort;
+
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{ByteSpan, CellKind, Offset, Position, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
@@ -85,7 +106,7 @@ fn push_incomplete(
 
 /// Computes the uncertainty scope for a catalog relation read on `file`.
 fn catalog_scope(catalog: &CatalogSnapshot, relation: Relation, file: FileId) -> IncompleteScope {
-    if catalog.scope_of(relation) == RowScope::Project {
+    if CatalogView::from((catalog, relation)).scope == RowScope::Project {
         IncompleteScope::Repository
     } else {
         IncompleteScope::File(file)
@@ -104,8 +125,8 @@ struct LocationColumnSpec {
 /// Locates every row of `table` by reading its first valid `Span` or `Node` column through column
 /// cursors (`reader.column(col).at(row)`), incurring zero scalar `owned_cell` crossings.
 #[must_use = "Pass the located AnswerPlace slice into AnswerTable::publish."]
-pub(crate) fn locate_answer_rows<S>(
-    buffers: &mut FileBuffers<S>,
+pub(crate) fn locate_answer_rows<S, Exec: RunServicePort<S>>(
+    buffers: &mut Exec,
     table: &S::Table,
     shape: &Shape,
     tree: &FileColumns,
@@ -169,24 +190,21 @@ where
 }
 
 /// Constructed sub-service owning the completeness service and measuring adapter for per-rule evaluation.
-pub(crate) struct RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup> {
+pub(crate) struct RuleEvalService<Answers, Policy, Op, I, W> {
     /// Word operations used for catalog and renderer data.
-    pub(super) catalog_words: CatalogWords<D, Tab, Lookup>,
-    /// Independently selected runner, operator catalog and absence classifier.
-    pub(super) completeness: CompletenessParts<Runner, Policy, Op>,
+    pub(super) catalog_words: W,
+    /// Publication selected by the caller.
+    pub(super) answers: Answers,
+    /// Absence policy.
+    pub(super) classifier: Policy,
+    /// Operator vocabulary for this execution.
+    operators: Op,
     /// Measuring adapter.
     instruments: I,
 }
 
-impl<
-    Runner,
-    Policy,
-    Op,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> Debug for RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>
+impl<Answers, Policy, Op, I, W: FileInputsServicePort> Debug
+    for RuleEvalService<Answers, Policy, Op, I, W>
 {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(RuleEvalService))
@@ -194,32 +212,27 @@ impl<
     }
 }
 
-impl<
-    Runner,
-    Policy,
-    Op,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>
+impl<Answers, Policy, Op, I, W: FileInputsServicePort> RuleEvalService<Answers, Policy, Op, I, W>
 where
     Policy: CompletenessServicePort,
+    Answers: AnswersServicePort,
     Op: OperatorCatalog,
     I: Instruments,
 {
     /// Constructs a [`RuleEvalService`] with the selected completeness policy and instruments.
     #[must_use = "Store RuleEvalService inside RuleDispatchService."]
     pub(crate) fn new(
-        completeness: CompletenessParts<Runner, Policy, Op>,
-        dictionaries: D,
-        table: Tab,
-        lookup: Lookup,
+        answers: Answers,
+        classifier: Policy,
+        operators: Op,
+        catalog_words: W,
         instruments: I,
     ) -> Self {
         Self {
-            catalog_words: CatalogWords::new(dictionaries, table, lookup),
-            completeness,
+            catalog_words,
+            answers,
+            classifier,
+            operators,
             instruments,
         }
     }
@@ -256,10 +269,11 @@ where
             if !visited.insert(node_id) {
                 continue;
             }
-            for &src in ryo_operators::prepare::service::inputs(plan, node_id) {
+            for &src in ryo_operators::prepare::types::PreparedNode::from((plan, node_id)).inputs {
                 stack.push(src);
             }
-            for source in ryo_operators::prepare::service::sources(plan, node_id) {
+            for source in ryo_operators::prepare::types::PreparedNode::from((plan, node_id)).sources
+            {
                 match source {
                     BoundSource::Tree { relation, .. } => {
                         if syntax_rejected == Presence::Present {
@@ -270,7 +284,7 @@ where
                                 IncompleteScope::File(file),
                             );
                         }
-                        let rel_name = catalog.name(*relation);
+                        let rel_name = CapturedName::from((catalog, *relation)).0;
                         if partial_catalog.contains(relation)
                             || rel_name
                                 .as_ref()
@@ -281,7 +295,7 @@ where
                         }
                     }
                     BoundSource::Catalog { relation, .. } => {
-                        let rel_name = catalog.name(*relation);
+                        let rel_name = CapturedName::from((catalog, *relation)).0;
                         if partial_catalog.contains(relation)
                             || rel_name
                                 .as_ref()
@@ -291,7 +305,8 @@ where
                             push_incomplete(&mut seen_out, &mut out, node_id, scope);
                         }
                         if syntax_rejected == Presence::Present
-                            && catalog.tree_reading(*relation) != TreeReading::Filled
+                            && CatalogView::from((catalog, *relation)).tree_reading
+                                != TreeReading::Filled
                         {
                             push_incomplete(
                                 &mut seen_out,
@@ -302,9 +317,10 @@ where
                         }
                     }
                     BoundSource::Other => {
-                        let call = ryo_operators::prepare::service::call(plan, node_id);
+                        let call =
+                            ryo_operators::prepare::types::PreparedNode::from((plan, node_id)).call;
                         if !partial_names.is_empty()
-                            && self.completeness.operators.name(call) == OperatorName::Base
+                            && self.operators.name(call) == OperatorName::Base
                         {
                             push_incomplete(
                                 &mut seen_out,
@@ -324,6 +340,7 @@ where
     /// Appends any catalog partial reads from `cache` for relations in `demanded` that are not yet
     /// present in `partials`, returning `Presence::Present` if at least one was added.
     fn collect_demanded_partials<S>(
+        &self,
         cache: &FileFactCache<S>,
         demanded: &[Relation],
         partials: &mut Vec<PartialRead>,
@@ -331,12 +348,12 @@ where
     where
         S: Tables,
     {
-        if usize::from(cache.partials_len()) == 0_usize {
+        if usize::from(Count::from(cache)) == 0_usize {
             return Presence::Absent;
         }
         let mut added = Presence::Absent;
         for &rel in demanded {
-            if cache.extend_partials_for(rel, partials) == Presence::Present {
+            if self.catalog_words.extend_partials_for(cache, rel, partials) == Presence::Present {
                 added = Presence::Present;
             }
         }
@@ -356,11 +373,11 @@ where
     }
 
     /// Publishes one evaluated file-local emit node into a [`RuleAnswer`].
-    fn publish_local_emit<S>(
+    fn publish_local_emit<S, Exec: RunServicePort<S>>(
         &self,
         req: LocalEmitRequest<'_>,
         ctx: &NodeEvalContext<'_, S>,
-        buffers: &mut FileBuffers<S>,
+        buffers: &mut Exec,
         dictionary: &Dictionary,
         answer_words: &AnswerWords,
         place_span: impl FnMut(ByteSpan) -> AnswerPlace,
@@ -369,17 +386,18 @@ where
         S: Tables,
     {
         let loc_start = self.instruments.enter(ScanPoint::RuleLocate.into());
-        let plan = ryo_programs::bound_plan(&ctx.group.bound);
-        let shape = ryo_operators::prepare::service::shape(plan, req.emit_desc.node);
-        let table_handle = ryo_operators::run::service::table(buffers, req.emit_desc.node);
+        let plan = ryo_programs::bind::types::BoundPlanView::from((&ctx.group.bound)).0;
+        let shape =
+            ryo_operators::prepare::types::PreparedNode::from((plan, req.emit_desc.node)).shape;
+        let table_handle = buffers.table(req.emit_desc.node);
         let published = match self.emit_table(table_handle) {
             None => Ok(None),
             Some(table) => {
                 let places = locate_answer_rows(buffers, &table, shape, ctx.tree, place_span);
-                AnswerTable::<S>::publish(
-                    PublishAnswers {
+                Answers::Session::<'_, S, _, _>::from((&self.answers, buffers, dictionary))
+                    .publish(PublishAnswers {
                         words: answer_words,
-                        buffers,
+                        places: AnswerPlaces::Indexed(&places),
                         plan,
                         emit: AnswerEmit {
                             bound: req.emit_desc,
@@ -388,22 +406,9 @@ where
                             origin: NodeOrigin::File(ctx.file),
                         },
                         absent: ctx.group.absent,
-                        source: dictionary,
                         paths: ctx.paths,
-                    },
-                    |rn| {
-                        let idx = usize::try_from(u32::from(rn)).unwrap_or(usize::MAX);
-                        let place = match places.get(idx) {
-                            Some(&entry) => entry,
-                            None => AnswerPlace {
-                                line: Line::from(0_u32),
-                                column: LineColumn::from(0_u32),
-                            },
-                        };
-                        Ok(place)
-                    },
-                )
-                .map(Some)
+                    })
+                    .map(Some)
             }
         };
         self.instruments.leave(loc_start, &[]);
@@ -425,44 +430,33 @@ where
 pub(crate) struct NodeExecutionService<
     'a,
     'f,
-    Runner,
+    Answers,
     Policy,
     Op,
     S: Tables,
     F: FactAccess,
     Loc,
     I,
-    D,
-    Tab,
-    Lookup,
+    W,
+    Exec: RunServicePort<S>,
 > {
     /// Shared execution and profiling services.
-    pub(super) eval: &'a RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>,
+    pub(super) eval: &'a RuleEvalService<Answers, Policy, Op, I, W>,
     /// Active rule's input views.
     pub(super) ctx: &'a NodeEvalContext<'a, S>,
     /// Worker buffers and dictionary.
-    pub(super) worker_group: &'a mut GroupWorkerState<S>,
+    pub(super) worker_group: &'a mut GroupWorkerState<S, Exec>,
     /// Provider loan for lazy fills.
     pub(super) lent: &'a mut Option<LentFile<'f, F>>,
     /// Worker locator for published spans.
     pub(super) locate: &'a mut Loc,
 }
 
-impl<
-    Runner,
-    Policy,
-    Op,
-    S,
-    F,
-    Loc,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> NodeExecutionService<'_, '_, Runner, Policy, Op, S, F, Loc, I, D, Tab, Lookup>
+impl<Answers, Policy, Op, S, F, Loc, I, W: FileInputsServicePort, Exec: RunServicePort<S>>
+    NodeExecutionService<'_, '_, Answers, Policy, Op, S, F, Loc, I, W, Exec>
 where
     S: Tables,
-    Runner: Run<S>,
+    Answers: AnswersServicePort,
     Policy: CompletenessServicePort,
     Op: OperatorCatalog,
     F: FactAccess,
@@ -478,12 +472,12 @@ where
     /// # Errors
     ///
     /// Preserves typed [`FileRefusal`] from fill/provider failures, or wraps other [`OperatorFault`]s.
-    fn run_node_with_optional_restriction<T>(
+    fn run_node_with_optional_restriction<Finish: NodeCompletion<S, Loc>>(
         self,
         node: PlanNodeId,
         partials: &mut Vec<PartialRead>,
-        after: impl FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead], &mut Loc) -> T,
-    ) -> Result<T, FileRefusal> {
+        after: Finish,
+    ) -> Result<Finish::Output, FileRefusal> {
         let Self {
             eval,
             ctx,
@@ -523,7 +517,6 @@ where
             ProjectionCoverage::Complete
         };
         let inputs = FileInputs {
-            catalog_words: &eval.catalog_words,
             file: ctx.file,
             path: ctx.path,
             source: ctx.source_bytes,
@@ -535,8 +528,8 @@ where
                 words: cov,
             },
             position_words: None,
-            kind_words: ctx.group.kind_words.as_slice(),
-            field_words: FieldWords::Fixed(ctx.group.fixed_field_words.as_slice()),
+            kind_words: ctx.group.kind_words.as_ref(),
+            field_words: FieldWords::Fixed(ctx.group.fixed_field_words.as_ref()),
             text_kinds: &ctx.group.text_kinds,
             bound: &ctx.group.bound,
             catalog: ctx.catalog,
@@ -556,7 +549,6 @@ where
             demanded_catalog: RefCell::new(Vec::new()),
         };
         let resources = FileResources {
-            dictionaries: &eval.catalog_words.relations.dictionaries,
             symbols: &mut worker_group.dictionary,
             paths: ctx.paths,
             absent: absent_id,
@@ -581,22 +573,12 @@ where
     }
 }
 
-impl<
-    Runner,
-    Policy,
-    Op,
-    S,
-    F,
-    Loc,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> RuleEvalServicePort<S>
-    for NodeExecutionService<'_, '_, Runner, Policy, Op, S, F, Loc, I, D, Tab, Lookup>
+impl<Answers, Policy, Op, S, F, Loc, I, W: FileInputsServicePort, Exec: RunServicePort<S>>
+    RuleEvalServicePort<S>
+    for NodeExecutionService<'_, '_, Answers, Policy, Op, S, F, Loc, I, W, Exec>
 where
     S: Tables,
-    Runner: Run<S>,
+    Answers: AnswersServicePort,
     Policy: CompletenessServicePort,
     Op: OperatorCatalog,
     F: FactAccess,
@@ -609,7 +591,7 @@ where
         partials: &mut Vec<PartialRead>,
     ) -> Result<Option<MaterializedCut<S::Table>>, FileRefusal> {
         if partials.is_empty() && self.ctx.syntax_rejected == Presence::Absent {
-            match ryo_operators::run::service::table(&self.worker_group.buffers, node) {
+            match self.worker_group.buffers.table(node) {
                 NodeTable::Empty => return Ok(None),
                 NodeTable::Materialized(table) => {
                     let rows =
@@ -619,15 +601,7 @@ where
                 NodeTable::Absent => {}
             }
         }
-        self.run_node_with_optional_restriction(node, partials, |bufs, _, _, _| {
-            match ryo_operators::run::service::table(bufs, node) {
-                NodeTable::Materialized(table) => {
-                    let rows = crossing_origins::table_row_count(bufs, &table);
-                    Some(MaterializedCut { table, rows })
-                }
-                NodeTable::Absent | NodeTable::Empty => None,
-            }
-        })
+        self.run_node_with_optional_restriction(node, partials, CutCompletion(node))
     }
 
     fn evaluate_local_emit(
@@ -636,25 +610,13 @@ where
     ) -> Result<RuleAnswer<S>, FileRefusal> {
         let answer_words = self.worker_group.answer_words.clone();
         let mut partials = core::mem::take(&mut request.partials);
-        let eval = self.eval;
-        let ctx = self.ctx;
-        self.run_node_with_optional_restriction(
-            request.emit_desc.node,
-            &mut partials,
-            |bufs, dict, active_partials, locate| {
-                eval.publish_local_emit(
-                    LocalEmitRequest {
-                        partials: active_partials.to_vec(),
-                        ..request
-                    },
-                    ctx,
-                    bufs,
-                    dict,
-                    &answer_words,
-                    |span| locate(span, ctx.source_bytes),
-                )
-            },
-        )
+        let ready = LocalCompletion {
+            eval: self.eval,
+            ctx: self.ctx,
+            answer_words,
+            request,
+        };
+        self.run_node_with_optional_restriction(ready.request.emit_desc.node, &mut partials, ready)
     }
 }
 
@@ -663,7 +625,7 @@ where
 struct NodeFrameService<
     'a,
     'f,
-    Runner,
+    Answers,
     Policy,
     Op,
     S: Tables,
@@ -671,40 +633,28 @@ struct NodeFrameService<
     Loc,
     I,
     Finish,
-    D,
-    Tab,
-    Lookup,
+    W,
+    Exec: RunServicePort<S>,
 > {
     /// Shared operator and completeness services.
-    eval: &'a RuleEvalService<Runner, Policy, Op, I, D, Tab, Lookup>,
+    eval: &'a RuleEvalService<Answers, Policy, Op, I, W>,
     /// File-local operator memo and table storage.
-    buffers: &'a mut FileBuffers<S>,
+    buffers: &'a mut Exec,
     /// Current file's plan inputs.
-    inputs: FileInputs<'a, 'f, S, F, CatalogWords<D, Tab, Lookup>>,
+    inputs: FileInputs<'a, 'f, S, F>,
     /// Render resources borrowing the same facts as the inputs.
-    resources: FileResources<'a, 'f, F, D>,
+    resources: FileResources<'a, 'f, F>,
     /// Worker span locator.
     locate: &'a mut Loc,
     /// Cut materialization or local publication.
     after: Finish,
 }
 
-impl<
-    Runner,
-    Policy,
-    Op,
-    S,
-    F,
-    Loc,
-    I,
-    Finish,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> NodeFrameService<'_, '_, Runner, Policy, Op, S, F, Loc, I, Finish, D, Tab, Lookup>
+impl<Answers, Policy, Op, S, F, Loc, I, Finish, W: FileInputsServicePort, Exec: RunServicePort<S>>
+    NodeFrameService<'_, '_, Answers, Policy, Op, S, F, Loc, I, Finish, W, Exec>
 where
     S: Tables,
-    Runner: Run<S>,
+    Answers: AnswersServicePort,
     Policy: CompletenessServicePort,
     Op: OperatorCatalog,
     F: FactAccess,
@@ -712,83 +662,153 @@ where
 {
     /// Retry after a newly demanded partial read. Consume the result exactly once
     /// in the first frame whose coverage is stable.
-    fn execute<T>(
+    fn execute(
         self,
         node: PlanNodeId,
         syntax_rejected: Presence,
         partials: &mut Vec<PartialRead>,
-    ) -> Result<T, OperatorFault>
+    ) -> Result<Finish::Output, OperatorFault>
     where
-        Finish: FnOnce(&mut FileBuffers<S>, &Dictionary, &[PartialRead], &mut Loc) -> T,
+        Finish: NodeCompletion<S, Loc>,
     {
         let Self {
             eval,
             buffers,
-            mut inputs,
-            mut resources,
+            inputs,
+            resources,
             locate,
             after,
         } = self;
-        let plan = ryo_programs::bound_plan(inputs.bound);
+        let plan = ryo_programs::bind::types::BoundPlanView::from((inputs.bound)).0;
         let catalog = inputs.catalog;
         let file = inputs.file;
         let cache = inputs.cache;
+        let mut inputs = W::Plan::from((&eval.catalog_words, inputs));
+        let mut resources = W::Resources::from((&eval.catalog_words, resources));
         let incomplete_reads = |reads: &[PartialRead]| {
             eval.build_incomplete_reads(plan, node, catalog, file, syntax_rejected, reads)
         };
-        let collect =
-            RuleEvalService::<Runner, Policy, Op, I, D, Tab, Lookup>::collect_demanded_partials::<S>;
-        let completeness = &eval.completeness;
+
         let mut incomplete = incomplete_reads(partials);
         if incomplete.is_empty() {
-            completeness
-                .runner
-                .run(plan, node, buffers, &mut inputs, &mut resources)?;
+            Policy::Restriction::<'_, S, _, _, _, _>::from((
+                &eval.classifier,
+                &mut *buffers,
+                &eval.operators,
+                &mut inputs,
+                &mut resources,
+            ))
+            .session()
+            .run(plan, node)?;
             let demanded = inputs.take_demanded_catalog();
-            if collect(cache, &demanded, partials) == Presence::Present {
+            if eval.collect_demanded_partials(cache, &demanded, partials) == Presence::Present {
                 incomplete = incomplete_reads(partials);
             }
             if incomplete.is_empty() {
-                return Ok(after(buffers, resources.symbols, partials, locate));
+                return Ok(after.finish(buffers, resources.words(), partials, locate));
             }
-            ryo_operators::run::service::clear_file_memo(buffers);
+            buffers.clear_file_memo();
         }
 
-        let mut finish = Some(after);
         loop {
-            let output = ryo_operators::run::service::with_restricted_frame(buffers, |bufs| {
-                let frame = RestrictedFrame {
-                    runner: &completeness.runner,
-                    classifier: &completeness.classifier,
-                    operators: &completeness.operators,
-                    buffers: bufs,
-                    inputs: &mut inputs,
-                    resources: &mut resources,
-                };
-                let result = frame
+            let mut active = buffers.restricted_frame();
+            let result = {
+                let mut frame = Policy::Restriction::<'_, S, _, _, _, _>::from((
+                    &eval.classifier,
+                    &mut active,
+                    &eval.operators,
+                    &mut inputs,
+                    &mut resources,
+                ));
+                frame
                     .restrict_uncertain(plan, node, &incomplete)
-                    .and_then(|()| {
-                        completeness
-                            .runner
-                            .run(plan, node, bufs, &mut inputs, &mut resources)
-                    })
-                    .map(|()| {
-                        let demanded = inputs.take_demanded_catalog();
-                        if collect(cache, &demanded, partials) == Presence::Present {
-                            None
-                        } else {
-                            finish
-                                .take()
-                                .map(|consume| consume(bufs, resources.symbols, partials, locate))
-                        }
-                    });
-                ryo_operators::run::service::request_ended(bufs);
-                result
-            })?;
-            if let Some(value) = output {
-                return Ok(value);
+                    .and_then(|()| frame.session().run(plan, node))
+            };
+            if let Err(fault) = result {
+                active.request_ended();
+                return Err(fault);
             }
+            let demanded = inputs.take_demanded_catalog();
+            if eval.collect_demanded_partials(cache, &demanded, partials) == Presence::Absent {
+                let output = after.finish(&mut active, resources.words(), partials, locate);
+                active.request_ended();
+                return Ok(output);
+            }
+            active.request_ended();
             incomplete = incomplete_reads(partials);
         }
+    }
+}
+
+/// Consume a stable result while its frame is still live. Restricted and normal
+/// frames have distinct types and own the very same store in turn.
+trait NodeCompletion<S: Tables, Loc> {
+    type Output;
+    fn finish(
+        self,
+        frame: &mut impl RunServicePort<S>,
+        words: &Dictionary,
+        partials: &[PartialRead],
+        locate: &mut Loc,
+    ) -> Self::Output;
+}
+
+struct CutCompletion(PlanNodeId);
+
+impl<S: Tables, Loc> NodeCompletion<S, Loc> for CutCompletion {
+    type Output = Option<MaterializedCut<S::Table>>;
+    fn finish(
+        self,
+        frame: &mut impl RunServicePort<S>,
+        _: &Dictionary,
+        _: &[PartialRead],
+        _: &mut Loc,
+    ) -> Self::Output {
+        match frame.table(self.0) {
+            NodeTable::Materialized(table) => {
+                let rows = crossing_origins::table_row_count(frame, &table);
+                Some(MaterializedCut { table, rows })
+            }
+            NodeTable::Absent | NodeTable::Empty => None,
+        }
+    }
+}
+
+struct LocalCompletion<'a, 'r, Answers, Policy, Op, I, W, S: Tables> {
+    eval: &'a RuleEvalService<Answers, Policy, Op, I, W>,
+    ctx: &'a NodeEvalContext<'a, S>,
+    answer_words: AnswerWords,
+    request: LocalEmitRequest<'r>,
+}
+
+impl<
+    Answers: AnswersServicePort,
+    Policy: CompletenessServicePort,
+    Op: OperatorCatalog,
+    I: Instruments,
+    W: FileInputsServicePort,
+    S: Tables,
+    Loc: FnMut(ByteSpan, FileBytes<'_>) -> AnswerPlace,
+> NodeCompletion<S, Loc> for LocalCompletion<'_, '_, Answers, Policy, Op, I, W, S>
+{
+    type Output = RuleAnswer<S>;
+    fn finish(
+        self,
+        frame: &mut impl RunServicePort<S>,
+        words: &Dictionary,
+        partials: &[PartialRead],
+        locate: &mut Loc,
+    ) -> Self::Output {
+        self.eval.publish_local_emit(
+            LocalEmitRequest {
+                partials: partials.to_vec(),
+                ..self.request
+            },
+            self.ctx,
+            frame,
+            words,
+            &self.answer_words,
+            |span| locate(span, self.ctx.source_bytes),
+        )
     }
 }

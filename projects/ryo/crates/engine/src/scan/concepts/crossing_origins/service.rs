@@ -1,19 +1,20 @@
 //! Crossing projection deduplication registry and per-file carried block batching.
+use super::interface::CrossingOriginsServicePort;
 use super::types::{
-    BatchPopulation, BoundSignature, CarriedBlock, CarriedInput, CarryBatch, CarryRestriction,
-    CarryTable, CarryTableOwnership, CrossingKeySignature, CrossingOutput, CrossingRegistry,
-    CrossingSlot, DemandSignature, KeySignature, KeyWordTest, NodeColumnRole, NodeKeyFilter,
-    StageCarry, StagedCarry,
+    BatchPopulation, BoundSignature, CarryBatch, CarryRestriction, CarryTableOwnership,
+    CrossingKeySignature, CrossingOutput, CrossingRegistry, CrossingSlot, DemandSignature,
+    KeySignature, KeyWordTest, NodeColumnRole, NodeKeyFilter, StageCarry, StagedCarry,
 };
 use crate::scan::constants::{NODE_COL_CHILD_BYTES, NODE_COL_ID_BYTES};
 use crate::scan::types::ScanPoint;
+use crate::scan::types::{CarriedBlock, CarriedInput, CarryTable};
 use instrumentation::Instruments;
 use rustc_hash::FxHashSet;
-use ryo_operators::FileBuffers;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::{Crossing, CrossingBound, CrossingKey, NodeDemand, RuleCut};
-use ryo_programs::{BoundKey, BoundPrograms};
+use ryo_programs::bind::types::{BoundCutView, BoundKey, BoundNodeView, BoundPrograms};
 use ryo_relations::catalog::types::NodeExtent;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -38,32 +39,32 @@ fn canonicalize_demand(
     bound: &BoundPrograms,
     binding: BindingNumber,
     demand: &NodeDemand,
-) -> DemandSignature {
-    match demand {
+) -> Option<DemandSignature> {
+    Some(match demand {
         NodeDemand::Column { step, column, keys } => DemandSignature::Column {
-            node: ryo_programs::node(bound, binding, *step),
+            node: BoundNodeView::from((bound, binding, *step)).0.ok()?,
             column: *column,
             keys: canonicalize_keys(keys),
         },
         NodeDemand::Children(inner, extent) => DemandSignature::Children(
-            Box::new(canonicalize_demand(bound, binding, inner)),
+            Box::new(canonicalize_demand(bound, binding, inner)?),
             *extent,
         ),
         NodeDemand::Below(inner, extent) => DemandSignature::Below(
-            Box::new(canonicalize_demand(bound, binding, inner)),
+            Box::new(canonicalize_demand(bound, binding, inner)?),
             *extent,
         ),
         NodeDemand::Above(inner, extent) => DemandSignature::Above(
-            Box::new(canonicalize_demand(bound, binding, inner)),
+            Box::new(canonicalize_demand(bound, binding, inner)?),
             *extent,
         ),
         NodeDemand::Union(parts) => DemandSignature::Union(
             parts
                 .iter()
                 .map(|part| canonicalize_demand(bound, binding, part))
-                .collect(),
+                .collect::<Option<_>>()?,
         ),
-    }
+    })
 }
 
 /// Canonicalizes a [`CrossingBound`] by resolving per-rule step numbers to merged `PlanNodeId`s.
@@ -71,30 +72,32 @@ fn canonicalize_bound(
     bound: &BoundPrograms,
     binding: BindingNumber,
     crossing_bound: &CrossingBound,
-) -> BoundSignature {
-    match crossing_bound {
+) -> Option<BoundSignature> {
+    Some(match crossing_bound {
         CrossingBound::All => BoundSignature::All,
         CrossingBound::KeyedBy { column, nodes } => BoundSignature::KeyedBy {
             column: *column,
-            nodes: canonicalize_demand(bound, binding, nodes),
+            nodes: canonicalize_demand(bound, binding, nodes)?,
         },
         CrossingBound::Reachable(nodes) => {
-            BoundSignature::Reachable(canonicalize_demand(bound, binding, nodes))
+            BoundSignature::Reachable(canonicalize_demand(bound, binding, nodes)?)
         }
-        CrossingBound::BelowAncestorDomain(step) => {
-            BoundSignature::BelowAncestorDomain(ryo_programs::node(bound, binding, *step))
-        }
-    }
+        CrossingBound::BelowAncestorDomain(step) => BoundSignature::BelowAncestorDomain(
+            BoundNodeView::from((bound, binding, *step)).0.ok()?,
+        ),
+    })
 }
 
 impl CrossingRegistry {
     /// Registers every eligible crossing of `binding` from `bound`.
     pub(crate) fn register_binding(&mut self, bound: &BoundPrograms, binding: BindingNumber) {
-        let RuleCut::Split(cut) = ryo_programs::bound_cut(bound, binding) else {
+        let Ok(RuleCut::Split(cut)) = BoundCutView::from((bound, binding)).0 else {
             return;
         };
         for (idx, crossing) in cut.crossing.iter().enumerate() {
-            let output = self.identify_crossing(bound, binding, crossing);
+            let Some(output) = self.identify_crossing(bound, binding, crossing) else {
+                continue;
+            };
             let slot = CrossingSlot {
                 binding,
                 index: Count::from(idx),
@@ -109,16 +112,18 @@ impl CrossingRegistry {
         bound: &BoundPrograms,
         binding: BindingNumber,
         crossing: &Crossing,
-    ) -> CrossingOutput {
-        let node = ryo_programs::node(bound, binding, crossing.step);
+    ) -> Option<CrossingOutput> {
+        let node = BoundNodeView::from((bound, binding, crossing.step))
+            .0
+            .ok()?;
         let key = CrossingKeySignature {
             node,
             retained: crossing.columns.0.clone(),
-            bound: canonicalize_bound(bound, binding, &crossing.bound),
+            bound: canonicalize_bound(bound, binding, &crossing.bound)?,
             keys: canonicalize_keys(&crossing.keys),
         };
         let next_id = u32::try_from(self.outputs.len()).unwrap_or(u32::MAX);
-        *self.outputs.entry(key).or_insert(CrossingOutput(next_id))
+        Some(*self.outputs.entry(key).or_insert(CrossingOutput(next_id)))
     }
 
     /// Returns the shared [`CrossingOutput`] for `slot` if registered.
@@ -178,7 +183,7 @@ where
     }
 
     /// Releases every newly materialized (`Owned`) carried table back to `buffers`.
-    pub(crate) fn release_owned(self, buffers: &mut FileBuffers<S>) {
+    pub(crate) fn release_owned(self, buffers: &mut impl RunServicePort<S>) {
         for item in self.staged {
             if item.ownership == CarryTableOwnership::Owned {
                 buffers.writes().release(item.table);
@@ -186,8 +191,8 @@ where
         }
     }
 
-    /// Borrows all staged blocks as [`CarryTable`] descriptors for one `CrossFileSink::carry` call.
-    #[must_use = "Pass the CarryTable iterator to CrossFileSink::carry."]
+    /// Borrows all staged blocks as [`CarryTable`] descriptors for one `CrossFileSinkServicePort::carry` call.
+    #[must_use = "Pass the CarryTable iterator to CrossFileSinkServicePort::carry."]
     pub(crate) fn as_carry_tables(
         &self,
     ) -> impl ExactSizeIterator<Item = CarryTable<'_, S::Table>> {
@@ -211,7 +216,7 @@ where
 
 /// Checks a table handle's row count by consulting the store reader.
 #[must_use = "Pass row_count to CarryBatch::stage."]
-pub(crate) fn table_row_count<S>(buffers: &mut FileBuffers<S>, table: &S::Table) -> RowCount
+pub(crate) fn table_row_count<S>(buffers: &mut impl RunServicePort<S>, table: &S::Table) -> RowCount
 where
     S: Tables,
 {
@@ -335,7 +340,7 @@ pub(crate) struct FilteredCrossing<T> {
 #[must_use = "Stage the returned FilteredCrossing into CarryBatch."]
 pub(crate) fn filter_crossing_table<S>(
     reader_store: &S,
-    buffers: &mut FileBuffers<S>,
+    buffers: &mut impl RunServicePort<S>,
     shape: &Shape,
     table: S::Table,
     total_rows: RowCount,
@@ -410,22 +415,26 @@ where
 
 /// Register the shared crossing outputs of a split binding.
 #[derive(Debug)]
-pub(crate) struct CrossingRegistrar<I> {
+pub(super) struct CrossingOriginsService<I> {
     /// Measuring adapter supplied at construction.
     instruments: I,
 }
 
-impl<I> CrossingRegistrar<I>
+impl<I> CrossingOriginsService<I>
 where
     I: Instruments,
 {
     /// Bind the recorder when the scan service is built.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
 
-    /// Register the shared crossing outputs of a split binding.
-    pub(crate) fn register(
+impl<I> CrossingOriginsServicePort for CrossingOriginsService<I>
+where
+    I: Instruments,
+{
+    fn register(
         &self,
         registry: &mut CrossingRegistry,
         bound: &BoundPrograms,

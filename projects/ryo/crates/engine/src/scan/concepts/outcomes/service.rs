@@ -1,7 +1,11 @@
-//! Construction and inspection helpers for [`super::types::PartialRelation`],
-//! [`super::types::PartialRead`], and [`super::types::FileAnswers`].
-use super::types::{FileAnswers, PartialRead, PartialRelation, RuleAnswer, RuleCount};
-use crate::scan::concepts::crossing_origins::types::CarriedInput;
+//! Construction and inspection helpers for [`crate::scan::types::PartialRelation`],
+//! [`crate::scan::types::PartialRead`], and [`crate::scan::types::FileAnswers`].
+use crate::scan::types::FileAnswers;
+use crate::scan::types::PartialRead;
+use crate::scan::types::PartialRelation;
+use crate::scan::types::RuleAnswer;
+use crate::scan::types::RuleCount;
+use crate::scan::types::{CarriedInput};
 use crate::scan::concepts::file_visit::types::GroupKey;
 use crate::scan::concepts::rule_dispatch::types::{
     QueuedFrontier, QueuedFrontierKind, RuleOutputs,

@@ -1,6 +1,9 @@
 //! Unit tests for crossing origin and carried block types.
 
-use super::types::{CarriedBlock, CarriedInput, CrossingOutput, WitnessAvailability};
+use super::types::CrossingOutput;
+use crate::project_tables::types::WitnessAvailability;
+use crate::scan::types::CarriedBlock;
+use crate::scan::types::CarriedInput;
 
 #[test]
 fn carried_block_and_crossing_output_round_trip() {

@@ -1,8 +1,12 @@
 //! Unit tests for `PartialRelation`, `PartialRead`, and `FileAnswers::clear`.
 use super::service;
-use super::types::{
-    BindingPlace, FileAnswers, PartialRead, PartialRelation, RuleAnswer, RuleCount, RuleOutcome,
-};
+use crate::scan::types::BindingPlace;
+use crate::scan::types::FileAnswers;
+use crate::scan::types::PartialRead;
+use crate::scan::types::PartialRelation;
+use crate::scan::types::RuleAnswer;
+use crate::scan::types::RuleCount;
+use crate::scan::types::RuleOutcome;
 use crate::scan::errors::PartialCause;
 use crate::scan::service_test::fake_store::Store;
 use ryo_relations::catalog::types::Relation;

@@ -1,20 +1,23 @@
 //! Shared per-file rule dispatch contexts, queued frontiers, and populated project layouts.
 
-use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput, CarryBatch};
+use crate::scan::concepts::crossing_origins::types::CarryBatch;
 use crate::scan::concepts::file_relations::types::{CatalogSnapshot, NamedEntry, NamedReadResult};
 use crate::scan::concepts::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup,
 };
-use crate::scan::concepts::outcomes::types::{
-    BindingPlace, FileAnswers, PartialRead, ScanCounters,
-};
 use crate::scan::errors::FileRefusal;
+use crate::scan::types::BindingPlace;
+use crate::scan::types::FileAnswers;
+use crate::scan::types::PartialRead;
+use crate::scan::types::ScanCounters;
 use crate::scan::types::{
     BindingLayout, EnabledRule, FileBytes, HostSource, RequestPlace, ScanFile,
 };
+use crate::scan::types::{CarriedBlock, CarriedInput};
 use crate::screen::types::Verdict;
 use rustc_hash::FxHashMap;
-use ryo_language::SourcePath;
+use ryo_language::author::types::SourcePath;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::description::types::LanguageName;
 use ryo_table::{table::types::Count, worker_tables::interface::WorkerTablesServicePort as Tables};
@@ -73,7 +76,7 @@ pub(crate) struct PopulatedLayouts<T> {
 }
 
 /// Disjointly borrowed prepared group, worker state, layout, and binding number for one rule.
-pub(crate) struct ResolvedRuleGroup<'a, 's, S>
+pub(crate) struct ResolvedRuleGroup<'a, 's, S, Exec: RunServicePort<S>>
 where
     S: Tables,
 {
@@ -84,18 +87,18 @@ where
     /// Immutable prepared group.
     pub group: &'s PreparedGroup,
     /// Mutable per-worker group state.
-    pub worker_group: &'a mut GroupWorkerState<S>,
+    pub worker_group: &'a mut GroupWorkerState<S, Exec>,
     /// Dense per-group binding ordinal.
     pub binding_num: BindingNumber,
 }
 
 /// Shared read-only per-file inputs for evaluating individual enabled rules.
-pub(crate) struct RuleLoopContext<'a, S, P, O>
+pub(crate) struct RuleLoopContext<'a, S>
 where
     S: Tables,
 {
     /// File request being evaluated.
-    pub file: &'a ScanFile<'a, P, O>,
+    pub file: &'a ScanFile<'a>,
     /// File raw bytes.
     pub source_bytes: FileBytes<'a>,
     /// Whether syntax recovery left the file incomplete.
@@ -113,7 +116,7 @@ where
 }
 
 /// Bundled immutable rule identity and context passed to fast-path and body dispatch helpers.
-pub(crate) struct RuleTarget<'a, S, P, O>
+pub(crate) struct RuleTarget<'a, S>
 where
     S: Tables,
 {
@@ -132,7 +135,7 @@ where
     /// Whether this binding is a split cut rule.
     pub is_cut: Presence,
     /// Per-file loop context.
-    pub loop_ctx: &'a RuleLoopContext<'a, S, P, O>,
+    pub loop_ctx: &'a RuleLoopContext<'a, S>,
     /// Active or empty syntax tree.
     pub tree_ref: &'a FileColumns,
     /// Run-wide paths slice.
@@ -163,14 +166,14 @@ where
 }
 
 /// Mutable per-file dispatch outputs updated across enabled rule evaluations.
-pub(crate) struct RuleDispatchState<'a, 's, S, H>
+pub(crate) struct RuleDispatchState<'a, 's, S, H, Exec: RunServicePort<S>>
 where
     S: Tables,
 {
     /// Immutable shared scan preparation.
     pub shared: &'s FrozenScan<'s, H>,
     /// Per-group worker state map.
-    pub groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S>>,
+    pub groups: &'a mut BTreeMap<GroupKey, GroupWorkerState<S, Exec>>,
     /// Empty fallback tree for files without a language lend.
     pub empty_tree: &'a FileColumns,
     /// Lightweight store handle.

@@ -1,4 +1,5 @@
 //! Register engine replays across the four-corpus matrix and Divan growth workloads.
+use crate::suites::answers::AnswersReplay;
 use crate::suites::completeness::CompletenessReplay;
 use crate::suites::cross_file::{CrossFileReplay, cross_file_workers};
 use crate::suites::rule_budget::RuleBudgetReplay;
@@ -9,7 +10,7 @@ use dispatch::{
     OpenWorker, ProjectFiles, ProjectTable, PublishFrontier, RecoveredGuards, RegisterCrossings,
     ResetFacts, ResolveDemand, RuleCoverage, ScanCheck, ScanEvaluation, ScanMatch, ScanMiss,
     ScanPublish, ScanRead, ScreenContents, ScreenMatch, ScreenMiss, ScreenOrder, ScreenPlan,
-    ScreenRecovery, SpreadJobs, UpfrontIndex,
+    OpenProjectTables, PackCarried, ScreenRecovery, SpreadJobs, UpfrontIndex,
 };
 use divan::{Bencher, Divan};
 use ryo_replay::{ReplayError, Suite};
@@ -32,6 +33,8 @@ mod dispatch;
 mod fake_store;
 #[path = "../tests/support/graph/builder.rs"]
 mod graph;
+#[path = "../tests/support/scan_worker/builder.rs"]
+mod scan_worker;
 #[path = "../tests/support/prepare/builder.rs"]
 mod prepare;
 #[path = "../tests/support/worker/builder.rs"]
@@ -95,6 +98,8 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<JoinHandovers, _>(&dir, JoinHandovers::bind)?;
     suite.run_corpus_matrix_with::<ProjectFiles, _>(&dir, ProjectFiles::bind)?;
     suite.run_corpus_matrix_with::<LastReaders, _>(&dir, LastReaders::bind)?;
+    suite.run_corpus_matrix_with::<PackCarried, _>(&dir, PackCarried::bind)?;
+    suite.run_corpus_matrix_with::<OpenProjectTables, _>(&dir, OpenProjectTables::bind)?;
     suite.run_corpus_matrix_with::<SpreadJobs, _>(&dir, SpreadJobs::bind)?;
     suite
         .run_corpus_matrix_with::<RuleBudgetReplay, _>(&dir, |kit| RuleBudgetReplay::bind(&kit))?;
@@ -113,6 +118,7 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_corpus_matrix_with::<ScanCheck, _>(&dir, ScanCheck::bind)?;
     suite.run_corpus_matrix_with::<ScanEvaluation, _>(&dir, ScanEvaluation::bind)?;
     suite.run_corpus_matrix_with::<ScanPublish, _>(&dir, ScanPublish::bind)?;
+    suite.run_corpus_matrix_with::<AnswersReplay, _>(&dir, |kit| AnswersReplay::bind(&kit))?;
     suite.run_corpus_matrix_with::<CompileRoots, _>(&dir, CompileRoots::bind)?;
     suite.run_corpus_matrix_with::<FinalizeProofs, _>(&dir, FinalizeProofs::bind)?;
     suite.run_corpus_matrix_with::<EvaluateFold, _>(&dir, EvaluateFold::bind)?;

@@ -1,9 +1,9 @@
 //! Tests for the unbounded budget and budget outcome instrumentation.
-use crate::cross_file::interface::RuleBudgetServicePort;
-use crate::cross_file::types::{BudgetCheck, CrossFileOutcome, CrossFilePoint};
-use crate::selection::interface::SelectionServicePort as _;
+use super::interface::RuleBudgetServicePort;
+use super::types::BudgetCheck;
+use crate::cross_file::types::{CrossFileOutcome, CrossFilePoint};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
-use ryo_operators::RuleOrdinal;
+use ryo_operators::prepare::types::RuleOrdinal;
 use std::sync::{Arc, Mutex, PoisonError};
 
 type BudgetEvent = (&'static str, PointName, Option<OutcomeName>);
@@ -70,7 +70,7 @@ fn unbounded_budget_fits_every_rule_and_records_fits_outcome() {
 
 #[test]
 fn unbounded_budget_works_with_instruments_off() {
-    let budget = crate::factory::new(Off).budget();
+    let budget = super::factory::new(Off);
     assert_eq!(
         budget.check(RuleOrdinal::from(42_u32)),
         Ok(BudgetCheck::Fits)

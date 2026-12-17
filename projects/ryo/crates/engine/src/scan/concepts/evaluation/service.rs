@@ -2,15 +2,23 @@
 
 //! Constructed [`EvaluationService`] driving per-file screening, project layout population,
 //! rule dispatch, carry/frontier flushing, and scoped lazy-fill refusal propagation.
+use super::interface::{EvaluationServicePort, EvaluationSessionServicePort};
 use super::types::{DispatchedRules, EvalFileView};
-use crate::scan::concepts::answers::types::AbsentWord;
-use crate::scan::concepts::crossing_origins::interface::ProjectTables;
-use crate::scan::concepts::crossing_origins::types::{
-    BatchPopulation, CarriedBlock, CarryBatch, CarrySource, CutFrontier, FileTablesRequest,
+use crate::project_tables::interface::{FileTablesServicePort, ProjectTablesServicePort};
+use crate::project_tables::types::FileTablesRequest;
+use crate::scan::concepts::catalog_snapshot::types::CapturedExtent;
+use crate::scan::concepts::catalog_snapshot::types::CapturedName;
+use crate::scan::concepts::catalog_snapshot::types::CatalogView;
+use crate::scan::concepts::crossing_origins::types::BatchPopulation;
+use crate::scan::concepts::crossing_origins::types::CarryBatch;
+use crate::scan::concepts::file_inputs::interface::{
+    CacheResetServicePort as _, FileInputsServicePort,
 };
-use crate::scan::concepts::fact_access::interface::FactAccess;
+use crate::scan::concepts::file_inputs::types::FailedRelations;
 use crate::scan::concepts::file_inputs::types::{FileFactCache, LazyFillState, RelationSlot};
-use crate::scan::concepts::file_relations::service as file_relations;
+use crate::scan::concepts::file_relations::interface::{
+    FileRelationsServicePort, GroupCopyServicePort as _, NamedReadServicePort as _,
+};
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, GroupTableCopy, LanguageWalkSnapshot, NamedEntry,
     NamedReadBuffers, NamedReadContext, NamedReadResult,
@@ -18,9 +26,6 @@ use crate::scan::concepts::file_relations::types::{
 use crate::scan::concepts::file_visit::types::{
     FileDemand, FrozenScan, GroupKey, GroupWorkerState, ReleaseSchedule, ReleaseTurn, ScanScratch,
     ScanScratchCore,
-};
-use crate::scan::concepts::outcomes::types::{
-    BindingPlace, FileAnswers, PartialRead, RuleAnswer, ScanCounters, ScanResult,
 };
 use crate::scan::concepts::rule_dispatch::interface::RuleDispatchServicePort as _;
 use crate::scan::concepts::rule_dispatch::service as rule_dispatch;
@@ -31,28 +36,54 @@ use crate::scan::concepts::rule_dispatch::types::{
 };
 use crate::scan::concepts::rule_eval::interface::NodeFactoryServicePort;
 use crate::scan::concepts::rule_eval::types::LentFile;
+use crate::scan::concepts::screening_pass::interface::ScreenedFileServicePort as _;
 use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
 use crate::scan::concepts::screening_pass::types::FileLend;
-use crate::scan::concepts::upfront_fill::service::UpfrontWords;
+use crate::scan::concepts::upfront_fill::interface::{
+    GroupSyncServicePort as _, UpfrontFillServicePort,
+};
 use crate::scan::errors::{FileRefusal, ScanError};
-use crate::scan::interface::CrossFileSink;
+use crate::scan::interface::CarryWriterServicePort;
+use crate::scan::interface::CrossFileSinkServicePort;
+use crate::scan::types::AbsentWord;
+use crate::scan::types::BindingPlace;
+use crate::scan::types::CarriedBlock;
+use crate::scan::types::CarrySource;
+use crate::scan::types::CutFrontier;
+use crate::scan::types::FileAnswers;
+use crate::scan::types::PartialRead;
+use crate::scan::types::RuleAnswer;
+use crate::scan::types::ScanCounters;
+use crate::scan::types::ScanResult;
 use crate::scan::types::{
     BindingLayout, EnabledRule, FileBytes, FileLanguage, FileRead, ManifestRole, ProjectNotes,
     ScanFile, ScanPoint,
 };
-use crate::screen::concepts::screen_cleanup::interface::ScreenCleanup as _;
+use crate::screen::interface::ScreenCleanupServicePort as _;
+use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::Verdict;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::{Bytes, FileProject, FileRelation, ManifestText, SyntaxCompleteness};
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::types::FileRelation;
+use ryo_operators::file_resources::types::OpenFileBytes;
+use ryo_operators::prefix::interface::PrefixSelectionServicePort as _;
 use ryo_operators::prefix::interface::PrefixServicePort as _;
+use ryo_operators::prefix_pass::interface::PrefixPassServicePort as _;
+use ryo_operators::run::interface::RunServicePort;
+use ryo_operators::run::types::FrameColoring;
+use ryo_operators::run::types::NativeExtent;
+use ryo_operators::run::types::PrefixPassInput;
+use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_operators::{
-    FileBuffers, FrameColoring, NativeExtent, OpenFileBytes, PrefixPassInput, RelationInput,
-};
 use ryo_plan::partition::types::RuleCut;
-use ryo_programs::{BoundPrograms, InputSource};
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::InputSource;
 use ryo_relations::catalog::types::{
     Expansions, FactForm, NodeExtent, Relation, RowScope, TreeReading,
 };
@@ -73,9 +104,9 @@ use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 /// Resolves the producing language name for `language` from the frozen scan state.
-fn resolve_active_language_name<S, L, H>(
+fn resolve_active_language_name<S, L, H, Exec: RunServicePort<S>>(
     language: FileLanguage,
-    core: &ScanScratchCore<'_, S, L, H>,
+    core: &ScanScratchCore<'_, S, L, H, Exec>,
 ) -> LanguageName
 where
     S: Tables,
@@ -88,16 +119,16 @@ where
             .get(usize::try_from(u32::from(lang_num)).unwrap_or(usize::MAX))
             .map_or_else(
                 || LanguageName::from(String::new()),
-                |lang| lang.connection.name().clone(),
+                |lang| lang.vocabulary.name.clone(),
             ),
         FileLanguage::Unclaimed => LanguageName::from(String::new()),
     }
 }
 
 /// Releases already-populated project tables back to their owning group buffers.
-fn release_populated_tables<S, L, H>(
+fn release_populated_tables<S, L, H, Exec: RunServicePort<S>>(
     tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<S::Table>>>,
-    core: &mut ScanScratchCore<'_, S, L, H>,
+    core: &mut ScanScratchCore<'_, S, L, H, Exec>,
 ) where
     S: Tables,
 {
@@ -112,9 +143,9 @@ fn release_populated_tables<S, L, H>(
 
 /// Releases every newly materialized (`Owned`) carried table in `group_batches` back to its
 /// owning group buffers after `flush_carried_frontiers` has streamed all blocks.
-fn release_carried_tables<S, L, H>(
+fn release_carried_tables<S, L, H, Exec: RunServicePort<S>>(
     group_batches: BTreeMap<GroupKey, CarryBatch<S>>,
-    core: &mut ScanScratchCore<'_, S, L, H>,
+    core: &mut ScanScratchCore<'_, S, L, H, Exec>,
 ) where
     S: Tables,
 {
@@ -126,9 +157,9 @@ fn release_carried_tables<S, L, H>(
 }
 
 /// Releases named relation tables back to their owning group buffers.
-fn release_named_tables<S, L, H>(
+fn release_named_tables<S, L, H, Exec: RunServicePort<S>>(
     group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>>,
-    core: &mut ScanScratchCore<'_, S, L, H>,
+    core: &mut ScanScratchCore<'_, S, L, H, Exec>,
 ) where
     S: Tables,
 {
@@ -142,19 +173,19 @@ fn release_named_tables<S, L, H>(
 }
 
 /// Validates and binds all filled project tables for one layout, releasing partial results on error.
-fn finish_layout_fillers<S>(
+fn finish_layout_fillers<S, Exec: RunServicePort<S>>(
     catalog: &CatalogSnapshot,
     wanted: Vec<Relation>,
     fillers: Vec<S::Filler>,
-    buffers: &mut FileBuffers<S>,
+    buffers: &mut Exec,
 ) -> Result<Vec<NamedEntry<S::Table>>, FileRefusal>
 where
     S: Tables,
 {
     let mut tables_list: Vec<NamedEntry<S::Table>> = Vec::with_capacity(wanted.len());
     for (rel, filler) in wanted.into_iter().zip(fillers) {
-        let rel_name = catalog
-            .name(rel)
+        let rel_name = CapturedName::from((catalog, rel))
+            .0
             .unwrap_or_else(|| RelationName::from(String::new()));
         match FillWriterServicePort::filled(filler) {
             Ok(validated) => {
@@ -183,17 +214,18 @@ where
 /// # Errors
 ///
 /// Returns [`FileRefusal`] when a layout read or table validation fails (which aborts the file).
-pub(crate) fn populate_project_layouts<S, L, H, P, O, I>(
-    file: &ScanFile<'_, P, O>,
+pub(crate) fn populate_project_layouts<S, L, H, P, O, I, Exec: RunServicePort<S>>(
+    project: (&[P], &O),
+    file: &ScanFile<'_>,
     verdicts: &[Verdict],
     initial_refusals: &FxHashMap<Count, FileRefusal>,
     notes: &Bytes,
-    core: &mut ScanScratchCore<'_, S, L, H>,
+    core: &mut ScanScratchCore<'_, S, L, H, Exec>,
 ) -> Result<PopulatedLayouts<S::Table>, FileRefusal>
 where
     I: Instruments,
     S: Tables,
-    P: ProjectTables<I>,
+    P: ProjectTablesServicePort<I>,
     O: FileProject,
 {
     let mut tables: BTreeMap<GroupLayoutKey, Vec<NamedEntry<S::Table>>> = BTreeMap::new();
@@ -225,7 +257,7 @@ where
         if tables.contains_key(&table_key) {
             continue;
         }
-        let Some(project_tables) = file.project_tables.get(usize::from(layout_idx)) else {
+        let Some(project_tables) = project.0.get(usize::from(layout_idx)) else {
             continue;
         };
         let Some(worker_group) = core.groups.get_mut(&key) else {
@@ -236,26 +268,27 @@ where
             .all
             .iter()
             .copied()
-            .filter(|&rel| catalog.scope_of(rel) == RowScope::Project)
+            .filter(|&rel| CatalogView::from((catalog, rel)).scope == RowScope::Project)
             .collect();
         let mut fillers = Vec::with_capacity(wanted.len());
         for &rel in &wanted {
-            let Some(shape) = catalog.shape(rel) else {
+            let Some(shape) = CatalogView::from((catalog, rel)).shape else {
                 continue;
             };
             let prepared = worker_group.buffers.writes().prepare(shape);
             fillers.push(worker_group.buffers.writes().write_filled(&prepared));
         }
-        let read_res = match project_tables.file_tables(FileTablesRequest {
-            file: file.file,
-            path: file.path,
-            observe: file.observe,
-            notes,
-            language: file.language,
-            wanted: &wanted,
-            words: &mut worker_group.dictionary,
-            fills: &mut fillers,
-        }) {
+        let read_res = match FileTablesServicePort::file_tables(
+            P::File::from((project_tables, (project.1, &mut fillers[..]))),
+            FileTablesRequest {
+                file: file.file,
+                path: file.path,
+                notes,
+                language: file.language,
+                wanted: &wanted,
+                words: &mut worker_group.dictionary,
+            },
+        ) {
             Ok(res) => res,
             Err(err) => {
                 release_populated_tables(tables, core);
@@ -282,15 +315,22 @@ where
     })
 }
 
-/// Streams all staged carried blocks in one `CrossFileSink::carry` per active group, isolating any
+/// Streams all staged carried blocks in one `CrossFileSinkServicePort::carry` per active group, isolating any
 /// group carry failure to only that group's frontiers while continuing subsequent groups.
-pub(crate) fn flush_carried_frontiers<S, L, H, I>(
+pub(crate) fn flush_carried_frontiers<
+    S,
+    L,
+    H,
+    I,
+    X: CrossFileSinkServicePort<S, I>,
+    Exec: RunServicePort<S>,
+>(
     file_id: FileId,
     language: FileLanguage,
     group_batches: &BTreeMap<GroupKey, CarryBatch<S>>,
     queued_frontiers: &[QueuedFrontier],
-    core: &mut ScanScratchCore<'_, S, L, H>,
-    sink: &mut impl CrossFileSink<S, I>,
+    core: &mut ScanScratchCore<'_, S, L, H, Exec>,
+    sink: &mut X,
 ) where
     I: Instruments,
     S: Tables,
@@ -312,7 +352,12 @@ pub(crate) fn flush_carried_frontiers<S, L, H, I>(
                 absent: group.absent,
                 language,
             };
-            if let Err(table_err) = sink.carry(source, &mut worker_group.buffers, file_id, tables) {
+            if let Err(table_err) = CarryWriterServicePort::carry(
+                X::Writer::from((&mut *sink, worker_group.buffers.writes())),
+                source,
+                file_id,
+                tables,
+            ) {
                 let _old = carry_refusals.insert(*key, FileRefusal::Table(table_err));
             }
         }
@@ -331,7 +376,7 @@ pub(crate) fn flush_carried_frontiers<S, L, H, I>(
                 QueuedFrontierKind::Refused(refusal) => CutFrontier::Refused(refusal),
             }
         };
-        sink.frontier(file_id, queued.binding, queued.request, part);
+        CrossFileSinkServicePort::frontier(sink, file_id, queued.binding, queued.request, part);
     }
 }
 
@@ -385,7 +430,9 @@ pub(crate) fn apply_scoped_lazy_failures<S, H>(
         let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
             continue;
         };
-        let Ok(reads) = ryo_programs::reads(&group.bound, binding_num) else {
+        let Ok(reads) =
+            ryo_programs::bind::types::BoundReadsView::from((&group.bound, binding_num)).0
+        else {
             continue;
         };
         if reads
@@ -399,11 +446,11 @@ pub(crate) fn apply_scoped_lazy_failures<S, H>(
 }
 
 /// Forwards requested per-file project notes and manifest text through `sink`.
-fn emit_requested_notes<S, P, O, F, I>(
-    file: &ScanFile<'_, P, O>,
+fn emit_requested_notes<S, F, I>(
+    file: &ScanFile<'_>,
     source_bytes: FileBytes<'_>,
     lent: Option<&LentFile<'_, F>>,
-    sink: &mut impl CrossFileSink<S, I>,
+    sink: &mut impl CrossFileSinkServicePort<S, I>,
 ) where
     S: Tables,
     I: Instruments,
@@ -417,21 +464,21 @@ fn emit_requested_notes<S, P, O, F, I>(
             Some(lent_file) => lent_file.notes.clone(),
             None => Bytes::default(),
         };
-        sink.notes(file.file, lang_num, notes);
+        CrossFileSinkServicePort::notes(sink, file.file, lang_num, notes);
     }
     let raw_bytes: &[u8] = source_bytes.into();
     if manifest == ManifestRole::Manifest
         && matches!(file.read, FileRead::Available { .. })
         && let Ok(text) = core::str::from_utf8(raw_bytes)
     {
-        sink.manifest(file.file, ManifestText::from(text.to_owned()));
+        CrossFileSinkServicePort::manifest(sink, file.file, ManifestText::from(text.to_owned()));
     }
 }
 
 /// Constructed sub-service owning per-file screening, evaluation, and rule dispatch.
-pub(crate) struct EvaluationService<Pass, Nodes, I, D, Tab, Lookup> {
+pub(crate) struct EvaluationService<Pass, Nodes, I, U> {
     /// Resolve and propagate file relations.
-    upfront: UpfrontWords<D, Tab, Lookup>,
+    upfront: U,
     /// Two-pass per-file screening collaborator.
     pass: Pass,
     /// Per-rule dispatch child service.
@@ -440,46 +487,31 @@ pub(crate) struct EvaluationService<Pass, Nodes, I, D, Tab, Lookup> {
     instruments: I,
 }
 
-impl<
-    Pass,
-    Nodes,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> Debug for EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
-{
+impl<Pass, Nodes, I, U: UpfrontFillServicePort> Debug for EvaluationService<Pass, Nodes, I, U> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         f.debug_struct(stringify!(EvaluationService))
             .finish_non_exhaustive()
     }
 }
 
-impl<
-    Pass,
-    Nodes,
-    I,
-    D: InternServicePort<Instruments = I>,
-    Tab: TableServicePort,
-    Lookup: TreeLookupServicePort,
-> EvaluationService<Pass, Nodes, I, D, Tab, Lookup>
+impl<Pass, Nodes, I, U: UpfrontFillServicePort> EvaluationService<Pass, Nodes, I, U>
 where
     I: Instruments,
+    Pass: ScreeningPassServicePort<I>,
 {
     /// Reads all surviving language-declared named tables for every active group matching `file.language`.
-    fn read_group_named_tables<S, L, H, P, O, F>(
+    fn read_group_named_tables<S, L, H, F, Exec: RunServicePort<S>>(
         &self,
-        file: &ScanFile<'_, P, O>,
+        file: &ScanFile<'_>,
         demand: &FileDemand,
         source_bytes: FileBytes<'_>,
         language_name: &LanguageName,
         lent: &mut Option<LentFile<'_, F>>,
-        core: &mut ScanScratchCore<'_, S, L, H>,
+        core: &mut ScanScratchCore<'_, S, L, H, Exec>,
     ) -> BTreeMap<GroupKey, NamedReadResult<S::Table>>
     where
         L: Locate,
         S: Tables,
-        O: FileProject,
         F: FactAccess,
     {
         let mut group_named: BTreeMap<GroupKey, NamedReadResult<S::Table>> = BTreeMap::new();
@@ -514,13 +546,10 @@ where
                     run_words: &mut first_group.dictionary,
                     reserved: &first_group.reserved,
                     named_cache: &mut first_group.named_word_cache,
-                    buffers: &mut first_group.buffers,
                 };
-                let first_res = self.upfront.catalog.relations.read_named_tables(
-                    lent_file.facts,
-                    &named_ctx,
-                    &mut buffers,
-                );
+                let first_res = <<U::Words as FileInputsServicePort>::Relations as FileRelationsServicePort>::Named::from((
+                    self.upfront.words().relations(), &mut first_group.buffers.writes(), &mut *lent_file.facts,
+                )).read_named_tables(&named_ctx,&mut buffers);
                 let _old = group_named.insert(first_key, first_res);
 
                 if let Some(peer_keys) = matching_keys.get(1_usize..)
@@ -541,7 +570,7 @@ where
                 if let Some(group) = core.groups.get_mut(&key) {
                     let entry = group_named.entry(key).or_default();
                     for schema in &demand.absent_named {
-                        let shape = file_relations::named_shape(schema);
+                        let shape = self.upfront.words().relations().named_shape(schema);
                         let prepared = group.buffers.writes().prepare(&shape);
                         let empty = group
                             .buffers
@@ -560,12 +589,12 @@ where
     }
 
     /// Copies read named tables, errors, and partials from `first_key` into peer groups sharing the same language.
-    fn copy_named_results_to_peers<S, L, H>(
+    fn copy_named_results_to_peers<S, L, H, Exec: RunServicePort<S>>(
         &self,
         first_key: GroupKey,
         peer_keys: &[GroupKey],
         schemas: &[&FileRelation],
-        core: &mut ScanScratchCore<'_, S, L, H>,
+        core: &mut ScanScratchCore<'_, S, L, H, Exec>,
         group_named: &mut BTreeMap<GroupKey, NamedReadResult<S::Table>>,
     ) where
         L: Locate,
@@ -582,7 +611,7 @@ where
             .map(|schema| {
                 (
                     RelationName::from(<&str>::from(schema.name).to_owned()),
-                    file_relations::named_shape(schema),
+                    self.upfront.words().relations().named_shape(schema),
                 )
             })
             .collect();
@@ -621,18 +650,15 @@ where
                 for entry in &src_res.tables {
                     if let Some(shape) = shapes.get(&entry.relation) {
                         let copy = GroupTableCopy {
-                            reader_store: &core.reader_store,
                             src_table: &entry.value,
                             shape,
                             src_dict: &src_group.dictionary,
                             src_absent,
                             dst_absent,
                         };
-                        let table = self.upfront.catalog.relations.copy_table_across_groups(
-                            &copy,
-                            &mut peer_group.buffers,
-                            &mut peer_group.dictionary,
-                        );
+                        let table = <<U::Words as FileInputsServicePort>::Relations as FileRelationsServicePort>::Copy::from((
+                            self.upfront.words().relations(),&mut peer_group.buffers.writes(),&core.reader_store,
+                        )).copy_table_across_groups(&copy,&mut peer_group.dictionary);
                         copied.tables.push(NamedEntry {
                             relation: entry.relation.clone(),
                             value: table,
@@ -647,9 +673,9 @@ where
 
     /// Releases all per-file tables, resets word translation caches and operator buffers, and
     /// accumulates remaining step/node counters. Returns any hard lazy fill failures per group.
-    fn reset_group_file_state<S, L, H>(
+    fn reset_group_file_state<S, L, H, Exec: RunServicePort<S>>(
         &self,
-        core: &mut ScanScratchCore<'_, S, L, H>,
+        core: &mut ScanScratchCore<'_, S, L, H, Exec>,
         counters: &mut ScanCounters,
     ) -> FxHashMap<GroupKey, Vec<Relation>>
     where
@@ -658,37 +684,39 @@ where
     {
         let mut failed_by_group: FxHashMap<GroupKey, Vec<Relation>> = FxHashMap::default();
         for (&key, worker_group) in &mut core.groups {
-            if worker_group.fact_cache.lazy_state() == LazyFillState::Failed {
-                let failed = worker_group.fact_cache.lazy_failed_snapshot();
+            if LazyFillState::from(&worker_group.fact_cache) == LazyFillState::Failed {
+                let failed = FailedRelations::from(&worker_group.fact_cache).0;
                 if !failed.is_empty() {
                     let _old = failed_by_group.insert(key, failed);
                 }
             }
             rule_dispatch::flush_buffer_counts(&worker_group.buffers, counters);
-            worker_group
-                .fact_cache
-                .release_all(&mut worker_group.buffers);
+            let words = self.upfront.words();
+            let relations = words.relations();
+            <U::Words as FileInputsServicePort>::Reset::from((
+                words,
+                &mut worker_group.buffers.writes(),
+            ))
+            .release_all(&mut worker_group.fact_cache);
+            let mut cleanup = <Pass::Screen as ScreenServicePort>::Cleanup::from((
+                self.pass.screen(),
+                &mut worker_group.screen_scratch,
+            ));
             let base_count = TextCount::from(worker_group.dictionary.as_ref());
             if worker_group.lines_interned == Presence::Present
                 || TextCount::from(&worker_group.dictionary) > base_count
             {
-                self.upfront
-                    .catalog
-                    .relations
-                    .dictionaries
-                    .clear(&mut worker_group.dictionary);
-                worker_group.file_word_cache.clear_all();
-                worker_group.named_word_cache.clear_all();
-                worker_group
-                    .screen_scratch
-                    .clear_ephemeral_words(base_count);
+                relations.dictionaries().clear(&mut worker_group.dictionary);
+                relations.clear_all(&mut worker_group.file_word_cache);
+                relations.clear_all(&mut worker_group.named_word_cache);
+                cleanup.clear_ephemeral_words(base_count);
                 worker_group.lines_interned = Presence::Absent;
             } else {
-                worker_group.file_word_cache.clear_file();
-                worker_group.named_word_cache.clear_file();
+                relations.clear_file(&mut worker_group.file_word_cache);
+                relations.clear_file(&mut worker_group.named_word_cache);
             }
-            worker_group.screen_scratch.end_file_and_shrink();
-            ryo_operators::run::service::ended(&mut worker_group.buffers);
+            cleanup.end_file_and_shrink();
+            worker_group.buffers.ended();
         }
         core.position_words.clear();
         if core.position_words.capacity() > crate::scan::constants::SOFT_CAP_POSITION_WORDS {
@@ -705,29 +733,22 @@ where
     }
     /// Constructs an [`EvaluationService`] owning `pass`, `nodes`, and `instruments`.
     #[must_use = "Store EvaluationService inside FileLendService."]
-    pub(crate) fn new(
-        pass: Pass,
-        nodes: Nodes,
-        dictionaries: D,
-        table: Tab,
-        lookup: Lookup,
-        instruments: I,
-    ) -> Self {
+    pub(crate) fn new(pass: Pass, nodes: Nodes, upfront: U, instruments: I) -> Self {
         let dispatch = RuleDispatchService::new(nodes, instruments.clone());
         Self {
             pass,
-            upfront: UpfrontWords::new(dictionaries, table, lookup),
+            upfront,
             dispatch,
             instruments,
         }
     }
 
     /// Executes the fused single-pass syntax prefix pass once per prepared group on whole-parse files.
-    fn run_group_prefix_passes<S, H, P, O, F>(
+    fn run_group_prefix_passes<S, H, F, Exec: RunServicePort<S>>(
         &self,
-        loop_ctx: &RuleLoopContext<'_, S, P, O>,
+        loop_ctx: &RuleLoopContext<'_, S>,
         lent: Option<&LentFile<'_, F>>,
-        state: &mut RuleDispatchState<'_, '_, S, H>,
+        state: &mut RuleDispatchState<'_, '_, S, H, Exec>,
     ) where
         S: Tables,
         F: FactAccess,
@@ -739,7 +760,6 @@ where
         let Some(lent_file) = lent else {
             return;
         };
-        let prefix = self.dispatch.prefix::<S>();
         let shared = state.shared.state();
         let mut any_matchers = Presence::Absent;
         for (key, worker_group) in state.groups.iter_mut() {
@@ -747,9 +767,13 @@ where
                 continue;
             }
             if let Some(group) = shared.groups.get(key)
-                && prefix.has_matchers(ryo_programs::bound_plan(&group.bound)) == Presence::Present
+                && worker_group
+                    .buffers
+                    .prefix()
+                    .has_matchers(ryo_programs::bind::types::BoundPlanView::from((&group.bound)).0)
+                    == Presence::Present
             {
-                prefix.begin_active_selection(&mut worker_group.buffers);
+                worker_group.buffers.selection()(|_| NativeExtent::Own).begin_active_selection();
                 any_matchers = Presence::Present;
             }
         }
@@ -764,44 +788,42 @@ where
             let Some(group) = shared.groups.get(key) else {
                 continue;
             };
-            let plan = ryo_programs::bound_plan(&group.bound);
-            if prefix.has_matchers(plan) == Presence::Absent {
+            let plan = ryo_programs::bind::types::BoundPlanView::from((&group.bound)).0;
+            if worker_group.buffers.prefix().has_matchers(plan) == Presence::Absent {
                 continue;
             }
             let fact_cache = &worker_group.fact_cache;
-            prefix.execute_active_pass(
+            let selection = worker_group.buffers.selection()(|rel| {
+                resolve_prefix_native_extent(
+                    &group.bound,
+                    &group.walk,
+                    &shared.catalog,
+                    fact_cache,
+                    rel,
+                )
+            });
+            selection.execute_active_pass(
                 plan,
                 &PrefixPassInput {
                     tree: lent_file.tree,
                     source: OpenFileBytes::from(<&[u8]>::from(loop_ctx.source_bytes)),
-                    kind_words: group.kind_words.as_slice(),
-                    field_words: group.fixed_field_words.as_slice(),
+                    kind_words: group.kind_words.as_ref(),
+                    field_words: group.fixed_field_words.as_ref(),
                     text_kinds: &group.text_kinds,
                 },
-                |rel| {
-                    resolve_prefix_native_extent(
-                        &group.bound,
-                        &group.walk,
-                        &shared.catalog,
-                        fact_cache,
-                        rel,
-                    )
-                },
-                &mut worker_group.buffers,
             );
         }
     }
 
     /// Activates syntax prefix roots for every non-skipped, partial-free rule on the open file.
-    fn activate_surviving_prefix_roots<S, H, P, O>(
+    fn activate_surviving_prefix_roots<S, H, Exec: RunServicePort<S>>(
         &self,
-        loop_ctx: &RuleLoopContext<'_, S, P, O>,
-        state: &mut RuleDispatchState<'_, '_, S, H>,
+        loop_ctx: &RuleLoopContext<'_, S>,
+        state: &mut RuleDispatchState<'_, '_, S, H, Exec>,
     ) where
         S: Tables,
         Nodes: NodeFactoryServicePort<S, I>,
     {
-        let prefix = self.dispatch.prefix::<S>();
         let shared = state.shared.state();
         for (rule_idx, enabled) in loop_ctx.file.rules.rules.iter().enumerate() {
             if loop_ctx
@@ -846,27 +868,48 @@ where
             else {
                 continue;
             };
-            let plan = ryo_programs::bound_plan(&group.bound);
-            if prefix.has_matchers(plan) == Presence::Absent {
+            let plan = ryo_programs::bind::types::BoundPlanView::from((&group.bound)).0;
+            if worker_group.buffers.prefix().has_matchers(plan) == Presence::Absent {
                 continue;
             }
             let Some(&binding_num) = group.place_to_binding.get(&enabled.binding) else {
                 continue;
             };
-            match ryo_programs::bound_cut(&group.bound, binding_num) {
+            let Ok(cut) =
+                ryo_programs::bind::types::BoundCutView::from((&group.bound, binding_num)).0
+            else {
+                continue;
+            };
+            match cut {
                 RuleCut::FileLocal => {
                     if verdict == Verdict::ExactCandidate
                         && spec.layout == BindingLayout::NoneNeeded
                     {
                         continue;
                     }
-                    let root = ryo_programs::bound_emit(&group.bound, binding_num).node;
-                    prefix.activate_root(&mut worker_group.buffers, plan, root);
+                    let Ok(emit) =
+                        ryo_programs::bind::types::BoundEmitView::from((&group.bound, binding_num))
+                            .0
+                    else {
+                        continue;
+                    };
+                    let root = emit.node;
+                    worker_group.buffers.selection()(|_| NativeExtent::Own)
+                        .activate_root(plan, root);
                 }
                 RuleCut::Split(cut) => {
                     for crossing in &cut.crossing {
-                        let root = ryo_programs::node(&group.bound, binding_num, crossing.step);
-                        prefix.activate_root(&mut worker_group.buffers, plan, root);
+                        let Ok(root) = ryo_programs::bind::types::BoundNodeView::from((
+                            &group.bound,
+                            binding_num,
+                            crossing.step,
+                        ))
+                        .0
+                        else {
+                            continue;
+                        };
+                        worker_group.buffers.selection()(|_| NativeExtent::Own)
+                            .activate_root(plan, root);
                     }
                 }
                 RuleCut::ProjectOnly => {}
@@ -874,79 +917,21 @@ where
         }
     }
 
-    /// Evaluates one file body inside a language lend (`Some`) or on the no-lend host path (`None`).
-    pub(crate) fn evaluate_file_body<S, L, H, P, O, F>(
-        &self,
-        file: &ScanFile<'_, P, O>,
-        demand: &FileDemand,
-        mut lent: Option<LentFile<'_, F>>,
-        scratch: &mut ScanScratch<'_, S, L, H, (), I>,
-        findings: &mut FileAnswers<S>,
-        sink: &mut impl CrossFileSink<S, I>,
-    ) -> ScanResult
-    where
-        L: Locate,
-        S: Tables,
-        P: ProjectTables<I>,
-        O: FileProject,
-        Pass: ScreeningPassServicePort<I>,
-        Nodes: NodeFactoryServicePort<S, I>,
-        F: FactAccess,
-    {
-        let mut counters = ScanCounters::default();
-        if lent.is_some() {
-            counters.files_lent = Count::from(1_usize);
-        }
-        let source_bytes = match file.read {
-            FileRead::Available { bytes, .. } => bytes,
-            FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
-        };
-        emit_requested_notes(file, source_bytes, lent.as_ref(), sink);
-
-        let screened = {
-            let file_lend = match &mut lent {
-                Some(lent_file) => FileLend::Lent(lent_file.as_walk()),
-                None => FileLend::NotLent,
-            };
-            self.pass.pass(file, file_lend, scratch)
-        };
-        let Some(core) = scratch.core_mut() else {
-            return ScanResult {
-                counters,
-                status: Ok(()),
-            };
-        };
-        counters.distinct_pairs = core.last_distinct_pairs;
-        counters.literal_positions = core.last_literal_positions;
-
-        let eval_start = self.instruments.enter(ScanPoint::ScanEvaluation.into());
-        let verdicts: Vec<Verdict> = screened.as_ref().iter().map(|rule| rule.verdict).collect();
-        let view = EvalFileView {
-            file,
-            demand,
-            source_bytes,
-            verdicts: &verdicts,
-        };
-        let status =
-            self.run_evaluation_phase(&view, &mut lent, core, findings, sink, &mut counters);
-        self.instruments.leave(eval_start, &[]);
-        ScanResult { counters, status }
-    }
-
     /// Runs the post-screening evaluation phase over all enabled bindings of the open file.
-    fn run_evaluation_phase<S, L, H, P, O, F>(
+    fn run_evaluation_phase<S, L, H, P, O, F, Exec: RunServicePort<S>>(
         &self,
-        view: &EvalFileView<'_, P, O>,
+        view: &EvalFileView<'_>,
+        project: (&[P], &O),
         lent: &mut Option<LentFile<'_, F>>,
-        core: &mut ScanScratchCore<'_, S, L, H>,
+        core: &mut ScanScratchCore<'_, S, L, H, Exec>,
         findings: &mut FileAnswers<S>,
-        sink: &mut impl CrossFileSink<S, I>,
+        sink: &mut impl CrossFileSinkServicePort<S, I>,
         counters: &mut ScanCounters,
     ) -> Result<(), ScanError>
     where
         L: Locate,
         S: Tables,
-        P: ProjectTables<I>,
+        P: ProjectTablesServicePort<I>,
         O: FileProject,
         Nodes: NodeFactoryServicePort<S, I>,
         F: FactAccess,
@@ -970,6 +955,7 @@ where
         let default_notes = Bytes::default();
         let notes_ref = lent.as_ref().map_or(&default_notes, |lf| lf.notes);
         let populated = match populate_project_layouts(
+            project,
             view.file,
             view.verdicts,
             &initial_refusal_map,
@@ -980,7 +966,7 @@ where
             Err(refusal) => {
                 self.instruments.leave(proj_start, &[]);
                 let _failed = self.reset_group_file_state(core, counters);
-                return Err(ScanError::ProjectTables(refusal));
+                return Err(ScanError::ProjectTablesServicePort(refusal));
             }
         };
         counters.visit_projects = populated.visit_projects;
@@ -1039,11 +1025,11 @@ where
 
     /// Evaluates every enabled rule for the open file, returning staged carry batches, frontiers,
     /// and the set of screen-certified rule ordinals.
-    fn dispatch_enabled_rules<S, L, H, P, O, F>(
+    fn dispatch_enabled_rules<S, L, H, F, Exec: RunServicePort<S>>(
         &self,
-        loop_ctx: &RuleLoopContext<'_, S, P, O>,
+        loop_ctx: &RuleLoopContext<'_, S>,
         lent: &mut Option<LentFile<'_, F>>,
-        core: &mut ScanScratchCore<'_, S, L, H>,
+        core: &mut ScanScratchCore<'_, S, L, H, Exec>,
         findings: &mut FileAnswers<S>,
         counters: &mut ScanCounters,
     ) -> DispatchedRules<S>
@@ -1102,12 +1088,13 @@ where
                     load: spec.load,
                     language: loop_ctx.file.language,
                 };
-                self.upfront.sync_group_fact_cache(
-                    key,
+                U::Sync::from((
+                    &self.upfront,
                     state.shared,
                     state.reader_store,
-                    state.groups,
-                );
+                    &mut *state.groups,
+                ))
+                .sync_group_fact_cache(key);
             }
             let is_skipped = loop_ctx.verdicts.get(rule_idx).copied() == Some(Verdict::Skip);
             if canonical_order == BindingOrder::Canonical && !is_skipped {
@@ -1161,8 +1148,8 @@ enum ReleasePhase {
 }
 
 /// Configures the active frame slot coloring on every prepared group matching `language`.
-fn apply_group_coloring<S, H>(
-    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
+fn apply_group_coloring<S, H, Exec: RunServicePort<S>>(
+    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S, Exec>>,
     shared: &FrozenScan<'_, H>,
     language: FileLanguage,
     canonical_order: BindingOrder,
@@ -1180,14 +1167,14 @@ fn apply_group_coloring<S, H>(
         } else {
             FrameColoring::Identity
         };
-        ryo_operators::run::service::set_coloring(&mut worker_group.buffers, coloring);
+        worker_group.buffers.set_coloring(coloring);
     }
 }
 
 /// Releases expired frame slots for `binding`'s prepared group at `phase`.
-fn advance_group_release<S, H>(
+fn advance_group_release<S, H, Exec: RunServicePort<S>>(
     shared: &FrozenScan<'_, H>,
-    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S>>,
+    groups: &mut BTreeMap<GroupKey, GroupWorkerState<S, Exec>>,
     language: FileLanguage,
     binding: BindingPlace,
     phase: ReleasePhase,
@@ -1281,9 +1268,9 @@ fn is_canonical_binding_order<H>(
 }
 
 /// Releases all materialized per-file plan nodes scheduled up through `turn` for `key`.
-fn release_turns_through<S>(
+fn release_turns_through<S, Exec: RunServicePort<S>>(
     schedule: &ReleaseSchedule,
-    buffers: &mut FileBuffers<S>,
+    buffers: &mut Exec,
     key: GroupKey,
     turn: ReleaseTurn,
     next_unreleased: &mut Vec<GroupTurnCursor>,
@@ -1319,7 +1306,7 @@ fn release_turns_through<S>(
     if lo < hi
         && let Some(slice) = schedule.nodes.get(lo.0..hi.0)
     {
-        ryo_operators::run::service::release_frame_nodes(buffers, slice);
+        buffers.release_frame_nodes(slice);
     }
 }
 
@@ -1334,16 +1321,16 @@ fn resolve_prefix_native_extent<S>(
 where
     S: Tables,
 {
-    let resolve_tree_extent = |rel: Relation| match catalog.tree_reading(rel) {
+    let resolve_tree_extent = |rel: Relation| match CatalogView::from((catalog, rel)).tree_reading {
         TreeReading::Nodes | TreeReading::Edges | TreeReading::Places | TreeReading::TokenLinks => {
-            match catalog.fact_form(rel) {
+            match CatalogView::from((catalog, rel)).fact_form {
                 Some(FactForm::NodeTable(_)) => {
                     let expansions = if walk.expansions_included.contains(&rel) {
                         Expansions::Included
                     } else {
                         Expansions::Excluded
                     };
-                    match catalog.effective_extent(rel, expansions) {
+                    match CapturedExtent::from((catalog, rel, expansions)).0 {
                         NodeExtent::Own => NativeExtent::Own,
                         NodeExtent::Embedded => NativeExtent::Whole,
                     }
@@ -1353,14 +1340,16 @@ where
         }
         TreeReading::Filled => NativeExtent::Filled,
     };
-    match ryo_programs::input(bound, relation) {
+    match ryo_programs::bind::types::BoundInputView::from((bound, relation)).0 {
         InputSource::Absent => match walk.input_relations.get(&relation).copied() {
             Some(rel) => resolve_tree_extent(rel),
             None => {
                 if walk.expansions_included.iter().any(|&rel| {
-                    matches!(catalog.fact_form(rel), Some(FactForm::NodeTable(_)))
-                        && catalog.effective_extent(rel, Expansions::Included)
-                            == NodeExtent::Embedded
+                    matches!(
+                        CatalogView::from((catalog, rel)).fact_form,
+                        Some(FactForm::NodeTable(_))
+                    ) && CapturedExtent::from((catalog, rel, Expansions::Included)).0
+                        == NodeExtent::Embedded
                 }) {
                     NativeExtent::Whole
                 } else {
@@ -1372,14 +1361,143 @@ where
             NativeExtent::Filled
         }
         InputSource::Filled(rel) => {
-            let ordinal = catalog.number_of(rel);
+            let ordinal = CatalogView::from((catalog, rel)).number;
             if matches!(
-                cache.slot(ordinal).and_then(std::cell::OnceCell::get),
+                cache
+                    .slots
+                    .get(usize::from(ordinal))
+                    .and_then(std::cell::OnceCell::get),
                 Some(RelationSlot::Table(_))
             ) {
                 return NativeExtent::Filled;
             }
             resolve_tree_extent(rel)
         }
+    }
+}
+
+/// Borrows the worker and output sink for a single evaluation.
+pub struct EvaluationSession<E, B> {
+    owner: E,
+    binding: B,
+}
+
+impl<E, A, B, C> From<(E, A, B, C)> for EvaluationSession<E, (A, B, C)> {
+    fn from((owner, scratch, sink, project): (E, A, B, C)) -> Self {
+        Self {
+            owner,
+            binding: (scratch, sink, project),
+        }
+    }
+}
+
+impl<
+    S: Tables,
+    I: Instruments,
+    Pass: ScreeningPassServicePort<I>,
+    Nodes: NodeFactoryServicePort<S, I> + Send + Sync,
+    U: UpfrontFillServicePort + Send + Sync,
+> EvaluationServicePort<S, I> for EvaluationService<Pass, Nodes, I, U>
+{
+    type Session<'a, 's, L, H, X, Exec, P, O>
+        = EvaluationSession<
+        &'a Self,
+        (
+            &'a mut ScanScratch<'s, S, L, H, (), I, Exec>,
+            &'a mut X,
+            (&'a [P], &'a O),
+        ),
+    >
+    where
+        Self: 'a,
+        S: 'a,
+        I: 'a,
+        's: 'a,
+        L: Locate + 'a,
+        H: 's,
+        X: CrossFileSinkServicePort<S, I> + 'a,
+        P: ProjectTablesServicePort<I> + 'a,
+        O: FileProject + 'a,
+        Exec: RunServicePort<S> + 'a;
+}
+
+impl<
+    S: Tables,
+    I: Instruments,
+    Pass: ScreeningPassServicePort<I>,
+    Nodes: NodeFactoryServicePort<S, I>,
+    U: UpfrontFillServicePort,
+    L: Locate,
+    H,
+    X: CrossFileSinkServicePort<S, I>,
+    Exec: RunServicePort<S>,
+    P: ProjectTablesServicePort<I>,
+    O: FileProject,
+> EvaluationSessionServicePort<S, I>
+    for EvaluationSession<
+        &EvaluationService<Pass, Nodes, I, U>,
+        (
+            &mut ScanScratch<'_, S, L, H, (), I, Exec>,
+            &mut X,
+            (&[P], &O),
+        ),
+    >
+{
+    fn evaluate_file_body<F: FactAccess>(
+        self,
+        file: &ScanFile<'_>,
+        demand: &FileDemand,
+        mut lent: Option<LentFile<'_, F>>,
+        findings: &mut FileAnswers<S>,
+    ) -> ScanResult {
+        let Self {
+            owner,
+            binding: (scratch, sink, project),
+        } = self;
+        let mut counters = ScanCounters::default();
+        if lent.is_some() {
+            counters.files_lent = Count::from(1_usize);
+        }
+        let source_bytes = match file.read {
+            FileRead::Available { bytes, .. } => bytes,
+            FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
+        };
+        emit_requested_notes(file, source_bytes, lent.as_ref(), sink);
+
+        let screened = {
+            let file_lend = match &mut lent {
+                Some(lent_file) => FileLend::Lent(lent_file.as_walk()),
+                None => FileLend::NotLent,
+            };
+            Pass::File::from((&owner.pass, file, project.0, file_lend, &mut *scratch)).pass()
+        };
+        let Some(core) = scratch.core_mut() else {
+            return ScanResult {
+                counters,
+                status: Ok(()),
+            };
+        };
+        counters.distinct_pairs = core.last_distinct_pairs;
+        counters.literal_positions = core.last_literal_positions;
+
+        let eval_start = owner.instruments.enter(ScanPoint::ScanEvaluation.into());
+        let verdicts: Vec<Verdict> = screened.as_ref().iter().map(|rule| rule.verdict).collect();
+        let view = EvalFileView {
+            file,
+            demand,
+            source_bytes,
+            verdicts: &verdicts,
+        };
+        let status = owner.run_evaluation_phase(
+            &view,
+            project,
+            &mut lent,
+            core,
+            findings,
+            sink,
+            &mut counters,
+        );
+        owner.instruments.leave(eval_start, &[]);
+        ScanResult { counters, status }
     }
 }

@@ -4,8 +4,9 @@ use super::constants::{
     FAULT_SPAN_OUTSIDE_FILE,
 };
 use core::fmt::{Display, Formatter, Result as FmtResult};
-use ryo_language::{ToolMessage, WalkError};
-use ryo_operators::OperatorFault;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::errors::WalkError;
+use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_table::table::errors::TableError;
 use thiserror::Error;
@@ -190,5 +191,5 @@ pub enum ScanError {
     Walk(#[from] WalkError),
     /// Populating a live project layout failed for this file.
     #[error("project tables failed for file: {0}")]
-    ProjectTables(FileRefusal),
+    ProjectTablesServicePort(FileRefusal),
 }

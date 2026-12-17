@@ -1,6 +1,6 @@
 //! Repeated unbounded policy checks must allocate nothing.
 use crate::subject::BudgetCheck;
-use crate::subject::cross_file::interface::RuleBudgetServicePort as _;
+use crate::subject::rule_budget::interface::RuleBudgetServicePort as _;
 use crate::subject::selection::interface::SelectionServicePort as _;
 use dhat::HeapStats;
 use instrumentation::Off;

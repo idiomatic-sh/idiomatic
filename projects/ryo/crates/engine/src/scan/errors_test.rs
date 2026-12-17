@@ -3,8 +3,9 @@
 use super::errors::{
     BindingRefusal, FileRefusal, PartialCause, ProjectRefusal, ProviderFault, ScanError,
 };
-use ryo_language::{ToolMessage, WalkError};
-use ryo_operators::OperatorFault;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::errors::WalkError;
+use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_table::table::{errors::TableError, schema::Shape, types::ColumnName};
 
@@ -96,14 +97,14 @@ fn scan_error_covers_all_variants() {
     let errors = [
         ScanError::NotDelivered,
         ScanError::Walk(WalkError::Unsupported),
-        ScanError::ProjectTables(FileRefusal::OverBudget),
+        ScanError::ProjectTablesServicePort(FileRefusal::OverBudget),
     ];
     let mut labels = Vec::new();
     for err in errors {
         let label = match &err {
             ScanError::NotDelivered => "not-delivered",
             ScanError::Walk(_) => "walk",
-            ScanError::ProjectTables(_) => "project-tables",
+            ScanError::ProjectTablesServicePort(_) => "project-tables",
         };
         labels.push(label);
         assert_ne!(err.to_string(), "");
