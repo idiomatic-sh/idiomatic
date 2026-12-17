@@ -4,8 +4,8 @@
 |---|---:|---:|
 | [TM tool bugs](#tm-tool-bugs) | 8 | 0 |
 | [TM tool updates](#tm-tool-updates) | 1 | 14 |
-| [Asset bugs](#asset-bugs) | 132 | 22 |
-| [Asset updates](#asset-updates) | 4 | 10 |
+| [Asset bugs](#asset-bugs) | 134 | 23 |
+| [Asset updates](#asset-updates) | 4 | 11 |
 
 Counts refer to ledger entries. Entries 13 and 19 track two aspects of the same cross-crate collision. A check means the stated behavior was verified. **Released** means a published binary passed. **Open PR** means the fix was demonstrated on the branch and is still awaiting merge. A workaround, partial result or unshipped prototype stays unchecked.
 
@@ -43,6 +43,11 @@ Use the tool sections for behavior shared across projects. Use the asset section
 - [ ] **[22. Reuse unchanged analysis across clean worktrees](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L95)** · Proposed. Measure reuse across clean worktrees. Two trees built roughly 1 GiB of cache each. Check cold and warm timings and compare every result after changing just one tree.
 
 ## Asset bugs
+
+- [x] **A service rule tried to judge assertions.** Moving the same expected rows to a named constant added a finding. Changing 11 to 999 inline added none. [#1126](https://github.com/idiomatic-sh/idiomatic/commit/c895129a3) keeps unit ownership and checker wiring separate. TM validates the structure. Rust and replays compare answers. Earlier entries about matching specific assertion forms are historical.
+
+- [x] **A shadowed result constructor could certify a borrowed reader.** [#1126](https://github.com/idiomatic-sh/idiomatic/commit/216abbd06) · TM accepted a local substitute for `Ok` in the new shared-reader proof. Reproduced, then rejected. Negative scenarios also cover a substituted assertion and inequality.
+- [ ] **Writer refusal evidence must identify the operation.** Opus found that one failed publication could credit a different command. Require a refusal for the same command and preserve the table shape oracle.
 
 - [x] **Qualified replay calls lost the selected trait when different ports shared a verb** · A fully qualified production call now follows the imported local trait and its implementation. Unresolved shared static calls earn no credit by name. All 26 rule scenarios passed. The focused Operators check cleared six replay findings without changing any expected outputs.
 - [x] **A public session could lose credit for contrasting answers** · The selected worker’s associated session now proves its direct and inherited infallible methods. Nine scenarios cover projection aliases, foreign enum variants, alternate workers, identical requests, repeated answers, unrelated ports, self-derived answers and mismatched enum variants. The unchanged Operators comparison checks for file rejection and matching both gain credit. Replacing a contrasting request with the first one restores the finding.
@@ -203,6 +208,8 @@ Use the tool sections for behavior shared across projects. Use the asset section
 - [x] **[The recognition factory failed Clippy](https://github.com/idiomatic-sh/idiomatic/blob/718d9b2196be9357e58a338b9a6937132f75a6c7/tools/perf/e2e-gate/TASTEMAKER.md#L66)** · Open PR [#869](https://github.com/idiomatic-sh/idiomatic/pull/869). Both native specs accepted the documented factory with the corrected bound.
 
 ## Asset updates
+
+- [ ] **Detect omitted behavior in an otherwise connected suite.** When a new operation is added, require a corresponding executable case through the production contract or a test trait where implementations share a suite. Demonstrate that omitting a required case fails and that an incorrect implementation fails at runtime. Do not reconstruct assertion semantics in TM.
 
 - [x] **Protect Rust rules during the ignore syntax transition** · [Open PR #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126). A directive such as `// tastemaker-ignore[idiomatic.arch/no-dyn-trait]: plugin choice` previously escaped the [suppression check](../../../tastemaker/specs/idiomatic-rust/0.3.15/rules/forbidden-suppression/rule.toml). It and the [directory check](../../../tastemaker/specs/idiomatic-rust/0.3.15/rules/suppressed-guard/rule.toml) now read both formats from TM's single-line comment bodies. Scenarios cover file, item, trailing, documentation and block comments, both guards, quoted examples and malformed directives.
 - [x] **Delete temporary scaffold instructions before review** · [Open PR #1126](https://github.com/idiomatic-sh/idiomatic/pull/1126). [Service](../../../tastemaker/templates/service/0.1.4/template.toml) and [factory](../../../tastemaker/templates/domain-constructor/0.1.1/template.toml) scaffolds show where to inject, retain and use collaborators. The built-in check rejected each of 11 fresh instructions exactly once, cold and warm. Deleting them left 41 independent unfinished-code errors. [Unfilled scaffold](../../../tastemaker/rules/unfilled-scaffold/0.1.1/rule.toml) retains the legacy instruction check and the compile-time placeholders.

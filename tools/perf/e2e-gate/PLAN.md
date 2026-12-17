@@ -68,13 +68,19 @@ The 28 suppressed diagnostics are counted separately. Fourteen cover file length
 
 ## Enforcement checkpoint
 
+**Operators · 2026-12-17**
+
+- **Published.** [Operators #1122](https://github.com/idiomatic-sh/idiomatic/commit/1700caa84) fixes worker frame reborrows, typed binder tests and output policy wiring. [Shared assets #1126](https://github.com/idiomatic-sh/idiomatic/commit/b48c467b1) separate test ownership and checker wiring from executable behavior. These are separate stack revisions.
+- **Local.** TM 0.1.9 validated 328 shared and 402 Ryo definitions. The focused Operators scan with the revised policy went from 242 to 15 findings with zero suppressions. Removing 227 static method diagnostics across 58 service files accounts for this change. Those were neither confirmed defects nor 227 Rust fixes. All 1,089 Operators library tests passed on 1700caa84.
+- **Remaining.** Finish the selected worker and constructor boundaries and review large files. Rerun the integrated workspace, Clippy, replay and performance gates and check remote CI. New service methods still need explicit behavioral cases. A connected checker does not prove it tests every method.
+
 **Incremental checks after edits · 2026-12-16**
 
-- [Ryo #1134](https://github.com/idiomatic-sh/idiomatic/pull/1134) preserves the absent-text marker while still rejecting live symbols. The original cache retained 174 of 1,553 Rust files on an Operators and table interface fixture. The patch retained all 1,553. Keeping these records grew the local analysis store from 33 to 535 MiB. A focused test failed before the fix. All 138 core tests passed locally.
+- [Ryo #1134](https://github.com/idiomatic-sh/idiomatic/pull/1134) preserves the absent-text marker while still rejecting live symbols. The original cache retained 174 of 1,553 Rust files on an Operators and table interface fixture. The patch retained all 1,553. Keeping these records grew the local analysis store from 33 to 535 MiB. On the larger fixture, the complete report after an edit matched a fresh run byte for byte across 1,318 findings and zero suppressions. A focused test failed before the fix. All 138 core tests passed locally.
 - [TM #1133](https://github.com/idiomatic-sh/idiomatic/pull/1133) reuses complete reports across filters and tracks each template target’s inputs after an edit. All 95 core and 49 values tests passed locally. Opus reviewed both patches.
 - Local diagnostic builds retained all 150 Rust sources in the reduced reproduction. A reference added in a sibling file removed an unused-function finding on the selected file. Removing the reference restored it. Full and scoped reports matched fresh results.
 - A one-file edit on the reduced fixture analyzed one source and reran 58 of 153 cross-file rules. The separate count and pairing pass ran all three queries. Other source reads still occur for cross-file results. These are engine counters from a local diagnostic build.
-- [TM CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49923635435) passed on 7c7837d95. [Ryo CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49922658356) is running. Publication and stack verification are pending. Keep the migration on the published tools until both releases are verified.
+- [TM CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49923635435) passed on 7c7837d95. [Ryo CI](https://github.com/idiomatic-sh/idiomatic/actions/runs/49922658356) passed on retry. The [0.2.4 release](https://github.com/idiomatic-sh/idiomatic/actions/runs/49950306634) started from the verified tag. Publication and stack verification are pending. Keep the migration on the published tools until both releases are verified.
 
 **Scoped checks and replay call resolution · 2026-12-16**
 
