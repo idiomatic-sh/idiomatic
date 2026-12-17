@@ -599,13 +599,14 @@ pub(crate) fn grammar_walk<D>(
 where
     D: Dictionaries<Instruments = ComponentKit>,
 {
+    let cells = ryo_relations::cells::factory::new(kit.clone());
     crate::numbering::new(
-        BatchWalkFactory::new(kit.clone(), HashMap::new()),
+        BatchWalkFactory::new(kit.clone(), HashMap::new()).with_cells(cells.clone()),
         dictionaries,
         || token_words::factory::new(crate::author_fixture::table(), Off),
         kit,
         trees,
-        connection_builder::cells(),
+        cells,
     )
     .map_err(|error| ReplayError::new(error.to_string()))
 }

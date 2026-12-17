@@ -250,7 +250,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
         let _prev = files_map.insert(idx, file);
     }
     let Ok(walk) = crate::numbering::new(
-        BatchWalkFactory::new(Off, files_map),
+        BatchWalkFactory::new(Off, files_map).with_cells(ryo_relations::cells::factory::new(Off)),
         crate::fixture_symbols::new(Off),
         || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
@@ -648,10 +648,12 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
             named: None,
             independent: false,
         };
+        let cells = ryo_relations::cells::factory::new(kit.clone());
+        let workers = factory.clone().with_cells(cells.clone());
         // Measure publication alone here. The registrar case below checks the same
         // captured slots and isolation through both layers of a real file reader.
         if !REGISTER {
-            let vocabulary = factory.worker().vocabulary();
+            let vocabulary = workers.worker().vocabulary();
             let checked = CheckedNames::try_from(vocabulary.fixed.0.as_slice())
                 .map_err(|err| ReplayError::new(err.to_string()))?;
             let author = ryo_language::author::factory::new(dictionaries.clone(), kit.clone());
@@ -672,12 +674,12 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
             kit.clone(),
         );
         let walk = crate::numbering::new(
-            factory.clone(),
+            workers,
             dictionaries.clone(),
             || registrar.symbol_table(),
             kit.clone(),
             registrar.trees().clone(),
-            ryo_relations::cells::factory::new(kit.clone()),
+            cells,
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let request = WalkRequest {
@@ -761,8 +763,9 @@ where
     I: Instruments,
 {
     let token_kit = kit.clone();
+    let cells = ryo_relations::cells::factory::new(kit.clone());
     crate::numbering::new(
-        workers,
+        workers.with_cells(cells.clone()),
         crate::fixture_symbols::new(kit.clone()),
         move || {
             ryo_language::author::concepts::token_words::factory::new(
@@ -771,7 +774,7 @@ where
             )
         },
         kit.clone(),
-        crate::fixture_trees::new(kit.clone()),
-        ryo_relations::cells::factory::new(kit),
+        crate::fixture_trees::new(kit),
+        cells,
     )
 }

@@ -38,7 +38,7 @@ use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::schema::{TokenLink, TokenLinkRow};
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
-use ryo_relations::cells::interface::CellsServicePort as _;
+use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
@@ -70,17 +70,19 @@ pub(crate) struct WalkFileState<'f> {
     pub(crate) note_bytes: &'f [u8],
 }
 
-/// Token-link filler for `BatchWalk<I>`.
-struct BatchTokenLinkFill<I> {
+/// Token-link filler for `BatchWalk<I,C>`.
+struct BatchTokenLinkFill<I, C> {
+    /// Encoder chosen when binding this corpus.
+    cells: C,
     /// Recorder for this token-link request.
     instruments: I,
 }
 ryo_language::fills! {
-    BatchTokenLinkFill<I> => TokenLink,file<'f>(WalkFileState<'f>) |file,_words,rows|{
+    BatchTokenLinkFill<I,C:CellsServicePort> => TokenLink,file<'f>(WalkFileState<'f>) |file,_words,rows,_kit,owner|{
             for &(src, dst) in file.links {
                 rows.write(TokenLinkRow {
-                    source: ryo_relations::cells::factory::new(Off).node_id(file.file, Position::from(src)),
-                    target: ryo_relations::cells::factory::new(Off).node_id(file.file, Position::from(dst)),
+                    source: owner.cells.node_id(file.file, Position::from(src)),
+                    target: owner.cells.node_id(file.file, Position::from(dst)),
                     link_kind: Symbol::from(1_u32),
                     file: file.file,
                     span: ByteSpan {
@@ -126,29 +128,37 @@ impl<I> BatchWalkFactory<I> {
     }
 }
 
-impl<I: Instruments> WalkFactoryServicePort for BatchWalkFactory<I> {
-    type Worker = BatchWalk<I>;
-
-    fn worker(&self) -> Self::Worker {
-        BatchWalk {
+impl<I: Instruments> BatchWalkFactory<I> {
+    /// Select the cell encoder before creating this registration's readers.
+    pub(crate) fn with_cells<C>(
+        self,
+        cells: C,
+    ) -> impl WalkFactoryServicePort<Worker = BatchWalk<I, C>>
+    where
+        C: CellsServicePort + Clone + Send + Sync + 'static,
+    {
+        move || BatchWalk {
             files: Arc::clone(&self.files),
-            recorder: self.recorder.clone(),
+            links: BatchTokenLinkFill {
+                instruments: self.recorder.clone(),
+                cells: cells.clone(),
+            },
         }
     }
 }
 
 /// Multi-file `WalkServicePort` replaying real corpus tree events into `FileTreeWriter`.
-pub(crate) struct BatchWalk<I> {
+pub(crate) struct BatchWalk<I, C> {
+    /// Filler sharing the encoder and recorder of this registration.
+    links: BatchTokenLinkFill<I, C>,
     /// Pre-indexed corpus file records keyed by file ordinal.
     files: Arc<HashMap<u32, FixtureFile>>,
-    /// Recorder selected for this worker.
-    recorder: I,
 }
 
-impl<I: Instruments> Fillers for BatchWalk<I> {
+impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static> Fillers for BatchWalk<I, C> {
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
-        &self.recorder
+        &self.links.instruments
     }
     type File<'f> = WalkFileState<'f>;
     type Renderer = NoSyntaxRenderer;
@@ -162,11 +172,8 @@ impl<I: Instruments> Fillers for BatchWalk<I> {
         demand: &Demand,
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
-        let links = BatchTokenLinkFill {
-            instruments: self.instruments().clone(),
-        };
         FillDispatch::filled(
-            &mut ryo_language::fills!(@bind &links,rows),
+            &mut ryo_language::fills!(@bind &self.links,rows),
             file,
             words,
             demand,
@@ -376,7 +383,9 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<I: Instruments> WalkProviderServicePort for BatchWalk<I> {
+impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static> WalkProviderServicePort
+    for BatchWalk<I, C>
+{
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
@@ -421,8 +430,12 @@ impl<I: Instruments> WalkProviderServicePort for BatchWalk<I> {
     }
 }
 
-impl<Tree: TreeRead, I: Instruments, V: ParsedVisitServicePort<BatchWalk<I>>> WalkServicePort
-    for WalkUseCaseImpl<(&BatchWalk<I>, &mut Tree, &mut BatchScratch, &mut V)>
+impl<
+    Tree: TreeRead,
+    I: Instruments,
+    C: CellsServicePort + Send + Sync + 'static,
+    V: ParsedVisitServicePort<BatchWalk<I, C>>,
+> WalkServicePort for WalkUseCaseImpl<(&BatchWalk<I, C>, &mut Tree, &mut BatchScratch, &mut V)>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, scratch, visit) = &mut self.0;

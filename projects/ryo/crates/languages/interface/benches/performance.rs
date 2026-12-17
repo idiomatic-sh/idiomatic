@@ -788,12 +788,13 @@ fn memory_language(
 {
     let recorder = kit.clone();
     let description = numbering::description(kit);
+    let cells = ryo_relations::cells::factory::new(recorder.clone());
     ryo_language::link!(
         "bench-lang",
-        walk: walk,
+        walk: walk.with_cells(cells.clone()),
         project: connection_fake::ConnProject,
         dictionaries: fixture_symbols::new(recorder.clone()),
-        cells:ryo_relations::cells::factory::new(recorder.clone()),catalog:fixture_terms::catalog(recorder.clone()),description:description,instruments: recorder.clone(),
+        cells:cells.clone(),catalog:fixture_terms::catalog(recorder.clone()),description:description,instruments: recorder.clone(),
         register: &mut ryo_language::walk::concepts::registrar::factory::new(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),recorder.clone()),fixture_trees::new(recorder.clone()),recorder.clone()),
     )
 }
