@@ -8,6 +8,7 @@ use core::ops::Index;
 use ryo_language::author::types::{SourcePath, ToolMessage};
 use ryo_operators::run::interface::RunServicePort;
 use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextCount;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::{ByteSpan, CellWord};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
@@ -21,7 +22,8 @@ pub trait AnswersServicePort: Send + Sync {
         Self: 'a,
         S: WorkerTablesServicePort + 'a,
         R: RunServicePort<S> + 'a,
-        L: Index<TextId, Output = [u8]> + 'a;
+        L: Index<TextId, Output = [u8]> + 'a,
+        for<'d> TextCount: From<&'d L>;
     /// Bind the worker and source locator for certified publication.
     type Locations<'a, S, R, L>: LocationsServicePort<Store = S>
         + From<(&'a Self, &'a mut R, &'a mut L)>
@@ -32,6 +34,7 @@ pub trait AnswersServicePort: Send + Sync {
         L: FnMut(ByteSpan) -> AnswerPlace + 'a;
 
     /// Hold a shared dictionary lock across a decoding loop.
+    /// Drop the guard before interning or publishing into the same dictionary.
     fn read<'a>(&self, words: &'a AnswerWords) -> AnswerWordsRead<'a>;
     /// Resolve a symbol spelling.
     fn text(&self, read: &AnswerWordsRead<'_>, cell: CellWord) -> AnswerWord;

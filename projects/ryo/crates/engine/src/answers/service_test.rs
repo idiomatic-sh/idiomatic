@@ -102,13 +102,15 @@ fn locate_test_span(
     }
 }
 
-fn retained_rows<A: AnswersServicePort>(
+fn retained_rows<A>(
     service: &A,
     kind: CellKind,
     rows: &[[u64; 2]],
     files: &[FileId],
     expected: &[[u64; 2]],
-) {
+) where
+    A: AnswersServicePort,
+{
     let mut buffers =
         service_test::worker(Store::default().worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
@@ -206,7 +208,10 @@ fn retain_candidates_one_per_key_preserves_source_order() {
 fn publish_every_row_and_one_per_key_lexicographic_dedup() {
     check(&super::factory::new(Off));
 }
-fn check<A: AnswersServicePort>(service: &A) {
+fn check<A>(service: &A)
+where
+    A: AnswersServicePort,
+{
     let factory = Store::default();
     let mut buffers = service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
@@ -314,7 +319,10 @@ fn check<A: AnswersServicePort>(service: &A) {
 fn publish_listed_admits_primitive_subjects_and_reports_invalid_file() {
     check_primitives(&super::factory::new(Off));
 }
-fn check_primitives<A: AnswersServicePort>(service: &A) {
+fn check_primitives<A>(service: &A)
+where
+    A: AnswersServicePort,
+{
     let factory = Store::default();
     let mut buffers = service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![ShapeColumn {
@@ -362,7 +370,10 @@ fn publish_locations_writes_certified_nodes_and_refuses_missing_path() {
     let kit = Recorder::default();
     check_locations(&super::factory::new(kit.clone()), kit);
 }
-fn check_locations<A: AnswersServicePort>(service: &A, kit: Recorder) {
+fn check_locations<A>(service: &A, kit: Recorder)
+where
+    A: AnswersServicePort,
+{
     let factory = Store::default();
     let mut buffers = service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
 

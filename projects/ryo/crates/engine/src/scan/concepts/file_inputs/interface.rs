@@ -18,7 +18,7 @@ use ryo_tree::tree_read::types::Presence;
 /// The worker's syntax lookup and file fill operations.
 pub trait FileInputsServicePort: FileCacheServicePort {
     /// Read a worker's retained plan inputs.
-    type Plan<'a, 'f, S, F>: From<(&'a Self, FileInputs<'a, 'f, S, F>)>
+    type Plan<'a, 'f, S, F>: From<(&'a Self, &'a S, FileInputs<'a, 'f, S, F>)>
         + PlanInputsServicePort<S>
         + FilePlanServicePort
     where
@@ -27,7 +27,7 @@ pub trait FileInputsServicePort: FileCacheServicePort {
         F: FactAccess + 'f,
         'f: 'a;
     /// Screen the same view with a scoped writer available for first demand.
-    type Screen<'a, 'f, S, F, W>: From<(&'a Self, FileInputs<'a, 'f, S, F, W>)>
+    type Screen<'a, 'f, S, F, W>: From<(&'a Self, &'a S, FileInputs<'a, 'f, S, F, W>)>
         + ScreenFileServicePort
         + PlanInputsServicePort<S>
     where
@@ -93,24 +93,27 @@ pub trait FilePlanServicePort {
 /// Track unavailable and partially observed catalog relations.
 pub trait FileCacheServicePort {
     /// Records a catalog partial read for this file.
-    fn record_partial<S: Tables>(
-        &self,
-        cache: &FileFactCache<S>,
-        relation: Relation,
-        partial: PartialRead,
-    );
+    fn record_partial<S>(&self, cache: &FileFactCache<S>, relation: Relation, partial: PartialRead)
+    where
+        S: Tables;
 
     /// Records a hard lazy fill failure for `relation`.
-    fn record_lazy_failure<S: Tables>(&self, cache: &FileFactCache<S>, relation: Relation);
+    fn record_lazy_failure<S>(&self, cache: &FileFactCache<S>, relation: Relation)
+    where
+        S: Tables;
 
     /// Records an unavailable-capability catalog partial read for `relation`.
-    fn record_unavailable<S: Tables>(&self, cache: &FileFactCache<S>, relation: Relation);
+    fn record_unavailable<S>(&self, cache: &FileFactCache<S>, relation: Relation)
+    where
+        S: Tables;
 
     /// Appends every recorded partial read for `relation` into `out` (deduplicated).
-    fn extend_partials_for<S: Tables>(
+    fn extend_partials_for<S>(
         &self,
         cache: &FileFactCache<S>,
         relation: Relation,
         out: &mut Vec<PartialRead>,
-    ) -> Presence;
+    ) -> Presence
+    where
+        S: Tables;
 }

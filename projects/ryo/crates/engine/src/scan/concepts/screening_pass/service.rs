@@ -1,22 +1,25 @@
 //! Concrete [`ScreeningPassService`] driving the two-pass contents -> fill -> checks workflow
 //! and [`ScreenedFile`] operations.
+
 use super::interface::{ScreenedFileServicePort, ScreeningPassServicePort};
+use super::types::GroupScreenRequest;
 use super::types::{
     FieldVocabulary, FileLend, GroupProjectionState, GroupScreenContext, GroupViewInputs, LentWalk,
-    ScreenedFile, ScreenedRule, WordProjectionMode, WordProjectionRequest, WordProjectionState,
+    ScreenedFile, ScreenedRule, WordProjectionMode, WordProjectionRequest,
 };
+use crate::file_visit::types::{GroupKey, PreparedGroup, ScanScratch};
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::scan::concepts::file_inputs::types::{
     FileFactCache, FileInputs, LentProvider, RunWordsView,
 };
-use crate::scan::concepts::file_relations::types::{CatalogSnapshot, ExtentBounds};
-use crate::file_visit::types::{GroupKey, PreparedGroup, ScanScratch};
+use crate::scan::concepts::file_relations::types::CatalogSnapshot;
+use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
 
 use crate::scan::concepts::word_projection::service as word_projection;
 use crate::scan::errors::FileRefusal;
-use crate::scan::types::{FileBytes, FileLanguage, FileRead, HostSource, ScanFile, ScanPoint};
+use crate::scan::types::{FileBytes, FileLanguage, FileRead, HostSource, ScanFile};
 use crate::screen::interface::ScreenServicePort as Screen;
-use crate::screen::types::{NonAsciiBareWord, ParseRecovery, Verdict};
+use crate::screen::types::{NonAsciiBareWord, Verdict};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
@@ -28,16 +31,15 @@ use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::types::ByteSlice;
 
 use ryo_plan::lower::types::BindingNumber;
-use ryo_plan::partition::types::RuleCut;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::terms::types::Symbol;
-use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::table::types::{CellWord, Count};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
-use ryo_tree::tree_read::types::{FileColumns, FileSummary, Presence};
+use ryo_tree::tree_read::types::FileColumns;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -46,28 +48,26 @@ use crate::scan::concepts::word_projection::interface::{
     FieldWordsServicePort, FileEntryGrouperServicePort,
 };
 
-use crate::scan::concepts::file_inputs::interface::{
-    CacheResetServicePort as _, FileInputsServicePort,
-};
+use crate::scan::concepts::file_inputs::interface::FileInputsServicePort;
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort as _;
-use crate::scan::concepts::upfront_fill::interface::{
-    GroupFillServicePort as _, GroupSyncServicePort as _,
-};
-use crate::scan::concepts::upfront_fill::types::FillStage;
-use crate::screen::interface::ScreenSessionServicePort as _;
 use crate::screen::types::ScreenResults;
 use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::TraversalFieldWords as FieldWords;
-use ryo_programs::bind::types::BoundCutView;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 mod context;
 /// Selected policies for file screening.
 pub(super) struct ScreeningPassService<Sc, Sym, Fields, U, G, Kit> {
+    /// Contents and witness screening policy.
     screen: Sc,
+    /// Resolves token spellings in the active file.
     symbols: Sym,
+    /// Projects field names into group dictionaries.
     fields: Fields,
+    /// Indexes and fills relations needed before checks.
     upfront: U,
+    /// Partitions enabled entries by prepared group.
     grouper: G,
+    /// Recorder for this worker and its borrowed operations.
     instruments: Kit,
 }
 impl<Sc, Sym, Fields, U, G, Kit> ScreeningPassService<Sc, Sym, Fields, U, G, Kit>
@@ -79,6 +79,7 @@ where
     G: FileEntryGrouperServicePort + Send + Sync,
     Kit: Instruments,
 {
+    /// Keep the selected collaborators for this worker’s lifetime.
     pub(super) fn new(
         screen: Sc,
         symbols: Sym,
@@ -112,7 +113,7 @@ where
         &self.screen
     }
     type File<'a, 's, 'f, 'l, 't, S, L, H, P, F, R>
-        = ScreeningWriter<'a, 's, 'f, 'l, 't, Self, S, L, H, P, F, R, Kit>
+        = FileScreeningService<'a, 's, 'f, 'l, 't, Self, S, L, H, P, F, R, Kit>
     where
         Self: 'a,
         's: 'a,
@@ -129,15 +130,18 @@ where
         &self,
         tokens: &[Symbol],
         symbols: &Symbols,
-        source: FileBytes<'_>,
+        request: WordProjectionRequest<'_>,
         dict: &mut Dictionary,
-        mode: WordProjectionMode,
         cache: &mut Vec<TextId>,
         out: &mut Vec<TextId>,
     ) -> NonAsciiBareWord {
         /// Maximum dense `Symbol` index cached in `cache` before falling back to direct lookup.
         const MAX_CACHED_SYMBOL: usize = 65_536;
 
+        let WordProjectionRequest {
+            source_bytes: source,
+            mode,
+        } = request;
         out.clear();
 
         if tokens.is_empty() {
@@ -205,23 +209,29 @@ where
 }
 
 /// Bound file, scratch and language loan.
-pub(super) struct ScreeningWriter<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
+pub(super) struct FileScreeningService<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
 where
     S: Tables,
     R: RunServicePort<S>,
 {
+    /// Policy chosen when the worker opened.
     policy: &'a Policy,
+    /// File whose enabled rules are being screened.
     file: &'a ScanFile<'f>,
+    /// Suppliers in project layout order.
     projects: &'a [P],
+    /// Optional file model borrowed for screening.
     lend: FileLend<'l, 't, F>,
+    /// Contents and checks scratch owned by the active worker.
     scratch: &'a mut ScanScratch<'s, S, L, H, (), Kit, R>,
 }
 impl<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
-    ScreeningWriter<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
+    FileScreeningService<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
 where
     S: Tables,
     R: RunServicePort<S>,
 {
+    /// Borrow the selected inputs for one operation.
     pub(super) fn with(
         policy: &'a Policy,
         file: &'a ScanFile<'f>,
@@ -245,7 +255,7 @@ impl<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
         &'a [P],
         FileLend<'l, 't, F>,
         &'a mut ScanScratch<'s, S, L, H, (), Kit, R>,
-    )> for ScreeningWriter<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
+    )> for FileScreeningService<'a, 's, 'f, 'l, 't, Policy, S, L, H, P, F, R, Kit>
 where
     S: Tables,
     R: RunServicePort<S>,
@@ -263,7 +273,7 @@ where
     }
 }
 impl<'l, 't: 'l, Sc, Sym, Fields, U, G, Kit, S, L, H, P, F, R> ScreenedFileServicePort
-    for ScreeningWriter<
+    for FileScreeningService<
         '_,
         '_,
         '_,
@@ -291,14 +301,8 @@ where
     F: FactAccess,
     R: RunServicePort<S>,
 {
-    fn pass(self) -> ScreenedFile {
-        let Self {
-            policy,
-            file,
-            projects,
-            mut lend,
-            scratch,
-        } = self;
+    fn pass(mut self) -> ScreenedFile {
+        let file = self.file;
         let mut results: Vec<ScreenedRule> = file
             .rules
             .rules
@@ -308,7 +312,7 @@ where
                 verdict: Verdict::Run,
             })
             .collect();
-        let Some(core) = scratch.core_mut() else {
+        let Some(core) = self.scratch.core_mut() else {
             return ScreenedFile::from(results);
         };
         core.last_distinct_pairs = Count::from(0_usize);
@@ -317,7 +321,7 @@ where
             return ScreenedFile::from(results);
         }
 
-        let lend_state = word_projection::lend_completeness(&lend);
+        let lend_state = word_projection::lend_completeness(&self.lend);
         let source_bytes = match file.read {
             FileRead::Available { bytes, .. } => bytes,
             FileRead::Missing(_) | FileRead::Unreadable(_) => FileBytes::from(&[][..]),
@@ -335,7 +339,7 @@ where
             FileLanguage::Unclaimed => LanguageName::from(String::new()),
         };
 
-        let by_group = policy.grouper.group(shared, file);
+        let by_group = self.policy.grouper.group(shared, file);
         let ctx = GroupScreenContext {
             file,
             source_bytes,
@@ -344,303 +348,52 @@ where
         };
 
         for (key, entries) in by_group {
-            let entries = entries.as_slice();
-            let ctx = &ctx;
-            let lend = &mut lend;
-            let catalog = &core.shared.state().catalog;
-            let Some(group) = core.shared.state().groups.get(&key) else {
+            let Some(projection) = self.prepare_contents(key, &ctx, &entries) else {
                 continue;
             };
             let mut verdicts = vec![Verdict::Run; entries.len()];
             let binding_nums: Vec<BindingNumber> =
                 entries.iter().map(|entry| entry.binding).collect();
-            let contents_mode = if word_projection::can_find_only(group) == Presence::Present {
-                WordProjectionMode::FindOnly
-            } else {
-                WordProjectionMode::Intern
-            };
-            let contents_words = (word_projection::contents_needs_position_words(group, entries)
-                == Presence::Present)
-                .then_some(WordProjectionRequest {
-                    source_bytes: ctx.source_bytes,
-                    mode: contents_mode,
-                });
-
-            let projection = {
-                let Some(worker_group) = core.groups.get_mut(&key) else {
-                    continue;
-                };
-                <U::Words as FileInputsServicePort>::Reset::from((
-                    policy.upfront.words(),
-                    &mut worker_group.buffers.writes(),
-                ))
-                .reset(&mut worker_group.fact_cache, Count::from(catalog.all.len()));
-                let vocab = if group.fixed_field_words.as_ref().is_empty() {
-                    FieldVocabulary::PerFile
-                } else {
-                    FieldVocabulary::Fixed
-                };
-                policy.fields.refresh_file_fields(
-                    lend,
-                    vocab,
-                    &mut worker_group.dictionary,
-                    &mut core.file_field_words,
-                );
-                let word_state = if let Some(request) = contents_words {
-                    worker_group.screen_scratch.non_ascii_bare_word = match lend {
-                        FileLend::Lent(walk) => policy.project_position_words(
-                            walk.words,
-                            walk.symbols,
-                            request.source_bytes,
-                            &mut worker_group.dictionary,
-                            request.mode,
-                            &mut worker_group.screen_scratch.symbol_word_cache,
-                            &mut core.position_words,
-                        ),
-                        FileLend::NotLent => {
-                            core.position_words.clear();
-                            NonAsciiBareWord::Absent
-                        }
-                    };
-                    match request.mode {
-                        WordProjectionMode::FindOnly => WordProjectionState::FindOnly,
-                        WordProjectionMode::Intern => WordProjectionState::Interned,
-                    }
-                } else {
-                    worker_group.screen_scratch.non_ascii_bare_word = NonAsciiBareWord::Absent;
-                    core.position_words.clear();
-                    WordProjectionState::NotProjected
-                };
-                GroupProjectionState { vocab, word_state }
-            };
-            let hosted = core
-                .group_host_tables
-                .get(&key)
-                .unwrap_or(&core.empty_hosts);
-            let contents_view = GroupViewInputs::from((
+            let mut request = GroupScreenRequest {
                 key,
-                ctx,
-                group,
-                catalog,
-                projection.vocab,
-                hosted,
-                ViewStorage {
-                    file_field_words: core.file_field_words.as_ref(),
-                    position_words: core.position_words.as_slice(),
-                    reader_store: &core.reader_store,
-                },
-            ));
-            if let Some(worker_group) = core.groups.get_mut(&key) {
-                let view_inputs = &contents_view;
-                let tree = match lend {
-                    FileLend::Lent(f) => f.tree,
-                    FileLend::NotLent => &core.empty_tree,
-                };
-                let contents_start = policy.instruments.enter(ScanPoint::ScanContents.into());
-                if matches!(file.read, FileRead::Available { .. }) {
-                    let buffers_cell = RefCell::new(worker_group.buffers.writes());
-                    let view =
-                        <U::Words as FileInputsServicePort>::Screen::<'_, '_, S, F, _>::from((
-                            policy.upfront.words(),
-                            FileInputs::from((
-                                view_inputs,
-                                tree,
-                                &worker_group.fact_cache,
-                                RunWordsView::Borrowed(&worker_group.dictionary),
-                                None,
-                                &buffers_cell,
-                            )),
-                        ));
-                    Sc::Session::from((&policy.screen, &view, &mut worker_group.screen_scratch))
-                        .contents(&view_inputs.group.screens, &binding_nums, &mut verdicts);
-                    drop(view);
-                    for (verdict, &binding_num) in verdicts.iter_mut().zip(binding_nums.iter()) {
-                        if matches!(
-                            BoundCutView::from((&view_inputs.group.bound, binding_num)).0,
-                            Ok(RuleCut::Split(_))
-                        ) {
-                            *verdict = Verdict::Run;
-                        }
-                    }
-                }
-                policy.instruments.leave(contents_start, &[]);
-            }
-            let vocab = projection.vocab;
-            let word_state = projection.word_state;
-            U::Sync::from((
-                &policy.upfront,
-                core.shared,
-                &core.reader_store,
-                &mut core.groups,
-            ))
-            .sync_group_fact_cache(key);
-            let Some(worker_group) = core.groups.get_mut(&key) else {
-                continue;
+                ctx: &ctx,
+                entries: &entries,
+                binding_nums: &binding_nums,
+                verdicts: &mut verdicts,
+                projection,
             };
-            let fill_start = policy.instruments.enter(ScanPoint::ScanFill.into());
-            let fill_ctx = context::fill(catalog, group, entries, &binding_nums, &verdicts, ctx);
-            U::Fill::from((
-                &policy.upfront,
-                &fill_ctx,
-                projects,
-                &mut *worker_group,
-                &mut *lend,
-            ))
-            .fill(FillStage::Upfront);
-            policy.instruments.leave(fill_start, &[]);
-
-            if ctx.lend_state.parse == ParseRecovery::Whole
-                && let Some(needed_mode) =
-                    word_projection::surviving_word_demand(group, entries, &verdicts)
-                && matches!(
-                    (word_state, needed_mode),
-                    (WordProjectionState::NotProjected, _)
-                        | (WordProjectionState::FindOnly, WordProjectionMode::Intern)
-                )
-            {
-                let _non_ascii = match lend {
-                    FileLend::Lent(walk) => policy.project_position_words(
-                        walk.words,
-                        walk.symbols,
-                        ctx.source_bytes,
-                        &mut worker_group.dictionary,
-                        needed_mode,
-                        &mut worker_group.screen_scratch.symbol_word_cache,
-                        &mut core.position_words,
-                    ),
-                    FileLend::NotLent => {
-                        core.position_words.clear();
-                        NonAsciiBareWord::Absent
-                    }
-                };
-            }
-            let checks_view = GroupViewInputs::from((
-                key,
-                ctx,
-                group,
-                catalog,
-                vocab,
-                hosted,
-                ViewStorage {
-                    file_field_words: core.file_field_words.as_ref(),
-                    position_words: core.position_words.as_slice(),
-                    reader_store: &core.reader_store,
-                },
-            ));
-
-            let view_inputs = &checks_view;
-            let empty_tree = &core.empty_tree;
-            let checks_start = policy.instruments.enter(ScanPoint::ScanChecks.into());
-            let mut counts = ScreenResults {
-                distinct_pairs: Count::from(0_usize),
-                literal_positions: Count::from(0_usize),
-            };
-            if view_inputs.lend_state.parse == ParseRecovery::Whole {
-                match lend {
-                    FileLend::Lent(num_file) => {
-                        let bounds = ExtentBounds {
-                            home: view_inputs.file_id,
-                            elements: Count::from(usize::from(
-                                FileSummary::from(num_file.tree).elements,
-                            )),
-                            bytes: Count::from(<&[u8]>::from(view_inputs.source).len()),
-                        };
-                        let facts_cell = RefCell::new(&mut *num_file.facts);
-                        let file_words_cell = RefCell::new(&mut *num_file.fact_words);
-                        let word_cache_cell =
-                            RefCell::new(std::mem::take(&mut worker_group.file_word_cache));
-                        let buffers_cell = RefCell::new(worker_group.buffers.writes());
-                        let run_words_cell = RefCell::new(&mut worker_group.dictionary);
-                        let provider = LentProvider {
-                            facts: &facts_cell,
-                            file_words: &file_words_cell,
-                            language: view_inputs.language_name,
-                            bounds,
-                            reserved: &worker_group.reserved,
-                            word_cache: &word_cache_cell,
-                        };
-                        let view =
-                            <U::Words as FileInputsServicePort>::Screen::<'_, '_, S, F, _>::from((
-                                policy.upfront.words(),
-                                FileInputs::from((
-                                    view_inputs,
-                                    num_file.tree,
-                                    &worker_group.fact_cache,
-                                    RunWordsView::Lazy(&run_words_cell),
-                                    Some(provider),
-                                    &buffers_cell,
-                                )),
-                            ));
-                        Sc::Session::from((
-                            &policy.screen,
-                            &view,
-                            &mut worker_group.screen_scratch,
-                        ))
-                        .checks(
-                            &view_inputs.group.screens,
-                            &binding_nums,
-                            &mut verdicts,
-                        );
-                        drop(view);
-                        worker_group.file_word_cache = word_cache_cell.into_inner();
-                    }
-                    FileLend::NotLent => {
-                        let buffers_cell = RefCell::new(worker_group.buffers.writes());
-                        let view =
-                            <U::Words as FileInputsServicePort>::Screen::<'_, '_, S, F, _>::from((
-                                policy.upfront.words(),
-                                FileInputs::from((
-                                    view_inputs,
-                                    empty_tree,
-                                    &worker_group.fact_cache,
-                                    RunWordsView::Borrowed(&worker_group.dictionary),
-                                    None,
-                                    &buffers_cell,
-                                )),
-                            ));
-                        Sc::Session::from((
-                            &policy.screen,
-                            &view,
-                            &mut worker_group.screen_scratch,
-                        ))
-                        .checks(
-                            &view_inputs.group.screens,
-                            &binding_nums,
-                            &mut verdicts,
-                        );
-                        drop(view);
-                    }
-                }
-                counts = ScreenResults::from(&worker_group.screen_scratch);
-            }
-            policy.instruments.leave(checks_start, &[]);
-
-            let post = context::fill(catalog, group, entries, &binding_nums, &verdicts, ctx);
-            U::Fill::from((
-                &policy.upfront,
-                &post,
-                projects,
-                &mut *worker_group,
-                &mut *lend,
-            ))
-            .fill(FillStage::Tail);
+            self.run_contents(&mut request);
+            self.fill_upfront(&mut request);
+            let counts = self.run_checks(&mut request);
+            self.fill_tail(&mut request, counts);
             for (entry, &verdict) in entries.iter().zip(verdicts.iter()) {
                 if let Some(slot) = results.get_mut(usize::from(entry.rule_index)) {
                     slot.verdict = verdict;
                 }
             }
-            core.last_distinct_pairs = Count::from(
-                usize::from(core.last_distinct_pairs)
-                    .saturating_add(usize::from(counts.distinct_pairs)),
-            );
-            core.last_literal_positions = Count::from(
-                usize::from(core.last_literal_positions)
-                    .saturating_add(usize::from(counts.literal_positions)),
-            );
         }
         ScreenedFile::from(results)
     }
 }
+/// The ordered phases of one file group's screening session.
+trait GroupScreeningServicePort {
+    /// Reset slots and establish the field and word projection.
+    fn prepare_contents(
+        &mut self,
+        key: GroupKey,
+        ctx: &GroupScreenContext<'_>,
+        entries: &[GroupRuleEntry],
+    ) -> Option<GroupProjectionState>;
+    /// Screen the available contents before any provider fills.
+    fn run_contents(&mut self, request: &mut GroupScreenRequest<'_>);
+    /// Fill the surviving bindings and prepare the final projection.
+    fn fill_upfront(&mut self, request: &mut GroupScreenRequest<'_>);
+    /// Screen checks with on-demand facts.
+    fn run_checks(&mut self, request: &mut GroupScreenRequest<'_>) -> ScreenResults;
+    /// Populate deferred engine and project relations and record counts.
+    fn fill_tail(&mut self, request: &mut GroupScreenRequest<'_>, counts: ScreenResults);
+}
+
 /// Borrowed per-file slices and reader store needed to assemble [`GroupViewInputs`].
 struct ViewStorage<'a, S> {
     /// Per-file field words buffer.
@@ -733,7 +486,7 @@ impl<'a, 'f, S: Tables, F, W>
             text_kinds: &inputs.group.text_kinds,
             bound: &inputs.group.bound,
             catalog: inputs.catalog,
-            reader_store: inputs.reader_store,
+
             cache,
             provider,
             hosted: inputs.hosted,

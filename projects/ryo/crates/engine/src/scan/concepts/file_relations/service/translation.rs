@@ -1,15 +1,24 @@
 //! Translate symbols in shared host columns and file-owned tables.
+
 use super::super::types::{GroupTableCopy, LineCells, WordTranslationCache};
+use super::super::types::{NamedEntry, NamedReadResult};
 use super::FileRelationsService;
 use crate::host_tables::types::HostValue;
 use crate::scan::constants::NULL_WORD;
+use crate::scan::errors::{FileRefusal, PartialCause};
+use crate::scan::types::PartialRead;
 use crate::scan::types::{AbsentWord, FileBytes};
 use instrumentation::Instruments;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FileRows;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{BodyMatch, TextBytes, TextCount, TextId};
 use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::{CellWord, Count, Half, ReservedWords, WordMap, WordRenumbering};
+use ryo_tree::tree_read::types::Presence;
 impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsService<D, Tab, I> {
     /// Translates one `Symbol` cell word from `copy.src_dict` into `dst_dict`, remapping the absent sentinel.
     pub(super) fn translate_symbol_cell<T>(
@@ -37,8 +46,6 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
             .intern(dst_dict, TextBytes::from(&copy.src_dict[src_id]));
         CellWord::from(u64::from(u32::from(dst_id)))
     }
-}
-impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsService<D, Tab, I> {
     /// Synchronizes cached translations with `file_dict` and builds an immutable [`WordMap`]
     /// snapshot for one validated fill slot.
     pub(super) fn build_map(
@@ -134,5 +141,39 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
             span: CellWord::from(span_word),
             symbol: CellWord::from(u64::from(u32::from(sym))),
         }
+    }
+}
+
+impl<T> NamedReadResult<T> {
+    /// Record provider diagnostics and indicate whether the slot can be committed.
+    pub(super) fn record(
+        &mut self,
+        rel_name: &RelationName,
+        answer: Result<FileRows, WalkError>,
+    ) -> Presence {
+        let rows_status = match answer {
+            Ok(status) => status,
+            Err(err) => {
+                self.errors.push(NamedEntry {
+                    relation: rel_name.clone(),
+                    value: FileRefusal::Relation {
+                        relation: rel_name.clone(),
+                        cause: PartialCause::from(err.to_string()),
+                    },
+                });
+                return Presence::Absent;
+            }
+        };
+        if let FileRows::Partial(message) = rows_status {
+            self.partials.push(NamedEntry {
+                relation: rel_name.clone(),
+                value: PartialRead::named(
+                    rel_name.clone(),
+                    PartialCause::from(message.as_ref().to_owned()),
+                    Missing::Any,
+                ),
+            });
+        }
+        Presence::Present
     }
 }

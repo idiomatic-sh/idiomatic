@@ -1,10 +1,13 @@
 //! Public `ScreenedFile`, `ScreenedRule`, `FileLend`, and internal screening-pass state types.
-use crate::scan::concepts::file_relations::types::CatalogSnapshot;
+use crate::file_visit::types::GroupKey;
 use crate::file_visit::types::PreparedGroup;
+use crate::scan::concepts::file_relations::types::CatalogSnapshot;
+use crate::scan::concepts::upfront_fill::types::GroupRuleEntry;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::BindingPlace;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource, ScanFile};
 use crate::screen::types::{Completeness, ParseRecovery, Verdict};
+use ryo_plan::lower::types::BindingNumber;
 
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::Bytes;
@@ -161,7 +164,7 @@ where
 
 /// Source bytes and projection mode requested for pre-fill position word projection.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct WordProjectionRequest<'a> {
+pub struct WordProjectionRequest<'a> {
     /// Raw source bytes of the current file.
     pub source_bytes: FileBytes<'a>,
     /// Whether unseen tokens are lookup-only or interned.
@@ -175,4 +178,20 @@ pub(crate) struct GroupProjectionState {
     pub vocab: FieldVocabulary,
     /// Current projection state of per-position token words.
     pub word_state: WordProjectionState,
+}
+
+/// The same dense rule order is used from initial screening through tail fill.
+pub(super) struct GroupScreenRequest<'a> {
+    /// Group under consideration.
+    pub key: GroupKey,
+    /// Read-only file metadata.
+    pub ctx: &'a GroupScreenContext<'a>,
+    /// Binding and rule order.
+    pub entries: &'a [GroupRuleEntry],
+    /// Dense binding sequence.
+    pub binding_nums: &'a [BindingNumber],
+    /// Current decisions, refined by each check.
+    pub verdicts: &'a mut [Verdict],
+    /// State of the token vocabulary at contents time.
+    pub projection: GroupProjectionState,
 }

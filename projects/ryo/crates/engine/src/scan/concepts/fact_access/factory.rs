@@ -4,6 +4,9 @@ use super::service::FactAccessService;
 use instrumentation::Instruments;
 
 /// Share one recorder across all catalog requests from this worker.
-pub fn new<I: Instruments>(instruments: I) -> impl FactAccessServicePort<Kit = I> + Clone {
-    FactAccessService::new(instruments)
+pub fn new<I>(instruments: I) -> impl FactAccessServicePort<Instruments = I> + Clone
+where
+    I: Instruments,
+{
+    FactAccessService::<I>::new(instruments)
 }

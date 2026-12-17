@@ -1,7 +1,10 @@
 //! Measure catalog requests and enforce the absence of language facts for unclaimed files.
 use super::interface::FactAccessServicePort;
+use core::convert::Infallible;
+use core::marker::PhantomData;
 
 use crate::scan::types::ScanPoint;
+
 use instrumentation::Instruments;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::Bytes;
@@ -28,18 +31,23 @@ use ryo_tree::tree_read::types::FileColumns;
 /// The selected per-worker scan recorder.
 #[derive(Clone)]
 pub(super) struct FactAccessService<I> {
+    /// Recorder for this worker and its borrowed operations.
     instruments: I,
 }
 
 impl<I: Instruments> FactAccessService<I> {
+    /// Bind the worker or destination for the current operation.
     pub(super) fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
 impl<I: Instruments> FactAccessServicePort for FactAccessService<I> {
-    type Kit = I;
-    type Empty = NoFactReader;
+    type Instruments = I;
+    type Empty<'a>
+        = NoFactReader<'a, Self>
+    where
+        Self: 'a;
     type File<'a, F>
         = MeasuredFileReader<'a, Self, F>
     where
@@ -52,28 +60,37 @@ impl<I: Instruments> FactAccessServicePort for FactAccessService<I> {
 
 /// Worker and the particular model it borrows for this visit.
 pub(super) struct MeasuredFileReader<'a, A: FactAccessServicePort, F> {
-    recorder: &'a A::Kit,
+    /// Recorder lent by the worker for this file.
+    recorder: &'a A::Instruments,
+    /// Source for the requested row projection.
     source: &'a mut F,
 }
 
 impl<'a, A: FactAccessServicePort, F> MeasuredFileReader<'a, A, F> {
     /// Keep the provider inside the current worker visit.
-    pub(super) fn with(recorder: &'a A::Kit, source: &'a mut F) -> Self {
+    pub(super) fn new<I>(recorder: &'a I, source: &'a mut F) -> Self
+    where
+        I: Instruments,
+        A: FactAccessServicePort<Instruments = I>,
+    {
         Self { recorder, source }
     }
 }
 impl<'a, A: FactAccessServicePort, F> From<(&'a A, &'a mut F)> for MeasuredFileReader<'a, A, F> {
     fn from((access, source): (&'a A, &'a mut F)) -> Self {
-        Self::with(access.instruments(), source)
+        Self::new(access.instruments(), source)
     }
 }
 
 /// A catalog destination borrowed only for the selected fill.
 pub(super) struct FactWriter<'a, F, T> {
+    /// File model selected by the language reader.
     facts: &'a mut F,
+    /// Destination borrowed during the fill.
     output: &'a mut T,
 }
 impl<'a, F, T> FactWriter<'a, F, T> {
+    /// Bind the worker or destination for the current operation.
     pub(super) fn with(facts: &'a mut F, output: &'a mut T) -> Self {
         Self { facts, output }
     }
@@ -85,10 +102,13 @@ impl<'a, F, T> From<(&'a mut F, &'a mut T)> for FactWriter<'a, F, T> {
 }
 /// The buffer slice lives for the call, each table for its own enclosing frame.
 pub(super) struct NamedFactWriter<'a, 'b, F, T> {
+    /// File model selected by the language reader.
     facts: &'a mut F,
+    /// Destination borrowed during the fill.
     output: &'a mut [&'b mut T],
 }
 impl<'a, 'b, F, T> NamedFactWriter<'a, 'b, F, T> {
+    /// Bind the worker or destination for the current operation.
     pub(super) fn with(facts: &'a mut F, output: &'a mut [&'b mut T]) -> Self {
         Self { facts, output }
     }
@@ -150,47 +170,69 @@ impl<A: FactAccessServicePort, F: FileFactsServicePort> FileFactsServicePort
     }
 }
 
-/// A file without a registered provider cannot lend language rows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum NoFactReader {}
-// No writer is manufactured for an unclaimed file. The only way to enter
-// these operations would be to borrow an inhabitant of the empty model.
-impl<T: TableFill> CatalogFillServicePort for FactWriter<'_, NoFactReader, T> {
+/// No model can be lent by this worker if no language claimed the file.
+pub(super) enum NoFactReader<'a, A, Absence = Infallible> {
+    /// A borrowed worker could only obtain this evidence from an impossible file.
+    Missing {
+        /// The retained loan of the selected worker.
+        worker: PhantomData<&'a A>,
+        /// Proof that no file source exists in this configuration.
+        absent: Absence,
+    },
+}
+
+// There is no destination to bind without a source. The caller can only pass None.
+impl<A, Absence: Copy, T: ?Sized> From<(&mut Self, &mut T)> for NoFactReader<'_, A, Absence> {
+    fn from((source, _): (&mut Self, &mut T)) -> Self {
+        let Self::Missing { worker, absent } = source;
+        Self::Missing {
+            worker: *worker,
+            absent: *absent,
+        }
+    }
+}
+impl<A> CatalogFillServicePort for NoFactReader<'_, A> {
     fn fill(self, relation: Relation, demand: &Demand, words: &mut Dictionary) -> FactAnswer {
-        match (relation, demand, words, *self.facts) {}
+        let (Self::Missing { absent, .. }, _, _, _) = (self, relation, demand, words);
+        match absent {}
     }
 }
-impl<T: TableFill> NamedFillServicePort for NamedFactWriter<'_, '_, NoFactReader, T> {
+impl<A> NamedFillServicePort for NoFactReader<'_, A> {
     fn named(self, request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
-        match (request, *self.facts) {}
+        let (Self::Missing { absent, .. }, _) = (self, request);
+        match absent {}
     }
 }
-impl FileFactsServicePort for NoFactReader {
+impl<I: Instruments> FileFactsServicePort for NoFactReader<'_, FactAccessService<I>> {
     type Fill<'a, T>
-        = FactWriter<'a, Self, T>
+        = Self
     where
         Self: 'a,
         T: TableFill + 'a;
     type Named<'a, 'b, T>
-        = NamedFactWriter<'a, 'b, Self, T>
+        = Self
     where
         Self: 'a,
         'b: 'a,
         T: TableFill + 'b;
     fn completeness(&self) -> FileCompleteness {
-        match *self {}
+        let Self::Missing { absent, .. } = self;
+        match *absent {}
     }
     fn fills_are_complete(&self) -> FillCompleteness {
-        match *self {}
+        let Self::Missing { absent, .. } = self;
+        match *absent {}
     }
-    fn notes(&mut self, tree: &FileColumns, bytes: ByteSlice<'_>, out: &mut Bytes) {
-        match (tree, bytes, out, *self) {}
+    fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {
+        let Self::Missing { absent, .. } = self;
+        match *absent {}
     }
     fn render(
         &mut self,
-        request: RenderRequest<'_>,
-        words: &mut Dictionary,
+        _request: RenderRequest<'_>,
+        _words: &mut Dictionary,
     ) -> Result<RenderOutcome, WalkError> {
-        match (request, words, *self) {}
+        let Self::Missing { absent, .. } = self;
+        match *absent {}
     }
 }

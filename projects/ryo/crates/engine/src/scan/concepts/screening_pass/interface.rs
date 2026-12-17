@@ -1,10 +1,13 @@
 //! Screen a borrowed file against worker-bound policies.
-use super::types::{FileLend, ScreenedFile, WordProjectionMode};
-use crate::project_tables::interface::ProjectTablesServicePort;
+use super::types::{FileLend, ScreenedFile, WordProjectionRequest};
+
 use crate::file_visit::types::ScanScratch;
-use crate::scan::types::{FileBytes, ScanFile};
+use crate::project_tables::interface::ProjectTablesServicePort;
+
+use crate::scan::types::ScanFile;
 use crate::screen::interface::ScreenServicePort;
 use crate::screen::types::NonAsciiBareWord;
+
 use instrumentation::Instruments;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
@@ -47,9 +50,8 @@ pub trait ScreeningPassServicePort<Kit: Instruments>: Send + Sync {
         &self,
         tokens: &[Symbol],
         symbols: &Symbols,
-        source: FileBytes<'_>,
+        request: WordProjectionRequest<'_>,
         dict: &mut Dictionary,
-        mode: WordProjectionMode,
         cache: &mut Vec<TextId>,
         out: &mut Vec<TextId>,
     ) -> NonAsciiBareWord;

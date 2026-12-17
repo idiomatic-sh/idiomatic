@@ -1,4 +1,5 @@
 //! Unit tests for `WordTranslationCache`, `ExtentBounds`, and `NamedReadResult`.
+use super::interface::FileRelationsServicePort as _;
 use super::types::{ExtentBounds, NamedReadResult, WordTranslationCache};
 use crate::scan::service_test;
 use instrumentation::Off;

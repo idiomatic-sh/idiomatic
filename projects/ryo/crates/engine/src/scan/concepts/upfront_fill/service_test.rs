@@ -4,6 +4,9 @@ use super::interface::{GroupFillServicePort as _, UpfrontFillServicePort};
 use super::types::FillStage;
 use super::types::{GroupRuleEntry, UpfrontFillContext};
 use crate::answers::types::AnswerWords;
+use crate::file_visit::types::{
+    GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
+};
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::project_tables::interface::{FileTablesServicePort, WitnessServicePort};
 use crate::project_tables::types::FileTablesRequest;
@@ -16,9 +19,6 @@ use crate::scan::concepts::file_inputs::interface::{
 };
 use crate::scan::concepts::file_inputs::types::{FileFactCache, RelationSlot, WordSlice};
 use crate::scan::concepts::file_relations::types::{LanguageWalkSnapshot, WordTranslationCache};
-use crate::file_visit::types::{
-    GroupWorkerState, PreparedGroup, ReleaseSchedule, UpfrontRelationIndex,
-};
 use crate::scan::concepts::screening_pass::types::FileLend;
 use crate::scan::concepts::{file_inputs, file_relations};
 use crate::scan::errors::FileRefusal;
@@ -41,7 +41,6 @@ use ryo_operators::prepare::types::Demand;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_programs::bind::types::{BoundParts, InputSource};
 use ryo_symbols::lookup::types::TextCount;
 
@@ -62,7 +61,6 @@ use ryo_relations::description::types::LanguageName;
 
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::interface::TableServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
@@ -259,10 +257,6 @@ impl FileTablesServicePort for Output {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "Regression test verifies malformed ProjectTablesServicePort::witness TableError propagates into slot refusal."
-)]
 #[test]
 fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
@@ -311,7 +305,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
-        answer_words: AnswerWords::new(),
+        answer_words: AnswerWords::default(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: Presence::Absent,
     };
@@ -358,7 +352,7 @@ fn fill_project_witness_propagates_table_error_into_slot_refusal() {
     ));
     let slot = worker_group
         .fact_cache
-        .as_ref()
+        .slots
         .get(usize::from(ord))
         .and_then(OnceCell::get)
         .expect("witness refusal stored in slot");
@@ -377,7 +371,7 @@ fn make_worker_group(stores: &Store) -> GroupWorkerState<Store, impl RunServiceP
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
-        answer_words: AnswerWords::new(),
+        answer_words: AnswerWords::default(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: Presence::Absent,
     }
@@ -467,7 +461,7 @@ fn filesystem_line_does_zero_work_when_undemanded_or_skipped() {
         fill(&subject(), &ctx, &projects, &mut wg);
         let populated = wg
             .fact_cache
-            .as_ref()
+            .slots
             .get(usize::from(line_ord))
             .and_then(OnceCell::get)
             .is_some();
@@ -605,12 +599,14 @@ struct Output;
 fn subject() -> impl UpfrontFillServicePort<Instruments = Off> {
     super::factory::new(words(), Off)
 }
-fn fill<U: UpfrontFillServicePort<Instruments = Off>>(
+fn fill<U>(
     service: &U,
     ctx: &UpfrontFillContext<'_>,
     projects: &[MalformedWitnessProject],
     worker: &mut GroupWorkerState<Store, impl RunServicePort<Store>>,
-) {
+) where
+    U: UpfrontFillServicePort<Instruments = Off>,
+{
     U::Fill::from((
         service,
         ctx,
@@ -621,9 +617,9 @@ fn fill<U: UpfrontFillServicePort<Instruments = Off>>(
     .fill(FillStage::Upfront);
 }
 
-fn release<W: FileInputsServicePort>(
-    policy: &W,
-    worker: &mut GroupWorkerState<Store, impl RunServicePort<Store>>,
-) {
+fn release<W>(policy: &W, worker: &mut GroupWorkerState<Store, impl RunServicePort<Store>>)
+where
+    W: FileInputsServicePort,
+{
     W::Reset::from((policy, &mut worker.buffers.writes())).release_all(&mut worker.fact_cache);
 }

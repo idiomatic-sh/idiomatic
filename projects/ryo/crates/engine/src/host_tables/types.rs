@@ -6,7 +6,7 @@ use ryo_table::table::types::CellWord;
 /// A single host cell before assigning worker-local word IDs.
 #[derive(Clone, Copy, Debug)]
 pub enum HostValue<'a> {
-    /// The supplied value is already a cell word.
+    /// Encoded cell of a non-symbol column or the null sentinel.
     Word(CellWord),
     /// The receiving worker assigns the ordinary ID of this spelling.
     Text(TextBytes<'a>),

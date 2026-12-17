@@ -25,9 +25,9 @@ use instrumentation::PointName;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 use ryo_language::connection::concepts::facts::interface::NamedFillServicePort as _;
 use ryo_language::connection::types::FileRelation;
-use ryo_language::connection::types::FileRows;
 use ryo_language::connection::types::NamedRequest;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_tree::tree_read::types::Presence;
 
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::worker_write::types::WordBindingSlot;
@@ -73,11 +73,15 @@ impl<T> Default for NamedReadResult<T> {
 /// File translations and the source of engine-generated relations.
 #[derive(Clone, Debug)]
 pub(super) struct FileRelationsService<D, Tab, I> {
+    /// Interning policy for the receiving dictionary.
     dictionaries: D,
+    /// Cell and schema operations for the receiving store.
     table: Tab,
+    /// Recorder for this worker and its borrowed operations.
     instruments: I,
 }
-impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsService<D, Tab, I> {
+impl<D, Tab, I: Instruments> FileRelationsService<D, Tab, I> {
+    /// Keep the selected collaborators for this worker’s lifetime.
     pub(super) fn new(dictionaries: D, table: Tab, instruments: I) -> Self {
         Self {
             dictionaries,
@@ -100,7 +104,7 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
         bounds: ExtentBounds,
     ) -> Result<(), ProviderFault> {
         match validation::check_column_extent(kind, name, cells, bounds) {
-            Some(e) => Err(e),
+            Some(fault) => Err(fault),
             None => Ok(()),
         }
     }
@@ -185,10 +189,13 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsS
 }
 /// Intern one host table into its selected column sink.
 pub(super) struct HostWriter<'a, P, T> {
+    /// Policy chosen when the worker opened.
     policy: &'a P,
+    /// Destination that receives this host’s columns.
     fill: &'a mut T,
 }
 impl<'a, P, T> HostWriter<'a, P, T> {
+    /// Borrow the selected inputs for one operation.
     pub(super) fn with(policy: &'a P, fill: &'a mut T) -> Self {
         Self { policy, fill }
     }
@@ -220,11 +227,15 @@ impl<D: InternServicePort, Tab: TableServicePort, I: Instruments, T: TableFillSe
 }
 /// Prepare packed tables for all workers.
 pub(super) struct SharedHostWriter<'a, P, S, H> {
+    /// Policy chosen when the worker opened.
     policy: &'a P,
+    /// Store selected by the bound worker.
     store: &'a mut S,
+    /// Suppliers in request ordinal order.
     suppliers: &'a [H],
 }
 impl<'a, P, S, H> SharedHostWriter<'a, P, S, H> {
+    /// Borrow the selected inputs for one operation.
     pub(super) fn with(policy: &'a P, store: &'a mut S, suppliers: &'a [H]) -> Self {
         Self {
             policy,
@@ -375,11 +386,15 @@ impl<
 }
 /// Copy a peer table into the target vocabulary.
 pub(super) struct GroupCopyWriter<'a, P, W, S> {
+    /// Policy chosen when the worker opened.
     policy: &'a P,
+    /// Exclusive loan of the worker’s table writer.
     buffers: &'a mut W,
+    /// Source for the requested row projection.
     source: &'a S,
 }
 impl<'a, P, W, S> GroupCopyWriter<'a, P, W, S> {
+    /// Borrow the selected inputs for one operation.
     pub(super) fn with(policy: &'a P, buffers: &'a mut W, source: &'a S) -> Self {
         Self {
             policy,
@@ -436,10 +451,13 @@ impl<
 }
 /// Validate or synthesize a catalog table.
 pub(super) struct RelationWriter<'a, P, W> {
+    /// Policy chosen when the worker opened.
     policy: &'a P,
+    /// Exclusive loan of the worker’s table writer.
     buffers: &'a mut W,
 }
 impl<'a, P, W> RelationWriter<'a, P, W> {
+    /// Borrow the selected inputs for one operation.
     pub(super) fn with(policy: &'a P, buffers: &'a mut W) -> Self {
         Self { policy, buffers }
     }
@@ -477,8 +495,11 @@ impl<
                 let count = usize::from(raw_reader.rows());
                 let nonempty = count > 0_usize;
                 let cursor = raw_reader.column(col_num);
-                let cells = (0_usize..count)
-                    .map(|idx| cursor.at(RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX))));
+                let cells = (0_usize..count).map(|row_index| {
+                    cursor.at(RowNumber::from(
+                        u32::try_from(row_index).unwrap_or(u32::MAX),
+                    ))
+                });
                 let fault = self
                     .policy
                     .check_column_extent(kind, col_name, cells, meta.bounds)
@@ -486,13 +507,13 @@ impl<
                 (nonempty, fault)
             };
             if kind == CellKind::Symbol && is_nonempty && !words_bound {
-                let map = self.policy.snapshot(
-                    words.word_cache,
-                    words.file_dict,
-                    words.run_dict,
-                    meta.reserved,
-                );
                 if let WordBindingSlot::Vacant(bind) = buffers.reborrow().word_slot(slot) {
+                    let map = self.policy.snapshot(
+                        words.word_cache,
+                        words.file_dict,
+                        words.run_dict,
+                        meta.reserved,
+                    );
                     bind(map);
                 }
                 words_bound = true;
@@ -532,60 +553,47 @@ impl<
                 partial: Some(partial),
             }
         };
-        match req.kind {
+        let table = match req.kind {
             EngineRelationKind::File => match req.read {
                 FileRead::Available { .. } | FileRead::Unreadable(_) => {
                     let mut writer = self.buffers.write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word]);
-                    EngineFillResult {
-                        table: writer.finish(),
-                        partial: None,
-                    }
+                    writer.finish()
                 }
-                FileRead::Missing(reason) => empty_with_partial(self.buffers, reason),
+                FileRead::Missing(reason) => return empty_with_partial(self.buffers, reason),
             },
             EngineRelationKind::Executable => match req.executable {
                 Ok(perm) => {
                     let flag = u64::from(perm == ExecutablePermission::Executable);
                     let mut writer = self.buffers.write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word, CellWord::from(flag)]);
-                    EngineFillResult {
-                        table: writer.finish(),
-                        partial: None,
-                    }
+                    writer.finish()
                 }
-                Err(failure) => empty_with_partial(self.buffers, failure),
+                Err(failure) => return empty_with_partial(self.buffers, failure),
             },
             EngineRelationKind::Line => match req.read {
-                FileRead::Available { bytes, .. } => EngineFillResult {
-                    table: {
-                        let raw: &[u8] = bytes.into();
-                        let line_count = usize::from(self.policy.count_lines(bytes));
-                        let mut writer = self.buffers.write(&prepared, RowCount::from(line_count));
-                        let mut start = 0_usize;
-                        for (index, line) in raw.split_inclusive(|byte| *byte == b'\n').enumerate()
-                        {
-                            let content = match line.strip_suffix(&[b'\n']) {
-                                Some(text) => text.strip_suffix(&[b'\r']).unwrap_or(text),
-                                None => line,
-                            };
-                            let end = start + content.len();
-                            let encoded = self.policy.line_cells(
-                                bytes,
-                                Count::from(index + 1_usize),
-                                Count::from(start),
-                                Count::from(end),
-                                run_words,
-                            );
-                            writer.row(&[file_word, encoded.number, encoded.span, encoded.symbol]);
-                            start += line.len();
-                        }
-                        writer.finish()
-                    },
-                    partial: None,
-                },
+                FileRead::Available { bytes, .. } => {
+                    let raw: &[u8] = bytes.into();
+                    let line_count = usize::from(self.policy.count_lines(bytes));
+                    let mut writer = self.buffers.write(&prepared, RowCount::from(line_count));
+                    let mut start = 0_usize;
+                    for (index, line) in raw.split_inclusive(|byte| *byte == b'\n').enumerate() {
+                        let end =
+                            start + usize::from(validation::line_length(FileBytes::from(line)));
+                        let encoded = self.policy.line_cells(
+                            bytes,
+                            Count::from(index + 1_usize),
+                            Count::from(start),
+                            Count::from(end),
+                            run_words,
+                        );
+                        writer.row(&[file_word, encoded.number, encoded.span, encoded.symbol]);
+                        start += line.len();
+                    }
+                    writer.finish()
+                }
                 FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
-                    empty_with_partial(self.buffers, reason)
+                    return empty_with_partial(self.buffers, reason);
                 }
             },
             EngineRelationKind::LineCount => match req.read {
@@ -594,22 +602,16 @@ impl<
                         .unwrap_or(u64::MAX);
                     let mut writer = self.buffers.write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word, CellWord::from(lines)]);
-                    EngineFillResult {
-                        table: writer.finish(),
-                        partial: None,
-                    }
+                    writer.finish()
                 }
                 FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
-                    empty_with_partial(self.buffers, reason)
+                    return empty_with_partial(self.buffers, reason);
                 }
             },
             EngineRelationKind::ReadFailure => match req.read {
                 FileRead::Available { .. } => {
                     let writer = self.buffers.write(&prepared, RowCount::from(0_usize));
-                    EngineFillResult {
-                        table: writer.finish(),
-                        partial: None,
-                    }
+                    writer.finish()
                 }
                 FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
                     let sym = self
@@ -622,22 +624,27 @@ impl<
                         CellWord::from(u64::from(u32::from(sym))),
                         CellWord::from(0_u64),
                     ]);
-                    EngineFillResult {
-                        table: writer.finish(),
-                        partial: None,
-                    }
+                    writer.finish()
                 }
             },
+        };
+        EngineFillResult {
+            table,
+            partial: None,
         }
     }
 }
 /// Read the named schemas of one claimed file.
 pub(super) struct NamedWriter<'a, P, W, F> {
+    /// Policy chosen when the worker opened.
     policy: &'a P,
+    /// Exclusive loan of the worker’s table writer.
     buffers: &'a mut W,
+    /// File model selected by the language reader.
     facts: &'a mut F,
 }
 impl<'a, P, W, F> NamedWriter<'a, P, W, F> {
+    /// Borrow the selected inputs for one operation.
     pub(super) fn with(policy: &'a P, buffers: &'a mut W, facts: &'a mut F) -> Self {
         Self {
             policy,
@@ -698,28 +705,8 @@ impl<
         }
         for ((schema, filler), answer) in ctx.schemas.iter().zip(fillers).zip(answers) {
             let rel_name = RelationName::from(<&str>::from(schema.name).to_owned());
-            let rows_status = match answer {
-                Ok(status) => status,
-                Err(err) => {
-                    out.errors.push(NamedEntry {
-                        relation: rel_name.clone(),
-                        value: FileRefusal::Relation {
-                            relation: rel_name,
-                            cause: PartialCause::from(err.to_string()),
-                        },
-                    });
-                    continue;
-                }
-            };
-            if let FileRows::Partial(message) = rows_status {
-                out.partials.push(NamedEntry {
-                    relation: rel_name.clone(),
-                    value: PartialRead::named(
-                        rel_name.clone(),
-                        PartialCause::from(message.as_ref().to_owned()),
-                        Missing::Any,
-                    ),
-                });
+            if out.record(&rel_name, answer) == Presence::Absent {
+                continue;
             }
             let finish = || -> Result<S::Table, FileRefusal> {
                 let buffers = &mut *self.buffers;
@@ -737,8 +724,10 @@ impl<
                         let count = usize::from(raw_reader.rows());
                         let nonempty = count > 0_usize;
                         let cursor = raw_reader.column(col_num);
-                        let cells = (0_usize..count).map(|idx| {
-                            cursor.at(RowNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+                        let cells = (0_usize..count).map(|row_index| {
+                            cursor.at(RowNumber::from(
+                                u32::try_from(row_index).unwrap_or(u32::MAX),
+                            ))
                         });
                         let fault = self
                             .policy
@@ -747,15 +736,15 @@ impl<
                         (nonempty, fault)
                     };
                     if col.kind == CellKind::Symbol && nonempty && !words_bound {
-                        let map = self.policy.snapshot(
-                            state.named_cache,
-                            state.named_words,
-                            state.run_words,
-                            state.reserved,
-                        );
                         if let WordBindingSlot::Vacant(bind) =
                             buffers.reborrow().word_slot(&validated)
                         {
+                            let map = self.policy.snapshot(
+                                state.named_cache,
+                                state.named_words,
+                                state.run_words,
+                                state.reserved,
+                            );
                             bind(map);
                         }
                         words_bound = true;
@@ -771,18 +760,14 @@ impl<
                 Ok(buffers.bound(&validated))
             };
             match finish() {
-                Ok(table) => {
-                    out.tables.push(NamedEntry {
-                        relation: rel_name,
-                        value: table,
-                    });
-                }
-                Err(refusal) => {
-                    out.errors.push(NamedEntry {
-                        relation: rel_name,
-                        value: refusal,
-                    });
-                }
+                Ok(value) => out.tables.push(NamedEntry {
+                    relation: rel_name,
+                    value,
+                }),
+                Err(value) => out.errors.push(NamedEntry {
+                    relation: rel_name,
+                    value,
+                }),
             }
         }
         out

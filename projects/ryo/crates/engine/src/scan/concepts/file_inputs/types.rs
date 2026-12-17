@@ -6,6 +6,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::PartialRead;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource};
 use crate::screen::types::{Completeness, ParseRecovery};
+
 use ryo_language::author::types::SourcePath;
 
 use ryo_operators::prepare::types::Demand;
@@ -67,6 +68,7 @@ pub enum RelationSlot<T> {
 }
 
 /// Borrowed or interior-mutable view of the group's run dictionary for `ScreenFileServicePort`.
+#[derive(Debug)]
 pub enum RunWordsView<'a> {
     /// Immutable borrow when lazy fills are disabled (contents pass / no-lend).
     Borrowed(&'a Dictionary),
@@ -78,13 +80,12 @@ pub enum RunWordsView<'a> {
 
 /// Per-file relation cache shared across `ScreenFileServicePort` and `PlanInputs` so each relation is filled
 /// whole at most once per file.
-#[derive(Debug)]
 pub struct FileFactCache<S>
 where
     S: Tables,
 {
     /// One slot per catalog relation ordinal.
-    pub(super) slots: Vec<OnceCell<RelationSlot<S::Table>>>,
+    pub(in crate::scan::concepts) slots: Vec<OnceCell<RelationSlot<S::Table>>>,
     /// Relations whose rows were read only in part in this file.
     pub(super) partial_relations: RefCell<Vec<Relation>>,
     /// Full partial-read records accumulated for this file.
@@ -96,6 +97,7 @@ where
 }
 
 /// Bundled read-only parameters for [`super::interface::CatalogFillServicePort::fill_catalog_relation`].
+#[derive(Debug)]
 pub struct CatalogFillRequest<'a, S>
 where
     S: Tables,
@@ -114,91 +116,92 @@ where
 
 /// Scoped interior-mutable handles to the lent language provider and file dictionary, held only
 /// during synchronous fill or render calls.
+#[derive(Debug)]
 pub struct LentProvider<'a, 'f, F> {
     /// Lent concrete fact source.
     pub(crate) facts: &'a RefCell<&'f mut F>,
     /// Lent per-file catalog dictionary.
     pub(crate) file_words: &'a RefCell<&'f mut Dictionary>,
     /// Producing language name for provider diagnostics.
-    pub language: &'a LanguageName,
+    pub(crate) language: &'a LanguageName,
     /// Valid file extent bounds.
-    pub bounds: ExtentBounds,
+    pub(crate) bounds: ExtentBounds,
     /// Reserved symbol-to-run translations for this language.
-    pub reserved: &'a ReservedWords,
+    pub(crate) reserved: &'a ReservedWords,
     /// Worker word translation cache shared across fills of this file.
     pub(crate) word_cache: &'a RefCell<WordTranslationCache>,
 }
 
 /// Read-only metadata and borrowed per-file tables exposed to both `ScreenFileServicePort` and `PlanInputs`.
+#[derive(Debug)]
 pub struct FileInputs<'a, 'f, S, F, W = ()>
 where
     S: Tables,
 {
     /// Visited file identifier.
-    pub file: FileId,
+    pub(crate) file: FileId,
     /// Repository-relative file path.
-    pub path: SourcePath<'a>,
+    pub(crate) path: SourcePath<'a>,
     /// Raw file source bytes.
-    pub source: FileBytes<'a>,
+    pub(crate) source: FileBytes<'a>,
     /// Finished file syntax tree.
-    pub tree: &'a FileColumns,
+    pub(crate) tree: &'a FileColumns,
     /// Parse recovery status for checks screening.
-    pub parse: ParseRecovery,
+    pub(crate) parse: ParseRecovery,
     /// Projection completeness flags for contents screening.
-    pub completeness: Completeness,
+    pub(crate) completeness: Completeness,
     /// Projected per-position token words (empty when not projected).
     pub(crate) position_words: Option<&'a [TextId]>,
     /// Static grammar kind words indexed by `KindBits`.
-    pub kind_words: &'a [CellWord],
+    pub(crate) kind_words: &'a [CellWord],
     /// Grammar field words (fixed or per-file).
-    pub field_words: FieldWords<'a>,
+    pub(crate) field_words: FieldWords<'a>,
     /// Per-kind text carriage policy.
-    pub text_kinds: &'a [TextCarriage],
+    pub(crate) text_kinds: &'a [TextCarriage],
     /// Bound programs for input classification.
-    pub bound: &'a BoundPrograms,
+    pub(crate) bound: &'a BoundPrograms,
     /// Captured static relation catalog snapshot.
-    pub catalog: &'a CatalogSnapshot,
-    /// Lightweight store handle used for read-only `ScreenFileServicePort::facts` lending.
-    pub reader_store: &'a S,
+    pub(crate) catalog: &'a CatalogSnapshot,
     /// Shared per-file catalog relation cache.
-    pub cache: &'a FileFactCache<S>,
+    pub(crate) cache: &'a FileFactCache<S>,
     /// Optional lent provider for claimed files with available reads.
     pub(crate) provider: Option<LentProvider<'a, 'f, F>>,
     /// Host tables populated at worker open for the active group, keyed by [`HostSource`].
-    pub hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
+    pub(crate) hosted: &'a BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     /// Host sources bound to the active rule, resolving each [`ryo_operators::prepare::types::HostedNumber`] to its supplier.
-    pub binding_hosted: &'a [HostSource],
+    pub(crate) binding_hosted: &'a [HostSource],
     /// Language-declared named tables read for this file.
-    pub named_tables: &'a [NamedEntry<S::Table>],
+    pub(crate) named_tables: &'a [NamedEntry<S::Table>],
     /// Per-schema named relation errors.
-    pub named_errors: &'a [NamedEntry<FileRefusal>],
+    pub(crate) named_errors: &'a [NamedEntry<FileRefusal>],
     /// Project tables populated for the active binding's layout.
-    pub project_tables: &'a [NamedEntry<S::Table>],
+    pub(crate) project_tables: &'a [NamedEntry<S::Table>],
     /// Borrowed or interior-mutable run dictionary view for `ScreenFileServicePort::find` and `word_text`.
-    pub run_words_view: RunWordsView<'a>,
+    pub(crate) run_words_view: RunWordsView<'a>,
     /// Scoped mutable handles for lazy fills triggered inside `ScreenFileServicePort::facts`.
     pub(crate) lazy_buffers: Option<&'a RefCell<W>>,
     /// Optional out-slot capturing typed `FileRefusal` across the `OperatorFault` boundary.
     pub(crate) refusal_out: Option<&'a RefCell<Option<FileRefusal>>>,
     /// Static per-language walk metadata (expansion inclusion and absent coverage).
-    pub walk: &'a LanguageWalkSnapshot,
+    pub(crate) walk: &'a LanguageWalkSnapshot,
     /// Language classification of the visited file (`Unclaimed` vs `Claimed`).
-    pub file_language: FileLanguage,
+    pub(crate) file_language: FileLanguage,
     /// Catalog relations actually demanded through `PlanInputs::fill` or `PlanInputs::facts`.
     pub(crate) demanded_catalog: RefCell<Vec<Relation>>,
 }
 
 /// Worker-side resources view owning the mutable run dictionary for operator evaluation and
 /// constructing step-scoped syntax renderers.
+#[derive(Debug)]
 pub struct FileResources<'a, 'f, F> {
     /// Mutable run dictionary owned/lent exclusively through `FileResourcesReader`.
-    pub symbols: &'a mut Dictionary,
+    pub(crate) symbols: &'a mut Dictionary,
     /// Run-wide repository paths for file cell path lookup and capture paths.
-    pub paths: &'a [SourcePath<'a>],
+    pub(crate) paths: &'a [SourcePath<'a>],
     /// Reserved absent word ID in `symbols`.
-    pub absent: TextId,
+    pub(crate) absent: TextId,
     /// Open file raw bytes.
-    pub source: FileBytes<'a>,
+    pub(crate) source: FileBytes<'a>,
     /// Optional scoped provider borrow for `RenderRows`.
     pub(crate) facts: Option<&'a RefCell<&'f mut F>>,
     /// Optional scoped file dictionary borrow for `RenderRows`.

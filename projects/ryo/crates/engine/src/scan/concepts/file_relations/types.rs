@@ -4,6 +4,7 @@ use crate::scan::errors::FileRefusal;
 use crate::scan::types::AbsentWord;
 use crate::scan::types::PartialRead;
 use crate::scan::types::{ExecutablePermission, FileRead, InputReadFailure};
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::types::FileRelation;
 use ryo_operators::steps::types::RelationInput;
@@ -37,19 +38,19 @@ pub enum EngineRelationKind {
 #[derive(Clone, Debug)]
 pub struct CatalogRelationInfo {
     /// Relation ordinal (`catalog.number_of(relation)`).
-    pub number: Count,
+    pub(crate) number: Count,
     /// Relation wire name (`catalog.name(relation)`).
-    pub name: NameRef<'static>,
+    pub(crate) name: NameRef<'static>,
     /// Column names in row order.
-    pub column_names: Box<[NameRef<'static>]>,
+    pub(crate) column_names: Box<[NameRef<'static>]>,
     /// Column cell kinds in row order.
-    pub kinds: &'static [CellKind],
+    pub(crate) kinds: &'static [CellKind],
     /// Relation fact form (`NodeTable` or `Filled`).
-    pub fact_form: FactForm,
+    pub(crate) fact_form: FactForm,
     /// File or project row scope.
-    pub scope: RowScope,
+    pub(crate) scope: RowScope,
     /// Static native tree reading eligibility.
-    pub tree_reading: TreeReading,
+    pub(crate) tree_reading: TreeReading,
     /// Effective node extent when macro expansions are included (for `NodeTable` relations).
     pub(crate) extent_included: Option<NodeExtent>,
     /// Effective node extent when macro expansions are excluded (for `NodeTable` relations).
@@ -57,7 +58,7 @@ pub struct CatalogRelationInfo {
     /// Built-in engine filesystem relation classification, if any.
     pub(crate) engine_kind: Option<EngineRelationKind>,
     /// Pre-built table [`Shape`] matching `columns`.
-    pub shape: Shape,
+    pub(crate) shape: Shape,
 }
 
 /// Snapshot of static catalog metadata captured once during `share` from the injected `Catalog`.
@@ -112,7 +113,7 @@ pub struct EngineFillRequest<'a> {
 #[derive(Debug)]
 pub struct EngineFillResult<T> {
     /// Synthesized store table handle.
-    pub table: T,
+    pub(crate) table: T,
     /// Optional partial read recorded for missing files or metadata failures.
     pub(crate) partial: Option<PartialRead>,
 }
@@ -122,11 +123,11 @@ pub struct EngineFillResult<T> {
 #[derive(Clone, Debug, Default)]
 pub struct WordTranslationCache {
     /// Last seen frozen base dictionary for the active file dictionary.
-    pub(crate) base_snapshot: Option<FrozenDictionary>,
+    pub(super) base_snapshot: Option<FrozenDictionary>,
     /// Cached run-word IDs for the frozen base prefix (`0..base.count()`).
-    pub base_words: Vec<Half>,
+    pub(super) base_words: Vec<Half>,
     /// File-local run-word IDs for own words (`base.count()..file_dict.count()`), cleared per file.
-    pub own_words: Vec<Half>,
+    pub(super) own_words: Vec<Half>,
 }
 
 /// One relation-keyed entry stored in deterministic insertion order.
@@ -150,6 +151,7 @@ pub struct NamedReadResult<T> {
 }
 
 /// Mutable worker handles borrowed during [`super::interface::NamedReadServicePort::read_named_tables`].
+#[derive(Debug)]
 pub struct NamedReadBuffers<'a> {
     /// Per-file named relation dictionary written by the language provider.
     pub named_words: &'a mut Dictionary,
@@ -162,6 +164,7 @@ pub struct NamedReadBuffers<'a> {
 }
 
 /// Read-only parameters for reading language-declared named relations.
+#[derive(Debug)]
 pub struct NamedReadContext<'a> {
     /// Producing language name for provider diagnostics.
     pub language: &'a LanguageName,
@@ -172,6 +175,7 @@ pub struct NamedReadContext<'a> {
 }
 
 /// Borrowed provider metadata for validating one catalog fill slot.
+#[derive(Debug)]
 pub struct CatalogFillMeta<'a> {
     /// Producing language name for provider diagnostics.
     pub language: &'a LanguageName,
@@ -184,6 +188,7 @@ pub struct CatalogFillMeta<'a> {
 }
 
 /// Borrowed source table, schema, and dictionary metadata for copying a filled table across groups.
+#[derive(Debug)]
 pub struct GroupTableCopy<'a, T> {
     /// Source table already filled for the current file.
     pub src_table: &'a T,
@@ -207,6 +212,7 @@ pub struct PackedHostTable<P> {
 }
 
 /// Mutable dictionaries and translation cache borrowed during fill validation.
+#[derive(Debug)]
 pub struct FillWordState<'a> {
     /// Per-file source dictionary written by the provider.
     pub file_dict: &'a Dictionary,

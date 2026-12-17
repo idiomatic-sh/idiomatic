@@ -43,9 +43,10 @@ use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::FillerSentence;
 use ryo_language::connection::types::NamedRequest;
+use ryo_language::connection::types::PartialOrigin;
 use ryo_language::connection::types::PartialRows;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as _;
-use ryo_operators::file_run::interface::FileRunServicePort as _;
+use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::errors::RenderContext;
 use ryo_operators::operator_catalog::types::OperatorCall;
@@ -99,7 +100,6 @@ use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::{EmbeddedMapping, EmbeddedText, FileColumns};
 use ryo_tree::trees::interface::TreesServicePort;
@@ -204,6 +204,7 @@ impl<T: TableFill> CatalogFillServicePort for TestOutput<'_, ModeFacts, &mut T> 
                     out.column(empty);
                 }
                 FactAnswer::Partial(PartialRows {
+                    origin: PartialOrigin::Unspecified,
                     cause: FillerSentence::from("partial".to_owned()),
                     missing: Missing::Any,
                 })
@@ -260,6 +261,8 @@ impl FactSource for ModeFacts {
 fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
+    let existing =
+        service_test::dictionaries(Off).intern(&mut run_words, TextBytes::from(&b"prior"[..]));
     let mut file_words = fresh_words();
     let mut facts = CountingFacts {
         dictionaries: service_test::dictionaries(Off),
@@ -294,6 +297,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let policy = catalog_fixture();
     let inputs = screening(
         &policy,
+        &reader_store,
         FileInputs {
             file: FileId::from(0_u32),
             path: SourcePath::from("a.src"),
@@ -311,7 +315,7 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
             text_kinds: &[],
             bound: &bound,
             catalog: &snapshot,
-            reader_store: &reader_store,
+
             cache: &cache,
             provider: Some(LentProvider {
                 facts: &facts_cell,
@@ -340,6 +344,15 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     );
 
     assert_eq!(inputs.rows_known(rel), RowsKnown::Unknown);
+    {
+        let text = inputs.word_text(existing);
+        assert!(matches!(
+            ScreenFileServicePort::facts(&inputs, rel),
+            Facts::Unknown
+        ));
+        assert_eq!(text.as_ref(), b"prior");
+        assert_eq!(facts_cell.borrow().fills, 0);
+    }
     match ScreenFileServicePort::facts(&inputs, rel) {
         Facts::Rows(reader) => assert_eq!(reader.rows(), RowCount::from(1_usize)),
         Facts::Unknown => panic!("expected lazy fill rows"),
@@ -504,6 +517,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
         let policy = catalog_fixture();
         let inputs = screening(
             &policy,
+            &reader_store,
             FileInputs::<_, ModeFacts, _> {
                 file: FileId::from(0_u32),
                 path: SourcePath::from("a.src"),
@@ -521,7 +535,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
                 text_kinds: &[],
                 bound: &bound,
                 catalog: &snapshot,
-                reader_store: &reader_store,
+
                 cache: &cache,
                 provider: None,
                 hosted: &hosted,
@@ -568,11 +582,13 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
                     FactRows::Refused(_)
                 ));
                 assert!(matches!(
-                    refusal_cell.into_inner(),
+                    refusal_cell.borrow().clone(),
                     Some(FileRefusal::Fill { .. })
                 ));
             }
         }
+        drop(inputs);
+        drop(preview_writes);
         reset(&catalog_words, &mut buffers.writes()).release_all(&mut cache);
     }
 }
@@ -653,6 +669,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
     let policy = catalog_fixture();
     let mut file_inputs = planning(
         &policy,
+        &reader_store,
         FileInputs::<_, RefusingFile> {
             file: FileId::from(0_u32),
             path: SourcePath::from("src/tree.src"),
@@ -670,7 +687,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
             text_kinds: &text_kinds,
             bound: &bound,
             catalog: &snapshot,
-            reader_store: &reader_store,
+
             cache: &cache,
             provider: None,
             hosted: &hosted,
@@ -704,7 +721,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
             file_words: None,
         },
     );
-    ryo_operators::file_run::factory::new(&mut buffers, &mut file_inputs, &mut resources)
+    buffers.file()(&mut file_inputs, &mut resources)
         .run(BoundPlanView::from(&bound).0, base_node)
         .expect("non-certified SyntaxTree rule must read native tree without MissingInput");
 
@@ -812,6 +829,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     let policy = catalog_fixture();
     let mut file_inputs = planning(
         &policy,
+        &reader_store,
         FileInputs::<_, RefusingFile> {
             file: FileId::from(0_u32),
             path: SourcePath::from("src/macro.src"),
@@ -829,7 +847,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
             text_kinds: &text_kinds,
             bound: &bound,
             catalog: &snapshot,
-            reader_store: &reader_store,
+
             cache: &cache,
             provider: None,
             hosted: &hosted,
@@ -866,7 +884,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
             file_words: None,
         },
     );
-    ryo_operators::file_run::factory::new(&mut buffers, &mut file_inputs, &mut resources)
+    buffers.file()(&mut file_inputs, &mut resources)
         .run(BoundPlanView::from(&bound).0, base_node)
         .expect("SemanticSyntax with expansions runs cleanly");
     let NodeTable::Materialized(tbl) = buffers.table(base_node) else {
@@ -983,6 +1001,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let policy = catalog_fixture();
     let mut inputs = planning(
         &policy,
+        &reader_store,
         FileInputs {
             file: FileId::from(0_u32),
             path: SourcePath::from("a.src"),
@@ -1000,7 +1019,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
             text_kinds: &[],
             bound: &bound,
             catalog: &snapshot,
-            reader_store: &reader_store,
+
             cache: &cache,
             provider: Some(LentProvider {
                 facts: &facts_cell,
@@ -1065,6 +1084,7 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
     let policy = catalog_fixture();
     let mut missing_inputs = planning(
         &policy,
+        &reader_store,
         FileInputs::<_, RefusingFile> {
             file: FileId::from(0_u32),
             path: SourcePath::from("missing.src"),
@@ -1082,7 +1102,7 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
             text_kinds: &[],
             bound: &bound,
             catalog: &snapshot,
-            reader_store: &reader_store,
+
             cache: &missing_cache,
             provider: None,
             hosted: &hosted,
@@ -1294,6 +1314,7 @@ fn fill_two_rules_with_incoming(
     let policy = catalog_fixture();
     let mut inputs = planning(
         &policy,
+        &reader_store,
         FileInputs {
             file: FileId::from(7_u32),
             path: SourcePath::from("a.src"),
@@ -1311,7 +1332,7 @@ fn fill_two_rules_with_incoming(
             text_kinds: &[],
             bound,
             catalog: snapshot,
-            reader_store: &reader_store,
+
             cache: &cache,
             provider: Some(LentProvider {
                 facts: &facts_cell,
@@ -1437,8 +1458,8 @@ fn reset_clears_unavailable_relations_and_lazy_failures_before_reusing_a_worker(
     );
     assert_eq!(LazyFillState::from(&cache), LazyFillState::Clean);
     assert_eq!(FailedRelations::from(&cache).0, Vec::<Relation>::new());
-    assert!(cache.as_ref().get(2_usize).is_some());
-    assert!(cache.as_ref().get(3_usize).is_none());
+    assert!(cache.slots.get(2_usize).is_some());
+    assert!(cache.slots.get(3_usize).is_none());
     let snapshot = kit.snapshot().expect("balanced reset");
     let points = &snapshot
         .threads
@@ -1474,17 +1495,23 @@ fn catalog_measured(kit: impl Instruments) -> impl FileInputsServicePort {
         kit,
     )
 }
-pub(super) fn reset<'a, R: FileInputsServicePort, W: WorkerWriteServicePort>(
-    policy: &'a R,
-    writes: &'a mut W,
-) -> R::Reset<'a, W> {
+pub(super) fn reset<'a, R, W>(policy: &'a R, writes: &'a mut W) -> R::Reset<'a, W>
+where
+    R: FileInputsServicePort,
+    W: WorkerWriteServicePort,
+{
     R::Reset::from((policy, writes))
 }
-fn fill_catalog<'a, 'f, R: FileInputsServicePort, W: WorkerWriteServicePort, F: FactSource>(
+fn fill_catalog<'a, 'f, R, W, F>(
     policy: &'a R,
     writes: &'a mut W,
     provider: &'a LentProvider<'a, 'f, F>,
-) -> R::Fill<'a, 'f, W, F> {
+) -> R::Fill<'a, 'f, W, F>
+where
+    R: FileInputsServicePort,
+    W: WorkerWriteServicePort,
+    F: FactSource,
+{
     R::Fill::from((policy, writes, provider))
 }
 
@@ -1501,34 +1528,43 @@ fn a_repeated_failure_has_one_relation() {
     check(&catalog_fixture());
 }
 
-fn rendering<'a, 'f, F: FactSource, P: FileInputsServicePort>(
+fn rendering<'a, 'f, F, P>(
     policy: &'a P,
     resources: FileResources<'a, 'f, F>,
-) -> P::Resources<'a, 'f, F> {
+) -> P::Resources<'a, 'f, F>
+where
+    F: FactSource,
+    P: FileInputsServicePort,
+{
     P::Resources::from((policy, resources))
 }
-fn planning<'a, 'f, F: FactSource, P: FileInputsServicePort>(
+fn planning<'a, 'f, F, P>(
     policy: &'a P,
+    store: &'a Store,
     inputs: FileInputs<'a, 'f, Store, F>,
-) -> P::Plan<'a, 'f, Store, F> {
-    P::Plan::from((policy, inputs))
+) -> P::Plan<'a, 'f, Store, F>
+where
+    F: FactSource,
+    P: FileInputsServicePort,
+{
+    P::Plan::from((policy, store, inputs))
 }
-fn screening<
-    'a,
-    'f,
+fn screening<'a, 'f, F, P, W>(
+    policy: &'a P,
+    store: &'a Store,
+    inputs: FileInputs<'a, 'f, Store, F, W>,
+) -> P::Screen<'a, 'f, Store, F, W>
+where
     F: FactSource,
     P: FileInputsServicePort,
     W: WorkerWriteServicePort<Store = Store>,
->(
-    policy: &'a P,
-    inputs: FileInputs<'a, 'f, Store, F, W>,
-) -> P::Screen<'a, 'f, Store, F, W> {
-    P::Screen::from((policy, inputs))
+{
+    P::Screen::from((policy, store, inputs))
 }
-fn writing<'a, P: PlanInputs<Store>, W: WorkerWriteServicePort<Store = Store> + 'a>(
-    inputs: &'a mut P,
-    writes: W,
-    words: &'a mut Dictionary,
-) -> P::Fill<'a, W> {
+fn writing<'a, P, W>(inputs: &'a mut P, writes: W, words: &'a mut Dictionary) -> P::Fill<'a, W>
+where
+    P: PlanInputs<Store>,
+    W: WorkerWriteServicePort<Store = Store> + 'a,
+{
     P::Fill::from((inputs, writes, words))
 }

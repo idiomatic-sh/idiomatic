@@ -99,6 +99,9 @@ pub trait FileRelationsServicePort {
 /// Bind the selected resources for hostfill operations.
 pub trait HostFillServicePort {
     /// Fill the selected host columns with this worker's dictionary numbering.
+    ///
+    /// # Errors
+    /// Propagates a host refusal or rejects a malformed column.
     fn fill_host<'a>(
         &mut self,
         columns: Result<

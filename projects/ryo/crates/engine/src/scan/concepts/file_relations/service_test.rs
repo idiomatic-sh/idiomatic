@@ -37,7 +37,6 @@ use ryo_language::connection::types::NamedRequest;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
-use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{NameRef, Relation};
 use ryo_relations::cells::types::FileId;
@@ -537,24 +536,30 @@ fn relations() -> impl FileRelationsServicePort {
         Off,
     )
 }
-fn write<'a, R: FileRelationsServicePort, W: WorkerWriteServicePort>(
-    policy: &'a R,
-    writes: &'a mut W,
-) -> R::Write<'a, W> {
+fn write<'a, R, W>(policy: &'a R, writes: &'a mut W) -> R::Write<'a, W>
+where
+    R: FileRelationsServicePort,
+    W: WorkerWriteServicePort,
+{
     R::Write::from((policy, writes))
 }
-fn job<'a, R: FileRelationsServicePort, W: WorkerWriteServicePort, H: HostTablesServicePort>(
-    policy: &'a R,
-    writes: &'a mut W,
-    suppliers: &'a [H],
-) -> R::Job<'a, W, H> {
+fn job<'a, R, W, H>(policy: &'a R, writes: &'a mut W, suppliers: &'a [H]) -> R::Job<'a, W, H>
+where
+    R: FileRelationsServicePort,
+    W: WorkerWriteServicePort,
+    H: HostTablesServicePort,
+{
     R::Job::from((policy, writes, suppliers))
 }
-fn named<'a, R: FileRelationsServicePort, W: WorkerWriteServicePort>(
+fn named<'a, R, W>(
     policy: &'a R,
     writes: &'a mut W,
     facts: &'a mut MockFacts,
-) -> R::Named<'a, W, MockFacts> {
+) -> R::Named<'a, W, MockFacts>
+where
+    R: FileRelationsServicePort,
+    W: WorkerWriteServicePort,
+{
     R::Named::from((policy, writes, facts))
 }
 

@@ -9,7 +9,8 @@ pub trait HostTablesServicePort: Sync {
     /// Declared host relation shapes in [`HostedNumber`] order.
     fn shapes(&self) -> &[Shape];
 
-    /// Supply each column in schema order and its cells in row order.
+    /// Supply one column per declared shape column in schema order, each with
+    /// the same row count. Use text for symbols and encoded words for other kinds.
     ///
     /// # Errors
     ///

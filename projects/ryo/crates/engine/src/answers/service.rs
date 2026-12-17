@@ -40,6 +40,7 @@ use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::cells::types::{FileId, Flag, Integer};
+use ryo_symbols::lookup::types::TextCount;
 use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::answer_write::interface::AnswerWriteServicePort as _;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -146,6 +147,7 @@ impl Debug for PublishAnswers<'_> {
 }
 
 impl AnswerWords {
+    /// Acquire exclusive access while translating a batch.
     fn write(&self) -> RwLockWriteGuard<'_, AnswerWordsStorage> {
         self.storage.write().unwrap_or_else(PoisonError::into_inner)
     }
@@ -269,14 +271,15 @@ fn subject_admitted(
         RowAdmission::Skipped
     }
 }
-
-/// Resolves and interns one cell word during candidate typing.
-///
-/// # Errors
-///
-/// Returns [`FileRefusal::Answer`] if symbol UTF-8 or file-origin resolution fails.
-
-impl<S, R, P, L: Index<TextId, Output = [u8]>> PublicationWriter<'_, P, S, R, L> {
+impl<S, R, P, L: Index<TextId, Output = [u8]>> PublicationWriter<'_, P, S, R, L>
+where
+    for<'d> TextCount: From<&'d L>,
+{
+    /// Resolves and interns one cell word during candidate typing.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal::Answer`] if symbol UTF-8 or file-origin resolution fails.
     fn type_cell(
         &self,
         kind: CellKind,
@@ -321,9 +324,17 @@ impl<S, R, P, L: Index<TextId, Output = [u8]>> PublicationWriter<'_, P, S, R, L>
                 Ok(TypedWord::from(u64::from(u32::from(origin_id))))
             }
             CellKind::Symbol => {
-                let sym_id = TextId::from(u32::try_from(raw).unwrap_or(u32::MAX));
+                let sym_id = TextId::from(
+                    u32::try_from(raw)
+                        .map_err(|err| FileRefusal::Answer(ToolMessage::from(err.to_string())))?,
+                );
                 if absent == AbsentWord::Known(sym_id) {
                     return Ok(TypedWord::from(NULL_WORD));
+                }
+                if raw >= u64::from(TextCount::from(self.source)) {
+                    return Err(FileRefusal::Answer(ToolMessage::from(format!(
+                        "symbol outside the source dictionary: {raw}"
+                    ))));
                 }
                 let answer_id = dict
                     .intern_symbol_bytes(TextBytes::from(&self.source[sym_id]))
@@ -381,21 +392,30 @@ fn retain_candidates(
     kept
 }
 
+/// Worker policy for materialized and certified output.
 pub(super) struct AnswersService<I> {
+    /// Recorder for this worker and its borrowed operations.
     instruments: I,
 }
 impl<I: Instruments> AnswersService<I> {
+    /// Keep the selected collaborators for this worker’s lifetime.
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
+/// Borrowed source dictionary and worker for one materialized result.
 pub(super) struct PublicationWriter<'a, P, S, R, L> {
+    /// Policy chosen when the worker opened.
     policy: &'a P,
+    /// Worker that owns the answer allocation.
     runner: &'a mut R,
+    /// Source for the requested row projection.
     source: &'a L,
+    /// Store selected by the bound worker.
     store: PhantomData<fn() -> S>,
 }
 impl<'a, P, S, R, L> PublicationWriter<'a, P, S, R, L> {
+    /// Borrow the selected inputs for one operation.
     pub(super) fn with(policy: &'a P, runner: &'a mut R, source: &'a L) -> Self {
         Self {
             policy,
@@ -410,13 +430,19 @@ impl<'a, P, S, R, L> From<(&'a P, &'a mut R, &'a L)> for PublicationWriter<'a, P
         Self::with(policy, runner, source)
     }
 }
+/// Borrowed source locator and worker for certified positions.
 pub(super) struct LocationWriter<'a, P, S, R, L> {
+    /// Policy chosen when the worker opened.
     policy: &'a P,
+    /// Worker that owns the answer allocation.
     runner: &'a mut R,
+    /// Source for the requested row projection.
     source: &'a mut L,
+    /// Store selected by the bound worker.
     store: PhantomData<fn() -> S>,
 }
 impl<'a, P, S, R, L> LocationWriter<'a, P, S, R, L> {
+    /// Borrow the selected inputs for one operation.
     pub(super) fn with(policy: &'a P, runner: &'a mut R, source: &'a mut L) -> Self {
         Self {
             policy,
@@ -438,7 +464,8 @@ impl<I: Instruments> AnswersServicePort for AnswersService<I> {
         Self: 'a,
         S: Tables + 'a,
         R: RunServicePort<S> + 'a,
-        L: Index<TextId, Output = [u8]> + 'a;
+        L: Index<TextId, Output = [u8]> + 'a,
+        for<'d> TextCount: From<&'d L>;
     type Locations<'a, S, R, L>
         = LocationWriter<'a, Self, S, R, L>
     where
@@ -489,6 +516,8 @@ impl<I: Instruments> AnswersServicePort for AnswersService<I> {
 }
 impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: Index<TextId, Output = [u8]>>
     AnswersSessionServicePort for PublicationWriter<'_, AnswersService<I>, S, R, L>
+where
+    for<'d> TextCount: From<&'d L>,
 {
     type Store = S;
     fn publish(&mut self, request: PublishAnswers<'_>) -> Result<S::Answers, FileRefusal> {
@@ -503,13 +532,6 @@ impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: Index<TextId, Output = 
                     paths,
                     places: AnswerPlaces::Indexed(places),
                 } = request;
-                let place = |rn: RowNumber| {
-                    let idx = usize::try_from(u32::from(rn)).unwrap_or(usize::MAX);
-                    places.get(idx).copied().unwrap_or(AnswerPlace {
-                        line: Line::from(0_u32),
-                        column: LineColumn::from(0_u32),
-                    })
-                };
                 let shape = PreparedNode::from((plan, emit.bound.node)).shape;
                 let columns = Shape::as_ref(shape);
                 let retained = match self.runner.table(emit.bound.node) {
@@ -588,11 +610,7 @@ impl<I: Instruments, S: Tables, R: RunServicePort<S>, L: Index<TextId, Output = 
                     .writes()
                     .write_answers(&prepared, RowCount::from(retained.len()));
                 for candidate in retained {
-                    let pos = place(candidate.row);
-                    let location = AnswerLocation {
-                        line: Half::from(u32::from(pos.line)),
-                        column: Half::from(u32::from(pos.column)),
-                    };
+                    let location = indexed_place(places, candidate.row);
                     let packed = candidate
                         .words
                         .iter()
@@ -732,5 +750,41 @@ impl From<&str> for StoredText {
     #[inline]
     fn from(value: &str) -> Self {
         Self(value.into())
+    }
+}
+
+impl Debug for AnswerWords {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(AnswerWords))
+            .finish_non_exhaustive()
+    }
+}
+impl Debug for AnswerWordsRead<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(AnswerWordsRead))
+            .field(stringify!(paths), &self.guard.paths.len())
+            .field(stringify!(symbols), &self.guard.symbols.len())
+            .finish()
+    }
+}
+impl Debug for CertifiedLocationContext<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(CertifiedLocationContext))
+            .field(stringify!(file), &self.file)
+            .field(stringify!(subject), &self.subject)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Translate the original row ordinal into the location accompanying its retained answer.
+fn indexed_place(places: &[AnswerPlace], rn: RowNumber) -> AnswerLocation {
+    let idx = usize::try_from(u32::from(rn)).unwrap_or(usize::MAX);
+    let pos = places.get(idx).copied().unwrap_or(AnswerPlace {
+        line: Line::from(0_u32),
+        column: LineColumn::from(0_u32),
+    });
+    AnswerLocation {
+        line: Half::from(u32::from(pos.line)),
+        column: Half::from(u32::from(pos.column)),
     }
 }

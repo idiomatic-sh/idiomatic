@@ -1,11 +1,11 @@
 //! Establish group demand and populate its shared relations.
 use super::types::{FillStage, UpfrontFillContext};
-use crate::project_tables::interface::ProjectTablesServicePort;
-use crate::scan::concepts::file_inputs::interface::FileInputsServicePort;
-use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
 use crate::file_visit::types::{
     FrozenScan, GroupKey, GroupWorkerState, PreparedGroup, UpfrontRelationIndex,
 };
+use crate::project_tables::interface::ProjectTablesServicePort;
+use crate::scan::concepts::file_inputs::interface::FileInputsServicePort;
+use crate::scan::concepts::file_relations::types::{CatalogSnapshot, LanguageWalkSnapshot};
 use crate::scan::concepts::screening_pass::types::FileLend;
 use crate::screen::types::Verdict;
 use instrumentation::Instruments;
@@ -42,7 +42,7 @@ pub trait UpfrontFillServicePort {
         binding_nums: &[BindingNumber],
         verdicts: &[Verdict],
     ) -> Vec<Relation>;
-    /// Borrow the worker resources needed for GroupSync.
+    /// Borrow the worker resources needed for group synchronization.
     type Sync<'a, 's, S, H, R>: From<(
             &'a Self,
             &'a FrozenScan<'s, H>,
@@ -55,7 +55,7 @@ pub trait UpfrontFillServicePort {
         S: Tables + 'a,
         H: 's,
         R: RunServicePort<S> + 'a;
-    /// Borrow the worker resources needed for GroupFill.
+    /// Borrow the worker resources needed for a group fill.
     type Fill<'a, 'l, 'f, S, R, P, F>: From<(
             &'a Self,
             &'a UpfrontFillContext<'a>,

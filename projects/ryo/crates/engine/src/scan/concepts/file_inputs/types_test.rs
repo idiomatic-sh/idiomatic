@@ -35,7 +35,7 @@ fn word_slice_and_fact_cache_lifecycle() {
         .write(&prepared, RowCount::from(0_usize))
         .finish();
     let _set = cache
-        .as_ref()
+        .slots
         .get(usize::from(Count::from(0_usize)))
         .expect("slot 0")
         .set(RelationSlot::Absent(empty));
@@ -50,7 +50,7 @@ fn word_slice_and_fact_cache_lifecycle() {
     assert_eq!(LazyFillState::from(&cache), LazyFillState::Clean);
     assert!(
         cache
-            .as_ref()
+            .slots
             .get(usize::from(Count::from(0_usize)))
             .expect("slot 0")
             .get()

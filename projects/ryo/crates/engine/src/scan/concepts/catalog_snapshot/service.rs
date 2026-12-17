@@ -138,13 +138,17 @@ impl<'a> From<(&'a CatalogSnapshot, Relation)> for CatalogView<'a> {
     fn from((catalog, relation): (&'a CatalogSnapshot, Relation)) -> Self {
         let entry = catalog.by_relation.get(&relation);
         Self {
-            number: entry.map_or(Count::from(usize::MAX), |r| r.number),
-            kinds: entry.map_or(&[], |r| r.kinds),
-            scope: entry.map_or(RowScope::File, |r| r.scope),
-            tree_reading: entry.map_or(TreeReading::Filled, |r| r.tree_reading),
-            engine_kind: entry.and_then(|r| r.engine_kind),
-            shape: entry.map(|r| &r.shape),
-            fact_form: entry.map(|r| r.fact_form),
+            number: entry.map_or(Count::from(usize::MAX), |relation_info| {
+                relation_info.number
+            }),
+            kinds: entry.map_or(&[], |relation_info| relation_info.kinds),
+            scope: entry.map_or(RowScope::File, |relation_info| relation_info.scope),
+            tree_reading: entry.map_or(TreeReading::Filled, |relation_info| {
+                relation_info.tree_reading
+            }),
+            engine_kind: entry.and_then(|relation_info| relation_info.engine_kind),
+            shape: entry.map(|relation_info| &relation_info.shape),
+            fact_form: entry.map(|relation_info| relation_info.fact_form),
         }
     }
 }
@@ -152,10 +156,9 @@ impl<'a> From<(&'a CatalogSnapshot, Relation)> for CatalogView<'a> {
 impl From<(&CatalogSnapshot, Relation)> for CapturedName {
     fn from((catalog, relation): (&CatalogSnapshot, Relation)) -> Self {
         Self(
-            catalog
-                .by_relation
-                .get(&relation)
-                .map(|r| RelationName::from(<&str>::from(r.name).to_owned())),
+            catalog.by_relation.get(&relation).map(|relation_info| {
+                RelationName::from(<&str>::from(relation_info.name).to_owned())
+            }),
         )
     }
 }
@@ -166,9 +169,9 @@ impl From<(&CatalogSnapshot, Relation, Expansions)> for CapturedExtent {
             catalog
                 .by_relation
                 .get(&relation)
-                .and_then(|r| match expansions {
-                    Expansions::Included => r.extent_included,
-                    Expansions::Excluded => r.extent_excluded,
+                .and_then(|relation_info| match expansions {
+                    Expansions::Included => relation_info.extent_included,
+                    Expansions::Excluded => relation_info.extent_excluded,
                 })
                 .unwrap_or(NodeExtent::Own),
         )

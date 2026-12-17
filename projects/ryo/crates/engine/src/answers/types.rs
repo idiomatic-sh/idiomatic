@@ -49,7 +49,7 @@ pub enum AnswerWord {
 
 /// Shared reference-counted UTF-8 spelling stored inside [`AnswerWordsStorage`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct StoredText(pub Arc<str>);
+pub(super) struct StoredText(pub Arc<str>);
 
 /// Compact 32-bit file origin ordinal stored in published `File` and `Node` cells.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -71,7 +71,7 @@ impl From<PathOrdinal> for u32 {
 
 /// Lock-protected symbol and path storage shared across all answers published by one worker run.
 #[derive(Debug, Default)]
-pub(crate) struct AnswerWordsStorage {
+pub(super) struct AnswerWordsStorage {
     /// Distinct retained symbol spellings in assignment order.
     pub symbols: Vec<StoredText>,
     /// Reverse lookup from symbol text to compact answer `TextId`.
@@ -82,15 +82,14 @@ pub(crate) struct AnswerWordsStorage {
     pub path_ids: FxHashMap<StoredText, PathOrdinal>,
 }
 
-/// Shared worker answer dictionary storing only texts and paths referenced by kept rows.
-#[derive(Clone, Debug, Default)]
+/// Shared worker answer dictionary interning texts and paths during row admission.
+#[derive(Clone, Default)]
 pub struct AnswerWords {
     /// Shared lock-protected symbol and path storage.
     pub(super) storage: Arc<RwLock<AnswerWordsStorage>>,
 }
 
 /// Read-locked view over [`AnswerWords`].
-#[derive(Debug)]
 pub struct AnswerWordsRead<'w> {
     /// Active read lock guard over [`AnswerWordsStorage`].
     pub(super) guard: RwLockReadGuard<'w, AnswerWordsStorage>,
@@ -161,7 +160,7 @@ pub struct PublishAnswers<'a> {
 
 /// Packed 64-bit typed cell value staged prior to writing into `S::Answers`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct TypedWord(u64);
+pub(super) struct TypedWord(u64);
 
 impl From<u64> for TypedWord {
     #[inline]
@@ -178,7 +177,7 @@ impl From<TypedWord> for u64 {
 }
 
 /// Typed candidate row retained in compact word form prior to final store emission.
-pub(crate) struct TypedCandidate {
+pub(super) struct TypedCandidate {
     /// Original row ordinal in the source table for location lookup.
     pub row: RowNumber,
     /// Typed words in schema column order.
@@ -187,7 +186,7 @@ pub(crate) struct TypedCandidate {
 
 /// Whether one candidate row passes the admitted-file filter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RowAdmission {
+pub(super) enum RowAdmission {
     /// Row passes admission and is typed.
     Admitted,
     /// Row is excluded by the admitted-file filter.
@@ -195,7 +194,7 @@ pub(crate) enum RowAdmission {
 }
 
 /// Batch of typed candidates and their corresponding byte spans for certified location emission.
-pub(crate) struct LocatedBatch {
+pub(super) struct LocatedBatch {
     /// Retained candidates after deduplication.
     pub candidates: Vec<TypedCandidate>,
     /// Original byte spans indexed by candidate row ordinal.

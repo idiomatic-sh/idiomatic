@@ -1,7 +1,6 @@
 //! Unit tests for `RefusingFile` implementing `FactAccess`.
 use super::interface::FactAccessServicePort;
-use super::service::NoFactReader;
-use super::service::{FactWriter, NamedFactWriter};
+
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use ryo_language::AbsenceCause;
@@ -34,12 +33,21 @@ use ryo_tree::trees::interface::TreesServicePort;
 
 #[test]
 fn absent_file_can_only_be_expressed_as_none() {
-    let size = size_of::<Option<NoFactReader>>();
+    fn option_size<A>(_: &A) -> usize
+    where
+        A: FactAccessServicePort,
+    {
+        size_of::<Option<A::Empty<'_>>>()
+    }
+    let size = option_size(&super::factory::new(Off));
     assert_eq!(size, 0_usize);
 }
 
 /// Check both plain and instrumented providers against the no-language contract.
-fn check_file<F: FileFactsServicePort>(source: &mut F) {
+fn check_file<F>(source: &mut F)
+where
+    F: FileFactsServicePort,
+{
     let comp = source.completeness();
     assert_eq!(comp.syntax, SyntaxCompleteness::Complete);
     assert_eq!(comp.lexical, SyntaxCompleteness::Complete);
@@ -90,7 +98,10 @@ fn check_file<F: FileFactsServicePort>(source: &mut F) {
 fn bound_facts_preserves_provider_refusal() {
     check(&super::factory::new(Off));
 }
-fn check<A: FactAccessServicePort>(worker: &A) {
+fn check<A>(worker: &A)
+where
+    A: FactAccessServicePort,
+{
     let mut source = RefusingFile;
     let mut bound = A::File::from((worker, &mut source));
     check_file(&mut bound);
@@ -98,26 +109,37 @@ fn check<A: FactAccessServicePort>(worker: &A) {
 
 /// A claimed file that has no facts of the requested kind.
 pub(crate) struct RefusingFile;
-impl<T: TableFill> CatalogFillServicePort for FactWriter<'_, RefusingFile, T> {
+pub(crate) struct TestDestination<'a, T> {
+    source: &'a mut RefusingFile,
+    sink: T,
+}
+impl<'a, T> From<(&'a mut RefusingFile, T)> for TestDestination<'a, T> {
+    fn from((source, sink): (&'a mut RefusingFile, T)) -> Self {
+        Self { source, sink }
+    }
+}
+impl<T: TableFill> CatalogFillServicePort for TestDestination<'_, &mut T> {
     fn fill(self, _relation: Relation, _demand: &Demand, _words: &mut Dictionary) -> FactAnswer {
+        let _destination = (self.source, self.sink);
         FactAnswer::Refused(AbsenceCause::NoSuchConstruct)
     }
 }
 
-impl<T: TableFill> NamedFillServicePort for NamedFactWriter<'_, '_, RefusingFile, T> {
+impl<T: TableFill> NamedFillServicePort for TestDestination<'_, &mut [&mut T]> {
     fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        let _destination = (self.source, self.sink);
         Vec::new()
     }
 }
 
 impl FileFactsServicePort for RefusingFile {
     type Fill<'a, T>
-        = FactWriter<'a, Self, T>
+        = TestDestination<'a, &'a mut T>
     where
         Self: 'a,
         T: TableFill + 'a;
     type Named<'a, 'b, T>
-        = NamedFactWriter<'a, 'b, Self, T>
+        = TestDestination<'a, &'a mut [&'b mut T]>
     where
         Self: 'a,
         'b: 'a,

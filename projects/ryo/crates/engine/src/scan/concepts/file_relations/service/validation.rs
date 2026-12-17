@@ -76,3 +76,16 @@ pub(super) fn count_lines(bytes: FileBytes<'_>) -> Count {
     let trailing = usize::from(raw.last().is_some_and(|&byte| byte != b'\n'));
     Count::from(newlines.saturating_add(trailing))
 }
+
+/// Count source bytes before a possible LF or CRLF terminator.
+pub(super) fn line_length(bytes: FileBytes<'_>) -> Count {
+    let line: &[u8] = bytes.into();
+    let content = match line.split_last().filter(|(byte, _)| **byte == b'\n') {
+        Some((_, text)) => text
+            .split_last()
+            .filter(|(byte, _)| **byte == b'\r')
+            .map_or(text, |(_, body)| body),
+        None => line,
+    };
+    Count::from(content.len())
+}

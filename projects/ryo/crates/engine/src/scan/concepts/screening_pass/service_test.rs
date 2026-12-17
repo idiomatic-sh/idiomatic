@@ -2,9 +2,14 @@
 use super::interface::{ScreenedFileServicePort as _, ScreeningPassServicePort};
 use super::types::{
     FieldVocabulary, FileLend, GroupViewInputs, LentWalk, ScreenedFile, ScreenedRule,
-    WordProjectionMode,
+    WordProjectionMode, WordProjectionRequest,
 };
 use crate::answers::types::AnswerWords;
+use crate::file_visit::interface::{FilePreparationServicePort as _, FileVisitServicePort as _};
+use crate::file_visit::types::{
+    FilePreparation, GroupPreparation, GroupWorkerState, PreparedGroup, ReleaseSchedule,
+    ScanScratch, UpfrontRelationIndex,
+};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
 use crate::project_tables::interface::ProjectTablesServicePort;
@@ -22,11 +27,6 @@ use crate::scan::concepts::file_inputs::types::{
 };
 use crate::scan::concepts::file_relations::types::{
     ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
-};
-use crate::file_visit::interface::FileVisitServicePort as _;
-use crate::file_visit::types::{
-    FilePreparation, GroupPreparation, GroupWorkerState, PreparedGroup, ReleaseSchedule,
-    ScanScratch, UpfrontRelationIndex,
 };
 use crate::scan::concepts::word_projection::service as word_projection;
 use crate::scan::concepts::{catalog_snapshot, crossing_origins, upfront_fill};
@@ -77,7 +77,6 @@ use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NamedRequest;
 use ryo_language::connection::types::NoteRequest;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_programs::bind::types::BoundParts;
 use ryo_programs::load::types::ProgramParts;
 use ryo_symbols::lookup::types::TextCount;
@@ -337,14 +336,14 @@ fn make_lazy_check_group_and_worker(
         requirement_bindings: Count::from(0_usize),
         requirement_programs: Count::from(0_usize),
     };
-    let worker_group = GroupWorkerState::<Store> {
+    let worker_group = GroupWorkerState::<Store, _> {
         buffers: service_test::worker(factory.worker(WorkerShare(Count::from(1_usize)))),
         dictionary: service_test::dictionaries(Off).layer(&FrozenDictionary::default()),
         fact_cache: FileFactCache::from(Count::from(service_test::catalog(Off).all().len())),
         file_word_cache: WordTranslationCache::default(),
         named_word_cache: WordTranslationCache::default(),
         reserved: fake_store::table(Off).reserved_words(CellWord::from(0_u64)),
-        answer_words: AnswerWords::new(),
+        answer_words: AnswerWords::default(),
         screen_scratch: ScreenScratch::default(),
         lines_interned: Presence::Absent,
     };
@@ -364,7 +363,6 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
     let (group, mut worker_group) = make_lazy_check_group_and_worker(rel, &factory);
     let hosted = BTreeMap::new();
     let tree = TreesServicePort::empty(&fake_store::trees(Off));
-    let empty_tree = TreesServicePort::empty(&fake_store::trees(Off));
     let mut facts = LazyCheckFacts { fills: 0_usize };
     let (mut fact_words, mut named_words) = (
         service_test::dictionaries(Off).layer(&FrozenDictionary::default()),
@@ -418,12 +416,14 @@ fn with_checks_view_enables_lazy_catalog_fill_during_screen_checks() {
 
 #[test]
 fn screening_pass_runs_contents_and_checks_and_bypasses_contents_on_failed_read() {
-    let screen = RecordingScreen::default();
     let service = subject();
 
     check(&service);
 }
-fn check<T: ScreeningPassServicePort<Off>>(service: &T) {
+fn check<T>(service: &T)
+where
+    T: ScreeningPassServicePort<Off>,
+{
     let programs = empty_programs();
     let reqs = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
@@ -450,7 +450,6 @@ fn check<T: ScreeningPassServicePort<Off>>(service: &T) {
         languages: &[],
         targets: &targets,
         paths: &[],
-        hosted: &hosts,
     };
     let visit = crate::file_visit::factory::new(
         FilePreparation {
@@ -471,7 +470,7 @@ fn check<T: ScreeningPassServicePort<Off>>(service: &T) {
         service_test::worker,
         Off,
     );
-    let frozen = visit.share(inputs);
+    let frozen = service_test::prepare_visit(&visit, &hosts).share(inputs);
     let core = visit.open_core(
         &frozen,
         WorkerShare(Count::from(1_usize)),
@@ -544,14 +543,18 @@ fn check<T: ScreeningPassServicePort<Off>>(service: &T) {
     );
 }
 
-fn lazy_rows<W: FileInputsServicePort, F: FactAccess>(
+fn lazy_rows<W, F>(
     policy: &W,
     view_inputs: &GroupViewInputs<'_, Store>,
     language_name: &LanguageName,
     lend: &mut FileLend<'_, '_, F>,
     worker_group: &mut GroupWorkerState<Store, impl RunServicePort<Store>>,
     rel: Relation,
-) -> RowCount {
+) -> RowCount
+where
+    W: FileInputsServicePort,
+    F: FactAccess,
+{
     let FileLend::Lent(num_file) = lend else {
         panic!("Expected a file")
     };
@@ -575,6 +578,7 @@ fn lazy_rows<W: FileInputsServicePort, F: FactAccess>(
     };
     let view = W::Screen::from((
         policy,
+        view_inputs.reader_store,
         FileInputs::from((
             view_inputs,
             num_file.tree,
@@ -616,9 +620,11 @@ fn run_word_projection(
     let flag = pass.project_position_words(
         &word_syms,
         &syms,
-        FileBytes::from(source.as_slice()),
+        WordProjectionRequest {
+            source_bytes: FileBytes::from(source.as_slice()),
+            mode,
+        },
         dict,
-        mode,
         &mut cache,
         &mut out,
     );
@@ -785,9 +791,9 @@ impl<T: TableFill> NamedFillServicePort for LazyWriter<'_, &mut [&mut T]> {
     }
 }
 
-fn release<W: FileInputsServicePort>(
-    policy: &W,
-    worker: &mut GroupWorkerState<Store, impl RunServicePort<Store>>,
-) {
+fn release<W>(policy: &W, worker: &mut GroupWorkerState<Store, impl RunServicePort<Store>>)
+where
+    W: FileInputsServicePort,
+{
     W::Reset::from((policy, &mut worker.buffers.writes())).release_all(&mut worker.fact_cache);
 }

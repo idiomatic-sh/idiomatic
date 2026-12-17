@@ -10,11 +10,19 @@ use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::operator_catalog::errors::FillMessage;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::prepare::types::HostedNumber;
-use ryo_operators::prepare::types::InputNumber;
+
+use super::super::types::RunWordsView;
+use crate::screen::types::DomainDemand;
+use crate::screen::types::ScreenText;
+use ryo_operators::prepare::types::FrontierPlace;
 use ryo_operators::run::types::FactRows;
 use ryo_operators::run::types::HeldRows;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::steps::types::RelationInput;
+use ryo_plan::lower::types::BindingNumber;
+use ryo_plan::partition::types::CrossingBound;
+use ryo_plan::partition::types::RuleCut;
+use ryo_programs::bind::types::BoundCutView;
 use ryo_programs::bind::types::BoundInputView;
 use ryo_programs::bind::types::InputSource;
 use ryo_relations::catalog::types::Expansions;
@@ -23,13 +31,17 @@ use ryo_relations::catalog::types::NodeExtent;
 use ryo_relations::catalog::types::TreeReading;
 use ryo_relations::catalog::types::{Relation, RowScope};
 use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::cell::Ref;
 use std::cell::RefCell;
 use std::path::Path;
 use std::sync::Arc;
 impl<S: Tables, F, W> FileInputs<'_, '_, S, F, W> {
+    /// Select a vacant slot when the input can be produced locally.
     pub(super) fn requested_fill(
         &self,
         relation: RelationInput,
@@ -53,13 +65,15 @@ impl<S: Tables, F, W> FileInputs<'_, '_, S, F, W> {
             slot: slot_cell,
         }))
     }
+    /// Resolve the relation’s slot or reject an invalid ordinal.
     fn fill_slot(&self, rel: Relation) -> Result<&OnceCell<RelationSlot<S::Table>>, OperatorFault> {
         let ordinal = CatalogView::from((self.catalog, rel)).number;
-        let Some(slot_cell) = self.cache.as_ref().get(usize::from(ordinal)) else {
+        let Some(slot_cell) = self.cache.slots.get(usize::from(ordinal)) else {
             return Err(OperatorFault::MissingInput);
         };
         Ok(slot_cell)
     }
+    /// Classify the tree extent after accounting for materialized facts.
     pub(super) fn native_extent(&self, relation: RelationInput) -> NativeExtent {
         let resolve_tree_extent = |rel: Relation| match CatalogView::from((self.catalog, rel))
             .tree_reading
@@ -107,7 +121,7 @@ impl<S: Tables, F, W> FileInputs<'_, '_, S, F, W> {
                 let ordinal = CatalogView::from((self.catalog, rel)).number;
                 if matches!(
                     self.cache
-                        .as_ref()
+                        .slots
                         .get(usize::from(ordinal))
                         .and_then(OnceCell::get),
                     Some(RelationSlot::Table(_))
@@ -118,6 +132,7 @@ impl<S: Tables, F, W> FileInputs<'_, '_, S, F, W> {
             }
         }
     }
+    /// Read an input and remember refusals for the calling rule.
     pub(super) fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
         match BoundInputView::from((self.bound, relation)).0 {
             InputSource::Filled(rel) => {
@@ -125,7 +140,7 @@ impl<S: Tables, F, W> FileInputs<'_, '_, S, F, W> {
                 let ordinal = CatalogView::from((self.catalog, rel)).number;
                 match self
                     .cache
-                    .as_ref()
+                    .slots
                     .get(usize::from(ordinal))
                     .and_then(OnceCell::get)
                 {
@@ -171,19 +186,14 @@ impl<S: Tables, F, W> FileInputs<'_, '_, S, F, W> {
             InputSource::Absent => FactRows::Refused(OperatorFault::MissingInput),
         }
     }
+    /// Resolve the host table or withhold its missing supplier.
     pub(super) fn hosted(&self, number: HostedNumber) -> HeldRows<S::Table> {
         match self.hosted_entry(number) {
             Some(Ok(table)) => HeldRows::Held(table.clone()),
             Some(Err(_)) | None => HeldRows::Withheld(u32::from(number).into()),
         }
     }
-    pub(super) fn supplied(&self, number: InputNumber) -> HeldRows<S::Table> {
-        HeldRows::Withheld(
-            u32::try_from(usize::from(number))
-                .unwrap_or(u32::MAX)
-                .into(),
-        )
-    }
+
     /// Borrows the slot for `relation` when it is not recorded as partial.
     pub(super) fn complete_slot(
         &self,
@@ -191,7 +201,7 @@ impl<S: Tables, F, W> FileInputs<'_, '_, S, F, W> {
     ) -> Option<&OnceCell<RelationSlot<S::Table>>> {
         (RelationCoverage::from((self.cache, relation)) != RelationCoverage::Partial)
             .then(|| {
-                self.cache.as_ref().get(usize::from(
+                self.cache.slots.get(usize::from(
                     CatalogView::from((self.catalog, relation)).number,
                 ))
             })
@@ -212,7 +222,47 @@ impl<S: Tables, F, W> FileInputs<'_, '_, S, F, W> {
             demanded.push(relation);
         }
     }
+    /// Keep the spelling loan alive while the caller reads it.
+    pub(super) fn word_text(&self, word: TextId) -> ScreenText<'_> {
+        match &self.run_words_view {
+            RunWordsView::Borrowed(dict) => ScreenText::Direct(&dict[word]),
+            RunWordsView::Frozen(dict) => ScreenText::Direct(&dict[word]),
+            RunWordsView::Lazy(cell) => {
+                ScreenText::Lent(Ref::map(cell.borrow(), |dict| &dict[word]))
+            }
+        }
+    }
+    /// Restrict projection to the domain proved by the binding.
+    pub(super) fn projection_domain(
+        &self,
+        binding: BindingNumber,
+        place: FrontierPlace,
+    ) -> DomainDemand {
+        if let Ok(RuleCut::Split(cut)) = BoundCutView::from((self.bound, binding)).0
+            && let Some(crossing) = cut.crossing.get(usize::from(place.input))
+            && matches!(
+                crossing.bound,
+                CrossingBound::KeyedBy { .. }
+                    | CrossingBound::Reachable(_)
+                    | CrossingBound::BelowAncestorDomain(_)
+            )
+        {
+            DomainDemand::Needed
+        } else {
+            DomainDemand::Unneeded
+        }
+    }
+    /// Expose the catalog relations with incomplete evidence.
+    pub(super) fn read_in_part(&self) -> Cow<'_, [Relation]> {
+        let partials = self.cache.partial_relations.borrow();
+        if partials.is_empty() {
+            Cow::Borrowed(&[])
+        } else {
+            Cow::Owned(partials.clone())
+        }
+    }
 }
+
 /// Stashes the first typed [`FileRefusal`] in `out` and wraps its text as `OperatorFault::Fill`.
 pub(super) fn record_refusal(
     out: Option<&RefCell<Option<FileRefusal>>>,
@@ -227,6 +277,7 @@ pub(super) fn record_refusal(
     OperatorFault::Fill(FillMessage::from(refusal.to_string()))
 }
 impl<F> FileResources<'_, '_, F> {
+    /// Borrow the path spelling for a file cell.
     pub(super) fn path(&self, file: CellWord) -> TextBytes<'_> {
         let idx = usize::try_from(u64::from(file)).unwrap_or(usize::MAX);
         match self.paths.get(idx) {
@@ -235,6 +286,7 @@ impl<F> FileResources<'_, '_, F> {
         }
     }
 
+    /// Resolve a captured path, rejecting out-of-range file cells.
     pub(super) fn capture_path(&self, file: CellWord) -> Result<CapturePath, OperatorFault> {
         let idx = usize::try_from(u64::from(file)).unwrap_or(usize::MAX);
         let Some(path) = self.paths.get(idx) else {
