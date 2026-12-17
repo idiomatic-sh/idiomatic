@@ -388,11 +388,21 @@ let receiver-types = select receiver as path from reciprocal-impls;
 let operation-types = union(left=alias-types, right=receiver-types);
 let trait-paths = select path from param-traits;
 let primary-paths = union(left=operation-types, right=trait-paths);
+let rust-files = select id, file from nodes where kind = "source-file";
+let import-counts = group-count(from=written-imports, keys=["file","binding"], count="n", distinct="id");
+let single-imports = select l.id as id, l.file as file, l.binding as binding, l.target as target from written-imports as l join import-counts as r on l.file = r.file and l.binding = r.binding where r.n = 1;
+let unconditional-uses = antijoin(left=top-uses, right=gates, left-on=["id"], right-on=["id"]);
+let import-sites = axis(from=single-imports, relation="syntax-child", direction=nearest-ancestor, domain=unconditional-uses);
+let module-definitions = select l.id as id, l.name as name, r.scope as scope from local-types as l join module-items as r on l.id = r.id;
+let file-definitions = select l.id as id, l.name as name, r.file as file from module-definitions as l join rust-files as r on l.scope = r.id;
+let root-imports = select l.id as id, l.file as file, l.binding as binding, l.target as target from import-sites as l join root-items as r on l.related = r.id;
+let file-imports = antijoin(left=root-imports, right=file-definitions, left-on=["file","binding"], right-on=["file","name"]);
 let component-types = capture(from=declared-types,path="file",pattern="{*folder}/{unit}.rs",captures=["folder","unit"]);
 let eligible-factories = select l.file as file,l.scope as scope from factories as l join returned as r on l.id=r.id;
 let factory-types = select l.file as file, r.unit as unit, r.leaf as leaf from eligible-factories as l join component-types as r on l.scope=r.folder where r.unit != "factory";
-let adjacent-types = select l.file as file,r.binding as binding,r.target as target from factory-types as l join imports as r on l.file=r.file where r.target=concat("super::",l.unit,"::",l.leaf);
-let session-owners = select l.impl as impl,l.file as file from owners as l join adjacent-types as r on l.file=r.file and l.target=r.target;
+let adjacent-types = select l.file as file,r.binding as binding,r.target as target from factory-types as l join file-imports as r on l.file=r.file where r.target=concat("super::",l.unit,"::",l.leaf);
+let root-projections = select l.impl as impl,l.file as file,l.target as target from owners as l join top-items as r on l.impl=r.id;
+let session-owners = select l.impl as impl,l.file as file from root-projections as l join adjacent-types as r on l.file=r.file and l.target=r.target;
 let mapped-sessions = select l.file as file,r.alias as alias from session-owners as l join enabled-aliases as r on l.impl=r.impl;
 let session-outputs = select l.file as file,l.alias as alias,r.id as id from mapped-sessions as l join children-of as r on l.alias=r.parent where r.kind="path-type";
 let session-paths = select l.file as file,l.alias as alias,r.id as path from session-outputs as l join children-of as r on l.id=r.parent where r.kind="path";
@@ -700,7 +710,6 @@ let session-maps = select l.id as id,l.leaf as leaf from lifetime-slots as l joi
 let local-sites = union(left=own,right=session-maps);
 let violations = antijoin(left=production, right=local-sites, left-on=["id","leaf"], right-on=["id","leaf"]);
 
-let rust-files = select id, file from nodes where kind = "source-file";
 let source-names = capture(from=rust-files, path="file", pattern="{*dir}/{name}.rs", captures=["dir","name"]);
 let flat-files = select id, file, dir, name from source-names where name != "mod" and name != "main" and name != "lib" and not glob_any(file,"**/src/bin/**");
 let nested-files = capture(from=rust-files, path="file", pattern="{*dir}/{name}/mod.rs", captures=["dir","name"]);
@@ -729,14 +738,6 @@ let file-roots = antijoin(left=linked-packages, right=uncertain-packages, left-o
 let file-stems = replace(from=file-roots, text="file", pattern="^.*/src/|[.]rs$", replacement="", output="stem");
 let file-paths = replace(from=file-stems, text="stem", pattern="/", replacement="::", output="module");
 
-let import-counts = group-count(from=written-imports, keys=["file","binding"], count="n", distinct="id");
-let single-imports = select l.id as id, l.file as file, l.binding as binding, l.target as target from written-imports as l join import-counts as r on l.file = r.file and l.binding = r.binding where r.n = 1;
-let unconditional-uses = antijoin(left=top-uses, right=gates, left-on=["id"], right-on=["id"]);
-let import-sites = axis(from=single-imports, relation="syntax-child", direction=nearest-ancestor, domain=unconditional-uses);
-let module-definitions = select l.id as id, l.name as name, r.scope as scope from local-types as l join module-items as r on l.id = r.id;
-let file-definitions = select l.id as id, l.name as name, r.file as file from module-definitions as l join rust-files as r on l.scope = r.id;
-let root-imports = select l.id as id, l.file as file, l.binding as binding, l.target as target from import-sites as l join root-items as r on l.related = r.id;
-let file-imports = antijoin(left=root-imports, right=file-definitions, left-on=["file","binding"], right-on=["file","name"]);
 let located-imports = select l.id as id, l.file as file, l.binding as binding, l.target as target, r.package as package, r.module as origin from file-imports as l join file-paths as r on l.file = r.file where glob_any(l.target,"{crate,super}::*");
 let normalized-imports = replace(from=located-imports, text="target", pattern="^.*::", replacement="", output="leaf");
 let sibling-paths = replace(from=normalized-imports, text="origin", pattern="(^|::)[^:]+$", replacement="", output="parent");
@@ -4124,3 +4125,21 @@ pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(da
 impl Views for Owner { type Output<'a> = Wrapper<&'a Data>; }
 '''
 then.findings = [{path="crates/sample/src/local/factory.rs",line=4}]
+
+[[scenarios]]
+id = "nested-session-shadow"
+scenario = "A nested import cannot use a sibling declaration as cover for a foreign session."
+given.files.'crates/sample/src/local/adapter.rs' = 'pub(super) struct Owner; impl EnginePort for Owner {}'
+given.files.'crates/sample/src/local/session.rs' = 'pub(super) struct View;'
+given.files.'crates/sample/src/other/session.rs' = "pub(super) struct View<'a>(&'a Data); impl ReadPort for View<'_> {}"
+given.files.'crates/sample/src/local/factory.rs' = '''
+use super::adapter::Owner;
+use super::session::View;
+pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(data) }
+mod other {
+    use super::Owner;
+    use crate::other::session::View;
+    impl Views for Owner { type Output<'a> = View<'a>; }
+}
+'''
+then.findings = [{path="crates/sample/src/local/factory.rs",line=7}]
