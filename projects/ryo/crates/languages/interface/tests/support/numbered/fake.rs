@@ -10,6 +10,8 @@ use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 
 use crate::visit_fixture::Bound;
 use instrumentation::Off;
+use ryo_language::FileSummary;
+use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::concepts::facts::interface::CatalogFillServicePort as _;
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,
@@ -33,6 +35,10 @@ use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePor
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
+use ryo_language::{
+    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FieldCode, KindBits, TreeImpact,
+};
+use ryo_language::{TextBytes, TextId, TextLookup};
 use ryo_operators::prepare::types::Demand;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
@@ -44,7 +50,6 @@ use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
@@ -52,11 +57,6 @@ use ryo_table::table::types::{ByteSpan, NameText, Offset, Position};
 use ryo_table::table::types::{Count, ShapeColumn};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use ryo_tree::tree_read::interface::TreeReadServicePort as TreeRead;
-use ryo_tree::tree_read::types::FileSummary;
-use ryo_tree::tree_read::types::{
-    DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FieldCode, KindBits, TreeImpact,
-};
 use std::collections::HashMap;
 use std::sync::Arc;
 

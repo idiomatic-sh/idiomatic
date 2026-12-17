@@ -11,7 +11,7 @@ use instrumentation::Off;
 
 use ryo_relations::cells::types::{FileId, Name, NamePlace, Origin, TextHash, WorkerNumber};
 use ryo_relations::terms::interface::TermsServicePort as _;
-use ryo_relations::terms::types::{DeclarationKind, Symbol};
+use ryo_relations::terms::types::{DeclarationKind, Symbol, UnknownReason};
 use ryo_table::table::types::{ByteSpan, Count, NameText, Offset};
 
 /// Shared fixture source containing two occurrences of `main`.
@@ -22,6 +22,10 @@ fn manifest_names_share_the_project_pool_and_never_reuse_another_projects_indice
     check(&author_fixture::table());
 }
 fn check(table: &impl SymbolTableServicePort) {
+    assert_eq!(
+        u32::from(table.unknown_symbol(UnknownReason::from(3_u8))),
+        0xffff_0503
+    );
     let spelling = NameText::from("local-package");
     let mut first = Symbols::default();
     let mut second = Symbols::default();

@@ -6,6 +6,7 @@ use crate::connection_fake::DiagnosticBatch;
 use crate::language_capture;
 use crate::language_capture::{AuthorObserved, AuthorPrepared, FixtureEvent, FixtureFile};
 use instrumentation::Off;
+use ryo_language::UnknownReason;
 use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
 use ryo_language::author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
@@ -16,7 +17,7 @@ use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksSe
 use ryo_language::author::concepts::files::interface::FilesServicePort as _;
 use ryo_language::author::concepts::flow::interface::FlowServicePort as _;
 use ryo_language::author::concepts::flow::types::{FlowEdgeKind, FlowStepKind};
-use ryo_language::author::concepts::key_classes::interface::KeyClassesServicePort as _;
+use ryo_language::author::concepts::key_classes::interface::ClassifyServicePort as _;
 use ryo_language::author::concepts::keys::interface::KeysServicePort as _;
 use ryo_language::author::concepts::keys::types::{InternedKey, RetainedKeyIndex, ShapeWord};
 use ryo_language::author::concepts::names::interface::NamesServicePort as _;
@@ -221,6 +222,12 @@ fn exercise_file_services(
     let flow_svc = ryo_language::author::concepts::flow::factory::new(Off);
     let source = ByteSlice::from(file.source.as_slice());
 
+    let absent = sym_svc.unknown_symbol(UnknownReason::from(3_u8));
+    assert_eq!(
+        u32::from(absent),
+        0xffff_0503,
+        "absent symbol must preserve the reason code"
+    );
     for (idx, fixed) in fixed_names.iter().enumerate() {
         let code = KindBits::from(u16::try_from(idx).unwrap_or(u16::MAX));
         let sym = sym_svc.vocabulary_symbol(symbols, source, code, NameText::from(fixed.as_str()));
@@ -641,15 +648,11 @@ impl<const CLEAR: bool> KeyReplay<CLEAR> {
         (elements, index, classes, count, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
     ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
         let keys = ryo_language::author::concepts::keys::factory::new(kit.clone());
-        let state = ryo_language::author::concepts::key_classes::factory::new(
-            kit.clone(),
-            keys.clone(),
-            index,
-            classes,
-            |at, index, assigned| {
-                language_capture::describe_key(&keys, elements, at, index, assigned)
-            },
-        )
+        let worker =
+            ryo_language::author::concepts::key_classes::factory::new(kit.clone(), keys.clone());
+        let state = crate::author_replay::bind(&worker, index, classes, |at, index, assigned| {
+            language_capture::describe_key(&keys, elements, at, index, assigned)
+        })
         .classify(*count);
         (state, classes)
     }

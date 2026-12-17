@@ -1,3 +1,7 @@
+## 0.2.24
+
+Declare each split workload through ordinary Rust modules and require a matching benchmark file.
+
 ## 0.2.23
 
 Bind the typed reader, file storage, symbol policy and demand list before measuring the benchmark workload.

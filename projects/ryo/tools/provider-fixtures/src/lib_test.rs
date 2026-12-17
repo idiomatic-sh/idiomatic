@@ -42,6 +42,22 @@ fn fixture_collector_distinguishes_values_and_partial_reports() {
         ReportText::from("file=17 missing path"),
         Missing::Any,
     );
+    assert_eq!(
+        observed.raw_partials(),
+        &[
+            (relation, String::from("missing path"), Missing::Any),
+            (relation, String::from("file=17 missing path"), Missing::Any)
+        ]
+    );
+    assert_eq!(
+        observed.raw_partials_at(),
+        &[(
+            relation,
+            FileId::from(17_u32),
+            String::from("missing path"),
+            Missing::Any
+        )]
+    );
     assert_eq!(observed.rows().get(&relation), Some(&vec![vec![17_u64]]));
     assert_eq!(
         observed.partials().get(&relation),

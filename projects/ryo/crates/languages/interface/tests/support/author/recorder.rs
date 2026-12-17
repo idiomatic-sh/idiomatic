@@ -5,12 +5,14 @@ use crate::connection_fake::DiagnosticBatch;
 use crate::language_capture::{self, AuthorObserved, AuthorPrepared};
 
 use instrumentation::Instruments;
+use ryo_language::author::concepts::key_classes::interface::KeyClassesServicePort;
+use std::hash::Hash;
 
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
 use ryo_language::author::concepts::element_reads::types::Elements;
 
 use ryo_language::author::concepts::keys::types::{
-    KeyBatch, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
+    KeyBatch, KeyStep, RetainedKeyIndex, ShapeWord, StructuralKeySlot,
 };
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_relations::cells::types::FileId;
@@ -213,4 +215,19 @@ impl Counterexample<AuthorReplay> for AuthorObserved {
     fn change(&mut self) -> Result<(), ReplayError> {
         Counterexample::<AuthorReplay>::change(&mut self.elements)
     }
+}
+
+/// Lend the corpus buffers to the selected worker.
+pub(crate) fn bind<'a, S, Word, B>(
+    worker: &'a S,
+    index: &'a mut RetainedKeyIndex<Position, Word>,
+    classes: &'a mut Vec<StructuralKeySlot>,
+    build: B,
+) -> S::Session<'a, Word, B>
+where
+    S: KeyClassesServicePort,
+    Word: Clone + Eq + Hash + 'a,
+    B: FnMut(Position, &mut RetainedKeyIndex<Position, Word>, &[StructuralKeySlot]) -> KeyStep + 'a,
+{
+    S::Session::from((worker, index, classes, build))
 }
