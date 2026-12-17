@@ -60,7 +60,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -117,7 +117,7 @@ pub(crate) const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -218,7 +218,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -232,7 +232,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
@@ -328,7 +328,7 @@ where
 
 /// Compare each implementation with the same independent answers.
 pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
@@ -342,7 +342,7 @@ pub(crate) fn elements_of(
     adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_replay::provider::trees(QuietKit).empty();
+    let mut tree = ryo_provider_fixtures::trees(QuietKit).empty();
     parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);

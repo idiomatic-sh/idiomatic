@@ -2,6 +2,8 @@
 
 Compose providers using the typed language contracts and manifest symbol policy.
 
+Use the Ryo provider fixtures crate for test and benchmark wiring through a development dependency.
+
 ## 0.4.79
 
 Check for temporary scaffold guidance as well as unfilled Rust slots.
