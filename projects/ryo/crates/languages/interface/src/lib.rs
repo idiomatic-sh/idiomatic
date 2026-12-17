@@ -85,7 +85,7 @@ pub use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 pub use ryo_tree::tree_read::interface::TreeReadServicePort;
 pub use ryo_tree::tree_read::types::{
     ChildOrdinal, DiagnosticRows, Element, ElementForm, FieldCode, FileColumns, FileSummary,
-    KindBits, PropertyId, SyntaxAcceptance, TokenText,
+    KindBits, PropertyId, PropertyText, SyntaxAcceptance, TokenText,
 };
 pub use ryo_tree::tree_reports::interface::TreeReportsServicePort;
 pub use ryo_tree::trees::interface::TreesServicePort;
