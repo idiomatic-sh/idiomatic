@@ -6,7 +6,6 @@ use ryo_operators::write_policy::{factory, interface::WritePolicyServicePort};
 use ryo_table::fill_writer::interface::FillWriterServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::interface::TableServicePort as _;
-use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn, WordRenumbering};
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 
@@ -27,10 +26,11 @@ where
 {
     let mut store = Store::<false>::default();
     let mut writer = W::Writer::from((policy, &mut store));
-    let shape = Shape::from(vec![ShapeColumn {
+    let shape = vec![ShapeColumn {
         name: "id".to_owned().into(),
         kind: CellKind::Symbol,
-    }]);
+    }]
+    .into();
     let prepared = writer.prepare(&shape);
     let mut fill = writer.write_filled(&prepared);
     fill.column(vec![1.into(), 0.into()]);
