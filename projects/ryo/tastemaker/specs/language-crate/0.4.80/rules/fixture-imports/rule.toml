@@ -5,7 +5,12 @@ let imports = select file,span,target from "static-import" where glob_any(target
 let invalid = select file,span from imports where not glob_any(file,"{**/fixtures/**,**/*_test.rs}");
 let io-errors = select file,span from "static-import" where target="std::io::ErrorKind";
 let non-adapters = select file,span from io-errors where not glob_any(file,"**/outbound/*/adapters/*/adapter.rs");
-let denied = union(left=invalid,right=non-adapters);
+let misplaced = union(left=invalid,right=non-adapters);
+let helper-imports = select file,span from "static-import" where glob_any(target,"{ryo_provider_fixtures,ryo_provider_fixtures::*}");
+let helper-uses = select file,span from "reference" where glob_any(target,"{ryo_provider_fixtures,ryo_provider_fixtures::*}");
+let helper-sites = union(left=helper-imports,right=helper-uses);
+let production = select file,span from helper-sites where not glob_any(file,"{**/fixtures/**,**/fixtures.rs,**/*_test.rs}");
+let denied = union(left=misplaced,right=production);
 emit denied subject file key(span);
 '''
 [diagnostic]
@@ -47,3 +52,22 @@ id = "io-domain"
 scenario = "The domain does not import host IO errors."
 given.files.'src/domain/files/service.rs' = 'use std::io::ErrorKind;'
 then.findings = [{ path = 'src/domain/files/service.rs', line = 1 }]
+
+[[scenarios]]
+id = "test-builders"
+scenario = "A fixture or unit test can select shared test builders."
+given.files.'src/fixtures/contracts.rs' = 'fn worker() { ryo_provider_fixtures::cells(kit); }'
+given.files.'src/inbound/use_cases/walk/fixtures.rs' = 'use ryo_provider_fixtures::collect;'
+given.files.'src/domain/rows/service_test.rs' = 'use ryo_provider_fixtures as helpers;'
+
+[[scenarios]]
+id = "runtime-builders"
+scenario = "Qualified calls and renamed fixture imports stay out of provider production code."
+given.files.'src/domain/rows/service.rs' = 'use ryo_provider_fixtures::cells as encoder;'
+given.files.'src/factory.rs' = 'fn new() { ryo_provider_fixtures::trees(kit); }'
+given.files.'src/domain/rows/factory.rs' = 'use ryo_provider_fixtures as helpers;'
+then.findings = [
+  { path = 'src/domain/rows/service.rs', line = 1 },
+  { path = 'src/factory.rs', line = 1 },
+  { path = 'src/domain/rows/factory.rs', line = 1 },
+]

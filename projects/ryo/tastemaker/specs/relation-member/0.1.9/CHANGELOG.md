@@ -2,6 +2,8 @@
 
 Recognize reader bindings on the current typed fill contract.
 
+Use the Ryo provider fixtures crate for test and benchmark wiring through a development dependency.
+
 ## 0.1.8
 
 Check for temporary scaffold guidance as well as unfilled Rust slots.
