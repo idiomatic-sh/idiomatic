@@ -27,6 +27,12 @@ Generalize by default. Write each asset for every instance of the design, even w
 - **Template** — Give each file one owner. Generate and check its required declarations from one template. Derive names from the instance. Keep mandatory declarations outside generation-only branches. For a file placed with `min = 0`, put its first-write prompt inside `{% if scaffold | default(false) %}`. TM uses that signal when rendering an optional role. Test the parent scaffold with and without the role. Use the default `contains` for extensible files or `declarations` for an exact set. Scaffold in isolation. Leave domain-specific inputs, behavior, tests and wiring as named blanks. Use `compile_error!` for Rust blanks. Never invent dependencies, choose defaults or provide stubs such as `todo!()` or `unimplemented!()`. Verify that renaming a required declaration fails and a fresh render matches.
 - **Rule** — Check every discovered instance by placement, declaration and implemented contract. Report each missing input at its source with a specific remedy. Reject bypasses such as deleting a required slot, hiding an implementation behind an alias or using a dummy body. Avoid per-instance lists and exceptions.
 
+## Keep rules small
+
+Give each rule one observable obligation, one diagnostic and one remedy. Compose independent checks in a reusable spec. Put general style and enforcement there. A template owns the files, required declarations and blanks for its role.
+
+For tests, require the file, an active test and any required shared checker wiring separately. Use Rust traits for obligations shared by implementations. Run the suite and replays to check behavior. If equivalent code needs another branch for an assertion, helper or expected value, stop. Move the behavior into the executable suite. Prove the structural check rejects an omission and accepts equivalent spellings.
+
 ## Fast local checks and full verification
 
 **Run several fast cycles before compiling.** Group findings by cause. Split independent work across worktrees with one owner per change. Keep editing while slower checks run. A progress commit does not restart the full suite.
