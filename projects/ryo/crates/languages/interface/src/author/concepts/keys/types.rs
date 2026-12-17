@@ -72,19 +72,6 @@ pub struct RetainedKeyIndex<Class, Word> {
     pub(crate) state: KeyState,
 }
 
-impl<Class, Word> Default for RetainedKeyIndex<Class, Word> {
-    fn default() -> Self {
-        Self {
-            classes: Vec::new(),
-            words: Vec::new(),
-            records: Vec::new(),
-            buckets: FxHashMap::default(),
-            scratch: Vec::new(),
-            state: KeyState::default(),
-        }
-    }
-}
-
 /// Index into `RetainedKeyIndex::records`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct KeyRecordIndex(pub usize);

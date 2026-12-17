@@ -6,10 +6,10 @@ workload = "Select the observation context and look up a directory alongside a c
 producer = "The handwritten batch has one directory observation for web. Only its child has conflicting observations."
 
 [components]
-"language.project_inputs.context" = "src/project/service.rs"
+"language.project_inputs.context" = "src/author/concepts/project_context/service.rs"
 
 [entry_clocks]
-"language.project_inputs.context" = "ryo_language::project::service::ProjectService.context"
+"language.project_inputs.context" = "ryo_language::author::concepts::project_context::service::ProjectContextService.new"
 
 [operations]
 "language.project_inputs.context" = 1
@@ -19,7 +19,7 @@ producer = "The handwritten batch has one directory observation for web. Only it
 
 [[points]]
 operation = "language.project_inputs.context"
-point = "ryo_language::project::service::ProjectService.context"
+point = "ryo_language::author::concepts::project_context::service::ProjectContextService.new"
 calls = 1
 counts = {}
 

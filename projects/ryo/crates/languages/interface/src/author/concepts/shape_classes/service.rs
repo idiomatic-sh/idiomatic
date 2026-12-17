@@ -85,62 +85,6 @@ where
             KeyState::Fresh | KeyState::Partial => PreparedShapes::Partial,
         }
     }
-
-    /// Construct classes from descendants to ancestors, preserving partial states.
-    fn build_classes(
-        &mut self,
-        held: &mut RetainedKeyIndex<Position, ShapeWord>,
-        elements: &Elements,
-        count: Count,
-    ) {
-        let count = usize::from(count);
-        let missing = count.saturating_sub(held.classes.len());
-        if held.classes.try_reserve(missing).is_err() {
-            held.state = KeyState::Partial;
-            return;
-        }
-        held.classes.resize(count, None);
-        let token_bit = u16::from(Flags::TOKEN);
-        for raw in (0_usize..count).rev() {
-            let Ok(position) = u32::try_from(raw) else {
-                held.state = KeyState::Partial;
-                continue;
-            };
-            let at = Position::from(position);
-            if u16::from(self.reads.flags_at(elements, at)) & token_bit != 0_u16 {
-                continue;
-            }
-            held.scratch.clear();
-            let mut key = ShapeKey {
-                index: held,
-                growth: KeyGrowth::Whole,
-            };
-            let step = (self.build)(at, &mut key);
-            let growth = key.growth;
-            let class = match (step, growth) {
-                (ShapeStep::Skipped, KeyGrowth::Whole | KeyGrowth::Refused) => continue,
-                (ShapeStep::Unbuilt, KeyGrowth::Whole | KeyGrowth::Refused)
-                | (ShapeStep::Built, KeyGrowth::Refused) => {
-                    held.state = KeyState::Partial;
-                    continue;
-                }
-                (ShapeStep::SameAs(inner), KeyGrowth::Whole | KeyGrowth::Refused) => {
-                    usize::try_from(u32::from(inner))
-                        .map_or(None, |at| held.classes.get(at).copied().flatten())
-                }
-                (ShapeStep::Built, KeyGrowth::Whole) => match self.keys.intern_key(held, at) {
-                    InternedKey::Representative(class) => Some(class),
-                    InternedKey::Refused => None,
-                },
-            };
-            if let Some(slot) = held.classes.get_mut(raw) {
-                *slot = class;
-            }
-        }
-        if held.state == KeyState::Fresh {
-            held.state = KeyState::Complete;
-        }
-    }
 }
 impl<I, K, R, B> ShapeClassesServicePort for ShapeClassesService<I, K, R, B>
 where
@@ -159,7 +103,61 @@ where
             let start = self
                 .instruments
                 .enter(PointName::from(LanguagePoint::ShapeIndex));
-            self.build_classes(&mut index.0.borrow_mut(), elements, count);
+            {
+                let mut held = index.0.borrow_mut();
+                let held = &mut *held;
+                (|| {
+                    let count = usize::from(count);
+                    let missing = count.saturating_sub(held.classes.len());
+                    if held.classes.try_reserve(missing).is_err() {
+                        held.state = KeyState::Partial;
+                        return;
+                    }
+                    held.classes.resize(count, None);
+                    let token_bit = u16::from(Flags::TOKEN);
+                    for raw in (0_usize..count).rev() {
+                        let Ok(position) = u32::try_from(raw) else {
+                            held.state = KeyState::Partial;
+                            continue;
+                        };
+                        let at = Position::from(position);
+                        if u16::from(self.reads.flags_at(elements, at)) & token_bit != 0_u16 {
+                            continue;
+                        }
+                        held.scratch.clear();
+                        let mut key = ShapeKey {
+                            index: held,
+                            growth: KeyGrowth::Whole,
+                        };
+                        let step = (self.build)(at, &mut key);
+                        let growth = key.growth;
+                        let class = match (step, growth) {
+                            (ShapeStep::Skipped, KeyGrowth::Whole | KeyGrowth::Refused) => continue,
+                            (ShapeStep::Unbuilt, KeyGrowth::Whole | KeyGrowth::Refused)
+                            | (ShapeStep::Built, KeyGrowth::Refused) => {
+                                held.state = KeyState::Partial;
+                                continue;
+                            }
+                            (ShapeStep::SameAs(inner), KeyGrowth::Whole | KeyGrowth::Refused) => {
+                                usize::try_from(u32::from(inner))
+                                    .map_or(None, |at| held.classes.get(at).copied().flatten())
+                            }
+                            (ShapeStep::Built, KeyGrowth::Whole) => {
+                                match self.keys.intern_key(held, at) {
+                                    InternedKey::Representative(class) => Some(class),
+                                    InternedKey::Refused => None,
+                                }
+                            }
+                        };
+                        if let Some(slot) = held.classes.get_mut(raw) {
+                            *slot = class;
+                        }
+                    }
+                    if held.state == KeyState::Fresh {
+                        held.state = KeyState::Complete;
+                    }
+                })();
+            }
             self.instruments.leave(
                 start,
                 &[MeasurementCount {

@@ -1,12 +1,12 @@
 //! Data types for per-file symbol storage, place lookups, and decoded symbol text.
 
-use crate::author::types::{ByteSlice,Bytes, NameNote};
+use crate::author::types::{Bytes, NameNote};
 use hashbrown::HashTable;
 use ryo_relations::{
     cells::types::{NamePlace, TextHash},
     terms::types::Symbol,
 };
-use ryo_table::table::types::{CellWord, NameText, Offset};
+use ryo_table::table::types::{NameText, Offset};
 
 /// Outcome of resolving a cross-file or per-file `Name` to its stored `NamePlace`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -57,7 +57,7 @@ impl AsMut<SymbolsEngine> for Symbols {
 
 /// One 64-bit note word stored in per-file reader notes or word-stream codecs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct NoteWord(u64);
+pub(crate) struct NoteWord(pub(super) u64);
 
 impl From<u64> for NoteWord {
     #[inline]
@@ -70,13 +70,6 @@ impl From<NoteWord> for u64 {
     #[inline]
     fn from(word: NoteWord) -> Self {
         word.0
-    }
-}
-
-impl From<CellWord> for NoteWord {
-    #[inline]
-    fn from(word: CellWord) -> Self {
-        Self(u64::from(word))
     }
 }
 
@@ -119,29 +112,4 @@ pub(crate) struct SymbolsEngine {
     pub vocabulary: Vec<Symbol>,
     /// Places of names exported from the file.
     pub places: Vec<NamePlace>,
-}
-
-impl<'a> From<(ByteSlice<'a>, Offset, Offset)> for SymbolText<'a> {
-    fn from((source, start, end): (ByteSlice<'a>, Offset, Offset)) -> Self {
-        let source = <&[u8]>::from(source);
-        let (Ok(from), Ok(to)) = (
-            usize::try_from(u32::from(start)),
-            usize::try_from(u32::from(end)),
-        ) else {
-            return SymbolText::NoBytes;
-        };
-        match source.get(from..to).map(std::str::from_utf8) {
-            Some(Ok(spelling)) => SymbolText::Text(NameText::from(spelling)),
-            Some(Err(_)) => SymbolText::NotUtf8,
-            None => SymbolText::NoBytes,
-        }
-    }
-}
-impl<'a> From<SymbolText<'a>> for NameText<'a> {
-    fn from(source: SymbolText<'a>) -> Self {
-        match source {
-            SymbolText::Text(spelling) => spelling,
-            SymbolText::NoBytes | SymbolText::NotUtf8 => NameText::default(),
-        }
-    }
 }

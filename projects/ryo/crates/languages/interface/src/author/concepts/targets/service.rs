@@ -142,3 +142,10 @@ fn normalize(path: PathPart<'_>, out: &mut ResolvedTarget) {
         out.push_part(PathPart(part));
     }
 }
+
+impl From<String> for ResolvedTarget {
+    #[inline]
+    fn from(value: String) -> Self {
+        Self(ResolvedTargetText(value))
+    }
+}

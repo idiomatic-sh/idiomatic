@@ -1,4 +1,4 @@
-//! Behavioral checks for independently constructed inputs.
+//! Project inputs are selected once, worker inputs are independent per reader.
 use super::interface::ProjectServicePort;
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
 use crate::author::concepts::decoded::interface::DecodedServicePort as _;
@@ -14,125 +14,80 @@ use crate::author::concepts::shapes::types::{
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::concepts::{decoded, files, keys, project_context, shape_classes, shapes};
 use crate::author::types::ByteSlice;
+use crate::author::types::ProjectDependencies;
 use crate::author::types::{
     EntryObservation, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     SourcePath,
 };
 use crate::author::types_test::author_fixture;
-use instrumentation::Off;
 use ryo_table::table::types::Position;
+
+use instrumentation::Off;
 use std::cell::Cell;
+use std::sync::atomic::{AtomicU32, Ordering};
+
+/// Independent project and worker observations through both typed contracts.
+fn check(service: &impl ProjectServicePort<Off, Project: Fn() -> ProjectDependencies<u32, u32>>) {
+    let expected = ProjectDependencies {
+        files: 7,
+        context: 41,
+    };
+    assert_eq!(service.project(), expected);
+}
 
 #[test]
-fn selecting_one_project_input_never_constructs_its_sibling() {
-    let calls = Cell::new((0_u8, 0_u8));
-    let shape_calls = Cell::new(0_u8);
-    let decoder_calls = Cell::new(0_u8);
-    let binding = || {
-        super::factory::new(
-            Off,
-            |kit| {
-                let (count, other) = calls.get();
-                calls.set((count + 1, other));
-                files::factory::new(kit)
-            },
-            |kit| {
-                let (other, count) = calls.get();
-                calls.set((other, count + 1));
-                project_context::factory::new(kit)
-            },
-            |kit| {
-                shape_calls.set(shape_calls.get() + 1);
-                shapes::factory::new(kit, keys::factory::new(Off))
-            },
-            |kit| {
-                decoder_calls.set(decoder_calls.get() + 1);
-                decoded::factory::new(kit)
-            },
-            |_| "registered",
-        )
-    };
-
-    assert_eq!(binding().registration(), "registered");
-    let first = binding();
-    assert_eq!(calls.get(), (0, 0), "construct neither until selected");
-    let _classifier = first.files();
-    assert_eq!(calls.get(), (1, 0), "classification needs no context");
-    let _policy = binding().context();
-    assert_eq!(calls.get(), (1, 1), "context needs no classifier");
-    assert_eq!(shape_calls.get(), 0);
-    let _index = binding().shapes();
-    assert_eq!(decoder_calls.get(), 0);
-    let _decoder = binding().decoded();
-    assert_eq!(decoder_calls.get(), 1);
-    assert_eq!(shape_calls.get(), 1);
-    assert_eq!(calls.get(), (1, 1));
+fn reader_bindings_preserve_the_selected_roles() {
+    let projects = Cell::new(0_u32);
+    let next = AtomicU32::new(11);
+    let service = super::factory::new(
+        Off,
+        || {
+            projects.set(projects.get() + 1);
+            ProjectDependencies {
+                files: 7_u32,
+                context: 41_u32,
+            }
+        },
+        move |_| next.fetch_add(1, Ordering::Relaxed),
+    );
+    assert_eq!(projects.get(), 0);
+    check(&service);
+    let selected = service.into_worker();
+    assert_eq!((selected.worker)(selected.instruments), 11);
+    assert_eq!(projects.get(), 1);
 }
 
 #[test]
 fn selected_services_classify_manifests_resolve_observations_and_index_syntax() {
-    check(
-        super::factory::new(
-            Off,
-            files::factory::new,
-            project_context::factory::new,
-            |kit| shapes::factory::new(kit, keys::factory::new(Off)),
-            decoded::factory::new,
-            |_| "registered",
-        ),
-        super::factory::new(
-            Off,
-            files::factory::new,
-            project_context::factory::new,
-            |kit| shapes::factory::new(kit, keys::factory::new(Off)),
-            decoded::factory::new,
-            |_| "registered",
-        ),
-        super::factory::new(
-            Off,
-            files::factory::new,
-            project_context::factory::new,
-            |kit| shapes::factory::new(kit, keys::factory::new(Off)),
-            decoded::factory::new,
-            |_| "registered",
-        ),
-        super::factory::new(
-            Off,
-            files::factory::new,
-            project_context::factory::new,
-            |kit| shapes::factory::new(kit, keys::factory::new(Off)),
-            decoded::factory::new,
-            |_| "registered",
-        ),
-        super::factory::new(
-            Off,
-            files::factory::new,
-            project_context::factory::new,
-            |kit| shapes::factory::new(kit, keys::factory::new(Off)),
-            decoded::factory::new,
-            |_| "registered",
-        ),
+    let service = super::factory::new(
+        Off,
+        || ProjectDependencies {
+            files: files::factory::new(Off),
+            context: project_context::factory::new(Off),
+        },
+        |kit| {
+            (
+                shapes::factory::new(kit, keys::factory::new(Off)),
+                decoded::factory::new(kit),
+            )
+        },
     );
-}
-
-/// Each selection consumes its own binding and yields a usable project input.
-fn check(
-    registration: impl ProjectServicePort<Registration = &'static str>,
-    classifier: impl ProjectServicePort,
-    observations: impl ProjectServicePort,
-    syntax: impl ProjectServicePort,
-    decoder: impl ProjectServicePort,
-) {
+    let ProjectDependencies {
+        files: classifier,
+        context: observations,
+    } = service.project();
+    let selected = service.into_worker();
+    let (shape_svc, decoder) = (selected.worker)(selected.instruments);
     let mut buffer = FloatBuffer::default();
     let bits = FloatBits::from((-0.0_f64).to_bits());
     assert_eq!(
-        decoder.decoded().binary64_text(bits, &mut buffer),
+        decoder.binary64_text(bits, &mut buffer),
         ryo_table::table::types::NameText::from("-0.0")
     );
-    assert_eq!(registration.registration(), "registered");
+
     let elements = root_elements();
     let index = ShapeIndex::default();
-    let shape_svc = syntax.shapes();
+
     assert_eq!(
         shape_classes::factory::new(
             Off,
@@ -150,7 +105,6 @@ fn check(
     let names = [ManifestName::from("manifest.cfg")];
     assert_eq!(
         classifier
-            .files()
             .primary_role_from_manifests(SourcePath::from("pkg/manifest.cfg"), names.into_iter()),
         PrimaryFileRole::Configuration,
     );
@@ -161,7 +115,7 @@ fn check(
         state: ObservedEntryState::Directory,
     }]);
     assert_eq!(
-        observations.context().state(&batch, &path),
+        observations.state(&batch, &path),
         ObservedEntryState::Directory,
     );
 }

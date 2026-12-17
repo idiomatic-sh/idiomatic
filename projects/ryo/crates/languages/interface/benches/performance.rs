@@ -13,9 +13,9 @@ use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::{diagnostics, token_words};
 use ryo_language::author::types::{PrimaryFileRole, ProjectDependencies};
 use ryo_language::connection::concepts::fixed;
-use ryo_language::walk::concepts::bound_walk::concepts::walk_provider::interface::BoundWalkServicePort as _;
+use ryo_language::project::interface::ProjectServicePort;
+use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
 use ryo_language::walk::interface::WalkServicePort as _;
-use ryo_language::walk::concepts::walk_dependencies::interface::WalkDependenciesServicePort;
 use ryo_relations::catalog::types::Column;
 use ryo_replay::ComponentKit;
 use ryo_table::table::types::Count;
@@ -34,7 +34,6 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
 use ryo_language::author::concepts::targets::types::WrittenTarget;
 use ryo_language::author::types::{ByteSlice, SourcePath};
-use ryo_language::project::interface::ProjectServicePort as _;
 use ryo_language::walk::concepts::numbered::types::OrdinaryRegistration;
 use ryo_replay::{ReplayError, Suite};
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
@@ -173,10 +172,9 @@ fn replay() -> Result<(), ReplayError> {
     suite.run_with::<Binary64Replay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/negative_zero/case.toml"),
         |kit| {
-            crate::fixture_inputs::new(kit.at_point(
+            crate::fixture_inputs::decoded(kit.at_point(
                 "ryo_language::author::concepts::decoded::service::Binary64Writer.binary64_text",
             ))
-            .decoded()
         },
     )?;
     suite.run::<CompleteNameReplay<true>>(
@@ -347,7 +345,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
         }
         let (classed, distinct) = author::index_shapes_and_keys(&elements, &mut shapes, &mut keys);
         let target_svc = ryo_language::author::concepts::targets::factory::new(Off);
-        let decoded_svc = crate::fixture_inputs::new(Off).decoded();
+        let decoded_svc = crate::fixture_inputs::decoded(Off);
         let mut float_buf = FloatBuffer::default();
         let mut resolved_len = 0_usize;
         for idx in 0_usize..spans.len() {
@@ -641,35 +639,33 @@ where
     )
 }
 
-impl<const PROJECT:bool> BindingReplay<PROJECT>{
-/// Bind the manifest reader as a private constructor before requesting a worker.
-pub(crate) fn bound_roles<D, F, C, W>(service: D, path: &str) -> [PrimaryFileRole; 2]
-where
-    D: WalkDependenciesServicePort<ComponentKit>,
-    D::Project: Fn() -> ProjectDependencies<F, C>,
-    D::Worker: Fn(ComponentKit) -> W + Send + Sync + 'static,
-    F: FilesServicePort,
-    W: FilesServicePort + 'static,
-{
-    let project = service.project();
-    let selection = service.into_worker();
-    let bound = ryo_language::walk::concepts::bound_walk::factory::new(
-        selection.instruments,
-        selection.worker,
-        classify::<W>,
-    );
-    let worker = bound.parts();
-    [
-        classify(&project.files, path),
-        (worker.constructors)(&worker.roles, path),
-    ]
+impl<const PROJECT: bool> BindingReplay<PROJECT> {
+    /// Bind the manifest reader as a private constructor before requesting a worker.
+    pub(crate) fn bound_roles<D, F, C, W>(service: D, path: &str) -> [PrimaryFileRole; 2]
+    where
+        D: ProjectServicePort<ComponentKit>,
+        D::Project: Fn() -> ProjectDependencies<F, C>,
+        D::Worker: Fn(ComponentKit) -> W + Send + Sync + 'static,
+        F: FilesServicePort,
+        W: FilesServicePort + 'static,
+    {
+        let project = service.project();
+        let selection = service.into_worker();
+        let bound = ryo_language::walk::concepts::bound_walk::factory::new(
+            selection.instruments,
+            selection.worker,
+            classify::<W>,
+        );
+        let worker = bound.parts();
+        [
+            classify(&project.files, path),
+            (worker.constructors)(&worker.roles, path),
+        ]
+    }
 }
-
-}
-impl WalkRequestsKeyReplay{
-/// Select a typed key ordinal for the captured provider declaration.
-pub(crate) fn measure_key(kit: &ComponentKit, declared: &[Column], requested: Column) -> Count {
-    ryo_language::walk::factory::new(kit).key_ordinal(declared, requested)
-}
-
+impl WalkRequestsKeyReplay {
+    /// Select a typed key ordinal for the captured provider declaration.
+    pub(crate) fn measure_key(kit: &ComponentKit, declared: &[Column], requested: Column) -> Count {
+        ryo_language::walk::factory::new(kit).key_ordinal(declared, requested)
+    }
 }

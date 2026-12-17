@@ -1,112 +1,61 @@
-//! Bind one language dependency to the selected recorder.
+//! Registration inputs selected by the caller.
 use super::interface::ProjectServicePort;
-use crate::author::concepts::decoded::interface::DecodedServicePort;
-use crate::author::concepts::files::interface::FilesServicePort;
-use crate::author::concepts::project_context::interface::ProjectContextServicePort;
-use crate::author::concepts::shapes::interface::ShapesServicePort;
+use super::types::{WalkSelection,WorkerSelection};
+use crate::author::types::ProjectDependencies;
+
 use instrumentation::{Instruments, PointName};
 
-/// Typed, single-use binding of a project input to its caller’s recorder.
-///
-/// Only the observer is cloned. The selected constructor takes the original kit.
-pub(super) struct ProjectService<I, F, C, S, D, Registration> {
-    /// Recorder selected at the boundary.
-    kit: I,
-    /// Classifier constructor supplied by the root.
-    files: F,
-    /// Observation policy constructor supplied by the root.
-    context: C,
-    /// Shape index constructor supplied by the root.
-    shapes: S,
-    /// Constructor for decoded values.
-    decoded: D,
-    /// Application-selected provider registration.
-    registration: Registration,
+/// Keep the project selector only until the provider binds its worker components.
+pub(super) struct ProjectService<I, P, W> {
+    /// Kit shared by all workers of this registration.
+    instruments: I,
+    /// Project policy selected by the caller.
+    project_policy: P,
+    /// Worker inputs selected by the caller.
+    worker: W,
 }
 
-impl<I, F, C, S, D, Registration> ProjectService<I, F, C, S, D, Registration>
-where
-    I: Instruments,
-{
-    /// Bind the constructors before the caller requests a service.
-    pub(super) const fn new(
-        kit: I,
-        files: F,
-        context: C,
-        shapes: S,
-        decoded: D,
-        registration: Registration,
-    ) -> Self {
+impl<I: Instruments, P, W> ProjectService<I, P, W> {
+    /// Bind both independent policies at registration.
+    pub(super) const fn new(instruments: I, project: P, worker: W) -> Self {
         Self {
-            kit,
-            files,
-            context,
-            shapes,
-            decoded,
-            registration,
+            instruments,
+            project_policy: project,
+            worker,
         }
     }
 }
 
-impl<I, F, C, S, D, Registration, Binding, Files, Context, Index, Decoder> ProjectServicePort
-    for ProjectService<I, F, C, S, D, Registration>
-where
-    I: Instruments,
-    F: FnOnce(I) -> Files,
-    C: FnOnce(I) -> Context,
-    S: FnOnce(I) -> Index,
-    D: FnOnce(I) -> Decoder,
-    Decoder: DecodedServicePort + Clone + Send + Sync + 'static,
-    Registration: FnOnce(I) -> Binding,
-    Files: FilesServicePort + Send + Sync + 'static,
-    Context: ProjectContextServicePort + Send + Sync + 'static,
-    Index: ShapesServicePort + Send + Sync + 'static,
-{
-    type Registration = Binding;
-    fn registration(self) -> Self::Registration {
-        (self.registration)(self.kit)
+impl<I: Instruments, P, W> ProjectServicePort<I> for ProjectService<I, P, W> {
+    type Project = P;
+    type Worker = W;
+    fn into_worker(self) -> WorkerSelection<I, W> {
+        WorkerSelection {
+            instruments: self.instruments,
+            worker: self.worker,
+        }
     }
-    fn files(self) -> impl FilesServicePort + Send + Sync + 'static {
-        self.kit.clone().measure_leaf(
+    fn project<F, C>(&self) -> ProjectDependencies<F, C>
+    where
+        P: Fn() -> ProjectDependencies<F, C>,
+    {
+        self.instruments.measure_leaf(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(ProjectService.files)
+                stringify!(ProjectService.project)
             )),
-            || (self.files)(self.kit),
+            &self.project_policy,
         )
     }
+}
 
-    fn context(self) -> impl ProjectContextServicePort + Send + Sync + 'static {
-        self.kit.clone().measure_leaf(
-            PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ProjectService.context)
-            )),
-            || (self.context)(self.kit),
-        )
-    }
-
-    fn shapes(self) -> impl ShapesServicePort + Send + Sync + 'static {
-        self.kit.clone().measure_leaf(
-            PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ProjectService.shapes)
-            )),
-            || (self.shapes)(self.kit),
-        )
-    }
-
-    fn decoded(self) -> impl DecodedServicePort + Clone + Send + Sync + 'static {
-        self.kit.clone().measure_leaf(
-            PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(ProjectService.decoded)
-            )),
-            || (self.decoded)(self.kit),
-        )
+impl<I: Instruments> From<I> for WalkSelection<I, (), ()> {
+    fn from(instruments: I) -> Self {
+        Self {
+            instruments,
+            project: (),
+            worker: (),
+        }
     }
 }

@@ -8,7 +8,7 @@ use crate::subject::author::types::{
     ByteSlice, Bytes, FilePath, FixedNames, FixedWord, ObservedEntries, ObservedEntryState,
     ProjectSearchScope, SourcePath, SyntaxCompleteness, ToolMessage,
 };
-use crate::subject::connection::concepts::file_project::concepts::provider::interface::FileProjectServicePort as FileProject;
+use crate::subject::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use crate::subject::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::subject::connection::concepts::file_visit::types::ParsedFile;
 use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;

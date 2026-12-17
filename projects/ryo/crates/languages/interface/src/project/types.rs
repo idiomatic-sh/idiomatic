@@ -1,5 +1,5 @@
 //! Typed selection of a registration policy.
-use instrumentation::Instruments;
+
 
 /// Registration policy supplied to the language factory at the edge.
 #[derive(Clone, Debug)]
@@ -12,15 +12,7 @@ pub struct WalkSelection<I, P, W> {
     pub worker: W,
 }
 
-impl<I: Instruments> From<I> for WalkSelection<I, (), ()> {
-    fn from(instruments: I) -> Self {
-        Self {
-            instruments,
-            project: (),
-            worker: (),
-        }
-    }
-}
+
 
 /// Roles for a text parser and its relation readers.
 #[derive(Clone, Debug)]

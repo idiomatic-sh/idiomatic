@@ -1,4 +1,5 @@
 //! Intern a complete ordered batch on one worker.
+use ryo_table::table::types::NameText;
 use super::interface::TokenWordsServicePort;
 use super::types::TokenSpelling;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
@@ -48,5 +49,12 @@ impl<S: SymbolTableServicePort, I: Instruments> TokenWordsServicePort for TokenW
             }],
         );
         words
+    }
+}
+
+
+impl<'a> From<Option<NameText<'a>>> for TokenSpelling<'a> {
+    fn from(value: Option<NameText<'a>>) -> Self {
+        value.map_or(Self::Omitted, Self::Text)
     }
 }

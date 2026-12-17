@@ -42,7 +42,6 @@ use ryo_language::author::types::{
     ByteSlice, FilePath, ManifestName, NameNote, ObservedEntries, ObservedEntryState,
     PrimaryFileRole, SourcePath,
 };
-use ryo_language::project::interface::ProjectServicePort as _;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::cells::types::Flag;
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
@@ -126,7 +125,7 @@ pub(crate) fn index_shapes_and_keys(
     keys: &mut RetainedKeyIndex<Position, u32>,
 ) -> (u64, u64) {
     let reads = author_fixture::reads();
-    let shape_svc = crate::fixture_inputs::new(Off).shapes();
+    let shape_svc = crate::fixture_inputs::shapes(Off);
     let key_svc = ryo_language::author::concepts::keys::factory::new(Off);
 
     shape_svc.clear_shapes(shapes);
@@ -188,7 +187,7 @@ fn verify_file_elements(elements: &Elements, symbols: &mut Symbols, source: Byte
     let sym_svc = author_fixture::table();
     let name_svc = author_fixture::names();
     let note_svc = ryo_language::author::concepts::notes::factory::new(Off);
-    let decoded_svc = crate::fixture_inputs::new(Off).decoded();
+    let decoded_svc = crate::fixture_inputs::decoded(Off);
 
     let reports = reads.diagnostics(elements).count();
     let expected = usize::from(reads.diagnostic_count(elements));
@@ -278,7 +277,7 @@ fn exercise_file_services(
     let sym_svc = author_fixture::table();
     let note_svc = ryo_language::author::concepts::notes::factory::new(Off);
     let target_svc = ryo_language::author::concepts::targets::factory::new(Off);
-    let decoded_svc = crate::fixture_inputs::new(Off).decoded();
+    let decoded_svc = crate::fixture_inputs::decoded(Off);
     let flow_svc = ryo_language::author::concepts::flow::factory::new(Off);
     let source = ByteSlice::from(file.source.as_slice());
 
@@ -409,11 +408,11 @@ fn build_lossless_scratch(
 /// `SymbolTable::{clear_symbols,place_of}`, and `Trees`) on scratch buffers without altering
 /// oracle counts.
 fn exercise_author_contract_coverage(file: &FixtureFile) {
-    let decoded_svc = crate::fixture_inputs::new(Off).decoded();
+    let decoded_svc = crate::fixture_inputs::decoded(Off);
     let reads = author_fixture::reads();
-    let files_svc = crate::fixture_inputs::new(Off).files();
+    let files_svc = crate::fixture_inputs::files(Off);
     let name_svc = author_fixture::names();
-    let project_ctx = crate::fixture_inputs::new(Off).context();
+    let project_ctx = crate::fixture_inputs::context(Off);
     let sym_svc = author_fixture::table();
     let mut trees_svc = ryo_language::author::concepts::trees::factory::new(
         Off,
@@ -638,7 +637,7 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
         let point = if CLEAR {
             "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
         } else if SELECT {
-            "ryo_language::project::service::ProjectService.shapes"
+            "ryo_language::author::concepts::shapes::service::ShapesService.new"
         } else {
             "language.shapes.index"
         };
@@ -659,7 +658,7 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
     }
     fn run((elements, index, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let reads = author_fixture::reads();
-        let shapes = crate::fixture_inputs::new(kit.clone()).shapes();
+        let shapes = crate::fixture_inputs::shapes(kit.clone());
         if CLEAR {
             shapes.clear_shapes(index);
         }

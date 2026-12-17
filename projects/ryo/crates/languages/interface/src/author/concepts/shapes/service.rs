@@ -4,6 +4,7 @@ use super::types::{KeyGrowth, ShapeClass, ShapeClasses, ShapeIndex, ShapeKey};
 use crate::author::concepts::keys::interface::KeysServicePort;
 use crate::author::concepts::keys::types::{KeyWordPush, ShapeWord};
 use instrumentation::Instruments;
+use instrumentation::PointName;
 use ryo_table::table::types::Position;
 /// Policy for reading and building expression classes.
 pub(super) struct ShapesService<I, K> {
@@ -13,8 +14,15 @@ pub(super) struct ShapesService<I, K> {
     keys: K,
 }
 impl<I: Instruments, K: KeysServicePort> ShapesService<I, K> {
-    pub(super) const fn new(instruments: I, keys: K) -> Self {
-        Self { instruments, keys }
+    pub(super) fn new(instruments: I, keys: K) -> Self {
+        instruments.clone().measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ShapesService.new)
+            )),
+            || Self { instruments, keys },
+        )
     }
 }
 impl<I: Instruments, K: KeysServicePort> ShapesServicePort for ShapesService<I, K> {

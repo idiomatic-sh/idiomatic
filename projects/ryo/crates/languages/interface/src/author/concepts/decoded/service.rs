@@ -56,8 +56,15 @@ pub(super) struct DecodedService<I: Instruments> {
 
 impl<I: Instruments> DecodedService<I> {
     /// Bind the recorder once before reading any file.
-    pub(super) const fn new(instruments: I) -> Self {
-        Self { instruments }
+    pub(super) fn new(instruments: I) -> Self {
+        instruments.clone().measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DecodedService.new)
+            )),
+            || Self { instruments },
+        )
     }
 }
 
@@ -293,4 +300,11 @@ fn prefixed_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         }
     }
     Flag::Raised
+}
+
+impl Default for FloatBuffer {
+    #[inline]
+    fn default() -> Self {
+        Self([0_u8; FLOAT_TEXT_CAPACITY])
+    }
 }

@@ -31,7 +31,6 @@ use crate::author::types_test::author_fixture;
 use super::interface::AuthorServicePort;
 use crate::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
 use crate::author::concepts::shapes::interface::ShapesServicePort as _;
-use crate::project::interface::ProjectServicePort as _;
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -89,8 +88,7 @@ fn author_components_share_tree_symbols_and_names() {
     let mut float_buf = FloatBuffer::default();
     assert_eq!(
         <&str>::from(
-            crate::author::types_test::fixture_inputs::new(Off)
-                .decoded()
+            crate::author::types_test::fixture_inputs::decoded(Off)
                 .binary64_text(FloatBits::from(2.0_f64.to_bits()), &mut float_buf)
         ),
         "2.0",
@@ -135,8 +133,7 @@ fn author_components_share_tree_symbols_and_names() {
         "shapes prepares complete tree"
     );
     drop(prepared);
-    crate::author::types_test::fixture_inputs::new(Off)
-        .shapes()
+    crate::author::types_test::fixture_inputs::shapes(Off)
         .clear_shapes(&mut shapes);
     assert_eq!(shapes, ShapeIndex::default());
 

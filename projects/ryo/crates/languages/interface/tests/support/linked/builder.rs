@@ -3,8 +3,7 @@ use crate::language_capture;
 use crate::linked_fake::MANIFEST_NAMES;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::types::{FilePath, PrimaryFileRole, ProjectDependencies, SourcePath};
-use ryo_language::project::interface::ProjectServicePort as _;
-use ryo_language::walk::concepts::walk_dependencies::types::WalkSelection;
+
 use ryo_replay::{
     Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
     ReplayCase, ReplayError,
@@ -44,7 +43,7 @@ impl<const MANIFEST: bool, const SELECT: bool> ReplayCase<RecordingKit>
             _ => return Err(ReplayError::new("invalid expected role")),
         };
         let point = if SELECT {
-            "ryo_language::project::service::ProjectService.files"
+            "ryo_language::author::concepts::files::service::FilesService.new"
         } else {
             "ryo_language::author::concepts::files::service::FilesService.primary_role_from_manifests"
         };
@@ -54,12 +53,10 @@ impl<const MANIFEST: bool, const SELECT: bool> ReplayCase<RecordingKit>
         })
     }
     fn run((path, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        crate::fixture_inputs::new(kit.clone())
-            .files()
-            .primary_role_from_manifests(
-                SourcePath::from(path.as_str()),
-                MANIFEST_NAMES.iter().copied(),
-            )
+        crate::fixture_inputs::files(kit.clone()).primary_role_from_manifests(
+            SourcePath::from(path.as_str()),
+            MANIFEST_NAMES.iter().copied(),
+        )
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
@@ -131,24 +128,25 @@ impl<const PROJECT: bool> ReplayCase<RecordingKit> for BindingReplay<PROJECT> {
         Ok(Preparation {
             prepared: (
                 path.to_owned(),
-                kit.at_point(
-                    if PROJECT{"ryo_language::walk::concepts::walk_dependencies::service::WalkDependenciesService.project"}else{"ryo_language::walk::concepts::bound_walk::service::BoundWalkService.parts"},
-                ),
+                kit.at_point(if PROJECT {
+                    "ryo_language::project::service::ProjectService.project"
+                } else {
+                    "ryo_language::walk::concepts::bound_walk::service::BoundWalkService.parts"
+                }),
             ),
             expected,
         })
     }
 
     fn run((path, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let service = crate::fixture_inputs::register(WalkSelection {
-            instruments: kit.clone(),
-            project: || ProjectDependencies {
-                files: crate::fixture_inputs::new(kit.clone()).files(),
-                context: crate::fixture_inputs::new(kit.clone()).context(),
+        let service = ryo_language::factory::new(
+            kit.clone(),
+            || ProjectDependencies {
+                files: crate::fixture_inputs::files(kit.clone()),
+                context: crate::fixture_inputs::context(kit.clone()),
             },
-            worker: |recorder: ComponentKit| crate::fixture_inputs::new(recorder).files(),
-        })
-        .registration();
+            |recorder: ComponentKit| crate::fixture_inputs::files(recorder),
+        );
         Self::bound_roles(service, path)
     }
 

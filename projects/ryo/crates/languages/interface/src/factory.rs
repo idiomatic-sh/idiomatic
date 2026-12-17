@@ -1,27 +1,16 @@
-//! Bind the selected constructors without constructing an unused sibling.
+//! Compose one language's project and worker construction policies.
 use crate::project::interface::ProjectServicePort;
 
-use crate::author::concepts::decoded::interface::DecodedServicePort;
-use crate::author::concepts::files::interface::FilesServicePort;
-use crate::author::concepts::project_context::interface::ProjectContextServicePort;
-use crate::author::concepts::shapes::interface::ShapesServicePort;
 use instrumentation::Instruments;
 
-/// Only the constructor chosen by the caller will consume the kit.
-pub fn new<I, F, C, S, D, R>(
-    kit: I,
-    files: impl FnOnce(I) -> F,
-    context: impl FnOnce(I) -> C,
-    shapes: impl FnOnce(I) -> S,
-    decoded: impl FnOnce(I) -> D,
-    registration: impl FnOnce(I) -> R,
-) -> impl ProjectServicePort<Registration = R>
+/// Bind independently selected project and worker inputs to the registration kit.
+pub fn new<I, P, W>(
+    instruments: I,
+    project: P,
+    worker: W,
+) -> impl ProjectServicePort<I, Project = P, Worker = W>
 where
     I: Instruments,
-    F: FilesServicePort + Send + Sync + 'static,
-    C: ProjectContextServicePort + Send + Sync + 'static,
-    D: DecodedServicePort + Clone + Send + Sync + 'static,
-    S: ShapesServicePort + Send + Sync + 'static,
 {
-    crate::project::factory::new(kit, files, context, shapes, decoded, registration)
+    crate::project::factory::new(instruments, project, worker)
 }

@@ -44,38 +44,6 @@ where
             build,
         }
     }
-    /// Visit children before their parents.
-    fn assign_classes(&mut self, count: Count) -> Option<()> {
-        let index = &mut *self.index;
-        let classes = &mut *self.classes;
-        let count = usize::from(count);
-        if u32::try_from(count.saturating_sub(1)).is_err() || classes.try_reserve(count).is_err() {
-            return None;
-        }
-        classes.resize(count, StructuralKeySlot::Skipped);
-        for raw in (0..count).rev() {
-            let Ok(position) = u32::try_from(raw) else {
-                return None;
-            };
-            let at = Position::from(position);
-            index.scratch.clear();
-            let action = (self.build)(at, index, classes);
-            if index.state == KeyState::Partial {
-                return None;
-            }
-            match action {
-                KeyStep::Skipped => {}
-                KeyStep::Refused => return None,
-                KeyStep::Built => {
-                    *classes.get_mut(raw)? = match self.keys.intern_key(index, at) {
-                        InternedKey::Representative(rep) => StructuralKeySlot::Class(rep),
-                        InternedKey::Refused => return None,
-                    }
-                }
-            }
-        }
-        Some(())
-    }
 }
 impl<I, K, Word, B> KeyClassesServicePort for KeyClassesService<'_, I, K, Word, B>
 where
@@ -90,7 +58,40 @@ where
             .enter(PointName::from(LanguagePoint::KeyClasses));
         self.keys.clear_keys(self.index);
         self.classes.clear();
-        let result = if self.assign_classes(count).is_some() {
+        let assigned = (|| -> Option<()> {
+            let index = &mut *self.index;
+            let classes = &mut *self.classes;
+            let count = usize::from(count);
+            if u32::try_from(count.saturating_sub(1)).is_err()
+                || classes.try_reserve(count).is_err()
+            {
+                return None;
+            }
+            classes.resize(count, StructuralKeySlot::Skipped);
+            for raw in (0..count).rev() {
+                let Ok(position) = u32::try_from(raw) else {
+                    return None;
+                };
+                let at = Position::from(position);
+                index.scratch.clear();
+                let action = (self.build)(at, index, classes);
+                if index.state == KeyState::Partial {
+                    return None;
+                }
+                match action {
+                    KeyStep::Skipped => {}
+                    KeyStep::Refused => return None,
+                    KeyStep::Built => {
+                        *classes.get_mut(raw)? = match self.keys.intern_key(index, at) {
+                            InternedKey::Representative(rep) => StructuralKeySlot::Class(rep),
+                            InternedKey::Refused => return None,
+                        }
+                    }
+                }
+            }
+            Some(())
+        })();
+        let result = if assigned.is_some() {
             self.index.state = KeyState::Complete;
             KeyBatch::Complete
         } else {

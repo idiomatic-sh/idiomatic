@@ -4,37 +4,6 @@
 use ryo_table::table::types::NameText;
 use std::sync::Arc;
 
-/// Implements bidirectional `From` conversions for a single-field tuple wrapper.
-macro_rules! impl_from_pair {
-    ($wrapper:ident, $inner:ty) => {
-        impl From<$inner> for $wrapper {
-            #[inline]
-            fn from(value: $inner) -> Self {
-                Self(value)
-            }
-        }
-        impl From<$wrapper> for $inner {
-            #[inline]
-            fn from(value: $wrapper) -> Self {
-                value.0
-            }
-        }
-    };
-}
-
-/// Implements `AsRef<str>` and bidirectional `From<String>` for an owned string newtype.
-macro_rules! impl_owned_text {
-    ($wrapper:ident) => {
-        impl AsRef<str> for $wrapper {
-            #[inline]
-            fn as_ref(&self) -> &str {
-                &self.0
-            }
-        }
-        impl_from_pair!($wrapper, String);
-    };
-}
-
 /// A borrowed slice of source or note bytes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ByteSlice<'a>(&'a [u8]);
@@ -57,13 +26,31 @@ impl<'a> From<ByteSlice<'a>> for &'a [u8] {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Bytes(pub(super) Vec<u8>);
 
-impl_from_pair!(Bytes, Vec<u8>);
+impl From<Vec<u8>> for Bytes {
+    fn from(value: Vec<u8>) -> Self {
+        Self(value)
+    }
+}
+impl From<Bytes> for Vec<u8> {
+    fn from(value: Bytes) -> Self {
+        value.0
+    }
+}
 
 /// A 32-bit note word attached to a symbol in a file's `Symbols`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NameNote(pub(super) u32);
 
-impl_from_pair!(NameNote, u32);
+impl From<u32> for NameNote {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+impl From<NameNote> for u32 {
+    fn from(value: NameNote) -> Self {
+        value.0
+    }
+}
 
 /// A repository-relative file path borrowed from the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -94,13 +81,36 @@ impl<'a> From<SourcePath<'a>> for &'a str {
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct FilePath(String);
 
-impl_owned_text!(FilePath);
+impl AsRef<str> for FilePath {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+impl From<String> for FilePath {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+impl From<FilePath> for String {
+    fn from(value: FilePath) -> Self {
+        value.0
+    }
+}
 
 /// The basename of a manifest file recognized by a language's project reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct ManifestName(pub(super) &'static str);
 
-impl_from_pair!(ManifestName, &'static str);
+impl From<&'static str> for ManifestName {
+    fn from(value: &'static str) -> Self {
+        Self(value)
+    }
+}
+impl From<ManifestName> for &'static str {
+    fn from(value: ManifestName) -> Self {
+        value.0
+    }
+}
 
 /// Which language operation owns an explicitly requested primary file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -185,7 +195,21 @@ pub enum ProjectSearchScope {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct RootPath(String);
 
-impl_owned_text!(RootPath);
+impl AsRef<str> for RootPath {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+impl From<String> for RootPath {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+impl From<RootPath> for String {
+    fn from(value: RootPath) -> Self {
+        value.0
+    }
+}
 
 /// Whether the repository comes from disk or a host-provided in-memory snapshot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -200,7 +224,16 @@ pub enum Repository {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DependencyFingerprint(u128);
 
-impl_from_pair!(DependencyFingerprint, u128);
+impl From<u128> for DependencyFingerprint {
+    fn from(value: u128) -> Self {
+        Self(value)
+    }
+}
+impl From<DependencyFingerprint> for u128 {
+    fn from(value: DependencyFingerprint) -> Self {
+        value.0
+    }
+}
 
 /// Whether a consulted project dependency was present with a digest or missing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -224,19 +257,51 @@ pub struct ProjectDependency {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ToolMessage(String);
 
-impl_owned_text!(ToolMessage);
+impl AsRef<str> for ToolMessage {
+    fn as_ref(&self) -> &str {
+        &self.0
+    }
+}
+impl From<String> for ToolMessage {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+impl From<ToolMessage> for String {
+    fn from(value: ToolMessage) -> Self {
+        value.0
+    }
+}
 
 /// Static explanatory sentence for a contract refusal or unavailable capability.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Why(pub(super) &'static str);
 
-impl_from_pair!(Why, &'static str);
+impl From<&'static str> for Why {
+    fn from(value: &'static str) -> Self {
+        Self(value)
+    }
+}
+impl From<Why> for &'static str {
+    fn from(value: Why) -> Self {
+        value.0
+    }
+}
 
 /// Zero-based place handle into a language's fixed names (`WalkVocabulary::fixed`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FixedWord(pub(super) u32);
 
-impl_from_pair!(FixedWord, u32);
+impl From<u32> for FixedWord {
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+impl From<FixedWord> for u32 {
+    fn from(value: FixedWord) -> Self {
+        value.0
+    }
+}
 
 /// Fixed word spellings declared by a language's vocabulary.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -255,29 +320,12 @@ pub enum SyntaxCompleteness {
 /// Owned byte buffer backing `Bytes` mutations inside `ryo_language`.
 type ByteBuffer = Vec<u8>;
 
-impl<'a> From<&'a Bytes> for ByteSlice<'a> {
-    fn from(bytes: &'a Bytes) -> Self {
-        ByteSlice::from(bytes.0.as_slice())
-    }
-}
-impl AsRef<[u8]> for Bytes {
-    fn as_ref(&self) -> &[u8] {
-        self.0.as_slice()
-    }
-}
 impl AsMut<ByteBuffer> for Bytes {
     fn as_mut(&mut self) -> &mut ByteBuffer {
         &mut self.0
     }
 }
 
-impl From<Vec<EntryObservation>> for ObservedEntries {
-    /// Sorts `entries` stably by path (retaining duplicate paths and their relative order).
-    fn from(mut entries: Vec<EntryObservation>) -> Self {
-        entries.sort_by(|left, right| left.path.cmp(&right.path));
-        Self(Arc::from(entries))
-    }
-}
 impl AsRef<[EntryObservation]> for ObservedEntries {
     fn as_ref(&self) -> &[EntryObservation] {
         &self.0

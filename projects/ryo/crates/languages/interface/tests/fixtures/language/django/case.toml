@@ -66,12 +66,12 @@ sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 [entry_clocks]
 "language.shapes.clear" = "ryo_language::author::concepts::shapes::service::ShapesService.clear_shapes"
 "language.keys.clear" = "ryo_language::author::concepts::keys::service::KeysService.clear_keys"
-"language.project_inputs.shapes" = "ryo_language::project::service::ProjectService.shapes"
+"language.project_inputs.shapes" = "ryo_language::author::concepts::shapes::service::ShapesService.new"
 
 [components]
 "language.shapes.clear" = "src/author/concepts/shapes/service.rs"
 "language.keys.clear" = "src/author/concepts/keys/service.rs"
-"language.project_inputs.shapes" = "src/project/service.rs"
+"language.project_inputs.shapes" = "src/author/concepts/shapes/service.rs"
 "language.project.append" = "src/project/concepts/project_entry/service.rs"
 "language.keys.classify" = "src/author/concepts/key_classes/service.rs"
 "language.shapes.index" = "src/author/concepts/shape_classes/service.rs"
@@ -453,7 +453,7 @@ counts = { entries = 3 }
 
 [[points]]
 operation = "language.project_inputs.shapes"
-point = "ryo_language::project::service::ProjectService.shapes"
+point = "ryo_language::author::concepts::shapes::service::ShapesService.new"
 calls = 1
 counts = {}
 

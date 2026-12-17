@@ -8,8 +8,3 @@ pub enum TokenSpelling<'a> {
     /// Borrowed source text.
     Text(NameText<'a>),
 }
-impl<'a> From<Option<NameText<'a>>> for TokenSpelling<'a> {
-    fn from(value: Option<NameText<'a>>) -> Self {
-        value.map_or(Self::Omitted, Self::Text)
-    }
-}

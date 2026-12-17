@@ -4,7 +4,6 @@ use instrumentation::Off;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
 use ryo_language::author::types::{ManifestName, PrimaryFileRole, ProjectDependencies, SourcePath};
-use ryo_language::project::interface::ProjectServicePort as _;
 
 struct SourceOnly;
 

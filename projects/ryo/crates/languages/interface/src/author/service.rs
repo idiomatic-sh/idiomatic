@@ -1,4 +1,9 @@
 //! Freeze validated names into the worker's shared base dictionary.
+use = "discarding the decoded name note drops the word"]
+    pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
+        Self(u32::from_le_bytes(bytes))
+    }
+}
 use super::interface::AuthorServicePort;
 use crate::author::schema::CheckedNames;
 use crate::author::types::{FixedWord, ManifestName, NameNote, Why};
@@ -69,11 +74,7 @@ const EMPTY_STR: &str = match core::str::from_utf8(&[]) {
 impl NameNote {
     /// Constructs a `NameNote` from its four little-endian bytes.
     #[inline]
-    #[must_use = "discarding the decoded name note drops the word"]
-    pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
-        Self(u32::from_le_bytes(bytes))
-    }
-}
+    #[must_
 impl ManifestName {
     /// Constructs a `ManifestName` from a static UTF-8 byte literal.
     ///
@@ -117,5 +118,25 @@ impl FixedWord {
     #[must_use = "discarding the fixed word drops the handle"]
     pub const fn from_le_bytes(bytes: LeWordBytes) -> Self {
         Self(u32::from_le_bytes(bytes))
+    }
+}
+
+use super::types::{ByteSlice, Bytes, EntryObservation, ObservedEntries};
+use std::sync::Arc;
+impl<'a> From<&'a Bytes> for ByteSlice<'a> {
+    fn from(bytes: &'a Bytes) -> Self {
+        ByteSlice::from(bytes.0.as_slice())
+    }
+}
+impl AsRef<[u8]> for Bytes {
+    fn as_ref(&self) -> &[u8] {
+        self.0.as_slice()
+    }
+}
+impl From<Vec<EntryObservation>> for ObservedEntries {
+    /// Sorts `entries` stably by path (retaining duplicate paths and their relative order).
+    fn from(mut entries: Vec<EntryObservation>) -> Self {
+        entries.sort_by(|left, right| left.path.cmp(&right.path));
+        Self(Arc::from(entries))
     }
 }

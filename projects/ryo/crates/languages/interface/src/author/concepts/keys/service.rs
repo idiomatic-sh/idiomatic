@@ -1,5 +1,6 @@
 //! Worker-bound structural key interning.
 
+use rustc_hash::FxHashMap;
 use super::interface::KeysServicePort;
 use super::types::{
     InternedKey, KeyBucketLink, KeyDigest, KeyRecord, KeyRecordIndex, KeyState, KeyWordIndex,
@@ -161,4 +162,18 @@ where
     });
     let _previous_head = index.buckets.insert(digest, place);
     InternedKey::Representative(at)
+}
+
+
+impl<Class, Word> Default for RetainedKeyIndex<Class, Word> {
+    fn default() -> Self {
+        Self {
+            classes: Vec::new(),
+            words: Vec::new(),
+            records: Vec::new(),
+            buckets: FxHashMap::default(),
+            scratch: Vec::new(),
+            state: KeyState::default(),
+        }
+    }
 }

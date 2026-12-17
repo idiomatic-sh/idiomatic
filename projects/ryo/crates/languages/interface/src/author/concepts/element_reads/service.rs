@@ -207,3 +207,33 @@ fn listed(found: &Diagnostics) -> impl Iterator<Item = Diagnostic<'_>> {
 pub(super) fn listed_reports(found: &Diagnostics) -> impl Iterator<Item = Diagnostic<'_>> {
     listed(found)
 }
+
+impl Iterator for Children<'_> {
+    type Item = Position;
+
+    fn next(&mut self) -> Option<Position> {
+        if self.state == ChildCursorState::Exhausted || self.next > self.last {
+            self.state = ChildCursorState::Exhausted;
+            return None;
+        }
+        let child = self.next;
+        let Ok(slot) = usize::try_from(u32::from(child)) else {
+            return None;
+        };
+        let size = *self.elements.as_ref().size.values.get(slot)?;
+        let step = u32::from(size).checked_add(1_u32);
+        match step.and_then(|delta| u32::from(child).checked_add(delta)) {
+            Some(following) => self.next = Position::from(following),
+            None => self.state = ChildCursorState::Exhausted,
+        }
+        Some(child)
+    }
+}
+impl<T> Default for Numbers<T> {
+    fn default() -> Self {
+        Self {
+            values: Vec::new(),
+            added: Count::from(0_usize),
+        }
+    }
+}
