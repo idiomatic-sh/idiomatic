@@ -44,6 +44,8 @@ rules = [
   { rule = "idiomatic.arch/behavior-implementation-name@0.1.1", include = ["crates/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/tests/**", "**/tests.rs", "**/fixtures/**", "**/fixtures.rs", "**/cases.rs", "**/acceptance.rs"], params = { sdk-roles = [
     { path = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort", role = "WalkUseCase" },
     { path = "ryo_language::project::concepts::provider::interface::ProviderServicePort", role = "ProjectUseCase" },
+    # Only the implementation name check recognizes the additional capability.
+    # The executable role below still requires ProviderServicePort.
     { path = "ryo_language::project::concepts::provider::interface::PerFileServicePort", role = "ProjectUseCase" },
     { path = "ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort", role = "SyntaxOutboundPort" },
   ] }, description = "Check the concrete owner of a behavior contract independently of whether its name already looks like a dependency." },
@@ -1101,6 +1103,7 @@ then.findings = [
 [[scenarios]]
 id = "per-file-is-a-project-capability"
 scenario = "The project entry may implement the SDK's per-file capability. The capability alone cannot replace the main project contract. Other traits with the same name retain their service role."
+given.files.'crates/languages/adapters/grouped/src/inbound/use_cases/project/use_case.rs' = 'use ryo_language::project::concepts::provider::interface::ProviderServicePort; struct ProjectUseCaseImpl; impl ProviderServicePort for ProjectUseCaseImpl {}'
 given.files.'crates/languages/adapters/full/src/inbound/use_cases/project/use_case.rs' = '''
 use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::project::concepts::provider::interface::PerFileServicePort as FileReader;
