@@ -1094,10 +1094,12 @@ impl CheckUseCaseImpl {
         inputs: &Inputs,
         kept: &mut Checked,
     ) -> Result<Option<Report>, CheckError> {
-        if kept.files.is_empty() {
-            return Ok(None);
-        }
-        let Ok(packages) = self.packages(inputs) else {
+        let packages = if kept.files.is_empty() {
+            None
+        } else {
+            self.packages(inputs).ok() // ignore: idiomatic.arch/no-ok-on-result - packages that do not resolve leave no kept answer to reuse: the check runs, and resolving them there reports why
+        };
+        let Some(packages) = packages else {
             return Ok(None);
         };
         let Some(read) = kept
