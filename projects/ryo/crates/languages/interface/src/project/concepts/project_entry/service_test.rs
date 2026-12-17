@@ -1,6 +1,5 @@
 //! Tests for project entry collection, `absent`, `reads_manifests`, and the `reads!` macro.
-use super::interface::ProjectEntryServicePort;
-use super::service;
+use super::interface::{CollectServicePort, EntryWriter, ProjectEntryServicePort};
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
@@ -8,12 +7,12 @@ use crate::author::types::{
 };
 use crate::author::types::{FilePath, ProjectEntries};
 use crate::author::types_test::author_fixture;
+use crate::connection::concepts::manifest::types::Support;
 use crate::connection::concepts::manifest::types::{ManifestInput, ProjectRequest, SupportAnswer};
-use crate::connection::concepts::manifest::types::{ManifestItem as _, ManifestSink};
+use crate::connection::concepts::manifest::types::{ManifestItem, ManifestSink};
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
-use crate::project::concepts::linked::interface::ManifestRoute;
-use crate::project::concepts::linked::types::ManifestDispatcher;
-use crate::project::interface::ProjectEntrySource;
+use crate::project::concepts::project_entry::interface::ProjectEntrySource;
+use core::marker::PhantomData;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
@@ -50,8 +49,8 @@ crate::reads! {
 
 #[test]
 fn reads_macro_filters_rows_and_emits_partials() {
-    let support = service::reads_manifests::<FilteredMembers, Off>();
-    let SupportAnswer::Reads(reader) = support.as_answer() else {
+    let support = Support::from(PhantomData::<(FilteredMembers, Off)>);
+    let SupportAnswer::Reads(reader) = <&SupportAnswer<_>>::from(&support) else {
         panic!("reads_manifests must produce Reads");
     };
     let root = RootPath::from("/repo".to_owned());
@@ -86,10 +85,10 @@ fn reads_macro_filters_rows_and_emits_partials() {
         derived: &derived,
     };
     let mut symbols = Symbols::default();
-    let mut actual = ProjectFileRows::new();
+    let mut actual = ProjectFileRows::default();
     (reader.read)(&Off, &input, &mut symbols, ManifestSink::from(&mut actual));
 
-    let mut expected = ProjectFileRows::new();
+    let mut expected = ProjectFileRows::default();
     expected.write(WorkspaceMemberRow {
         workspace: FileId::from(1_u32),
         package: FileId::from(3_u32),
@@ -158,26 +157,21 @@ fn reader_delivers_each_write_to_a_borrowed_sink_before_continuing() {
             wanted: &[],
         },
     };
-    ManifestRoute::<StreamingMembers, _, _, _>::emit(
-        &ManifestDispatcher::new(Off),
-        &StreamingMembers::READER,
-        |reader| {
-            (reader.read)(
-                &Off,
-                &input,
-                &mut Symbols::default(),
-                ManifestSink::from(&mut BorrowedSink(&delivered)),
-            );
-        },
+    let reader = <StreamingMembers as ManifestItem<Off, BorrowedSink<'_>>>::READER;
+    (reader.read)(
+        &Off,
+        &input,
+        &mut Symbols::default(),
+        ManifestSink::from(&mut BorrowedSink(&delivered)),
     );
     assert_eq!(delivered.load(Ordering::Relaxed), 3);
 }
 
 #[test]
 fn absent_preserves_cause() {
-    let support = service::absent::<()>(AbsenceCause::NoManifests);
+    let support = Support::<()>::from(AbsenceCause::NoManifests);
     assert_eq!(
-        support.as_answer(),
+        <&SupportAnswer<_>>::from(&support),
         &SupportAnswer::NotInThisLanguage(AbsenceCause::NoManifests),
         "absent wraps the supplied AbsenceCause"
     );
@@ -233,8 +227,8 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
     assert_eq!(SymbolModelItem::read(), 1_usize, "user read does not clash");
     assert_eq!(SymbolModelItem::rows(), 2_usize, "user rows does not clash");
 
-    let support = service::reads_manifests::<SymbolModelItem, Off>();
-    let SupportAnswer::Reads(reader) = support.as_answer() else {
+    let support = Support::from(PhantomData::<(SymbolModelItem, Off)>);
+    let SupportAnswer::Reads(reader) = <&SupportAnswer<_>>::from(&support) else {
         panic!("reads_manifests must produce Reads");
     };
     let root = RootPath::from("/repo".to_owned());
@@ -258,10 +252,10 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
         derived: &derived,
     };
     let mut symbols = Symbols::default();
-    let mut actual = ProjectFileRows::new();
+    let mut actual = ProjectFileRows::default();
     (reader.read)(&Off, &input, &mut symbols, ManifestSink::from(&mut actual));
 
-    let mut expected = ProjectFileRows::new();
+    let mut expected = ProjectFileRows::default();
     expected.write(WorkspaceMemberRow {
         workspace: FileId::from(4_u32),
         package: FileId::from(9_u32),
@@ -270,11 +264,13 @@ fn reads_macro_binds_symbols_in_model_expr_and_avoids_method_name_clash() {
 }
 
 /// Verify that only a selected writer runs and its paths follow all existing entries.
-fn check(
-    collector: &impl ProjectEntryServicePort,
+fn check<S: ProjectEntryServicePort>(
+    service: &S,
     calls: &Cell<usize>,
-    absent: &impl ProjectEntryServicePort,
+    append: EntryWriter<Cell<usize>>,
 ) {
+    let collector = S::Collector::from((service, ProjectEntrySource::Provider(calls, append)));
+    let absent = S::Collector::from((service, ProjectEntrySource::<FilePath>::Absent));
     let prior = FilePath::from("prior".to_owned());
     let files = [FilePath::from("new".to_owned())];
     let request = ProjectRequest {
@@ -307,11 +303,7 @@ fn project_entries_preserve_prior_paths_and_count_only_provider_writes() {
         out.0.extend_from_slice(input.files);
         out.0.push(FilePath::from("prior".to_owned()));
     };
-    check(
-        &super::factory::new(&kit, ProjectEntrySource::Provider(&calls, append)),
-        &calls,
-        &super::factory::new(&kit, ProjectEntrySource::<FilePath>::Absent),
-    );
+    check(&super::factory::new(kit.clone()), &calls, append);
     let snapshot = kit.snapshot().expect("entry writer closed");
     let point = &snapshot.threads[&std::thread::current().id()].points["language.project.append"];
     assert_eq!(point.calls, 1);

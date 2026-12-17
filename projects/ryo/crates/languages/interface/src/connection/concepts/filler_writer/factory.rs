@@ -1,7 +1,7 @@
 //! Bind a worker's table storage and recorder.
 use super::interface::{FillerWriterServicePort, ProducerServicePort};
 use super::service::FillerWriterService;
-use super::service::{RowWriter, WriterPolicy};
+use super::service::{BufferedColumnWriter, WriterPolicy};
 use instrumentation::Instruments;
 use ryo_relations::catalog::types::CatalogMembership;
 use ryo_relations::cells::interface::CellsServicePort;
@@ -25,7 +25,7 @@ where
         CatalogMembership: From<[R; 0]>,
     {
         type Writer<'a, P>
-            = RowWriter<'a, R, P>
+            = BufferedColumnWriter<'a, R, P>
         where
             P: FnMut(R::Row);
     }

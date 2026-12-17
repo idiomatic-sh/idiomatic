@@ -12,8 +12,8 @@ use ryo_tree::trees::interface::TreesServicePort as _;
 #[test]
 fn numbered_file_formats_debug() {
     let tree = crate::author::types_test::fixture_trees::new(Off).empty();
-    let mut fact_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let mut named_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut fact_words = crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default());
+    let mut named_words = crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default());
     let fields = FieldNames::default();
     let notes = Bytes::default();
     let file = NumberedFile {

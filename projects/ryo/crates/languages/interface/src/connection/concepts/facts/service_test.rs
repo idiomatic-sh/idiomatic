@@ -142,7 +142,7 @@ compact_methods! {
         Demand::Key { column: ColumnNumber::from(col), key: CellWord::from(raw) }
     }
     fn fixed_setup(items: &[&'static str]) -> (FixedNames, FrozenDictionary) {
-        let dictionaries=ryo_symbols::factory::new(Off);
+        let dictionaries=crate::author::types_test::fixture_symbols::new(Off);
         let names = FixedNames(items.iter().map(|&text| NameText::from(text)).collect());
         let mut base = dictionaries.layer(&FrozenDictionary::default());
         let _empty = dictionaries.intern(&mut base,TextBytes::from(&b""[..]));
@@ -150,7 +150,7 @@ compact_methods! {
         (names, dictionaries.freeze(base))
     }
     fn verify_fixed_in_own_words() {
-        let dictionaries=ryo_symbols::factory::new(Off);
+        let dictionaries=crate::author::types_test::fixture_symbols::new(Off);
         let (names, frozen) = fixed_setup(&["next-token", "other"]);
         let mut words = dictionaries.layer(&frozen);
         let first = fixed::factory::new(Off).fixed(&names, FixedWord::from(0_u32));
@@ -160,14 +160,14 @@ compact_methods! {
         assert_eq!(fixed::factory::new(Off).fixed(&names, FixedWord::from(0_u32)), first, "fixed word survives clear");
     }
     fn verify_fixed_after_empty() {
-        let dictionaries=ryo_symbols::factory::new(Off);
+        let dictionaries=crate::author::types_test::fixture_symbols::new(Off);
         let (names, frozen) = fixed_setup(&["alpha", "beta", "gamma"]);
         let mut words = dictionaries.layer(&frozen);
         assert_eq!(dictionaries.intern(&mut words,TextBytes::from(&b""[..])), TextId::from(0_u32), "empty at 0");
         for place in 0_u32..3_u32 { assert_eq!(fixed::factory::new(Off).fixed(&names, FixedWord::from(place)), TextId::from(place + 1_u32), "place + 1"); }
     }
     fn verify_fixed_same_cell_every_file() {
-        let dictionaries=ryo_symbols::factory::new(Off);
+        let dictionaries=crate::author::types_test::fixture_symbols::new(Off);
         let (names, frozen) = fixed_setup(&["next-token", "tail"]);
         let (mut file_a, mut file_b) = (dictionaries.layer(&frozen), dictionaries.layer(&frozen));
         let (_a, _b) = (dictionaries.intern(&mut file_a,TextBytes::from(&b"only-in-a"[..])), dictionaries.intern(&mut file_b,TextBytes::from(&b"only-in-b"[..])));
@@ -178,7 +178,7 @@ compact_methods! {
         assert_eq!(dictionaries.intern(&mut file_a,tail), expected, "cleared layer keeps fixed cell");
     }
     fn verify_fixed_interns_to_text() {
-        let dictionaries=ryo_symbols::factory::new(Off);
+        let dictionaries=crate::author::types_test::fixture_symbols::new(Off);
         let (names, frozen) = fixed_setup(&["first", "second"]);
         let mut words = dictionaries.layer(&frozen);
         for (idx, &entry) in names.0.iter().enumerate() {
@@ -188,7 +188,7 @@ compact_methods! {
         }
     }
     fn verify_syntax_error_rows() {
-        let dictionaries=ryo_symbols::factory::new(Off);
+        let dictionaries=crate::author::types_test::fixture_symbols::new(Off);
         let mut tree = crate::author::types_test::fixture_trees::new(Off).empty();
         let writer = tree.writer(Count::from(2_usize));
         writer.enter_node(KindBits::from(1_u16), FieldCode::NO_FIELD, Offset::from(0_u32));
@@ -208,8 +208,8 @@ compact_methods! {
         }
     }
     fn verify_render_outcomes() {
-        let (mut state, mut words, context) = (MockState::new(0_u32), ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
-        let selected = MockWalk(Off,ryo_symbols::factory::new(Off));
+        let (mut state, mut words, context) = (MockState::new(0_u32), crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default()), RenderContext::from("expr".to_owned()));
+        let selected = MockWalk(Off,crate::author::types_test::fixture_symbols::new(Off));
         let encoder=cells::factory::new(Off);
 let provider=facts::factory::new(&selected,&encoder,selected.instruments());
 let mut source=provider.open(&mut state);
@@ -225,8 +225,8 @@ let mut source=provider.open(&mut state);
         let probe = FillProbe::default();
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&token_link_shape());
-        let (mut state, mut words) = (MockState::new(7_u32), ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()));
-        let selected = MockWalk(Off,ryo_symbols::factory::new(Off));
+        let (mut state, mut words) = (MockState::new(7_u32), crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default()));
+        let selected = MockWalk(Off,crate::author::types_test::fixture_symbols::new(Off));
         let encoder=cells::factory::new(Off);
 let provider=facts::factory::new(&selected,&encoder,selected.instruments());
 let mut source=provider.open(&mut state);
@@ -252,8 +252,8 @@ let mut source=provider.open(&mut state);
         let prepared = store.prepare(&token_link_shape());
         let kit = instrumentation::recording::Recorder::default();
         let storage = instrumentation::recording::Recorder::default();
-        let (mut state, mut words) = (MockState::new(4_u32), ryo_symbols::factory::new(storage.clone()).layer(&FrozenDictionary::default()));
-        let selected = MockWalk(kit.clone(),ryo_symbols::factory::new(storage.clone()));
+        let (mut state, mut words) = (MockState::new(4_u32), crate::author::types_test::fixture_symbols::new(storage.clone()).layer(&FrozenDictionary::default()));
+        let selected = MockWalk(kit.clone(),crate::author::types_test::fixture_symbols::new(storage.clone()));
         let encoder=cells::factory::new(Off);
 let provider=facts::factory::new(&selected,&encoder,selected.instruments());
 let mut source=provider.open(&mut state);
@@ -306,8 +306,8 @@ let mut source=provider.open(&mut state);
         let mut store = test_tables::open_worker(probe.clone());
         let prepared = store.prepare(&shape_for(&[("label", CellKind::Symbol), ("file", CellKind::File), ("rank", CellKind::Number)]));
         let mut state = MockState::new(2_u32);
-        let mut named_words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-        let named_worker = MockWalk(Off,ryo_symbols::factory::new(Off));
+        let mut named_words = crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default());
+        let named_worker = MockWalk(Off,crate::author::types_test::fixture_symbols::new(Off));
         let mut run_named = |mock: &mut MockState| {
             let encoder=cells::factory::new(Off);
 let provider=facts::factory::new(&named_worker,&encoder,named_worker.instruments());
@@ -324,7 +324,7 @@ let mut source=provider.open(mock);
         probe.reset();
         let kit = instrumentation::recording::Recorder::default();
         let mut file = ();
-        let mut unsupported_words=ryo_symbols::factory::new(kit.clone()).layer(&FrozenDictionary::default());
+        let mut unsupported_words=crate::author::types_test::fixture_symbols::new(kit.clone()).layer(&FrozenDictionary::default());
         let selected = UnrenderedWalk(kit.clone());
         let encoder=cells::factory::new(Off);
 let provider=facts::factory::new(&selected,&encoder,selected.instruments());
@@ -549,7 +549,7 @@ impl<I: Instruments> Fillers for UnrenderedWalk<I> {
 #[test]
 fn unsupported_renderer_returns_canonical_unrendered_outcome() {
     let mut state = ();
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default());
     let selected = UnrenderedWalk(Off);
     let encoder = cells::factory::new(Off);
     let provider = facts::factory::new(&selected, &encoder, selected.instruments());
@@ -596,7 +596,7 @@ fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
     absent.notes(finished, bytes, &mut output);
     assert_eq!(output, Bytes::from(b"kept:".to_vec()));
     let mut state = MockState::new(7);
-    let selected = MockWalk(Off, ryo_symbols::factory::new(Off));
+    let selected = MockWalk(Off, crate::author::types_test::fixture_symbols::new(Off));
     let encoder = cells::factory::new(Off);
     let provider = facts::factory::new(&selected, &encoder, selected.instruments());
     let mut source = provider.open(&mut state);

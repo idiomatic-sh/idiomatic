@@ -7,7 +7,8 @@ use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, Poi
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};
-use ryo_relations::rows::interface::{RowWriter, RowsServicePort as Rows};
+use ryo_relations::rows::interface::RowWriter;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 
 /// Generates `Rows<Row>` for every catalog relation and ordered dispatch for one `ProjectEntry`.
 macro_rules! project_rows_impls {

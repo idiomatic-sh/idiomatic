@@ -282,8 +282,20 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments, T: TableF
 /// before the registrar selects a symbol table or receives the project.
 #[macro_export]
 macro_rules! link {
-    (@project $project:expr, $instruments:expr) => { $crate::project::concepts::linked::types::LinkedProject::new($project, $instruments) };
-    (@project $project:expr, $instruments:expr, $plan:ty) => { $crate::project::concepts::linked::types::LinkedProject::<_, _, $plan>::with_manifests($project, $instruments) };
+    (@project $project:expr, $instruments:expr) => {
+        $crate::link!(@compose $project, $instruments, $crate::project::concepts::linked::types::RegisteredManifest)
+    };
+    (@project $project:expr, $instruments:expr, $plan:ty) => {
+        $crate::link!(@compose $project, $instruments, ::core::marker::PhantomData::<$plan>)
+    };
+    (@compose $project:expr, $instruments:expr, $plan:expr) => {{
+        let kit=$instruments;
+        $crate::project::concepts::linked::factory::new(
+            $project,$plan,::core::clone::Clone::clone(&kit),
+            $crate::connection::concepts::manifest::factory::new(::core::clone::Clone::clone(&kit)),
+            $crate::project::concepts::project_entry::factory::new(kit)
+        )
+    }};
     ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, cells: $cells:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
         {
             // Infer the caller's registrar from its borrow before selecting its pending type.
@@ -300,9 +312,9 @@ macro_rules! link {
                     I: ::instrumentation::Instruments,
                     R: $crate::walk::concepts::numbered::interface::LanguageRegistration<I>,
                     E: ::ryo_relations::cells::interface::CellsServicePort + Send + Sync + 'static,
-                    W: $crate::walk::interface::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments=I>>,
+                    W: $crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort<Worker: $crate::walk::concepts::walk_provider::interface::WalkProviderServicePort<Instruments=I>>,
                     D: ::ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
-                    P: $crate::connection::concepts::project_engine::interface::ProjectEngineServicePort + 'static,
+                    P: $crate::project::concepts::linked::interface::LinkedServicePort + 'static,
                 {
                     ::core::convert::From::from((registrar, name, build, walk, project))
                 }

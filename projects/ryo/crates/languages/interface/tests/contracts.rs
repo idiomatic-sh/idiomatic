@@ -34,8 +34,8 @@ mod author_fixture;
 #[path = "support/connection/builder.rs"]
 mod connection_builder;
 
-#[path="support/symbols/builder.rs"]
+#[path = "support/symbols/builder.rs"]
 mod fixture_symbols;
 
-#[path="support/inputs/builder.rs"]
+#[path = "support/inputs/builder.rs"]
 pub(crate) mod fixture_inputs;

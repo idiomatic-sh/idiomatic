@@ -1,32 +1,19 @@
-//! Storage type for `LinkedProject`.
-use crate::project::interface::ProjectUseCase;
-use core::fmt::{Debug, Formatter, Result as FmtResult};
-use core::marker::PhantomData;
-use instrumentation::Instruments;
+//! A static declaration selects either the registered reader or a measured item.
+use crate::connection::concepts::manifest::types::ManifestReader;
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
+use crate::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_relations::catalog::types::CatalogMembership;
+use ryo_relations::cells::interface::RelationsItem;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 
-/// Wraps a language's `ProjectUseCase` and measuring kit as the `ProjectEngine` the engine calls.
-pub struct LinkedProject<P, I, D = RegisteredManifest>
+/// A statically declared alternative to the provider's registered route.
+pub trait ManifestRoute<R: RelationsItem, D, I>
 where
-    P: ProjectUseCase,
-    I: Instruments,
+    CatalogMembership: From<[R; 0]>,
+    ProjectFileRows: Rows<R::Row>,
 {
-    /// Static routing plan chosen by the provider composition root.
-    pub(super) plan: PhantomData<fn() -> D>,
-    /// The crate root borrows this provider alongside the dispatcher's instruments.
-    pub(crate) project: P,
-    /// Measuring adapter injected at link time.
-    pub(crate) dispatcher: ManifestDispatcher<I>,
-}
-
-impl<P, I, D> Debug for LinkedProject<P, I, D>
-where
-    P: ProjectUseCase,
-    I: Instruments,
-{
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(core::any::type_name::<Self>())
-            .finish_non_exhaustive()
-    }
+    /// Optional measured reader and its declaration point.
+    const READER: Option<(&'static str, ManifestReader<R, D, I>)>;
 }
 
 /// Use the existing registered reader for a project or an individual relation.
@@ -41,20 +28,16 @@ macro_rules! manifest_plan {
         engine { $( $engine:tt )* }
     ) => {
         /// A statically checked routing plan for one project implementation.
-        pub trait ManifestPlan<P: ProjectUseCase>: Send + Sync {
+        pub trait ManifestPlan<P: ProjectUseCase,I>: Send + Sync {
             $(
                 #[doc = stringify!($module)]
-                type $variant;
+                type $variant:ManifestRoute<ryo_relations::catalog::schema::$variant,P::Derived,I>;
             )*
+        }
+        impl<P:ProjectUseCase,I,D:ManifestPlan<P,I>> ManifestPlan<P,I> for core::marker::PhantomData<D>{
+            $(type $variant=D::$variant;)*
         }
     }
 }
 
 ryo_relations::each_relation!(manifest_plan);
-
-/// All manifest readers in a linked project share the kit chosen at construction.
-#[derive(Debug)]
-pub struct ManifestDispatcher<I> {
-    /// The crate root lends this same kit to the project entry collector.
-    pub(crate) instruments: I,
-}

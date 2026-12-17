@@ -28,7 +28,6 @@ use crate::subject::connection::concepts::languages::types::Languages;
 use crate::subject::connection::concepts::manifest::types::{
     ManifestFile, ManifestText, ProjectRequest,
 };
-use crate::subject::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use crate::subject::connection::concepts::project_rows::types::Delivery;
 use crate::subject::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::subject::connection::concepts::typed_reader::interface::{
@@ -45,6 +44,7 @@ use crate::subject::connection::types::{
     FactAnswer, FieldRequest, FileRows, FillExtent, LanguageNaming, NamedRequest, NoteRequest,
     Recognition, VisitRequest, WalkRequest, WordRequest,
 };
+use crate::subject::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use crate::subject::walk::concepts::numbered::schema::NumberedWalk;
 use crate::walk_fixture::{FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP};
 use crate::{store_table, walk_fixture};
@@ -279,9 +279,9 @@ fn language_enters_every_point() {
     let kit = PointLog::default();
     let connection = crate::subject::link!(
         "fixture",
-        walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
+        walk: FixtureWalk::factory(kit.clone(),crate::fixture_symbols::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Normal),
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        dictionaries: crate::fixture_symbols::new(kit.clone()),
         cells: connection_builder::cells(),
         instruments: kit.clone(),
         register: &mut crate::subject::walk::concepts::numbered::types::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
@@ -318,9 +318,9 @@ fn multi_language_linking_and_shared_skips() {
     let kit = PointLog::default();
     let first = crate::subject::link!(
         "alpha",
-        walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
+        walk: FixtureWalk::factory(kit.clone(),crate::fixture_symbols::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Normal),
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        dictionaries: crate::fixture_symbols::new(kit.clone()),
         cells: connection_builder::cells(),
         instruments: kit.clone(),
         register: &mut crate::subject::walk::concepts::numbered::types::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
@@ -330,7 +330,7 @@ fn multi_language_linking_and_shared_skips() {
         "beta",
         walk: SecondWalk::factory(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Normal),
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
+        dictionaries: crate::fixture_symbols::new(kit.clone()),
         cells: connection_builder::cells(),
         instruments: kit.clone(),
         register: &mut crate::subject::walk::concepts::numbered::types::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
@@ -453,13 +453,13 @@ fn visit_fixed<R>(
 #[test]
 fn fixed_words_remain_stable_across_files_and_languages() {
     let kit = PointLog::default();
-    let provider_a = FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone()));
+    let provider_a = FixtureWalk::factory(kit.clone(), crate::fixture_symbols::new(kit.clone()));
     let provider_b = SecondWalk::factory(kit.clone());
     let vocab_a = Fillers::vocabulary(&provider_a());
     let vocab_b = Fillers::vocabulary(&provider_b());
     let first = NumberedWalk::try_from((
         provider_a,
-        ryo_symbols::factory::new(kit.clone()),
+        crate::fixture_symbols::new(kit.clone()),
         || token_words::factory::new(crate::author_fixture::table(), kit.clone()),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
@@ -468,7 +468,7 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     .expect("first");
     let second = NumberedWalk::try_from((
         provider_b,
-        ryo_symbols::factory::new(kit.clone()),
+        crate::fixture_symbols::new(kit.clone()),
         || token_words::factory::new(crate::author_fixture::table(), kit.clone()),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
@@ -485,13 +485,13 @@ fn fixed_words_remain_stable_across_files_and_languages() {
     let (mut r_a, mut r_b) = (first.open_typed(), second.open_typed());
     let mut ctx = (NoProject::undeclared(), Symbols::default());
     let mut check_a = FixedCheck {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::fixture_symbols::new(Off),
         expected_pub: pub_a,
         expected_other: fn_a,
         other_text: b"fn",
     };
     let mut check_b = FixedCheck {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: crate::fixture_symbols::new(Off),
         expected_pub: pub_b,
         expected_other: let_b,
         other_text: b"let",

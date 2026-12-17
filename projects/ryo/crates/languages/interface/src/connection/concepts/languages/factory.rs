@@ -3,14 +3,14 @@ use super::interface::LanguagesServicePort;
 use super::service::LanguagesService;
 use super::types::Languages;
 use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
-use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort;
 use crate::connection::concepts::vocabulary::interface::VocabularyServicePort;
+use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::Instruments;
 
 /// Retain the registered languages and selected vocabulary policy.
 pub fn new<
     W: WalkEngineServicePort,
-    P: ProjectEngineServicePort,
+    P: LinkedServicePort,
     V: VocabularyServicePort + Send + Sync,
     I: Instruments,
 >(

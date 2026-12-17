@@ -6,9 +6,10 @@ use ryo_language::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
 use ryo_language::connection::errors::ProjectError;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::project::interface::{NoPerFileProject, PerFileHandle, ProjectEntrySource};
-use ryo_language::project::service::absent;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::NoPerFileProject;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
 use ryo_relations::terms::types::AbsenceCause;
 
 macro_rules! all_but_package_dependency {
@@ -24,7 +25,7 @@ macro_rules! all_but_package_dependency {
         fn $module<Worker>(
             &self,
         ) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
-            absent(AbsenceCause::NoManifests)
+            Support::from(AbsenceCause::NoManifests)
         }
     };
 }

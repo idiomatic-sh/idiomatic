@@ -3,8 +3,8 @@
 use super::interface::{LanguageConnectionServicePort, WalkEngineServicePort};
 use super::types::{LanguageConnection, LanguageIdentity};
 use crate::connection::concepts::points::types::LanguagePoint;
-use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::{Instruments, PointName};
 use ryo_relations::description::types::LanguageName;
 use std::sync::Arc;

@@ -1,4 +1,5 @@
 //! Every project must declare its source of extra observation paths.
+use core::marker::PhantomData;
 use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_language::author::types::{
@@ -8,9 +9,9 @@ use ryo_language::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
 use ryo_language::connection::errors::ProjectError;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::project::interface::{NoPerFileProject, PerFileHandle};
-use ryo_language::project::service::absent;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::NoPerFileProject;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
 use ryo_relations::catalog::schema::WorkspaceMember;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::Missing;
@@ -60,7 +61,7 @@ macro_rules! all_but_workspace_member {
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
         fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
-            absent(AbsenceCause::NoManifests)
+            Support::from(AbsenceCause::NoManifests)
         }
     };
 }
@@ -98,7 +99,7 @@ impl ProjectUseCase for DeclaredProject {
     where
         Worker: Instruments,
     {
-        ryo_language::project::service::reads_manifests::<Members, _>()
+        Support::from(PhantomData::<(Members,_)>)
     }
 
     ryo_relations::each_relation!(all_but_workspace_member);

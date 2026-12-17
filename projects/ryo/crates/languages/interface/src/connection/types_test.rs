@@ -52,7 +52,7 @@ fn connection_types_round_trip_and_format() {
         "FillCompleteness variants are distinct"
     );
 
-    let mut words = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut words = crate::author::types_test::fixture_symbols::new(Off).layer(&FrozenDictionary::default());
     let walk_request = WalkRequest {
         path: SourcePath::from("a.src"),
         file: FileId::from(1_u32),

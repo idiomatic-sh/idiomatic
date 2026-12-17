@@ -10,16 +10,19 @@ use crate::subject::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Refused, Resolved, Support,
 };
 use crate::subject::connection::errors::ProjectError;
-use crate::subject::project::interface::ProjectUseCase;
-use crate::subject::project::service::absent;
+use crate::subject::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use core::marker::PhantomData;
 use instrumentation::Instruments;
 use ryo_language::connection::concepts::manifest::types::PerFileSupport;
-use ryo_language::project::interface::{PerFileHandle, PerFileProject, ProjectEntrySource};
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::PerFileServicePort as PerFileProject;
 use ryo_relations::catalog::schema::{WorkspaceMember, WorkspaceMemberRow};
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::row_writer::types::{Missing, ReportText};
-use ryo_relations::rows::interface::{RowWriter, RowsServicePort as Rows};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::AbsenceCause;
 use std::sync::{Arc, Mutex};
 
@@ -77,7 +80,7 @@ macro_rules! project_skip_workspace_member {
     (@one workspace_member WorkspaceMember) => {};
     (@one $module:ident $variant:ident) => {
         fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
-            absent(AbsenceCause::NoManifests)
+            Support::from(AbsenceCause::NoManifests)
         }
     };
 }
@@ -160,7 +163,7 @@ impl PerFileProject for FixtureProject {
         _bytes: &Bytes,
         _observed: &ObservedEntries,
         _symbols: &mut Symbols,
-        rows: &mut impl RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError> {
         Rows::<WorkspaceMemberRow>::write(
             rows,
@@ -304,7 +307,7 @@ impl ProjectUseCase for FixtureProject {
     where
         Worker: Instruments,
     {
-        subject::project::service::reads_manifests::<FixtureMembers, _>()
+        Support::from(PhantomData::<(FixtureMembers, _)>)
     }
 
     ryo_relations::each_relation!(project_skip_workspace_member);

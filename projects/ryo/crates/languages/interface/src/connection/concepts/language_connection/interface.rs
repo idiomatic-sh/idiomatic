@@ -2,7 +2,6 @@
 
 use super::types::LanguageConnection;
 use crate::author::types::SourcePath;
-use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort, VisitServicePort,
@@ -12,6 +11,7 @@ use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
 use crate::connection::types::{Coverage, FileRelation, ProjectUse, Recognition, RenderSupport};
+use crate::project::concepts::linked::interface::LinkedServicePort;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::{
@@ -94,7 +94,7 @@ pub trait LanguageConnectionServicePort {
     /// Worker engine selected for this registration.
     type Walk: WalkEngineServicePort;
     /// Project implementation from the same registration.
-    type Project: ProjectEngineServicePort;
+    type Project: LinkedServicePort;
     /// Retain shared engine ownership for the lifetime of the registration.
     fn connect(
         self,

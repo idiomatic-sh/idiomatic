@@ -33,7 +33,8 @@ pub(super) struct FillerWriterService<'o, R, F: ?Sized, E, I, P, B, const WIDTH:
     instruments: &'o I,
     out: &'o mut F,
     producer: P,
-    relation: PhantomData<fn() -> (R, B)>,
+    relation: PhantomData<fn() -> R>,
+    policy: PhantomData<fn() -> B>,
 }
 
 impl<
@@ -62,6 +63,7 @@ where
             out,
             producer,
             relation: PhantomData,
+            policy: PhantomData,
         }
     }
 }
@@ -164,12 +166,12 @@ where
 }
 
 /// Only the anonymous closure borrows the spares during a batch.
-pub(super) struct RowWriter<'a, R, P> {
+pub(super) struct BufferedColumnWriter<'a, R, P> {
     push: P,
     partial: &'a mut Option<PartialRows>,
     relation: PhantomData<fn() -> R>,
 }
-impl<R: RelationsItem, P: FnMut(R::Row)> Rows<R::Row> for RowWriter<'_, R, P>
+impl<R: RelationsItem, P: FnMut(R::Row)> Rows<R::Row> for BufferedColumnWriter<'_, R, P>
 where
     CatalogMembership: From<[R; 0]>,
 {
@@ -195,7 +197,7 @@ where
     }
 }
 
-impl<'a, R, P> From<(P, &'a mut Option<PartialRows>)> for RowWriter<'a, R, P> {
+impl<'a, R, P> From<(P, &'a mut Option<PartialRows>)> for BufferedColumnWriter<'a, R, P> {
     fn from((push, partial): (P, &'a mut Option<PartialRows>)) -> Self {
         Self {
             push,

@@ -9,8 +9,16 @@ use file_roles::{BindingReplay, FileRoleReplay};
 use instrumentation::{Instruments, Off};
 use kind_requests::KindReplay;
 use project_requests::{ReceiptReplay, StateReplay};
+use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::{diagnostics, token_words};
+use ryo_language::author::types::{PrimaryFileRole, ProjectDependencies};
 use ryo_language::connection::concepts::fixed;
+use ryo_language::walk::concepts::bound_walk::concepts::walk_provider::interface::BoundWalkServicePort as _;
+use ryo_language::walk::concepts::fill_key::interface::FillKeyServicePort as _;
+use ryo_language::walk::concepts::walk_dependencies::interface::WalkDependenciesServicePort;
+use ryo_relations::catalog::types::Column;
+use ryo_replay::ComponentKit;
+use ryo_table::table::types::Count;
 
 use author_replay::{DiagnosticsReplay, KeyReplay};
 use connection_requests::{
@@ -139,6 +147,7 @@ fn replay() -> Result<(), ReplayError> {
     let inputs = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project_inputs");
     suite.run::<FileRoleReplay<true, true>>(inputs.join("files/case.toml"))?;
     suite.run::<BindingReplay>(inputs.join("files/case.toml"))?;
+    suite.run::<BindingReplay<true>>(inputs.join("files/case.toml"))?;
     suite.run::<StateReplay<true>>(inputs.join("context/case.toml"))?;
     suite.run::<KindReplay>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/author/kind_names/case.toml"),
@@ -196,13 +205,24 @@ fn replay() -> Result<(), ReplayError> {
     suite.run::<PrefixReplay<2>>(sources.join("empty/case.toml"))?;
     suite.run_corpus_matrix::<AuthorReplay>(&subject_dir)?;
     replay_walks(&mut suite, &subject_dir)?;
-    suite.run_corpus_matrix::<ProjectReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<FileRowsReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<DeliveryReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<AppendReplay>(&subject_dir)?;
-    suite.run_corpus_matrix::<CandidateReplay<true>>(&subject_dir)?;
-    suite.run_corpus_matrix::<CandidateReplay<false>>(&subject_dir)?;
-    suite.run_corpus_matrix::<EntriesReplay>(&subject_dir)?;
+    suite.run_corpus_matrix_with::<ProjectReplay, _>(
+        &subject_dir,
+        |kit| move |project| ryo_language::link!(@project project,kit),
+    )?;
+    suite.run_corpus_matrix_with::<FileRowsReplay,_>(&subject_dir,|kit|move |project|ryo_language::link!(@project project,kit.at_point("language.project.file_rows")))?;
+    suite.run_corpus_matrix_with::<DeliveryReplay, _>(&subject_dir, |kit| {
+        move |operation, project| linked_fake::binding(kit, "delivery", operation, project)
+    })?;
+    suite.run_corpus_matrix_with::<AppendReplay,_>(&subject_dir,|kit|move |project|ryo_language::link!(@project project,kit.at_point("language.project.append")))?;
+    suite.run_corpus_matrix_with::<CandidateReplay<true>, _>(&subject_dir, |kit| {
+        move |operation, project| linked_fake::binding(kit, "entries", operation, project)
+    })?;
+    suite.run_corpus_matrix_with::<CandidateReplay<false>, _>(&subject_dir, |kit| {
+        move |operation, project| linked_fake::binding(kit, "entries", operation, project)
+    })?;
+    suite.run_corpus_matrix_with::<EntriesReplay, _>(&subject_dir, |kit| {
+        move |operation, project| linked_fake::binding(kit, "entries", operation, project)
+    })?;
     suite.finish()
 }
 
@@ -216,12 +236,14 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
     })?;
     let registration = |kit| {
         let (kit, dictionaries, trees) = bindings(kit);
+        let project_kit = kit.clone();
         (
             kit,
             dictionaries,
             trees,
             token_words::factory::new(author_fixture::table(), Off),
             connection_builder::cells(),
+            move || ryo_language::link!(@project connection_fake::ConnProject,project_kit.clone()),
         )
     };
     suite.run_with::<RegistrationReplay, _>(
@@ -250,10 +272,12 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
         (kit, dictionaries, trees, diagnostics)
     })?;
     suite.run_corpus_matrix_with::<FillReplay, _>(subject_dir, |kit| {
-        symbols(kit.at_point("language.fill.token_link"))
+        let (kit, dictionaries) = symbols(kit.at_point("language.fill.token_link"));
+        (kit, dictionaries, store_table::open_worker(Off))
     })?;
     suite.run_corpus_matrix_with::<ColumnReplay, _>(subject_dir, |kit| {
-        symbols(kit.at_point("language.columns.submit"))
+        let (kit, dictionaries) = symbols(kit.at_point("language.columns.submit"));
+        (kit, dictionaries, store_table::open_worker(Off))
     })?;
     suite.run_corpus_matrix_with::<WalkReplay, _>(subject_dir, |kit| {
         let (kit, words, trees) = bindings(kit);
@@ -600,8 +624,52 @@ mod connection_builder;
 #[path = "../tests/support/author/recorder.rs"]
 mod author_replay;
 
-#[path="../tests/support/symbols/builder.rs"]
+#[path = "../tests/support/symbols/builder.rs"]
 mod fixture_symbols;
 
-#[path="../tests/support/inputs/builder.rs"]
+#[path = "../tests/support/inputs/builder.rs"]
 pub(crate) mod fixture_inputs;
+
+/// Apply the selected policy over the captured name, using the provider's declared manifests.
+fn classify<F>(classifier: &F, path: &str) -> PrimaryFileRole
+where
+    F: FilesServicePort,
+{
+    classifier.primary_role_from_manifests(
+        SourcePath::from(path),
+        linked_fake::MANIFEST_NAMES.iter().copied(),
+    )
+}
+
+impl<const PROJECT:bool> BindingReplay<PROJECT>{
+/// Bind the manifest reader as a private constructor before requesting a worker.
+pub(crate) fn bound_roles<D, F, C, W>(service: D, path: &str) -> [PrimaryFileRole; 2]
+where
+    D: WalkDependenciesServicePort<ComponentKit>,
+    D::Project: Fn() -> ProjectDependencies<F, C>,
+    D::Worker: Fn(ComponentKit) -> W + Send + Sync + 'static,
+    F: FilesServicePort,
+    W: FilesServicePort + 'static,
+{
+    let project = service.project();
+    let selection = service.into_worker();
+    let bound = ryo_language::walk::concepts::bound_walk::factory::new(
+        selection.instruments,
+        selection.worker,
+        classify::<W>,
+    );
+    let worker = bound.parts();
+    [
+        classify(&project.files, path),
+        (worker.constructors)(&worker.roles, path),
+    ]
+}
+
+}
+impl WalkRequestsKeyReplay{
+/// Select a typed key ordinal for the captured provider declaration.
+pub(crate) fn measure_key(kit: &ComponentKit, declared: &[Column], requested: Column) -> Count {
+    ryo_language::walk::concepts::fill_key::factory::new(kit).key_ordinal(declared, requested)
+}
+
+}

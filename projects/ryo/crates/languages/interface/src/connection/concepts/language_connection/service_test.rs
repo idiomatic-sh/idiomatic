@@ -13,7 +13,6 @@ use crate::connection::concepts::language_connection::interface::LanguageConnect
 use crate::connection::concepts::languages::interface::LanguagesServicePort;
 use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest, Resolved};
-use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
@@ -27,6 +26,7 @@ use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::Off;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::{

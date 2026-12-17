@@ -1,6 +1,6 @@
 //! Outbound `LanguagePort` trait consumed by engine project, lint, and validation paths.
 use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
-use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort;
+use crate::project::concepts::linked::interface::LinkedServicePort;
 
 use super::errors::LanguageError;
 use super::types::{ManifestReading, ProjectAnswer, ProjectToRead};
@@ -17,7 +17,7 @@ pub trait LanguagePortServicePort: Send + Sync {
     /// Walk engine retained for each language.
     type Walk: WalkEngineServicePort;
     /// Project engine retained for each language.
-    type Project: ProjectEngineServicePort;
+    type Project: LinkedServicePort;
     /// Instruments selected for the worker’s tree and dictionary layers.
     type Instruments: Instruments;
     /// Returns every linked language in link order.

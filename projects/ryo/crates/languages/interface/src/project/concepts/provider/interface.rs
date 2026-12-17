@@ -1,4 +1,4 @@
-//! Repository-level `ProjectUseCase` contract implemented by language crates.
+//! Repository-level `ProviderServicePort` contract implemented by language crates.
 
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::{
@@ -8,10 +8,10 @@ use crate::author::types::{
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::errors::ProjectError;
-use ryo_relations::{
-    catalog::types::Relation, cells::types::FileId, rows::interface::RowWriter,
-};
+use crate::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_relations::{catalog::types::Relation, cells::types::FileId};
 
 /// Generates one required manifest relation method per manifest catalog relation.
 macro_rules! manifest_methods {
@@ -29,7 +29,7 @@ macro_rules! manifest_methods {
 
 /// Optional per-file project reader implemented only by languages that can resolve
 /// project relations for one file alone during a file visit.
-pub trait PerFileProject: Send + Sync {
+pub trait PerFileServicePort: Send + Sync {
     /// Static per-file resolution support declared by this reader.
     const SUPPORT: PerFileSupport;
 
@@ -57,53 +57,35 @@ pub trait PerFileProject: Send + Sync {
         bytes: &Bytes,
         observed: &ObservedEntries,
         symbols: &mut Symbols,
-        rows: &mut impl RowWriter,
+        rows: &mut ProjectFileRows,
     ) -> Result<Resolved, ProjectError>;
 }
 
-/// Uninhabited [`PerFileProject`] marker for languages that only resolve project relations
+/// Uninhabited [`PerFileServicePort`] marker for languages that only resolve project relations
 /// across the whole repository.
 ///
 /// Setting `type PerFile = NoPerFileProject` makes returning [`PerFileHandle::Supported`] from
-/// [`ProjectUseCase::per_file`] statically impossible at compile time.
+/// [`ProviderServicePort::per_file`] statically impossible at compile time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoPerFileProject {}
 
-/// Static per-file project resolution capability returned by [`ProjectUseCase::per_file`].
+/// Static per-file project resolution capability returned by [`ProviderServicePort::per_file`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PerFileHandle<'a, P: ?Sized> {
-    /// Language resolves single-file project rows through the borrowed `PerFileProject` handler.
+    /// Language resolves single-file project rows through the borrowed `PerFileServicePort` handler.
     Supported(&'a P),
     /// Language does not resolve single-file project rows.
     Unsupported,
 }
 
-/// Append extra observation paths for a repository request.
-pub type EntryWriter<P> = fn(&P, &ProjectRequest<'_>, &mut ProjectEntries);
-
-/// Whether the provider needs paths observed before project resolution.
-#[derive(Debug)]
-pub enum ProjectEntrySource<'p, P: ?Sized> {
-    /// No paths to append. Other providers' entries stay untouched.
-    Absent,
-    /// A borrowed provider and its typed entry writer.
-    Provider(&'p P, EntryWriter<P>),
-}
-
-/// Append the selected provider's observation paths to the shared buffer.
-pub(crate) trait ProjectEntryServicePort {
-    /// Preserve existing paths, writer order and duplicates until shared deduplication.
-    fn collect(&self, request: &ProjectRequest<'_>, entries: &mut ProjectEntries);
-}
-
 /// Repository manifest and cross-file project contract implemented by a language crate.
-pub trait ProjectUseCase: Send + Sync {
+pub trait ProviderServicePort: Send + Sync {
     /// Derived manifest state produced by `resolve` and passed to manifest readers for this run.
     type Derived: Send + Sync + 'static;
 
     /// Per-file project reader, or [`NoPerFileProject`] when this language only resolves
     /// project relations across all files together.
-    type PerFile: PerFileProject;
+    type PerFile: PerFileServicePort;
 
     /// Returns this language's per-file project reader when supported, or
     /// [`PerFileHandle::Unsupported`] otherwise.

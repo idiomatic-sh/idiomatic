@@ -144,7 +144,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
     );
     writer.leave_node(Offset::from(3_u32));
     let finished = writer.finished().as_ref();
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let base = FrozenDictionary::default();
     let mut state = NumberedVisitState {
         notes_request: NoteRequest::Wanted,
@@ -233,7 +233,7 @@ fn only_text_bearing_leaves_publish_spellings() {
     writer.leave_node(Offset::from(3_u32));
     let finished = writer.finished().as_ref();
 
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::author::types_test::fixture_symbols::new(Off);
     let base = FrozenDictionary::default();
     let mut state = NumberedVisitState {
         notes_request: NoteRequest::Wanted,

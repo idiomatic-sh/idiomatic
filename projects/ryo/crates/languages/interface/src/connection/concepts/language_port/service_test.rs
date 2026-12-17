@@ -24,7 +24,6 @@ use crate::connection::concepts::languages::types::Languages;
 use crate::connection::concepts::manifest::types::{
     PerFileSupport, ProjectRequest, Refused, Resolved,
 };
-use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use crate::connection::concepts::project_rows::types::Delivery;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
@@ -40,6 +39,7 @@ use crate::connection::errors::{ProjectError, WalkError};
 use crate::connection::types::{
     Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
 };
+use crate::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_operators::run::types::TextCarriage;

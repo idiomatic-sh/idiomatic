@@ -16,7 +16,6 @@ pub mod language_port;
 pub mod languages;
 pub mod manifest;
 pub mod points;
-pub mod project_engine;
 pub mod project_rows;
 pub mod source_words;
 pub mod typed_reader;

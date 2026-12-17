@@ -53,5 +53,5 @@ mod fixture_symbols;
 #[path = "support/batch/builder.rs"]
 mod sample_rows;
 
-#[path="support/inputs/builder.rs"]
+#[path = "support/inputs/builder.rs"]
 pub(crate) mod fixture_inputs;

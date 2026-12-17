@@ -1,8 +1,10 @@
 //! Crate-internal constructors and accessors for `Support`.
 use super::interface::ManifestServicePort;
 use super::types::{ManifestEmission, ManifestSink, Support, SupportAnswer};
+use super::types::{ManifestItem, ManifestReader};
 use crate::connection::concepts::declared::types::WantedMatch;
 use crate::connection::concepts::points::types::LanguagePoint;
+use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::types::Coverage;
 use core::marker::PhantomData;
 use instrumentation::{Instruments, PointName};
@@ -88,5 +90,23 @@ impl<I: Instruments> ManifestServicePort for ManifestService<I> {
                     WantedMatch::Unmatched
                 }
             })
+    }
+}
+
+impl<T> From<AbsenceCause> for Support<T> {
+    fn from(cause: AbsenceCause) -> Self {
+        Self::absent(cause)
+    }
+}
+
+impl<Item, Worker> From<PhantomData<(Item, Worker)>>
+    for Support<ManifestReader<Item::Relation, Item::Derived, Worker>>
+where
+    Item: ManifestItem<Worker>,
+    CatalogMembership: From<[Item::Relation; 0]>,
+    ProjectFileRows: Rows<<Item::Relation as RelationsItem>::Row>,
+{
+    fn from(_: PhantomData<(Item, Worker)>) -> Self {
+        Self::reads(Item::READER)
     }
 }

@@ -3,6 +3,7 @@ use crate::connection_builder::{self, Choice};
 use crate::language_capture;
 use crate::language_capture::FixtureEvent;
 use crate::numbered_fake::BatchWalkFactory;
+use core::marker::PhantomData;
 use instrumentation::Instruments;
 use instrumentation::Instruments as RyoLanguageInstruments;
 use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
@@ -12,13 +13,14 @@ use ryo_language::author::types::{
 use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use ryo_language::connection::concepts::fillers::interface::SyntaxWriter;
 use ryo_language::connection::concepts::fillers::types::SyntaxRenderer;
+use ryo_language::connection::concepts::language_connection;
+use ryo_language::connection::concepts::language_connection::interface::LanguageConnectionServicePort;
 use ryo_language::connection::concepts::language_connection::interface::WalkEngineServicePort as WalkEngine;
 use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
 use ryo_language::connection::concepts::languages::types::Languages;
 use ryo_language::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
-use ryo_language::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::LanguageBuild;
 use ryo_language::connection::concepts::vocabulary::types::{
@@ -28,13 +30,16 @@ use ryo_language::connection::errors::{ProjectError, WalkError};
 use ryo_language::connection::types::{
     FileColumn, FileRelation, ProjectUse, Recognition, WalkRequest,
 };
-use ryo_language::link;
-use ryo_language::project::concepts::linked::types::LinkedProject;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::project::interface::{NoPerFileProject, PerFileHandle, ProjectEntrySource};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
+use ryo_language::project::concepts::provider::interface::NoPerFileProject;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
 use ryo_language::walk::concepts::numbered::schema::NumberedWalk;
-use ryo_language::walk::interface::WalkFactoryServicePort;
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use ryo_operators::operator_catalog::errors::RenderReason;
 use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_relations::catalog::schema::{
@@ -64,6 +69,7 @@ use ryo_tree::tree_read::types::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, FieldCode, KindBits, TreeImpact,
 };
 use ryo_tree::trees::interface::TreesServicePort as FileTrees;
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// Declared columns for the benchmark named file-scope relation.
@@ -105,7 +111,7 @@ pub(crate) struct ConnFileState {
     pub(crate) named_rows: usize,
 }
 
-/// Benchmark `Fillers` + `WalkUseCase` exercising `fills!`, `named`, `render`, and `link!`.
+/// Benchmark `Fillers` + `WalkServicePort` exercising `fills!`, `named`, `render`, and `link!`.
 pub(crate) struct ConnWalk<I, D>(pub(crate) I, pub(crate) D);
 
 /// Binds the same kit for metadata and each replay worker.
@@ -188,7 +194,7 @@ impl<I: Instruments, D: Dictionaries> WalkProviderServicePort for ConnWalk<I, D>
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
 
-    type Scratch = ();
+    type Scratch = EmptyScratchReader;
 
     const KIND_COUNT: Count = Count(4_usize);
 
@@ -230,7 +236,8 @@ impl<I: Instruments, D: Dictionaries> WalkProviderServicePort for ConnWalk<I, D>
 }
 
 impl<Tree: TreeRead, I: Instruments, D: Dictionaries, V: ParsedVisitServicePort<ConnWalk<I, D>>>
-    WalkUseCase for WalkUseCaseImpl<(&ConnWalk<I, D>, &mut Tree, &mut (), &mut V)>
+    WalkServicePort
+    for WalkUseCaseImpl<(&ConnWalk<I, D>, &mut Tree, &mut EmptyScratchReader, &mut V)>
 {
     fn walk(&mut self, _request: WalkRequest<'_>) -> Result<(), WalkError> {
         Ok(())
@@ -306,7 +313,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: RyoLanguageInstruments,
     {
-        ryo_language::project::service::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn workspace_member<Worker>(
@@ -315,7 +322,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: RyoLanguageInstruments,
     {
-        ryo_language::project::service::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn source_dependency<Worker>(
@@ -324,7 +331,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: RyoLanguageInstruments,
     {
-        ryo_language::project::service::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn analyzed_source<Worker>(
@@ -333,14 +340,14 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: RyoLanguageInstruments,
     {
-        ryo_language::project::service::reads_manifests::<ConnAnalyzedSource, _>()
+        Support::from(PhantomData::<(ConnAnalyzedSource, _)>)
     }
 
     fn file_package<Worker>(&self) -> Support<ManifestReader<FilePackage, Self::Derived, Worker>>
     where
         Worker: RyoLanguageInstruments,
     {
-        ryo_language::project::service::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn module_identity<Worker>(
@@ -349,7 +356,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: RyoLanguageInstruments,
     {
-        ryo_language::project::service::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn project_namespace_membership<Worker>(
@@ -358,7 +365,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: RyoLanguageInstruments,
     {
-        ryo_language::project::service::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 
     fn manifest_diagnostic<Worker>(
@@ -367,7 +374,7 @@ impl ProjectUseCase for ConnProject {
     where
         Worker: RyoLanguageInstruments,
     {
-        ryo_language::project::service::absent(AbsenceCause::NoManifests)
+        Support::from(AbsenceCause::NoManifests)
     }
 }
 
@@ -572,16 +579,14 @@ where
 type RegisteredWalk<D, T, S, E> =
     NumberedWalk<ConnFactory<ComponentKit, D>, ComponentKit, D, S, T, E>;
 type TreeWalk<D, T, S, E> = NumberedWalk<BatchWalkFactory<ComponentKit>, ComponentKit, D, S, T, E>;
-type Registry<D, T, S, E> = Languages<
-    Choice<Arc<TreeWalk<D, T, S, E>>, Arc<RegisteredWalk<D, T, S, E>>>,
-    LinkedProject<ConnProject, ComponentKit>,
->;
+type Registry<D, T, S, E, P> =
+    Languages<Choice<Arc<TreeWalk<D, T, S, E>>, Arc<RegisteredWalk<D, T, S, E>>>, P>;
 
 /// Restore the tree alone for one projection or both registrations for the complete export.
-pub(crate) fn linked_grammars<const SINGLE: bool, D, T, S, E>(
+pub(crate) fn linked_grammars<const SINGLE: bool, D, T, S, E, P: ProjectEngine>(
     capture: &Capture,
-    (kit, dictionaries, trees, tokens, cells): (ComponentKit, D, T, S, E),
-) -> Result<Preparation<(Registry<D, T, S, E>, ComponentKit), String>, ReplayError>
+    (kit, dictionaries, trees, tokens, cells, select): (ComponentKit, D, T, S, E, impl Fn() -> P),
+) -> Result<Preparation<(Registry<D, T, S, E, P>, ComponentKit), String>, ReplayError>
 where
     D: Dictionaries<Instruments = ComponentKit>,
     T: FileTrees,
@@ -601,28 +606,30 @@ where
             ));
         }
     };
-    let numbered = link!(
-        tree,
-        walk: BatchWalkFactory::new(kit.clone(),
-            std::collections::HashMap::new()),
-        project: ConnProject,
-        dictionaries: dictionaries.clone(),
-        cells: cells.clone(),
-        instruments: kit.clone(),
-        register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(tokens.clone(),trees.clone()),
-    )
-    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let tree_walk = NumberedWalk::try_from((
+        BatchWalkFactory::new(kit.clone(), HashMap::new()),
+        dictionaries.clone(),
+        || tokens.clone(),
+        kit.clone(),
+        trees.clone(),
+        cells.clone(),
+    ))
+    .map_err(|e| ReplayError::new(e.to_string()))?;
+    let build = || LanguageBuild::from(env!("CARGO_PKG_VERSION").to_owned());
+    let numbered = language_connection::factory::new(tree_walk, select(), kit.clone())
+        .connect(LanguageName::from((*tree).to_owned()), build());
     let languages = if let Some(facts) = facts {
-        let connection = link!(
-            facts,
-            walk: ConnFactory(kit.clone(),dictionaries.clone()),
-            project: ConnProject,
-            dictionaries: dictionaries.clone(),
-            cells: cells.clone(),
-            instruments: kit.clone(),
-            register: &mut ryo_language::walk::concepts::numbered::types::OrdinaryRegistration(tokens.clone(),trees.clone()),
-        )
-        .map_err(|error| ReplayError::new(error.to_string()))?;
+        let walk = NumberedWalk::try_from((
+            ConnFactory(kit.clone(), dictionaries.clone()),
+            dictionaries,
+            || tokens,
+            kit.clone(),
+            trees,
+            cells,
+        ))
+        .map_err(|e| ReplayError::new(e.to_string()))?;
+        let connection = language_connection::factory::new(walk, select(), kit.clone())
+            .connect(LanguageName::from((*facts).to_owned()), build());
         connection_builder::paired(numbered, connection)
     } else {
         Languages(vec![LanguageConnection {
@@ -660,19 +667,19 @@ pub(crate) fn grammar_lines(actual: KindVocabularies) -> Vec<String> {
 }
 
 /// Checked inputs consumed once by the ordinary registration boundary.
-pub(crate) type Registration<D, T, S, E> = (
+pub(crate) type Registration<D, T, S, E, P> = (
     ComponentKit,
     LanguageName,
     LanguageBuild,
     RegisteredWalk<D, T, S, E>,
-    LinkedProject<ConnProject, ComponentKit>,
+    P,
 );
 
 /// Prepare the checked engines before timing their shared registration.
-pub(crate) fn registration<D, T, S, E>(
+pub(crate) fn registration<D, T, S, E, P: ProjectEngine>(
     capture: &Capture,
-    (kit, dictionaries, trees, tokens, cells): (ComponentKit, D, T, S, E),
-) -> Result<Preparation<Option<Registration<D, T, S, E>>, String>, ReplayError>
+    (kit, dictionaries, trees, tokens, cells, select): (ComponentKit, D, T, S, E, impl Fn() -> P),
+) -> Result<Preparation<Option<Registration<D, T, S, E, P>>, String>, ReplayError>
 where
     D: Dictionaries<Instruments = ComponentKit>,
     T: FileTrees,
@@ -689,7 +696,7 @@ where
     let walk =
         NumberedWalk::try_from((factory, dictionaries, || tokens, kit.clone(), trees, cells))
             .map_err(|error| ReplayError::new(error.to_string()))?;
-    let project = LinkedProject::new(ConnProject, kit.clone());
+    let project = select();
     let expected = str::from_utf8(capture.file("connection.txt")?)
         .map_err(|error| ReplayError::new(error.to_string()))?
         .to_owned();

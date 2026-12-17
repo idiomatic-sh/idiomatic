@@ -38,7 +38,6 @@ use ryo_language::connection::concepts::languages::interface::LanguagesServicePo
 use ryo_language::connection::concepts::languages::types::Languages;
 use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
 use ryo_language::connection::concepts::manifest::types::{ManifestFile, ManifestText};
-use ryo_language::connection::concepts::project_engine::interface::ProjectEngineServicePort;
 use ryo_language::connection::concepts::project_rows::interface::ProjectRowsServicePort;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort;
@@ -55,6 +54,7 @@ use ryo_language::connection::types::{
     NamedRequest, ProjectUse, Recognition,
 };
 use ryo_language::link;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
 use ryo_language::walk::concepts::numbered::types::OrdinaryRegistration;
 use ryo_operators::operator_catalog::errors::RenderContext;
 use ryo_operators::prepare::types::{ColumnSet, Demand};
@@ -530,13 +530,13 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
             ryo_language::connection::types::RenderSupport::Supported,
             "bench walk declares syntax rendering support"
         );
-        let per_file = ProjectEngineServicePort::per_file_support(connection.project.as_ref());
+        let per_file = LinkedServicePort::per_file_support(connection.project.as_ref());
         assert_eq!(
             per_file,
             ryo_language::connection::concepts::manifest::types::PerFileSupport::Unsupported,
             "bench project declares no per-file support"
         );
-        let relations = ProjectEngineServicePort::per_file_relations(connection.project.as_ref());
+        let relations = LinkedServicePort::per_file_relations(connection.project.as_ref());
         assert_eq!(
             relations,
             &[],
@@ -650,7 +650,7 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
         .map(|idx| (idx, idx.saturating_add(1_u32)))
         .collect();
     let subset = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0_u32)])));
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = crate::fixture_symbols::new(Off);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
     let mut named_words = dictionaries.layer(&FrozenDictionary::default());
     let selected = ConnWalk(Off, dictionaries.clone());
@@ -696,7 +696,7 @@ pub(crate) fn fill_and_read(bencher: Bencher<'_, '_>, count: u32) {
 }
 
 /// Check the linked contract through the public reader and project interfaces.
-fn linked_declarations<W: WalkEngineServicePort, P: ProjectEngineServicePort>(
+fn linked_declarations<W: WalkEngineServicePort, P: LinkedServicePort>(
     connection: &LanguageConnection<W, P>,
 ) -> bool {
     let walk = &connection.walk;
@@ -747,7 +747,7 @@ fn named<F: FileFactsServicePort, T: TableFill>(
 }
 
 /// Register a checked pair of engines for the selected identity.
-pub(crate) fn register<W: WalkEngineServicePort, P: ProjectEngineServicePort>(
+pub(crate) fn register<W: WalkEngineServicePort, P: LinkedServicePort>(
     kit: impl Instruments,
     name: LanguageName,
     build: LanguageBuild,

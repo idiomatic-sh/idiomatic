@@ -6,10 +6,10 @@ use crate::author::types::SourcePath;
 use crate::connection::concepts::language_connection::interface::WalkEngineServicePort;
 use crate::connection::concepts::language_connection::types::LanguageConnection;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
-use crate::connection::concepts::project_engine::interface::ProjectEngineServicePort;
 use crate::connection::concepts::vocabulary::interface::VocabularyServicePort;
 use crate::connection::concepts::vocabulary::types::SkippedDirectory;
 use crate::connection::types::Recognition;
+use crate::project::concepts::linked::interface::LinkedServicePort;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_relations::description::types::{KindVocabularies, LanguageName};
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ pub(super) struct LanguagesService<W, P, V, I> {
 
 impl<
     W: WalkEngineServicePort,
-    P: ProjectEngineServicePort,
+    P: LinkedServicePort,
     V: VocabularyServicePort + Send + Sync,
     I: Instruments,
 > LanguagesService<W, P, V, I>
@@ -39,7 +39,7 @@ impl<
 
 impl<
     W: WalkEngineServicePort,
-    P: ProjectEngineServicePort,
+    P: LinkedServicePort,
     V: VocabularyServicePort + Send + Sync,
     I: Instruments,
 > LanguagesServicePort for LanguagesService<W, P, V, I>
