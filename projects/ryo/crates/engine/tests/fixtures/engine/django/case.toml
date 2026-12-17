@@ -1162,6 +1162,18 @@ counts = {}
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
+point = "execute.scan.publish"
+calls = 2
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "language.connection.register"
+calls = 1
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
 point = "execute.scan"
 calls = 8
 counts = { rows_in = 16, rows_out = 16 }
