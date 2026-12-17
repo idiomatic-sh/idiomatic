@@ -2,6 +2,8 @@
 
 The stack stays open. Open one ready PR per crate and check it against its parent. Keep its implementation, tests, documentation, evidence and review fixes together as commits on that PR. Keep all fixes to that crate on its PR. Do not merge. The coordinating agent owns this checklist, integration, review findings and remote results. Update the evidence whenever a workstream changes. Keep local results, remote verdicts and remaining scope separate.
 
+For each PR, give Claude Code Opus and Agy Neon the same revision for independent adversarial review. Keep their findings separate until both respond. Use a fresh session for each reviewer. Retry failed reviews on the same revision. The coordinator verifies claims against source and focused reproductions, resolves disagreements and records the revision, decisions, fixes and remaining gaps. Send changes to behavior, interfaces or checks back to both reviewers. Keep the PR open and mark review incomplete until both respond and blocking findings are resolved.
+
 Update the [Tastemaker feedback log](TASTEMAKER.md) when a batch exposes a tool or template defect or a recurring manual step. Fix bugs immediately and save usability improvements for after Ryo.
 
 ## Exit criteria before performance work
@@ -43,7 +45,7 @@ Use `cargo metadata --locked --no-deps --format-version 1` from `projects/ryo` t
 
 Keep parallel edits inside Operators until its public contracts have settled, Tastemaker has zero Operators findings and suppressions, and its crate checks pass. Pin that revision before starting waves 3a and 3b in parallel. Give RyoQL and the language interface separate PRs and verify each against its stack parent. Recheck previously clean consumers when their dependencies change. The earlier rule-family baseline below is historical.
 
-Measure the change with identical TM scopes. Run focused tests, replay audits, allocation checks, Asymptote and Opus review while the integrated scan runs. Verify previously clean crates stay clean after each consumer migration. Track local results, CI, and suppressions separately. When a spec misses a design requirement, fix its rule and scaffold and prove the new check before migrating its instances.
+Measure the change with identical TM scopes. Run focused tests, replay audits, allocation checks, Asymptote and independent adversarial reviews by Claude Code Opus and Agy Neon while the integrated scan runs. Verify previously clean crates stay clean after each consumer migration. Track local results, CI, and suppressions separately. When a spec misses a design requirement, fix its rule and scaffold and prove the new check before migrating its instances.
 
 ### What the 6,979 findings represent
 
