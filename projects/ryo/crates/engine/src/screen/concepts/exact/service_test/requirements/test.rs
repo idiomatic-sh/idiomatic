@@ -1,4 +1,5 @@
 //! Clause extraction and cache reuse on repeated requests.
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::clauses::types::{
     ClauseList, ClauseSpelling, InsertionState, RawClause,
 };
@@ -9,14 +10,13 @@ use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_relations::CatalogService;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 #[test]
 fn requirements_follow_the_configured_catalog() {
     check(&super::super::super::factory::new(
-        CatalogService,
+        wiring::relations(Off),
         crate::scan::service_test::test_catalog(),
         Off,
     ));

@@ -3,9 +3,9 @@ use super::interface::{
     ExactRowsServicePort as _, ExactServicePort, RelationFactsServicePort as _,
     SourceMetadataServicePort as _,
 };
-use super::types::{
-    ExactColumn, ExactField, FactKeyColumn, LocationColumn, Proof, RowDerivation, TreeDepth,
-};
+use super::types::{ExactColumn, ExactField, FactKeyColumn, Proof, RowDerivation, TreeDepth};
+use crate::scan::service_test as wiring;
+use crate::screen::concepts::clauses::types::RawClause;
 use crate::screen::concepts::column_mapping::interface::{
     ClassifyFieldServicePort as _, ColumnMappingServicePort,
 };
@@ -17,12 +17,12 @@ use crate::screen::concepts::compile::types::{
 use crate::screen::concepts::rule_clauses::interface::{
     RuleClausesServicePort, WordClausesServicePort as _,
 };
+use crate::screen::types::LocationColumn;
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
 use ryo_language::connection::concepts::vocabulary::types::Spelling;
-use ryo_operators::Prepare as _;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::ExpressionPair;
 use ryo_operators::compare::types::Function;
@@ -42,7 +42,10 @@ use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::ProjectArguments;
 use ryo_operators::operator_catalog::types::SelectArguments;
 use ryo_operators::operator_catalog::types::SetArguments;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::PreparedProgram;
@@ -52,7 +55,6 @@ use ryo_operators::prepare::types::TreeInput;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
-use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
@@ -63,7 +65,7 @@ use ryo_tree::tree_read::types::KindBits;
 /// Bind the test catalogs for exact-analysis cases.
 fn exact_service() -> impl ExactServicePort + ColumnMappingServicePort + RuleClausesServicePort {
     super::factory::new(
-        CatalogService,
+        wiring::relations(Off),
         crate::scan::service_test::test_catalog(),
         Off,
     )
@@ -97,7 +99,7 @@ fn field_from_kind_maps_location_columns_and_rejects_scalars() {
 #[test]
 fn build_certificate_requires_non_any_domain_pure_row_and_file_and_span() {
     check(&super::factory::new(
-        CatalogService,
+        wiring::relations(Off),
         crate::scan::service_test::test_catalog(),
         Off,
     ));
@@ -258,10 +260,14 @@ fn build_b4_propagation_plan() -> (
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     });
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, b4_tree_shape());
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        tree_in,
+        b4_tree_shape(),
+    );
     let base_in = [tree_in];
-    let n0 = ryo_operators::prepare::service::node(
+    let n0 = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -271,7 +277,7 @@ fn build_b4_propagation_plan() -> (
     );
     let one_n0 = [PlanInput::Node(n0)];
     let two_n0 = [PlanInput::Node(n0), PlanInput::Node(n0)];
-    let n_proj = ryo_operators::prepare::service::node(
+    let n_proj = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &project_call,
@@ -279,7 +285,7 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_anti = ryo_operators::prepare::service::node(
+    let n_anti = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &antijoin_call,
@@ -287,7 +293,7 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_diff = ryo_operators::prepare::service::node(
+    let n_diff = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &diff_call,
@@ -295,7 +301,7 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_sel = ryo_operators::prepare::service::node(
+    let n_sel = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &select_call,
@@ -304,7 +310,7 @@ fn build_b4_propagation_plan() -> (
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = wiring::dictionaries(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, n_proj, n_anti, n_diff, n_sel)
 }
@@ -470,11 +476,19 @@ fn build_clause_extraction_plan() -> (PreparedProgram, FrozenDictionary, PlanNod
         OperatorCall::Base(RelationInput::from(0_u32)),
         OperatorCall::Base(RelationInput::from(1_u32)),
     );
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, b4_tree_shape());
-    ryo_operators::prepare::service::input(&mut logical, edge_in, syntax_edge_shape());
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        tree_in,
+        b4_tree_shape(),
+    );
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        edge_in,
+        syntax_edge_shape(),
+    );
     let (tree_list, edge_list) = ([tree_in], [edge_in]);
-    let n_tree = ryo_operators::prepare::service::node(
+    let n_tree = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &base_tree,
@@ -482,7 +496,7 @@ fn build_clause_extraction_plan() -> (PreparedProgram, FrozenDictionary, PlanNod
             scope: StepScope::PerFile,
         },
     );
-    let n_edge = ryo_operators::prepare::service::node(
+    let n_edge = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &base_edge,
@@ -491,7 +505,7 @@ fn build_clause_extraction_plan() -> (PreparedProgram, FrozenDictionary, PlanNod
         },
     );
     let (from_tree, from_edge) = ([PlanInput::Node(n_tree)], [PlanInput::Node(n_edge)]);
-    let n_kt = ryo_operators::prepare::service::node(
+    let n_kt = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &sel_kt,
@@ -499,7 +513,7 @@ fn build_clause_extraction_plan() -> (PreparedProgram, FrozenDictionary, PlanNod
             scope: StepScope::PerFile,
         },
     );
-    let n_field = ryo_operators::prepare::service::node(
+    let n_field = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &sel_field,
@@ -508,7 +522,7 @@ fn build_clause_extraction_plan() -> (PreparedProgram, FrozenDictionary, PlanNod
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = wiring::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let _absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
@@ -565,7 +579,7 @@ fn collect_rule_clauses_extracts_kind_field_and_text_clauses() {
 #[test]
 fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
     let analyzer = exact_service();
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = wiring::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let _absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let pat_star_dot = dict_service.reserve(&mut dict, TextBytes::from(b"*.system".as_slice()));
@@ -580,7 +594,7 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
     let colon = SegmentSeparator::COLON;
 
     assert_eq!(
-        Option::from(analyzer.plain_spelled_clause(
+        Option::<RawClause>::from(analyzer.plain_spelled_clause(
             &frozen,
             &[pat_star_dot],
             Spelling::LastSegment(dot)
@@ -595,7 +609,7 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         Some(vec!["system".to_owned()])
     );
     assert_eq!(
-        Option::from(analyzer.plain_spelled_clause(
+        Option::<RawClause>::from(analyzer.plain_spelled_clause(
             &frozen,
             &[pat_star_colon],
             Spelling::LastSegment(colon)
@@ -610,7 +624,7 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         Some(vec!["unwrap".to_owned()])
     );
     assert!(
-        Option::from(analyzer.plain_spelled_clause(
+        Option::<RawClause>::from(analyzer.plain_spelled_clause(
             &frozen,
             &[pat_wildcard_last],
             Spelling::LastSegment(dot)
@@ -619,7 +633,7 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         "wildcard in final segment must not produce a word clause"
     );
     assert!(
-        Option::from(analyzer.plain_spelled_clause(
+        Option::<RawClause>::from(analyzer.plain_spelled_clause(
             &frozen,
             &[pat_braces],
             Spelling::LastSegment(dot)
@@ -628,26 +642,33 @@ fn collect_rule_clauses_extracts_last_segment_from_glob_and_ends_with() {
         "brace alternation in prefix must not produce a word clause"
     );
     assert_eq!(
-        Option::from(analyzer.ends_with_last_segment_clause(&frozen, &[pat_ends_dot], dot)).map(
-            |clause| {
-                clause
-                    .0
-                    .iter()
-                    .map(|word| word.0.to_string())
-                    .collect::<Vec<_>>()
-            }
-        ),
+        Option::<RawClause>::from(analyzer.ends_with_last_segment_clause(
+            &frozen,
+            &[pat_ends_dot],
+            dot
+        ))
+        .map(|clause| {
+            clause
+                .0
+                .iter()
+                .map(|word| word.0.to_string())
+                .collect::<Vec<_>>()
+        }),
         Some(vec!["popen".to_owned()])
     );
     assert_eq!(
-        Option::from(analyzer.ends_with_last_segment_clause(&frozen, &[pat_ends_colon], colon))
-            .map(|clause| {
-                clause
-                    .0
-                    .iter()
-                    .map(|word| word.0.to_string())
-                    .collect::<Vec<_>>()
-            }),
+        Option::<RawClause>::from(analyzer.ends_with_last_segment_clause(
+            &frozen,
+            &[pat_ends_colon],
+            colon
+        ))
+        .map(|clause| {
+            clause
+                .0
+                .iter()
+                .map(|word| word.0.to_string())
+                .collect::<Vec<_>>()
+        }),
         Some(vec!["expect".to_owned()])
     );
 }
@@ -683,7 +704,7 @@ mod requirements;
 
 fn projection_row(fields: &[ExactField]) -> ExactRowState {
     ExactRowState {
-        nodes: super::super::compile::types::DOMAIN_EMPTY,
+        nodes: super::super::compile::constants::DOMAIN_EMPTY,
         guard: NEED_EMPTY,
         extra_facts: Box::new([]),
         columns: fields

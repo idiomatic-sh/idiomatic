@@ -1,20 +1,21 @@
 //! Tree roots retain exact locations through an explicit projection.
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::compile::types::WitnessProgram;
 use crate::screen::concepts::exact::interface::ExactRowsServicePort;
 use crate::screen::concepts::{
-    compile::types::DOMAIN_EMPTY,
-    exact::types::{ExactField, LocationColumn, Proof},
+    compile::constants::DOMAIN_EMPTY,
+    exact::types::{ExactField, Proof},
 };
+use crate::screen::types::LocationColumn;
 use instrumentation::Off;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::TreeForm;
-use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::{schema::ColumnNumber, types::Count};
 #[test]
 fn rows_follow_the_configured_catalog() {
     check(&super::super::super::factory::new(
-        CatalogService,
+        wiring::relations(Off),
         crate::scan::service_test::test_catalog(),
         Off,
     ));

@@ -1,6 +1,7 @@
 //! Tests for exact certificate types.
 
-use super::types::{ExactColumn, ExactField, LocationColumn, RowDerivation, TreeDepth};
+use super::types::{ExactColumn, ExactField, RowDerivation, TreeDepth};
+use crate::screen::types::LocationColumn;
 
 #[test]
 fn exact_column_records_depth_and_location_field() {

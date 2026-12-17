@@ -1,29 +1,32 @@
 //! Record the preparation order for one claimed syntax tree.
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compile::interface::CompileServicePort;
 use crate::screen::concepts::compile::types::{
     CompileInput, CompileState, CompileTarget, NodeWitness, RootCertificate, ScopeTag,
     WitnessProgram,
 };
+use crate::screen::concepts::compile::types::{PatternSlot, Polarity};
 use crate::screen::concepts::exact::interface::ExactServicePort;
 use crate::screen::concepts::roots::interface::RootsServicePort;
 use crate::screen::concepts::roots::types::AdmittedBinding;
 use crate::screen::concepts::word_patterns::interface::WordPatternsServicePort;
+use crate::screen::concepts::word_patterns::types::PatternMatch;
 use crate::screen::concepts::word_patterns::types::{
     CompiledOutcome, CompiledPattern, PatternKey, PatternText,
 };
 use crate::screen::concepts::{compact, compile, cost, roots};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
-use crate::selection::interface::SelectionServicePort as _;
-use crate::selection::types::WitnessRunInputs;
 use instrumentation::Off;
+use rustc_hash::FxHashSet;
 use ryo_operators::compare::types::Function;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::PlanNodeId;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::load::types::Programs;
-use ryo_relations::DescriptionService;
 use ryo_relations::catalog::types::Relation;
+use ryo_symbols::lookup::types::TextBytes;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Presence;
 use std::sync::Mutex;
@@ -37,6 +40,18 @@ enum Event {
 
 struct Refusal<'a>(&'a Mutex<Vec<Event>>);
 impl WordPatternsServicePort for Refusal<'_> {
+    fn test_pattern(&self, _: &CompiledPattern, _: TextBytes<'_>) -> PatternMatch {
+        PatternMatch::Unknown
+    }
+    fn match_bytes_direct(
+        &self,
+        _: &WitnessProgram,
+        _: PatternSlot,
+        _: TextBytes<'_>,
+        _: Polarity,
+    ) -> PatternMatch {
+        PatternMatch::Unknown
+    }
     fn compile(&self, key: &PatternKey) -> CompiledPattern {
         self.0
             .lock()
@@ -50,6 +65,13 @@ impl WordPatternsServicePort for Refusal<'_> {
 
 struct Certificates<'a, T>(&'a Mutex<Vec<Event>>, T);
 impl<T: RootsServicePort> RootsServicePort for Certificates<'_, T> {
+    fn collect_word_intern_bindings(
+        &self,
+        program: &WitnessProgram,
+        bindings: &[AdmittedBinding],
+    ) -> FxHashSet<BindingNumber> {
+        self.1.collect_word_intern_bindings(program, bindings)
+    }
     fn finalize(&self, certificates: &mut Vec<RootCertificate>) {
         self.0
             .lock()
@@ -118,18 +140,21 @@ fn supplied_preparation_roles_handle_a_refused_pattern() {
     let compiler = compile::factory::new(
         Refusal(&events),
         super::super::catalog_exact(),
-        DescriptionService,
+        ryo_relations::description::factory::new(Off),
         Off,
     );
     let screen = crate::screen::factory::new(
         cost::factory::new(compact::factory::new(Off), Count::from, Off),
-        ryo_symbols::factory::new(Off),
-        crate::factory::new(Off).clauses(),
-        crate::factory::new(WitnessRunInputs {
-            guards: crate::factory::new(Off).probe(),
-            instruments: Off,
-        })
-        .witness_run(),
+        crate::screen::concepts::clause_binding::factory::new(wiring::dictionaries(Off), Off),
+        crate::screen::concepts::clauses::factory::new(Off),
+        crate::screen::concepts::witness_run::factory::new(
+            crate::screen::concepts::probe::factory::new(Off),
+            crate::screen::concepts::fact_words::factory::new(
+                crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+                Off,
+            ),
+            Off,
+        ),
         Observed(&events, compiler),
         Certificates(&events, roots::factory::new(Off)),
         Off,

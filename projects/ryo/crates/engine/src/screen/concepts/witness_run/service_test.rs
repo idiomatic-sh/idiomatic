@@ -4,12 +4,13 @@ use super::constants::{
     SOFT_CAP_LITERAL_HEADS, SOFT_CAP_LITERAL_PREVIOUS,
 };
 use super::interface::WitnessRunServicePort;
-use super::service;
 use super::service::WitnessEvaluator;
+use super::types::RemainingWords;
 use super::types::{
-    BitHit, DomainMemoAnswer, DomainPrecision, NeedMemoAnswer, WitnessBitMask, WitnessEvalState,
+    BitHit, BitWord, DomainMemoAnswer, DomainPrecision, NeedMemoAnswer, WitnessBitMask,
+    WitnessEvalState,
 };
-use crate::ProbeServicePort;
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::clauses::types::ClauseTable;
 use crate::screen::concepts::compact::interface::CompactServicePort as _;
 use crate::screen::concepts::compile::constants::NEED_EMPTY;
@@ -19,17 +20,24 @@ use crate::screen::concepts::compile::types::{
     WitnessFact, WitnessProgram,
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::types::LocationColumn;
+use crate::screen::concepts::fact_words::interface::FactWordsServicePort;
+use crate::screen::concepts::probe::interface::{ProbeServicePort, ProbeSessionServicePort};
+use crate::screen::concepts::witness_run::interface::WitnessRunSessionServicePort as _;
 use crate::screen::concepts::word_patterns::types::PatternText;
 use crate::screen::concepts::{fact_words, probe};
+use crate::screen::interface::ScreenCleanupServicePort as _;
 use crate::screen::interface::ScreenFileServicePort;
+use crate::screen::service_test as screening;
 use crate::screen::service_test::RecordingKit;
+use crate::screen::types::LocatedNodesIter;
+use crate::screen::types::LocationColumn;
 use crate::screen::types::ScreenResults;
 use crate::screen::types::ScreenText;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, Occupancy, ParseRecovery, PositionWords, ProjectionCoverage,
-    RowsKnown, ScreenScratch, ScreenWord, Screens, Verdict, WordMatch, WordScan,
+    RowsKnown, ScreenScratch, ScreenWord, Screens, Verdict,
 };
+use core::iter::Empty;
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::ByteSlice;
@@ -38,14 +46,11 @@ use ryo_operators::prepare::types::FrontierPlace;
 use ryo_operators::prepare::types::InputNumber;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{
     CellKind, CellWord, Count, DirectSlice, Offset, Position, RowCount, RowNumber,
@@ -153,7 +158,7 @@ impl<T: TreeReadServicePort> ScreenFileServicePort for MockWitnessFile<T> {
         _relation: Relation,
         _column: ColumnNumber,
     ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
-        Facts::<core::iter::Empty<ScreenWord<'_>>>::Unknown
+        Facts::<Empty<ScreenWord<'_>>>::Unknown
     }
     fn word_text(&self, _word: TextId) -> ScreenText<'_> {
         ScreenText::Direct(b"".as_slice())
@@ -286,7 +291,7 @@ impl<T: TreeReadServicePort> ScreenFileServicePort for FactFile<T> {
         _relation: Relation,
         _column: ColumnNumber,
     ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
-        Facts::<core::iter::Empty<ScreenWord<'_>>>::Unknown
+        Facts::<Empty<ScreenWord<'_>>>::Unknown
     }
     fn word_text(&self, _word: TextId) -> ScreenText<'_> {
         ScreenText::Direct(b"".as_slice())
@@ -303,11 +308,7 @@ impl<T: TreeReadServicePort> ScreenFileServicePort for FactFile<T> {
 }
 
 fn tree_with_kind(kind: u16) -> impl TreeReadServicePort {
-    let mut tree = ryo_tree::factory::new(
-        Off,
-        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-    )
-    .empty();
+    let mut tree = wiring::trees(Off).empty();
     let writer = tree.writer(Count::from(8_usize));
     writer.enter_node(
         KindBits::from(kind),
@@ -320,7 +321,7 @@ fn tree_with_kind(kind: u16) -> impl TreeReadServicePort {
 }
 
 fn fixture_screens() -> Screens {
-    let rel = CatalogService.all().first().copied();
+    let rel = wiring::relations(Off).all().first().copied();
     let mut program = WitnessProgram::empty();
     let state = &mut program;
     if let Some(relation) = rel {
@@ -389,13 +390,19 @@ fn fixture_screens() -> Screens {
 fn checks_preserves_skip_handles_unknown_facts_and_certifies_exact_candidate() {
     check(&super::factory::new(
         probe::factory::new(Off),
-        fact_words::factory::new(Off),
+        fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
         Off,
     ));
     let kit = RecordingKit::default();
     check(&super::factory::new(
         probe::factory::new(kit.clone()),
-        fact_words::factory::new(kit.clone()),
+        fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), kit.clone()),
+            kit.clone(),
+        ),
         kit,
     ));
 }
@@ -420,22 +427,15 @@ fn check(service: &impl WitnessRunServicePort) {
     let mut verdicts = [Verdict::Skip, Verdict::Run, Verdict::Run];
     let expected = [Verdict::Skip, Verdict::Run, Verdict::ExactCandidate];
     assert_ne!(verdicts, expected);
-    service.checks(
-        &screens,
-        &bindings,
-        &whole_file,
-        &mut scratch,
-        &mut verdicts,
-    );
+    with_witness_run(service, &whole_file, &mut scratch).checks(&screens, &bindings, &mut verdicts);
     assert_eq!(
         verdicts, expected,
         "checks must keep Skip, never skip Facts::Unknown, and certify ExactCandidate"
     );
-    let located: Vec<_> = scratch
-        .located(&screens, BindingNumber(Count::from(2_usize)))
-        .collect();
+    let located: Vec<_> =
+        LocatedNodesIter::from((&scratch, &screens, BindingNumber(Count::from(2_usize)))).collect();
     assert_eq!(
-        located.first().map(|item| item.Occupancy::from(&nodes)),
+        located.first().map(|item| Occupancy::from(&item.nodes)),
         Some(Occupancy::Occupied),
         "proved NodeSet must be Occupied"
     );
@@ -451,7 +451,14 @@ fn check(service: &impl WitnessRunServicePort) {
 #[test]
 fn recovered_parse_suppresses_witnesses_and_charges_zero_distinct_pairs() {
     let screens = fixture_screens();
-    let service = super::factory::new(probe::factory::new(Off), fact_words::factory::new(Off), Off);
+    let service = super::factory::new(
+        probe::factory::new(Off),
+        fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        Off,
+    );
     let mut scratch = ScreenScratch::default();
     let bindings = [
         BindingNumber(Count::from(0_usize)),
@@ -467,11 +474,9 @@ fn recovered_parse_suppresses_witnesses_and_charges_zero_distinct_pairs() {
         domain_demand: DomainDemand::Unneeded,
     };
     let mut verdicts = [Verdict::Skip, Verdict::Run, Verdict::Run];
-    service.checks(
+    with_witness_run(&service, &recovered_file, &mut scratch).checks(
         &screens,
         &bindings,
-        &recovered_file,
-        &mut scratch,
         &mut verdicts,
     );
     assert_eq!(
@@ -489,7 +494,14 @@ fn recovered_parse_suppresses_witnesses_and_charges_zero_distinct_pairs() {
 #[test]
 fn recovered_parse_deferred_excluded_binding_returns_run_never_skip() {
     let screens = fixture_screens();
-    let service = super::factory::new(probe::factory::new(Off), fact_words::factory::new(Off), Off);
+    let service = super::factory::new(
+        probe::factory::new(Off),
+        fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        Off,
+    );
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(1_usize));
     let _inserted = scratch.clauses.deferred_excluded.insert(binding);
@@ -502,11 +514,9 @@ fn recovered_parse_deferred_excluded_binding_returns_run_never_skip() {
         domain_demand: DomainDemand::Unneeded,
     };
     let mut verdicts = [Verdict::Run];
-    service.checks(
+    with_witness_run(&service, &recovered_file, &mut scratch).checks(
         &screens,
         &[binding],
-        &recovered_file,
-        &mut scratch,
         &mut verdicts,
     );
     assert_eq!(
@@ -549,15 +559,18 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
         word_intern_bindings: FxHashSet::default(),
         requirement_programs: Count::from(0_usize),
     };
-    let service = super::factory::new(probe::factory::new(Off), fact_words::factory::new(Off), Off);
+    let service = super::factory::new(
+        probe::factory::new(Off),
+        fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        Off,
+    );
     let mut scratch = ScreenScratch::default();
 
     let unneeded = MockWitnessFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
         parse: ParseRecovery::Whole,
         words: None,
         partials: Vec::new(),
@@ -565,7 +578,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
         domain_demand: DomainDemand::Unneeded,
     };
     let mut verdicts = [Verdict::Run];
-    service.checks(&screens, &[binding], &unneeded, &mut scratch, &mut verdicts);
+    with_witness_run(&service, &unneeded, &mut scratch).checks(&screens, &[binding], &mut verdicts);
     assert_eq!(
         verdicts,
         [Verdict::Run],
@@ -573,18 +586,14 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
     );
 
     let needed = MockWitnessFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
         parse: ParseRecovery::Whole,
         words: None,
         partials: Vec::new(),
         fact_rows_unknown: false,
         domain_demand: DomainDemand::Needed,
     };
-    service.checks(&screens, &[binding], &needed, &mut scratch, &mut verdicts);
+    with_witness_run(&service, &needed, &mut scratch).checks(&screens, &[binding], &mut verdicts);
     assert_eq!(
         verdicts,
         [Verdict::Absent],
@@ -601,7 +610,7 @@ fn cut_binding_respects_projection_domain_demand_for_absent_verdict() {
 fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     let mut program = WitnessProgram::empty();
     let state = &mut program;
-    if let Some(&rel) = CatalogService.all().first() {
+    if let Some(&rel) = wiring::relations(Off).all().first() {
         state.facts.push(WitnessFact {
             relation: rel,
             family: WitnessFamily::Fact,
@@ -631,11 +640,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     state.needs.push(ScreenNeed::Some(filter_b));
 
     let file = FactFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
         keys: vec![4_u64, 9_u64],
         vals: vec![10_u64, 99_u64],
         fact_calls: AtomicUsize::new(0_usize),
@@ -654,7 +659,14 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         Count::from(program.facts.len()),
     );
 
-    let first = service::eval_domain(&program, filter_a, &file, &mut eval);
+    let first = evaluation(
+        &fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        &file,
+    )
+    .eval_domain(&program, filter_a, &mut eval);
     let located_four = match &first {
         DomainMemoAnswer::Nodes { mask, .. } => {
             mask.contains_position(Position::from(4_u32)) == BitHit::Present
@@ -662,8 +674,14 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         DomainMemoAnswer::Unconstrained | DomainMemoAnswer::Pending => false,
     };
     assert!(located_four, "first filter must locate node 4");
-    let second = WitnessEvaluator::new(fact_words::factory::new(Off))
-        .eval_need(&program, need_b, &file, &mut eval);
+    let second = evaluation(
+        &fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        &file,
+    )
+    .eval_need(&program, need_b, &mut eval);
     assert_eq!(
         second,
         NeedMemoAnswer::Empty,
@@ -680,7 +698,14 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
     );
-    let _after_reset = service::eval_domain(&program, filter_a, &file, &mut eval);
+    let _after_reset = evaluation(
+        &fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        &file,
+    )
+    .eval_domain(&program, filter_a, &mut eval);
     assert_eq!(
         file.fact_calls.load(Ordering::SeqCst),
         2_usize,
@@ -691,7 +716,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
 fn build_coverage_and_unknown_program() -> (WitnessProgram, DomainId, DomainId, DomainId, NeedId) {
     let mut program = WitnessProgram::empty();
     let state = &mut program;
-    if let Some(&rel) = CatalogService.all().first() {
+    if let Some(&rel) = wiring::relations(Off).all().first() {
         state.facts.push(WitnessFact {
             relation: rel,
             family: WitnessFamily::Fact,
@@ -728,11 +753,7 @@ fn build_coverage_and_unknown_program() -> (WitnessProgram, DomainId, DomainId, 
 fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
     let (program, text_dom, kind_dom, _, text_need) = build_coverage_and_unknown_program();
     let partial_words_file = FactFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
         keys: Vec::new(),
         vals: Vec::new(),
         fact_calls: AtomicUsize::new(0_usize),
@@ -752,25 +773,41 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
     );
     assert!(
         matches!(
-            service::eval_domain(&program, text_dom, &partial_words_file, &mut eval),
+            evaluation(
+                &fact_words::factory::new(
+                    crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+                    Off
+                ),
+                &partial_words_file
+            )
+            .eval_domain(&program, text_dom, &mut eval),
             DomainMemoAnswer::Unconstrained
         ),
         "partial word coverage must yield Unconstrained"
     );
     assert!(
         matches!(
-            service::eval_domain(&program, kind_dom, &partial_words_file, &mut eval),
+            evaluation(
+                &fact_words::factory::new(
+                    crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+                    Off
+                ),
+                &partial_words_file
+            )
+            .eval_domain(&program, kind_dom, &mut eval),
             DomainMemoAnswer::Unconstrained
         ),
         "partial kind coverage must yield Unconstrained"
     );
     assert_eq!(
-        WitnessEvaluator::new(fact_words::factory::new(Off)).eval_need(
-            &program,
-            text_need,
-            &partial_words_file,
-            &mut eval
-        ),
+        evaluation(
+            &fact_words::factory::new(
+                crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+                Off
+            ),
+            &partial_words_file
+        )
+        .eval_need(&program, text_need, &mut eval),
         NeedMemoAnswer::MayHold,
         "partial word coverage must never prove Empty"
     );
@@ -779,11 +816,7 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
 #[test]
 fn unknown_fact_downgrades_both_precision_to_approximate() {
     let (program, _, _, both_dom, _) = build_coverage_and_unknown_program();
-    let mut tree = ryo_tree::factory::new(
-        Off,
-        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-    )
-    .empty();
+    let mut tree = wiring::trees(Off).empty();
     {
         let writer = tree.writer(Count::from(4_usize));
         writer.enter_node(
@@ -815,7 +848,14 @@ fn unknown_fact_downgrades_both_precision_to_approximate() {
     );
     assert!(
         matches!(
-            service::eval_domain(&program, both_dom, &unknown_fact_file, &mut eval),
+            evaluation(
+                &fact_words::factory::new(
+                    crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+                    Off
+                ),
+                &unknown_fact_file
+            )
+            .eval_domain(&program, both_dom, &mut eval),
             DomainMemoAnswer::Nodes {
                 precision: DomainPrecision::Approximate,
                 ..
@@ -852,11 +892,7 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
         panic!("compacted domain witness")
     };
     assert_eq!(program.syntax_only.len(), program.domains.len());
-    let mut tree = ryo_tree::factory::new(
-        Off,
-        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-    )
-    .empty();
+    let mut tree = wiring::trees(Off).empty();
     let writer = tree.writer(Count::from(4_usize));
     writer.enter_node(
         KindBits::from(1_u16),
@@ -884,7 +920,14 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
     );
-    let answer = service::eval_domain(&program, *compacted_domain, &file, &mut eval);
+    let answer = evaluation(
+        &fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        &file,
+    )
+    .eval_domain(&program, *compacted_domain, &mut eval);
     assert!(
         matches!(answer, DomainMemoAnswer::Nodes { mask, .. } if mask.has_any() == BitHit::Absent)
     );
@@ -898,19 +941,32 @@ fn end_file_and_shrink_releases_oversized_witness_buffers() {
     let _mask = eval
         .literal_positions
         .positions_of(TextId::from(42_u32), &words);
-    while eval.distinct_words.next_distinct(&words).is_some() {}
+    let _count = RemainingWords {
+        scan: &mut eval.distinct_words,
+        column: &words,
+    }
+    .count();
     eval.active_bindings
         .resize(SOFT_CAP_ACTIVE_BINDINGS * 4_usize, Count::from(0_usize));
+    eval.fact_words
+        .seen
+        .resize(SOFT_CAP_DISTINCT_SEEN_WORDS * 4_usize, BitWord(0_u64));
     let mut big_mask = WitnessBitMask::default();
     big_mask.extend([Position::from(100_000_u32)]);
     eval.domain_answers.push(DomainMemoAnswer::exact(big_mask));
 
-    eval.end_file_and_shrink();
+    let mut buffers = ScreenScratch {
+        eval,
+        ..ScreenScratch::default()
+    };
+    screening::cleanup(&screening::new_screen_service(), &mut buffers).end_file_and_shrink();
+    let mut eval = buffers.eval;
 
     assert!(eval.literal_positions.heads.capacity() <= SOFT_CAP_LITERAL_HEADS * 2_usize);
     assert!(eval.literal_positions.previous.capacity() <= SOFT_CAP_LITERAL_PREVIOUS);
     assert!(eval.distinct_words.unique.capacity() <= SOFT_CAP_DISTINCT_UNIQUE);
     assert!(eval.distinct_words.seen.capacity() <= SOFT_CAP_DISTINCT_SEEN_WORDS);
+    assert!(eval.fact_words.seen.capacity() <= SOFT_CAP_DISTINCT_SEEN_WORDS);
     assert!(eval.active_bindings.capacity() <= SOFT_CAP_ACTIVE_BINDINGS);
     assert!(eval.domain_answers.is_empty());
 
@@ -958,27 +1014,42 @@ struct ExcludingGuard<G> {
 }
 
 impl<G: ProbeServicePort> ProbeServicePort for ExcludingGuard<G> {
-    fn resolve<F>(
-        &self,
+    type Recorder = G::Recorder;
+    fn instruments(&self) -> &G::Recorder {
+        self.rest.instruments()
+    }
+    type Session<'a, F>
+        = ExcludingGuard<G::Session<'a, F>>
+    where
+        Self: 'a,
+        F: ScreenFileServicePort + 'a;
+}
+impl<'a, G: ProbeServicePort, F: ScreenFileServicePort>
+    From<(&'a ExcludingGuard<G>, &'a F, &'a mut ScreenScratch)>
+    for ExcludingGuard<G::Session<'a, F>>
+{
+    fn from((owner, file, buffers): (&'a ExcludingGuard<G>, &'a F, &'a mut ScreenScratch)) -> Self {
+        Self {
+            excluded: owner.excluded,
+            rest: G::Session::from((&owner.rest, file, buffers)),
+        }
+    }
+}
+impl<G: ProbeSessionServicePort> ProbeSessionServicePort for ExcludingGuard<G> {
+    fn resolve(
+        &mut self,
         screens: &Screens,
         bindings: &[BindingNumber],
-        file: &F,
-        scratch: &mut ScreenScratch,
         verdicts: &mut [Verdict],
-    ) -> Count
-    where
-        F: ScreenFileServicePort,
-    {
+    ) -> Count {
         for (binding, verdict) in bindings.iter().zip(verdicts.iter_mut()) {
             if *binding == self.excluded {
                 *verdict = Verdict::Skip;
             }
         }
-        self.rest
-            .resolve(screens, bindings, file, scratch, verdicts)
+        self.rest.resolve(screens, bindings, verdicts)
     }
 }
-
 #[test]
 fn selected_guard_can_exclude_an_otherwise_certified_binding() {
     let selected = BindingNumber(Count::from(2_usize));
@@ -992,20 +1063,44 @@ fn selected_guard_can_exclude_an_otherwise_certified_binding() {
     };
     let screens = fixture_screens();
     let mut scratch = ScreenScratch::default();
-    let ordinary =
-        super::factory::new(probe::factory::new(Off), fact_words::factory::new(Off), Off);
+    let ordinary = super::factory::new(
+        probe::factory::new(Off),
+        fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        Off,
+    );
     let mut actual = [Verdict::Run];
-    ordinary.checks(&screens, &[selected], &file, &mut scratch, &mut actual);
+    with_witness_run(&ordinary, &file, &mut scratch).checks(&screens, &[selected], &mut actual);
     assert_eq!(actual, [Verdict::ExactCandidate]);
     let modified = super::factory::new(
         ExcludingGuard {
             excluded: selected,
             rest: probe::factory::new(Off),
         },
-        fact_words::factory::new(Off),
+        fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
         Off,
     );
     let mut adjusted = [Verdict::Run];
-    modified.checks(&screens, &[selected], &file, &mut scratch, &mut adjusted);
+    with_witness_run(&modified, &file, &mut scratch).checks(&screens, &[selected], &mut adjusted);
     assert_eq!(adjusted, [Verdict::Skip]);
+}
+
+fn with_witness_run<'a, S: WitnessRunServicePort, F: ScreenFileServicePort>(
+    owner: &'a S,
+    file: &'a F,
+    buffers: &'a mut ScreenScratch,
+) -> S::Session<'a, F> {
+    S::Session::from((owner, file, buffers))
+}
+
+fn evaluation<'a, M: FactWordsServicePort, F: ScreenFileServicePort>(
+    words: &'a M,
+    file: &'a F,
+) -> WitnessEvaluator<&'a M, M::Session<'a, F>, &'a F> {
+    WitnessEvaluator::with(words, M::Session::from((words, file)), file)
 }

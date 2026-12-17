@@ -184,7 +184,7 @@ impl BitOr for &ClauseList {
 }
 
 impl FileClauseState {
-    fn reset_file(&mut self, shape_count: Count, word_count: Count) {
+    pub(crate) fn reset_file(&mut self, shape_count: Count, word_count: Count) {
         self.stamp = FileStamp(self.stamp.0.wrapping_add(1_u64));
         self.shape_answers.clear();
         self.shape_answers

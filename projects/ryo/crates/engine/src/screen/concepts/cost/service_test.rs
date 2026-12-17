@@ -1,5 +1,6 @@
 //! Tests for `CostService` witness test ordering and family classification.
 use super::interface::CostServicePort;
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::compact;
 use crate::screen::concepts::compact::interface::CompactServicePort;
 use crate::screen::concepts::compile::constants::NEED_ANY;
@@ -9,8 +10,7 @@ use crate::screen::concepts::compile::types::{
 };
 use crate::screen::concepts::cost::types::WitnessFamily;
 use instrumentation::Off;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::{KindBits, Presence};
 use std::sync::Mutex;
@@ -19,17 +19,21 @@ use std::sync::Mutex;
 fn domain_and_need_families_classify_shape_and_logic() {
     let kind_dom = ScreenDomain::Kind(KindBits::from(1_u16));
     assert_eq!(
-        super::service::domain_family(&kind_dom, &[]),
+        WitnessFamily::from((&kind_dom, &[][..])),
         WitnessFamily::Shape,
         "Kind domain must belong to WitnessFamily::Shape"
     );
     assert_eq!(
-        super::service::need_family(&ScreenNeed::Some(DomainId(0_usize)), &[kind_dom], &[]),
+        WitnessFamily::from((
+            &ScreenNeed::Some(DomainId(0_usize)),
+            &[kind_dom][..],
+            &[][..]
+        )),
         WitnessFamily::Shape,
         "Some(Kind) need must inherit WitnessFamily::Shape"
     );
     assert_eq!(
-        super::service::need_family(&ScreenNeed::Any, &[], &[]),
+        WitnessFamily::from((&ScreenNeed::Any, &[][..], &[][..])),
         WitnessFamily::Logic,
         "Any need must belong to WitnessFamily::Logic"
     );
@@ -88,7 +92,7 @@ fn check(service: &impl CostServicePort) {
 
     let mut program = WitnessProgram::empty();
     let state = &mut program;
-    if let Some(&rel) = CatalogService.all().first() {
+    if let Some(&rel) = wiring::relations(Off).all().first() {
         state.facts.push(WitnessFact {
             relation: rel,
             family: WitnessFamily::Schedule,

@@ -1,20 +1,25 @@
 //! Tests for `ScreenService`, shared preparation, two-pass screening, and outcome recording.
-use super::concepts::clauses::interface::ClausesServicePort as _;
+use super::concepts::clauses::interface::ClausesServicePort;
 use super::concepts::clauses::types::{
     BindingClausePlan, ClauseTable, CutStatus, EarlyRetireEligibility, UnsatisfiableFlag,
 };
 use super::concepts::compile::types::{
     BindingWitnessPlan, RootIndex, ScreenDomain, WitnessProgram,
 };
-use super::concepts::witness_run::interface::WitnessRunServicePort as _;
+use super::concepts::witness_run::interface::WitnessRunServicePort;
 use super::interface::{ScreenFileServicePort, ScreenServicePort};
 use super::types::{
     Availability, Completeness, DomainDemand, Facts, Numbering, Offered, ParseRecovery,
-    PositionWords, ProjectionCoverage, RelationOffer, RowsKnown, ScreenLanguage, ScreenParts,
-    ScreenRequirements, ScreenScratch, ScreenTarget, ScreenWord, Screens, Verdict, WordMatch,
-    WordScan,
+    PositionWords, ProjectionCoverage, RelationOffer, RowsKnown, ScreenLanguage,
+    ScreenRequirements, ScreenScratch, ScreenTarget, ScreenWord, Screens, Verdict,
 };
+use crate::scan::service_test as wiring;
 use crate::scan::service_test::fake_store::{Store, TestTable};
+use crate::screen::types::ScreenDemand;
+use core::iter::Empty;
+use ryo_plan::lower::types::LogicalInputs;
+
+use crate::screen::concepts::clauses::interface::ClausesSessionServicePort as _;
 use crate::screen::concepts::clauses::types::{ClauseBinding, DerivedRequirements};
 use crate::screen::concepts::compile::constants::NEED_EMPTY;
 use crate::screen::concepts::compile::types::{
@@ -28,14 +33,13 @@ use crate::screen::concepts::exact::interface::{
 use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, FactKeyColumn, Proof, SourceColumnInfo,
 };
+use crate::screen::concepts::witness_run::interface::WitnessRunSessionServicePort as _;
 use crate::screen::concepts::word_patterns::types::PatternText;
-use crate::screen::types::CostInputs;
+use crate::screen::interface::ScreenSessionServicePort as _;
 use crate::screen::types::LocatedNodesIter;
 use crate::screen::types::ScreenPlan;
 use crate::screen::types::ScreenResults;
 use crate::screen::types::ScreenText;
-use crate::selection::interface::SelectionServicePort as _;
-use crate::selection::types::WitnessRunInputs;
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::ByteSlice;
@@ -44,18 +48,6 @@ use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::vocabulary::types::WordForm;
-use ryo_operators::CompareService;
-use ryo_operators::FieldWords;
-use ryo_operators::FunctionItems;
-use ryo_operators::OperatorCatalogService;
-use ryo_operators::PlanInputs;
-use ryo_operators::Prepare as _;
-use ryo_operators::PrepareService;
-use ryo_operators::RenderRows;
-use ryo_operators::Resources;
-use ryo_operators::Run as _;
-use ryo_operators::RunService;
-use ryo_operators::StopsService;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::ExpressionPair;
@@ -68,8 +60,10 @@ use ryo_operators::compare::types::PlanNumber;
 use ryo_operators::compare::types::RowComparison;
 use ryo_operators::compare::types::SourceAlias;
 use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_resources::types::OpenFileBytes;
+use ryo_operators::file_run::interface::FileRunServicePort as _;
 use ryo_operators::operands::types::CountMark;
 use ryo_operators::operands::types::ProbeMark;
 use ryo_operators::operands::types::RowCondition;
@@ -83,6 +77,9 @@ use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::operator_catalog::types::ProjectArguments;
 use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::BoundObservationPlace;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::Demand;
@@ -90,30 +87,33 @@ use ryo_operators::prepare::types::FrontierPlace;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::InputNumber;
 use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::StepScope;
+use ryo_operators::relation_fill::interface::RelationFillServicePort;
+use ryo_operators::render_rows::interface::RenderRowsServicePort as RenderRows;
 use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
 use ryo_operators::run::types::FactRows;
-use ryo_operators::run::types::FileBuffers;
 use ryo_operators::run::types::HeldRows;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeRows;
 use ryo_operators::run::types::RunPhase;
 use ryo_operators::run::types::TextCarriage;
+use ryo_operators::run::types::TraversalFieldWords as FieldWords;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
-use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_plan::KindCheckService;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit};
+use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, EmitSubject, LowerParts, Plan, PlanEmit, PlanRelation,
-    PlannedRule, RelationSource, RuleEmit, StepNodes, WorkerRule,
+    BindingNumber, BindingSlice, Plan, PlannedRule, StepNodes, WorkerRule,
 };
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_programs::bind::interface::BindServicePort;
@@ -122,6 +122,7 @@ use ryo_programs::bind::types::BindLanguage;
 use ryo_programs::bind::types::BindRequest;
 use ryo_programs::bind::types::BoundEmit;
 use ryo_programs::bind::types::BoundEmitView;
+use ryo_programs::bind::types::BoundParts;
 use ryo_programs::bind::types::BoundPlanView;
 use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::bind::types::BoundRule;
@@ -137,25 +138,22 @@ use ryo_programs::load::types::LayoutUse;
 use ryo_programs::load::types::LinkedLanguage;
 use ryo_programs::load::types::LoadEntry;
 use ryo_programs::load::types::ProgramAbsentWordView;
+use ryo_programs::load::types::ProgramParts;
 use ryo_programs::load::types::ProgramSymbolsView;
 use ryo_programs::load::types::Programs;
-use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_programs::selection::types::BindParts;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{
     Expansions, FactForm, Relation, RowScope, TreeCoverage, TreeReading,
 };
-use ryo_relations::cells::interface::Cells as _;
+use ryo_relations::cells::interface::CellsServicePort as _;
 use ryo_relations::cells::types::Value;
 use ryo_relations::description::types::{KindVocabulary, KindWord, LanguageName, RelationName};
-use ryo_relations::{CatalogService, CellsService, DescriptionService};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
-use ryo_table::table::interface::TableServicePort;
+
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{
     CellKind, CellWord, ColumnName, Count, DirectSlice, NameText, Offset, RowCount, RowNumber,
@@ -308,51 +306,64 @@ impl<T: TreeReadServicePort> ScreenFileServicePort for BlankFile<T> {
 }
 
 fn make_service(kit: &RecordingKit) -> impl ScreenServicePort {
-    crate::factory::new(ScreenParts {
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
-        price: crate::factory::new(CostInputs {
-            compactor: crate::factory::new(kit.clone()).compact(),
-            price: Count::from,
-            instruments: kit.clone(),
-        })
-        .cost(),
-        clauses: crate::factory::new(kit.clone()).clauses(),
-        witness_run: crate::factory::new(WitnessRunInputs {
-            guards: crate::factory::new(kit.clone()).probe(),
-            instruments: kit.clone(),
-        })
-        .witness_run(),
-        compare: CompareService::new(FunctionItems::all(), Off),
-        exact: crate::screen::concepts::exact::factory::new(
-            CatalogService,
-            crate::scan::service_test::test_catalog(),
-            RecordingKit {
-                source: "exact:",
-                ..kit.clone()
-            },
+    super::factory::new(
+        super::concepts::cost::factory::new(
+            super::concepts::compact::factory::new(kit.clone()),
+            Count::from,
+            kit.clone(),
         ),
-        description: DescriptionService,
-        instruments: kit.clone(),
-    })
-    .screen()
+        super::concepts::clause_binding::factory::new(
+            wiring::dictionaries(kit.clone()),
+            kit.clone(),
+        ),
+        super::concepts::clauses::factory::new(kit.clone()),
+        super::concepts::witness_run::factory::new(
+            super::concepts::probe::factory::new(kit.clone()),
+            super::concepts::fact_words::factory::new(
+                super::concepts::word_patterns::factory::new(wiring::compare(Off), kit.clone()),
+                kit.clone(),
+            ),
+            kit.clone(),
+        ),
+        super::concepts::compile::factory::new(
+            super::concepts::word_patterns::factory::new(wiring::compare(Off), kit.clone()),
+            crate::screen::concepts::exact::factory::new(
+                crate::scan::service_test::relations(Off),
+                crate::scan::service_test::test_catalog(),
+                RecordingKit {
+                    source: "exact:",
+                    ..kit.clone()
+                },
+            ),
+            ryo_relations::description::factory::new(kit.clone()),
+            kit.clone(),
+        ),
+        super::concepts::roots::factory::new(kit.clone()),
+        kit.clone(),
+    )
 }
 
 #[test]
 fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
     let kit = RecordingKit::default();
     let service = make_service(&kit);
-    let load_dict_service = ryo_symbols::factory::new(Off);
+    let load_dict_service = wiring::dictionaries(Off);
     let mut load_dict = load_dict_service.layer(&FrozenDictionary::default());
     let absent = load_dict_service.reserve(&mut load_dict, TextBytes::from(b"".as_slice()));
     let frozen = load_dict_service.freeze(load_dict);
-    let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
-    let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
-    let bound = ryo_programs::bound_programs(
-        PreparedProgram::default(),
-        StepNodes::from(BTreeMap::new()),
-        Vec::new(),
-        Vec::<BindEntry>::new(),
-    );
+    let mut owner_dict = wiring::dictionaries(Off).layer(&frozen);
+    let programs = Programs::from(ProgramParts {
+        symbols: frozen,
+        absent,
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: Vec::new(),
+        bindings: Vec::<BindEntry>::new(),
+    });
     let reqs = ScreenRequirements::for_programs(&programs);
     let screens = service.prepare_screens(
         &programs,
@@ -372,24 +383,20 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
         "empty admission must insert zero requirement programs"
     );
     assert!(
-        screens
-            .tree_needs(BindingNumber(Count::from(0_usize)))
+        ScreenDemand::from((&screens, BindingNumber(Count::from(0_usize))))
+            .tree_needs
             .is_empty(),
         "empty screens must report empty tree_needs"
     );
 
     let file = BlankFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
     };
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(0_usize));
     let mut verdicts = [Verdict::Run];
-    service.contents(&screens, &[binding], &file, &mut scratch, &mut verdicts);
-    service.checks(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    with_screen(&service, &file, &mut scratch).contents(&screens, &[binding], &mut verdicts);
+    with_screen(&service, &file, &mut scratch).checks(&screens, &[binding], &mut verdicts);
     assert_eq!(
         verdicts,
         [Verdict::Run],
@@ -439,32 +446,28 @@ fn prepare_empty_admissions_returns_empty_screens_and_balances_points() {
 #[test]
 fn empty_screens_without_recording_leave_bindings_run() {
     let file = BlankFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
     };
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(0_usize));
     let mut verdicts = [Verdict::Run];
-    crate::factory::new(Off).clauses().contents(
+    let clauses = crate::screen::concepts::clauses::factory::new(Off);
+    with_clauses(&clauses, &file, &mut scratch).contents(
         &Screens::empty(),
         &[binding],
-        &file,
-        &mut scratch,
         &mut verdicts,
     );
-    crate::factory::new(WitnessRunInputs {
-        guards: crate::factory::new(Off).probe(),
-        instruments: Off,
-    })
-    .witness_run()
-    .checks(
+    let witnesses = crate::screen::concepts::witness_run::factory::new(
+        crate::screen::concepts::probe::factory::new(Off),
+        crate::screen::concepts::fact_words::factory::new(
+            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            Off,
+        ),
+        Off,
+    );
+    with_witness_run(&witnesses, &file, &mut scratch).checks(
         &Screens::empty(),
         &[binding],
-        &file,
-        &mut scratch,
         &mut verdicts,
     );
     assert_eq!(
@@ -502,15 +505,11 @@ fn checks_emits_deferred_empty_and_records_outcome_on_late_reads() {
         requirement_programs: Count::from(0_usize),
     };
     let file = BlankFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
     };
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
-    service.checks(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    with_screen(&service, &file, &mut scratch).checks(&screens, &[binding], &mut verdicts);
     assert_eq!(
         verdicts,
         [Verdict::DeferredEmpty],
@@ -557,21 +556,21 @@ fn assert_compilation_phases(kit: &RecordingKit) {
 fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     let kit = RecordingKit::default();
     let service = make_service(&kit);
-    let load_dict_service = ryo_symbols::factory::new(Off);
+    let load_dict_service = wiring::dictionaries(Off);
     let mut load_dict = load_dict_service.layer(&FrozenDictionary::default());
     let absent = load_dict_service.reserve(&mut load_dict, TextBytes::from(b"".as_slice()));
-    let mut logical = ryo_operators::prepare::service::logical_program();
+    let mut logical = LogicalProgram::default();
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
     }]);
-    ryo_operators::prepare::service::input(
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
         &mut logical,
         PlanInput::Relation(RelationInput::from(0_u32)),
         shape,
     );
     let call = OperatorCall::Base(RelationInput::from(0_u32));
-    let node = ryo_operators::prepare::service::node(
+    let node = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             scope: StepScope::PerFile,
@@ -584,12 +583,17 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
         .prepare(&logical, &[], &mut load_dict)
         .expect("prepare minimal base node");
     let frozen = load_dict_service.freeze(load_dict);
-    let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
-    let bound = ryo_programs::bound_programs(
-        prepared,
-        StepNodes::from(BTreeMap::new()),
-        vec![InputSource::Filled(Relation::FilesystemFile)],
-        vec![BindEntry {
+    let programs = Programs::from(ProgramParts {
+        symbols: frozen,
+        absent,
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
+    let bound = BoundPrograms::from(BoundParts {
+        plan: prepared,
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Filled(Relation::FilesystemFile)],
+        bindings: vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
             binding: BindingNumber(Count::from(0_usize)),
             result: Ok(BoundRule {
@@ -608,9 +612,9 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
                 crossings: Box::new([]),
             }),
         }],
-    );
-    let mut dict_a = ryo_symbols::factory::new(Off).layer(ProgramSymbolsView::from(&programs).0);
-    let mut dict_b = ryo_symbols::factory::new(Off).layer(ProgramSymbolsView::from(&programs).0);
+    });
+    let mut dict_a = wiring::dictionaries(Off).layer(ProgramSymbolsView::from(&programs).0);
+    let mut dict_b = wiring::dictionaries(Off).layer(ProgramSymbolsView::from(&programs).0);
     let reqs = ScreenRequirements::for_programs(&programs);
     let s_a = service.prepare_screens(
         &programs,
@@ -635,7 +639,7 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
 
     assert_compilation_phases(&kit);
     let other_service = make_service(&kit);
-    let mut dict_c = ryo_symbols::factory::new(Off).layer(ProgramSymbolsView::from(&programs).0);
+    let mut dict_c = wiring::dictionaries(Off).layer(ProgramSymbolsView::from(&programs).0);
     let s_c = other_service.prepare_screens(
         &programs,
         &reqs,
@@ -681,16 +685,12 @@ fn recovered_parse_with_declared_or_hosted_reads_never_commits_skip() {
         requirement_programs: Count::from(0_usize),
     };
     let file = RecoveredBlankFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
     };
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
-    service.contents(&screens, &[binding], &file, &mut scratch, &mut verdicts);
-    service.checks(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    with_screen(&service, &file, &mut scratch).contents(&screens, &[binding], &mut verdicts);
+    with_screen(&service, &file, &mut scratch).checks(&screens, &[binding], &mut verdicts);
     assert_eq!(verdicts, [Verdict::DeferredEmpty]);
 }
 
@@ -758,70 +758,8 @@ impl<T: TreeReadServicePort> ScreenFileServicePort for RecoveredBlankFile<T> {
 
 // --- Screen-on vs screen-off parity tests ---
 
-struct ParityLowerEnv {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<Off>,
-    /// Recorder for merge and normalization.
-    instruments: Off,
-}
-
-impl MergeSessionsServicePort for ParityLowerEnv {
-    fn merge(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
-fn lower_service(instruments: Off) -> impl LowerServicePort {
-    ryo_plan::factory::new(LowerParts {
-        sessions: ParityLowerEnv {
-            catalog: CatalogService,
-            operators: crate::scan::service_test::test_catalog(),
-            instruments,
-        },
-        expand: {
-            let arguments = ryo_plan::factory::new(instruments).arguments();
-            let parsers = ryo_plan::factory::new((arguments.clone(), instruments)).parsers();
-            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), instruments))
-                .text_ops();
-            let calls = ryo_plan::factory::new((arguments.clone(), parsers, text, instruments))
-                .operator_calls();
-            ryo_plan::factory::new((
-                CatalogService,
-                crate::scan::service_test::test_catalog(),
-                arguments,
-                calls,
-                instruments,
-            ))
-            .expansion()
-        },
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), Off),
-            instruments,
-        ),
-        typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(instruments).catalog(),
-            ryo_plan::factory::new(instruments).sessions(),
-        ))
-        .typing(),
-        passes: ryo_plan::factory::new(Off).passes(),
-        partition: ryo_plan::factory::new(Off).partition(),
-        instruments,
-    })
-    .lower()
-}
-
 fn intern_kind_words(dict: &mut Dictionary, kind_names: &[&str]) -> Cow<'static, [CellWord]> {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = wiring::dictionaries(Off);
     Cow::Owned(
         kind_names
             .iter()
@@ -861,13 +799,13 @@ fn col(name: &str) -> ColumnName {
 
 fn catalog_exact() -> impl ExactServicePort + Send + Sync {
     crate::screen::concepts::exact::factory::new(
-        CatalogService,
+        crate::scan::service_test::relations(Off),
         crate::scan::service_test::test_catalog(),
         Off,
     )
 }
 
-fn new_screen_service() -> impl ScreenServicePort {
+pub(crate) fn new_screen_service() -> impl ScreenServicePort {
     with_analysis(catalog_exact())
 }
 
@@ -875,26 +813,31 @@ fn with_analysis<A>(exact: A) -> impl ScreenServicePort
 where
     A: ExactServicePort + Send + Sync,
 {
-    crate::factory::new(ScreenParts {
-        dictionaries: ryo_symbols::factory::new(Off),
-        price: crate::factory::new(CostInputs {
-            compactor: crate::factory::new(Off).compact(),
-            price: Count::from,
-            instruments: Off,
-        })
-        .cost(),
-        clauses: crate::factory::new(Off).clauses(),
-        witness_run: crate::factory::new(WitnessRunInputs {
-            guards: crate::factory::new(Off).probe(),
-            instruments: Off,
-        })
-        .witness_run(),
-        compare: CompareService::new(FunctionItems::all(), Off),
-        exact,
-        description: DescriptionService,
-        instruments: Off,
-    })
-    .screen()
+    super::factory::new(
+        super::concepts::cost::factory::new(
+            super::concepts::compact::factory::new(Off),
+            Count::from,
+            Off,
+        ),
+        super::concepts::clause_binding::factory::new(wiring::dictionaries(Off), Off),
+        super::concepts::clauses::factory::new(Off),
+        super::concepts::witness_run::factory::new(
+            super::concepts::probe::factory::new(Off),
+            super::concepts::fact_words::factory::new(
+                super::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+                Off,
+            ),
+            Off,
+        ),
+        super::concepts::compile::factory::new(
+            super::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+            exact,
+            ryo_relations::description::factory::new(Off),
+            Off,
+        ),
+        super::concepts::roots::factory::new(Off),
+        Off,
+    )
 }
 
 fn local_rule(ordinal: u32, steps: Vec<OperatorCall>, emit_step: usize) -> PlannedRule {
@@ -1001,15 +944,17 @@ fn build_and_bind(
     Dictionary,
     Cow<'static, [CellWord]>,
 ) {
-    let lower = lower_service(Off);
+    let lower = wiring::lower_service(Off);
     let prepare = crate::scan::service_test::test_prepare();
     let shape = Shape::from(
-        CatalogService
+        crate::scan::service_test::relations(Off)
             .columns(Relation::SyntaxTree)
             .iter()
             .map(|&column| ShapeColumn {
-                name: col(<&str>::from(CatalogService.column_name(column))),
-                kind: CatalogService.kind(column),
+                name: col(<&str>::from(
+                    crate::scan::service_test::relations(Off).column_name(column),
+                )),
+                kind: crate::scan::service_test::relations(Off).kind(column),
             })
             .collect::<Vec<_>>(),
     );
@@ -1028,7 +973,7 @@ fn build_and_bind(
         unplanned: Vec::new(),
         indices,
     };
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = wiring::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let load_kinds = intern_kind_words(&mut dict, &KINDS);
@@ -1040,11 +985,11 @@ fn build_and_bind(
             binding: BindingNumber(Count::from(idx)),
             slice: BindingSlice::Ordinary,
         };
-        let prepared = lower.logical(&plan, core::slice::from_ref(&wr), |logical, _| {
-            prepare
-                .prepare(logical, &load_kinds, &mut dict)
-                .expect("prepare rule")
-        });
+        let graph = lower.logical(&plan, core::slice::from_ref(&wr));
+        let lists = LogicalInputs::from(&graph);
+        let prepared = prepare
+            .prepare(&lower.program(&lists), &load_kinds, &mut dict)
+            .expect("prepare rule");
         entries.push(LoadEntry {
             rule: rule.rule,
             result: Ok(AdmittedRule {
@@ -1063,22 +1008,27 @@ fn build_and_bind(
         worker_rules.push(wr);
     }
     let frozen = dict_service.freeze(dict);
-    let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
+    let mut owner_dict = wiring::dictionaries(Off).layer(&frozen);
     let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
-    let (merged, step_nodes) = lower.logical(&plan, &worker_rules, |logical, nodes| {
-        let prepared = prepare
-            .prepare(logical, &kind_words, &mut owner_dict)
-            .expect("prepare merged");
-        (prepared, nodes)
-    });
+    let graph = lower.logical(&plan, &worker_rules);
+    let lists = LogicalInputs::from(&graph);
+    let merged = prepare
+        .prepare(&lower.program(&lists), &kind_words, &mut owner_dict)
+        .expect("prepare merged");
+    let step_nodes = StepNodes::from(graph);
     let bind_entries = bind_merged_entries(&plan, &merged, &step_nodes);
-    let programs = ryo_programs::programs(frozen, absent, vec![plan], entries);
-    let bound = ryo_programs::bound_programs(
-        merged,
-        step_nodes,
-        vec![InputSource::Filled(Relation::SyntaxTree)],
-        bind_entries,
-    );
+    let programs = Programs::from(ProgramParts {
+        symbols: frozen,
+        absent,
+        catalogs: vec![plan],
+        rules: entries,
+    });
+    let bound = BoundPrograms::from(BoundParts {
+        plan: merged,
+        nodes: step_nodes,
+        inputs: vec![InputSource::Filled(Relation::SyntaxTree)],
+        bindings: bind_entries,
+    });
     (programs, bound, owner_dict, kind_words)
 }
 
@@ -1127,12 +1077,8 @@ fn parity_file(
     tokens: &[(u16, u32, u32)],
 ) -> ParityFile<impl InternServicePort<Instruments = Off>, impl TreeReadServicePort> {
     ParityFile::new(
-        ryo_symbols::factory::new(Off),
-        ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        wiring::dictionaries(Off),
+        wiring::trees(Off).empty(),
         programs,
         source,
         tokens,
@@ -1282,7 +1228,7 @@ impl<T: TreeReadServicePort, D: InternServicePort<Instruments = Off>> ScreenFile
         _relation: Relation,
         _column: ColumnNumber,
     ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
-        Facts::<core::iter::Empty<ScreenWord<'_>>>::Unknown
+        Facts::<Empty<ScreenWord<'_>>>::Unknown
     }
     fn word_text(&self, word: TextId) -> ScreenText<'_> {
         ScreenText::Direct(<&[u8]>::from(self.dictionaries.text(&self.dict, word)))
@@ -1308,15 +1254,11 @@ impl<T: TreeReadServicePort> PlanInputs<Store> for EvalInputs<'_, T> {
     fn facts(&self, _: RelationInput) -> FactRows<TestTable> {
         FactRows::Refused(OperatorFault::NotRun)
     }
-    fn fill(
-        &mut self,
-        _: RelationInput,
-        _: &Demand,
-        _: &mut FileBuffers<Store>,
-        _: &mut Dictionary,
-    ) -> Result<(), OperatorFault> {
-        Ok(())
-    }
+    type Fill<'a, W>
+        = NoFill
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = Store> + 'a;
     fn frontier(&self, _: FrontierPlace) -> HeldRows<TestTable> {
         HeldRows::Withheld(WithheldInput::from(0_u32))
     }
@@ -1356,10 +1298,9 @@ struct NoRender;
 impl RenderRows for NoRender {
     fn render<'a>(
         &mut self,
-        _: impl Iterator<Item = RenderRequest<'a>>,
-        _: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        Ok(())
+        requests: impl Iterator<Item = RenderRequest<'a>>,
+    ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>> {
+        requests.map(|_| Err(OperatorFault::NotRun))
     }
 }
 
@@ -1411,18 +1352,12 @@ fn eval_spans_screen_off(
     kind_words: &[CellWord],
 ) -> BTreeSet<(u32, u32)> {
     let plan = BoundPlanView::from(bound).0;
-    let emit = BoundEmitView::from((bound, binding)).0;
-    let runner = RunService::new(
-        crate::scan::service_test::test_kernels(),
-        StopsService::new(
-            FunctionItems::all(),
-            ryo_operators::factory::new(Off, file.tree.lookup().clone()).prefix(),
-            Off,
-        ),
-        Off,
-    );
+    let emit = BoundEmitView::from((bound, binding))
+        .0
+        .expect("binding has emit");
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut runner =
+        crate::scan::service_test::runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
     let mut inputs = EvalInputs {
         tree: &file.tree,
         kind_words,
@@ -1432,20 +1367,21 @@ fn eval_spans_screen_off(
         dictionaries: file.dictionaries.clone(),
         source: &file.source,
         absent: ProgramAbsentWordView::from(programs).0,
-        dict: ryo_symbols::factory::new(Off).layer(ProgramSymbolsView::from(programs).0),
+        dict: wiring::dictionaries(Off).layer(ProgramSymbolsView::from(programs).0),
     };
-    runner
-        .run(plan, emit.node, &mut buffers, &mut inputs, &mut resources)
+    ryo_operators::file_run::factory::new(&mut runner, &mut inputs, &mut resources)
+        .run(plan, emit.node)
         .expect("evaluate rule");
-    let NodeRows::Materialized(reader) = ryo_operators::run::service::rows(&buffers, emit.node)
-    else {
+    let NodeRows::Materialized(reader) = runner.rows(emit.node) else {
         return BTreeSet::new();
     };
     let span_col = emit.key.first().copied().expect("span key column");
     let mut spans = BTreeSet::new();
     for row in 0_usize..usize::from(reader.rows()) {
         let word = reader.cell(RowNumber::from(u32::try_from(row).unwrap_or(0)), span_col);
-        if let Value::Span(span) = CellsService.decode(CellKind::Span, word) {
+        if let Value::Span(span) =
+            ryo_relations::cells::factory::new(Off).decode(CellKind::Span, word)
+        {
             let _ins = spans.insert((u32::from(span.start), u32::from(span.end)));
         }
     }
@@ -1463,13 +1399,13 @@ fn eval_spans_screen_on(
 ) -> (Verdict, BTreeSet<(u32, u32)>) {
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
-    service.contents(screens, &[binding], file, &mut scratch, &mut verdicts);
-    service.checks(screens, &[binding], file, &mut scratch, &mut verdicts);
+    with_screen(service, file, &mut scratch).contents(screens, &[binding], &mut verdicts);
+    with_screen(service, file, &mut scratch).checks(screens, &[binding], &mut verdicts);
     let spans = match verdicts[0] {
         Verdict::Skip | Verdict::DeferredEmpty => BTreeSet::new(),
         Verdict::ExactCandidate => {
             let mut set = BTreeSet::new();
-            for loc in LocatedNodesIter::from((&*scratch, screens, binding)) {
+            for loc in LocatedNodesIter::from((&scratch, screens, binding)) {
                 for pos in loc.nodes.into_iter() {
                     let span = Element::from((file.tree.as_ref(), pos)).span;
                     let _ins = set.insert((u32::from(span.start), u32::from(span.end)));
@@ -1738,9 +1674,9 @@ fn text_literal_witness_activates_literal_positions_index() {
     let binding = BindingNumber(Count::from(3_usize));
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
-    service.contents(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    with_screen(&service, &file, &mut scratch).contents(&screens, &[binding], &mut verdicts);
     assert_eq!(verdicts[0], Verdict::Run);
-    service.checks(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    with_screen(&service, &file, &mut scratch).checks(&screens, &[binding], &mut verdicts);
     assert_eq!(
         verdicts[0],
         Verdict::ExactCandidate,
@@ -1785,32 +1721,34 @@ fn text_literal_witness_activates_literal_positions_index() {
     };
     let mut standalone_scratch = ScreenScratch::default();
     let mut standalone_verdicts = [Verdict::Run];
-    service.checks(
+    with_screen(&service, &file, &mut standalone_scratch).checks(
         &standalone_screens,
         &[binding],
-        &file,
-        &mut standalone_scratch,
         &mut standalone_verdicts,
     );
     assert!(
-        usize::from(standalone_ScreenResults::from(&scratch).literal_positions) > 0_usize,
+        usize::from(ScreenResults::from(&standalone_scratch).literal_positions) > 0_usize,
         "standalone literal text witness must index positions via LiteralPosIndex"
     );
 }
 
 fn catalog_plan_relation(relation: Relation) -> PlanRelation {
     let shape = Shape::from(
-        CatalogService
+        crate::scan::service_test::relations(Off)
             .columns(relation)
             .iter()
             .map(|&column| ShapeColumn {
-                name: col(<&str>::from(CatalogService.column_name(column))),
-                kind: CatalogService.kind(column),
+                name: col(<&str>::from(
+                    crate::scan::service_test::relations(Off).column_name(column),
+                )),
+                kind: crate::scan::service_test::relations(Off).kind(column),
             })
             .collect::<Vec<_>>(),
     );
     PlanRelation {
-        name: RelationName::from(<&str>::from(CatalogService.name(relation)).to_owned()),
+        name: RelationName::from(
+            <&str>::from(crate::scan::service_test::relations(Off).name(relation)).to_owned(),
+        ),
         source: RelationSource::Catalog(relation),
         shape,
     }
@@ -1860,7 +1798,7 @@ fn build_and_bind_c3a(
     Dictionary,
     Cow<'static, [CellWord]>,
 ) {
-    let lower = lower_service(Off);
+    let lower = wiring::lower_service(Off);
     let prepare = crate::scan::service_test::test_prepare();
     let indices: HashMap<RuleOrdinal, Count> = rules
         .iter()
@@ -1877,7 +1815,7 @@ fn build_and_bind_c3a(
         unplanned: Vec::new(),
         indices,
     };
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = wiring::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let load_kinds = intern_kind_words(&mut dict, &KINDS);
@@ -1889,11 +1827,11 @@ fn build_and_bind_c3a(
             binding: BindingNumber(Count::from(idx)),
             slice: BindingSlice::Ordinary,
         };
-        let prepared = lower.logical(&plan, core::slice::from_ref(&wr), |logical, _| {
-            prepare
-                .prepare(logical, &load_kinds, &mut dict)
-                .expect("prepare rule")
-        });
+        let graph = lower.logical(&plan, core::slice::from_ref(&wr));
+        let lists = LogicalInputs::from(&graph);
+        let prepared = prepare
+            .prepare(&lower.program(&lists), &load_kinds, &mut dict)
+            .expect("prepare rule");
         entries.push(LoadEntry {
             rule: rule.rule,
             result: Ok(AdmittedRule {
@@ -1912,21 +1850,27 @@ fn build_and_bind_c3a(
         worker_rules.push(wr);
     }
     let frozen = dict_service.freeze(dict);
-    let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
+    let mut owner_dict = wiring::dictionaries(Off).layer(&frozen);
     let kind_words = intern_kind_words(&mut owner_dict, &KINDS);
-    let programs = ryo_programs::programs(frozen, absent, vec![plan], entries);
-    let binder = ryo_programs::factory::new(BindParts {
-        lower: lower_service(Off),
-        prepare: PrepareService::new(
-            crate::scan::service_test::kernels_with(ryo_symbols::factory::new(Off)),
-            ryo_symbols::factory::new(Off),
+    let programs = Programs::from(ProgramParts {
+        symbols: frozen,
+        absent,
+        catalogs: vec![plan],
+        rules: entries,
+    });
+    let binder = ryo_programs::bind::factory::new(
+        wiring::lower_service(Off),
+        ryo_operators::prepare::concepts::logical_program::factory::new(Off),
+        crate::scan::service_test::test_prepare(),
+        ryo_programs::bind::concepts::classification::factory::new(
+            crate::scan::service_test::relations(Off),
+            wiring::dictionaries(Off),
             Off,
         ),
-        catalog: CatalogService,
-        dictionaries: ryo_symbols::factory::new(Off),
-        instruments: Off,
-    })
-    .binder();
+        ryo_programs::bind::concepts::binding_merge::factory::new(Off),
+        wiring::dictionaries(Off),
+        Off,
+    );
     let linked = c3a_linked_language();
     let bound = BindServicePort::bind(
         &binder,
@@ -2034,7 +1978,7 @@ impl StoredRead for OneCommentReader {
         Count::from(5_usize)
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        CatalogService
+        crate::scan::service_test::relations(Off)
             .kinds(Relation::Comment)
             .get(usize::try_from(u32::from(column)).unwrap_or(usize::MAX))
             .copied()
@@ -2090,7 +2034,7 @@ impl StoredRead for GuardReader {
         Count::from(5_usize)
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        CatalogService
+        crate::scan::service_test::relations(Off)
             .kinds(Relation::Comment)
             .get(usize::try_from(u32::from(column)).unwrap_or(usize::MAX))
             .copied()
@@ -2228,8 +2172,8 @@ fn screen_single_binding(
     scratch: &mut ScreenScratch,
 ) -> Verdict {
     let mut verdicts = [Verdict::Run];
-    service.contents(screens, &[binding], file, scratch, &mut verdicts);
-    service.checks(screens, &[binding], file, scratch, &mut verdicts);
+    with_screen(service, file, scratch).contents(screens, &[binding], &mut verdicts);
+    with_screen(service, file, scratch).checks(screens, &[binding], &mut verdicts);
     verdicts[0]
 }
 
@@ -2277,14 +2221,14 @@ fn c3a_guarded_antijoin_certifies_when_guard_empty_and_falls_back_when_occupied_
     let binding = BindingNumber(Count::from(0_usize));
 
     let mut file = parity_file(&programs, b"fn_body", &[(2_u16, 0, 7)]);
-    let _: TextId = ryo_symbols::factory::new(Off)
+    let _: TextId = wiring::dictionaries(Off)
         .intern(&mut file.dict, TextBytes::from(b"ignore_marker".as_slice()));
     let mut scratch = ScreenScratch::default();
     assert_eq!(
         screen_single_binding(&service, &screens, binding, &file, &mut scratch),
         Verdict::ExactCandidate
     );
-    let certified_positions: Vec<u32> = LocatedNodesIter::from((&*scratch, &screens, binding))
+    let certified_positions: Vec<u32> = LocatedNodesIter::from((&scratch, &screens, binding))
         .flat_map(|loc| loc.nodes.into_iter().map(u32::from).collect::<Vec<_>>())
         .collect();
     assert_eq!(certified_positions, vec![1_u32]);
@@ -3046,42 +2990,52 @@ fn selected_analysis_can_withhold_a_valid_root_certificate() {
 
 #[test]
 fn screen_service_contract() {
-    let patterns = super::concepts::word_patterns::factory::new(
-        CompareService::new(FunctionItems::all(), Off),
-        Off,
-    );
+    let patterns = super::concepts::word_patterns::factory::new(wiring::compare(Off), Off);
     check(&super::factory::new(
         super::concepts::cost::factory::new(
             super::concepts::compact::factory::new(Off),
             Count::from,
             Off,
         ),
-        ryo_symbols::factory::new(Off),
-        crate::factory::new(Off).clauses(),
-        crate::factory::new(WitnessRunInputs {
-            guards: crate::factory::new(Off).probe(),
-            instruments: Off,
-        })
-        .witness_run(),
-        super::concepts::compile::factory::new(patterns, catalog_exact(), DescriptionService, Off),
+        crate::screen::concepts::clause_binding::factory::new(wiring::dictionaries(Off), Off),
+        crate::screen::concepts::clauses::factory::new(Off),
+        crate::screen::concepts::witness_run::factory::new(
+            crate::screen::concepts::probe::factory::new(Off),
+            crate::screen::concepts::fact_words::factory::new(
+                crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+                Off,
+            ),
+            Off,
+        ),
+        super::concepts::compile::factory::new(
+            patterns,
+            catalog_exact(),
+            ryo_relations::description::factory::new(Off),
+            Off,
+        ),
         super::concepts::roots::factory::new(Off),
         Off,
     ));
 }
 
 fn check(service: &impl ScreenServicePort) {
-    let load_dict_service = ryo_symbols::factory::new(Off);
+    let load_dict_service = wiring::dictionaries(Off);
     let mut load_dict = load_dict_service.layer(&FrozenDictionary::default());
     let absent = load_dict_service.reserve(&mut load_dict, TextBytes::from(b"".as_slice()));
     let frozen = load_dict_service.freeze(load_dict);
-    let mut owner_dict = ryo_symbols::factory::new(Off).layer(&frozen);
-    let programs = ryo_programs::programs(frozen, absent, Vec::new(), Vec::<LoadEntry>::new());
-    let bound = ryo_programs::bound_programs(
-        PreparedProgram::default(),
-        StepNodes::from(BTreeMap::new()),
-        Vec::new(),
-        Vec::<BindEntry>::new(),
-    );
+    let mut owner_dict = wiring::dictionaries(Off).layer(&frozen);
+    let programs = Programs::from(ProgramParts {
+        symbols: frozen,
+        absent,
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: Vec::new(),
+        bindings: Vec::<BindEntry>::new(),
+    });
     let reqs = ScreenRequirements::for_programs(&programs);
     assert_eq!(
         service
@@ -3097,11 +3051,7 @@ fn check(service: &impl ScreenServicePort) {
         Count::from(0_usize)
     );
     let file = BlankFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
     };
     let mut scratch = ScreenScratch::default();
     let binding = BindingNumber(Count::from(0_usize));
@@ -3129,7 +3079,7 @@ fn check(service: &impl ScreenServicePort) {
     let mut preliminary = [Verdict::Run];
     let expected_preliminary = [Verdict::Skip];
     assert_ne!(preliminary, expected_preliminary);
-    service.contents(&screens, &[binding], &file, &mut scratch, &mut preliminary);
+    with_screen(service, &file, &mut scratch).contents(&screens, &[binding], &mut preliminary);
     assert_eq!(preliminary, expected_preliminary);
 
     let late_binding = BindingNumber(Count::from(4_usize));
@@ -3158,12 +3108,53 @@ fn check(service: &impl ScreenServicePort) {
     let mut after_fill = [Verdict::Run];
     let expected_after_fill = [Verdict::DeferredEmpty];
     assert_ne!(after_fill, expected_after_fill);
-    service.checks(
+    with_screen(service, &file, &mut scratch).checks(
         &late_screens,
         &[late_binding],
-        &file,
-        &mut scratch,
         &mut after_fill,
     );
     assert_eq!(after_fill, expected_after_fill);
+}
+
+fn with_clauses<'a, S: ClausesServicePort, F: ScreenFileServicePort>(
+    owner: &'a S,
+    file: &'a F,
+    buffers: &'a mut ScreenScratch,
+) -> S::Session<'a, F> {
+    S::Session::from((owner, file, buffers))
+}
+
+fn with_witness_run<'a, S: WitnessRunServicePort, F: ScreenFileServicePort>(
+    owner: &'a S,
+    file: &'a F,
+    buffers: &'a mut ScreenScratch,
+) -> S::Session<'a, F> {
+    S::Session::from((owner, file, buffers))
+}
+
+fn with_screen<'a, S: ScreenServicePort, F: ScreenFileServicePort>(
+    owner: &'a S,
+    file: &'a F,
+    buffers: &'a mut ScreenScratch,
+) -> S::Session<'a, F> {
+    S::Session::from((owner, file, buffers))
+}
+
+struct NoFill;
+impl<T, W> From<(&mut EvalInputs<'_, T>, W, &mut Dictionary)> for NoFill {
+    fn from(_: (&mut EvalInputs<'_, T>, W, &mut Dictionary)) -> Self {
+        Self
+    }
+}
+impl RelationFillServicePort for NoFill {
+    fn fill(self, _: RelationInput, _: &Demand) -> Result<(), OperatorFault> {
+        Ok(())
+    }
+}
+
+pub(crate) fn cleanup<'a, S: ScreenServicePort>(
+    owner: &'a S,
+    buffers: &'a mut ScreenScratch,
+) -> S::Cleanup<'a> {
+    S::Cleanup::from((owner, buffers))
 }

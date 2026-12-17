@@ -2,7 +2,6 @@
 
 use crate::screen::concepts::clauses::types::{ClauseTable, FileClauseState, RuleRequirements};
 use crate::screen::concepts::compile::types::{RootIndex, WitnessProgram};
-use crate::screen::concepts::exact::types::LocationColumn;
 use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask, WitnessEvalState};
 use std::iter::Enumerate;
 use std::iter::Zip;
@@ -436,4 +435,15 @@ pub enum ScreenText<'a> {
 }
 
 /// One byte in a screened symbol spelling.
-pub type ScreenByte = u8;
+type ScreenByte = u8;
+
+/// A location column of a certified exact answer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum LocationColumn {
+    /// The file column.
+    File,
+    /// A node identifier column.
+    Node,
+    /// A byte span column.
+    Span,
+}

@@ -10,6 +10,10 @@ use super::concepts::compile::types::{
 use super::concepts::cost::interface::CostServicePort;
 use super::concepts::exact::interface::ExactServicePort;
 use super::concepts::roots::interface::RootsServicePort;
+use super::concepts::witness_run::constants::{
+    SOFT_CAP_ACTIVE_BINDINGS, SOFT_CAP_DISTINCT_SEEN_WORDS, SOFT_CAP_DISTINCT_UNIQUE,
+    SOFT_CAP_FACT_COLUMNS, SOFT_CAP_LITERAL_HEADS, SOFT_CAP_LITERAL_PREVIOUS,
+};
 use super::types::ScreenText;
 use crate::screen::concepts::witness_run::constants::SOFT_CAP_CLAUSE_SCRATCH;
 use core::ops::Index;
@@ -41,7 +45,7 @@ use ryo_programs::bind::types::BoundBindingsView;
 use ryo_programs::bind::types::BoundGateReadsView;
 use ryo_programs::bind::types::BoundReadsView;
 
-use crate::screen::concepts::screen_cleanup::interface::ScreenCleanupServicePort;
+use crate::screen::interface::ScreenCleanupServicePort;
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
@@ -503,138 +507,49 @@ impl<W> ScreenCleanupServicePort for ScreenService<&W, (), &mut ScreenScratch> {
     }
 
     fn end_file_and_shrink(&mut self) {
-        {
-            self.buffers.clauses.present_fields.clear();
-            if self.buffers.clauses.present_fields.capacity() > SOFT_CAP_CLAUSE_SCRATCH {
-                self.buffers
-                    .clauses
-                    .present_fields
-                    .shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
-            }
-            self.buffers.clauses.deferred_excluded.clear();
-            if self.buffers.clauses.deferred_excluded.capacity() > SOFT_CAP_CLAUSE_SCRATCH {
-                self.buffers
-                    .clauses
-                    .deferred_excluded
-                    .shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
-            }
+        let buffers = &mut *self.buffers;
+        let clauses = &mut buffers.clauses;
+        clauses.present_fields.clear();
+        clauses.present_fields.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
+        clauses.deferred_excluded.clear();
+        clauses.deferred_excluded.shrink_to(SOFT_CAP_CLAUSE_SCRATCH);
+        let eval = &mut buffers.eval;
+        eval.fact_index.columns.clear();
+        eval.fact_index.columns.shrink_to(SOFT_CAP_FACT_COLUMNS);
+        let words = &mut eval.fact_words;
+        words.columns.clear();
+        words.columns.shrink_to(SOFT_CAP_FACT_COLUMNS);
+        words.unique_scratch.clear();
+        words.unique_scratch.shrink_to(SOFT_CAP_DISTINCT_UNIQUE);
+        // Truncate before shrinking. The bitset length can exceed the retention cap.
+        if words.seen.capacity() > SOFT_CAP_DISTINCT_SEEN_WORDS {
+            words.seen.clear();
+            words.seen.shrink_to(SOFT_CAP_DISTINCT_SEEN_WORDS);
         }
-        {
-            {
-                self.buffers.eval.fact_index.columns.clear();
-                if self.buffers.eval.fact_index.columns.capacity()
-                    > super::concepts::witness_run::constants::SOFT_CAP_FACT_COLUMNS
-                {
-                    self.buffers
-                        .eval
-                        .fact_index
-                        .columns
-                        .shrink_to(super::concepts::witness_run::constants::SOFT_CAP_FACT_COLUMNS);
-                }
-            }
-            {
-                {
-                    self.buffers.eval.fact_words.columns.clear();
-                    self.buffers.eval.fact_words.unique_scratch.clear();
-                }
-                if self.buffers.eval.fact_words.seen.capacity()
-                    > super::concepts::witness_run::constants::SOFT_CAP_DISTINCT_SEEN_WORDS
-                {
-                    self.buffers.eval.fact_words.seen.shrink_to(
-                        super::concepts::witness_run::constants::SOFT_CAP_DISTINCT_SEEN_WORDS,
-                    );
-                }
-                if self.buffers.eval.fact_words.unique_scratch.capacity()
-                    > super::concepts::witness_run::constants::SOFT_CAP_DISTINCT_UNIQUE
-                {
-                    self.buffers.eval.fact_words.unique_scratch.shrink_to(
-                        super::concepts::witness_run::constants::SOFT_CAP_DISTINCT_UNIQUE,
-                    );
-                }
-            }
-            {
-                {
-                    self.buffers.eval.literal_positions.heads.clear();
-                    self.buffers.eval.literal_positions.previous.clear();
-                    self.buffers.eval.literal_positions.scanned_delta = Count::from(0_usize);
-                }
-                if self.buffers.eval.literal_positions.heads.capacity()
-                    > super::concepts::witness_run::constants::SOFT_CAP_LITERAL_HEADS
-                {
-                    self.buffers
-                        .eval
-                        .literal_positions
-                        .heads
-                        .shrink_to(super::concepts::witness_run::constants::SOFT_CAP_LITERAL_HEADS);
-                }
-                if self.buffers.eval.literal_positions.previous.capacity()
-                    > super::concepts::witness_run::constants::SOFT_CAP_LITERAL_PREVIOUS
-                {
-                    self.buffers.eval.literal_positions.previous.shrink_to(
-                        super::concepts::witness_run::constants::SOFT_CAP_LITERAL_PREVIOUS,
-                    );
-                }
-            }
-            {
-                {
-                    for word in self.buffers.eval.distinct_words.unique.drain(..) {
-                        let raw = usize::try_from(u32::from(word)).unwrap_or(0_usize);
-                        if let Some(slot) = self
-                            .buffers
-                            .eval
-                            .distinct_words
-                            .seen
-                            .get_mut(raw / BITS_PER_WORD)
-                        {
-                            slot.0 = 0_u64;
-                        }
-                    }
-                    self.buffers.eval.distinct_words.cursor = Count::from(0_usize);
-                }
-                if self.buffers.eval.distinct_words.unique.capacity()
-                    > super::concepts::witness_run::constants::SOFT_CAP_DISTINCT_UNIQUE
-                {
-                    self.buffers.eval.distinct_words.unique.shrink_to(
-                        super::concepts::witness_run::constants::SOFT_CAP_DISTINCT_UNIQUE,
-                    );
-                }
-                if self.buffers.eval.distinct_words.seen.capacity()
-                    > super::concepts::witness_run::constants::SOFT_CAP_DISTINCT_SEEN_WORDS
-                {
-                    self.buffers.eval.distinct_words.seen.clear();
-                    self.buffers.eval.distinct_words.seen.shrink_to(
-                        super::concepts::witness_run::constants::SOFT_CAP_DISTINCT_SEEN_WORDS,
-                    );
-                }
-            }
-            self.buffers.eval.domain_answers.clear();
-            self.buffers.eval.active_bindings.clear();
-            if self.buffers.eval.active_bindings.capacity()
-                > super::concepts::witness_run::constants::SOFT_CAP_ACTIVE_BINDINGS
-            {
-                self.buffers
-                    .eval
-                    .active_bindings
-                    .shrink_to(super::concepts::witness_run::constants::SOFT_CAP_ACTIVE_BINDINGS);
-            }
-        }
-        self.buffers.absent.clear();
-        if self.buffers.absent.capacity() > SOFT_CAP_VERDICT_MAPS {
-            self.buffers.absent.shrink_to(SOFT_CAP_VERDICT_MAPS);
-        }
-        self.buffers.exact.clear();
-        if self.buffers.exact.capacity() > SOFT_CAP_VERDICT_MAPS {
-            self.buffers.exact.shrink_to(SOFT_CAP_VERDICT_MAPS);
-        }
-        self.buffers.symbol_word_cache.clear();
-        if self.buffers.symbol_word_cache.capacity()
-            > super::concepts::witness_run::constants::SOFT_CAP_LITERAL_PREVIOUS
-        {
-            self.buffers
-                .symbol_word_cache
-                .shrink_to(super::concepts::witness_run::constants::SOFT_CAP_LITERAL_PREVIOUS);
-        }
-        self.buffers.non_ascii_bare_word = NonAsciiBareWord::Absent;
+        let literals = &mut eval.literal_positions;
+        literals.heads.clear();
+        literals.heads.shrink_to(SOFT_CAP_LITERAL_HEADS);
+        literals.previous.clear();
+        literals.previous.shrink_to(SOFT_CAP_LITERAL_PREVIOUS);
+        literals.scanned_delta = Count::from(0_usize);
+        let distinct = &mut eval.distinct_words;
+        distinct.unique.clear();
+        distinct.unique.shrink_to(SOFT_CAP_DISTINCT_UNIQUE);
+        distinct.seen.clear();
+        distinct.seen.shrink_to(SOFT_CAP_DISTINCT_SEEN_WORDS);
+        distinct.cursor = Count::from(0_usize);
+        eval.domain_answers.clear();
+        eval.active_bindings.clear();
+        eval.active_bindings.shrink_to(SOFT_CAP_ACTIVE_BINDINGS);
+        buffers.absent.clear();
+        buffers.absent.shrink_to(SOFT_CAP_VERDICT_MAPS);
+        buffers.exact.clear();
+        buffers.exact.shrink_to(SOFT_CAP_VERDICT_MAPS);
+        buffers.symbol_word_cache.clear();
+        buffers
+            .symbol_word_cache
+            .shrink_to(SOFT_CAP_LITERAL_PREVIOUS);
+        buffers.non_ascii_bare_word = NonAsciiBareWord::Absent;
     }
 }
 

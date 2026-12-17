@@ -1,7 +1,8 @@
 //! Witness algebra types, compiled witness program, and per-binding root plans.
 use crate::screen::concepts::cost::types::WitnessFamily;
-use crate::screen::concepts::exact::types::{ExactColumn, LocationColumn, RowDerivation};
+use crate::screen::concepts::exact::types::{ExactColumn, RowDerivation};
 use crate::screen::concepts::word_patterns::types::{CompiledPattern, PatternKey, PatternText};
+use crate::screen::types::LocationColumn;
 use rustc_hash::FxHashMap;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_operators::compare::types::Comparator;

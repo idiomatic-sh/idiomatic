@@ -1,5 +1,14 @@
 //! Unit tests for per-file distinct fact-word caching in `eval_fact_column_need`.
-use super::interface::FactWordsServicePort;
+
+use crate::scan::service_test as wiring;
+use crate::screen::concepts::fact_words::interface::{
+    FactWordsServicePort, FactWordsSessionServicePort as _,
+};
+use crate::screen::concepts::probe::types::CompiledWordMatcher;
+use crate::screen::concepts::witness_run::constants::UNSUPPORTED_SCOPE;
+use crate::screen::concepts::witness_run::types::{PreparedTagProbe, TagSlotTable};
+use crate::screen::concepts::word_patterns::types::PatternMatch;
+
 use crate::screen::concepts::compile::types::{
     ExactEligibility, FactAvailability, FactSlot, PatternSlot, Polarity, ScopeTag, WitnessFact,
     WitnessProgram,
@@ -14,25 +23,20 @@ use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::ScreenText;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, ParseRecovery, PositionWords, ProjectionCoverage, RowsKnown,
-    ScreenWord, WordMatch, WordScan,
+    ScreenWord,
 };
 use instrumentation::{CountAmount, Instruments, MeasurementCount, Off, OutcomeName, PointName};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
-use ryo_operators::CompareService;
-use ryo_operators::FunctionItems;
 use ryo_operators::compare::interface::CompareServicePort as _;
 use ryo_operators::compare::types::Function;
 use ryo_operators::prepare::types::FrontierPlace;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, CellWord, Count, DirectSlice, RowCount, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
@@ -165,7 +169,7 @@ impl<T: TreeReadServicePort> ScreenFileServicePort for CountingWordFile<T> {
 }
 
 fn compiled_regex_pattern(pattern: &str) -> CompiledPattern {
-    let bound = CompareService::new(FunctionItems::all(), Off)
+    let bound = wiring::compare(Off)
         .bind(Function::Matches, TextBytes::from(pattern.as_bytes()))
         .expect("valid regex");
     CompiledPattern {
@@ -176,7 +180,7 @@ fn compiled_regex_pattern(pattern: &str) -> CompiledPattern {
 fn make_program(scope: u64, patterns: &[&str]) -> WitnessProgram {
     let mut program = WitnessProgram::empty();
     program.scope_tag = ScopeTag(scope);
-    let rel = CatalogService
+    let rel = wiring::relations(Off)
         .all()
         .first()
         .copied()
@@ -203,7 +207,10 @@ fn positive(index: usize) -> PatternCheck {
 }
 #[test]
 fn fact_column_need_caches_distinct_words_after_miss_and_resets_per_file() {
-    check(&super::factory::new(Off));
+    check(&super::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        Off,
+    ));
 }
 fn check(service: &impl FactWordsServicePort) {
     let program = make_program(7_u64, &["^missing$", "^beta$", "^gamma$"]);
@@ -212,11 +219,7 @@ fn check(service: &impl FactWordsServicePort) {
         words.push(u32::try_from(idx % 2_usize).unwrap_or(0_u32));
     }
     let file = CountingWordFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
         words,
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Absent,
@@ -231,12 +234,11 @@ fn check(service: &impl FactWordsServicePort) {
     );
 
     assert_eq!(
-        service.evaluate(
+        bound_words(service, &file).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
             positive(0_usize),
-            &file,
             &mut eval
         ),
         NeedMemoAnswer::Empty
@@ -244,23 +246,21 @@ fn check(service: &impl FactWordsServicePort) {
     assert_eq!(file.any_word_calls.get(), 1_usize);
     assert_eq!(file.test_text_calls.get(), 2_usize);
     assert_eq!(
-        service.evaluate(
+        bound_words(service, &file).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
             positive(1_usize),
-            &file,
             &mut eval
         ),
         NeedMemoAnswer::MayHold
     );
     assert_eq!(
-        service.evaluate(
+        bound_words(service, &file).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
             positive(2_usize),
-            &file,
             &mut eval
         ),
         NeedMemoAnswer::Empty
@@ -268,11 +268,7 @@ fn check(service: &impl FactWordsServicePort) {
     assert_eq!(file.any_word_calls.get(), 1_usize);
 
     let next_file = CountingWordFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
         words: vec![2_u32],
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Absent,
@@ -285,12 +281,11 @@ fn check(service: &impl FactWordsServicePort) {
         Count::from(1_usize),
     );
     assert_eq!(
-        service.evaluate(
+        bound_words(service, &next_file).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
             positive(2_usize),
-            &next_file,
             &mut eval
         ),
         NeedMemoAnswer::MayHold
@@ -300,16 +295,15 @@ fn check(service: &impl FactWordsServicePort) {
 
 #[test]
 fn fact_column_need_promotes_on_second_hit_and_handles_raw_text_uncacheable() {
-    check_promotion(&super::factory::new(Off));
+    check_promotion(&super::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        Off,
+    ));
 }
 fn check_promotion(service: &impl FactWordsServicePort) {
     let program = make_program(9_u64, &["^alpha$", "^beta$", "^gamma$"]);
     let file = CountingWordFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
         words: vec![0_u32, 0_u32, 1_u32],
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Absent,
@@ -324,36 +318,33 @@ fn check_promotion(service: &impl FactWordsServicePort) {
     );
 
     assert_eq!(
-        service.evaluate(
+        bound_words(service, &file).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
             positive(0_usize),
-            &file,
             &mut eval
         ),
         NeedMemoAnswer::MayHold
     );
     assert_eq!(file.any_word_calls.get(), 1_usize);
     assert_eq!(
-        service.evaluate(
+        bound_words(service, &file).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
             positive(1_usize),
-            &file,
             &mut eval
         ),
         NeedMemoAnswer::MayHold
     );
     assert_eq!(file.any_word_calls.get(), 2_usize);
     assert_eq!(
-        service.evaluate(
+        bound_words(service, &file).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
             positive(2_usize),
-            &file,
             &mut eval
         ),
         NeedMemoAnswer::Empty
@@ -361,11 +352,7 @@ fn check_promotion(service: &impl FactWordsServicePort) {
     assert_eq!(file.any_word_calls.get(), 2_usize);
 
     let raw_file = CountingWordFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
         words: vec![0_u32, 1_u32],
         texts: vec![b"alpha", b"beta", b"gamma"],
         emit_raw_text: Presence::Present,
@@ -378,23 +365,21 @@ fn check_promotion(service: &impl FactWordsServicePort) {
         Count::from(1_usize),
     );
     assert_eq!(
-        service.evaluate(
+        bound_words(service, &raw_file).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
             positive(0_usize),
-            &raw_file,
             &mut eval
         ),
         NeedMemoAnswer::MayHold
     );
     assert_eq!(
-        service.evaluate(
+        bound_words(service, &raw_file).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
             positive(2_usize),
-            &raw_file,
             &mut eval
         ),
         NeedMemoAnswer::Empty
@@ -435,11 +420,7 @@ impl Instruments for PredicateResults {
 fn predicate_result_precedes_independent_domain_rejection() {
     let program = make_program(7_u64, &["^missing$", "^alpha$"]);
     let file = CountingWordFile {
-        tree: ryo_tree::factory::new(
-            Off,
-            TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-        )
-        .empty(),
+        tree: wiring::trees(Off).empty(),
         words: vec![0_u32],
         texts: vec![b"alpha"],
         emit_raw_text: Presence::Absent,
@@ -453,12 +434,15 @@ fn predicate_result_precedes_independent_domain_rejection() {
         Count::from(1_usize),
     );
     let results = PredicateResults::default();
-    let probe = super::factory::new(results.clone());
+    let probe = super::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), results.clone()),
+        results.clone(),
+    );
     for (slot, expected) in [NeedMemoAnswer::Empty, NeedMemoAnswer::MayHold]
         .into_iter()
         .enumerate()
     {
-        let answer = probe.evaluate(
+        let answer = bound_words(&probe, &file).evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
@@ -466,7 +450,6 @@ fn predicate_result_precedes_independent_domain_rejection() {
                 slot: PatternSlot(slot),
                 polarity: Polarity::Positive,
             },
-            &file,
             &mut eval,
         );
         assert_eq!(answer, expected);
@@ -475,5 +458,134 @@ fn predicate_result_precedes_independent_domain_rejection() {
     assert_eq!(
         *results.0.lock().expect("predicate results"),
         [0_u64, 1].map(CountAmount::from)
+    );
+}
+
+fn bound_words<'a, M: FactWordsServicePort, F: ScreenFileServicePort>(
+    words: &'a M,
+    file: &'a F,
+) -> M::Session<'a, F> {
+    M::Session::from((words, file))
+}
+
+#[test]
+fn tag_slot_table_reuses_matching_slot_handles_4096_collision_and_bypasses_unsupported_scope() {
+    let mut cache = TagSlotTable::default();
+    let mut texts: Vec<&'static [u8]> = vec![b"miss"; 4107];
+    texts[10] = b"match";
+    let file = CountingWordFile {
+        tree: wiring::trees(Off).empty(),
+        words: Vec::new(),
+        texts,
+        emit_raw_text: Presence::Absent,
+        any_word_calls: Cell::default(),
+        test_text_calls: Cell::default(),
+    };
+    let worker = super::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        Off,
+    );
+    let session = bound_words(&worker, &file);
+    let known = compiled_regex_pattern("^match$");
+    let refused = CompiledPattern {
+        outcome: CompiledOutcome::Refused,
+    };
+    let mut probe = |scope, predicate, subject, pattern| {
+        let prepared = PreparedTagProbe::from((&mut cache, scope, predicate));
+        session.match_compiled_word_in_cache(
+            CompiledWordMatcher {
+                prepared,
+                polarity: Polarity::Positive,
+                pattern,
+            },
+            subject,
+            &mut cache,
+        )
+    };
+
+    let scope = ScopeTag(0x1234_5678_0000_0001_u64);
+    let first = probe(scope, Count::from(2_usize), TextId::from(10_u32), &known);
+    let second = probe(scope, Count::from(2_usize), TextId::from(10_u32), &known);
+    assert_eq!(
+        first,
+        PatternMatch::Matches,
+        "initial probe must compute verdict"
+    );
+    assert_eq!(
+        second,
+        PatternMatch::Matches,
+        "matching tag must hit cached verdict"
+    );
+    assert_eq!(
+        file.test_text_calls.get(),
+        1_usize,
+        "cached slot must not recompute"
+    );
+
+    let collided = probe(
+        scope,
+        Count::from(2_usize),
+        TextId::from(10_u32 + 4096_u32),
+        &known,
+    );
+    assert_eq!(
+        collided,
+        PatternMatch::Misses,
+        "colliding ID differing by 4096 must recompute"
+    );
+    assert_eq!(
+        file.test_text_calls.get(),
+        2_usize,
+        "collision must trigger recomputation"
+    );
+
+    let displaced = probe(scope, Count::from(2_usize), TextId::from(10_u32), &known);
+    assert_eq!(
+        displaced,
+        PatternMatch::Matches,
+        "displaced slot must recompute after eviction"
+    );
+    assert_eq!(
+        file.test_text_calls.get(),
+        3_usize,
+        "evicted ID must recompute"
+    );
+
+    // Unknown (None) must NOT be cached and must not overwrite a cached slot.
+    let unknown_a = probe(scope, Count::from(3_usize), TextId::from(77_u32), &refused);
+    let unknown_b = probe(scope, Count::from(3_usize), TextId::from(77_u32), &known);
+    assert_eq!(
+        unknown_a,
+        PatternMatch::Unknown,
+        "unknown outcome must return None"
+    );
+    assert_eq!(
+        unknown_b,
+        PatternMatch::Misses,
+        "unknown outcome must never be cached as Matches"
+    );
+    assert_eq!(
+        file.test_text_calls.get(),
+        5_usize,
+        "unknown outcome must recompute"
+    );
+
+    let unsupported = ScopeTag(UNSUPPORTED_SCOPE);
+    let _bypass_a = probe(
+        unsupported,
+        Count::from(0_usize),
+        TextId::from(1_u32),
+        &known,
+    );
+    let _bypass_b = probe(
+        unsupported,
+        Count::from(0_usize),
+        TextId::from(1_u32),
+        &known,
+    );
+    assert_eq!(
+        file.test_text_calls.get(),
+        7_usize,
+        "unsupported scope must bypass cache on every probe"
     );
 }

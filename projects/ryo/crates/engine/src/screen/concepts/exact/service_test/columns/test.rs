@@ -1,4 +1,5 @@
 //! Column resolution follows the source and projected tree provenance.
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::exact::interface::ColumnAnalysisServicePort;
 use crate::screen::concepts::exact::types::{
     ColumnProvenance, DomainColumnAlignment, Proof, SourceColumnInfo,
@@ -8,7 +9,6 @@ use rustc_hash::FxHashMap;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::InputNumber;
 use ryo_operators::prepare::types::TreeForm;
-use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count};
@@ -16,7 +16,7 @@ use ryo_table::table::types::{CellKind, Count};
 #[test]
 fn columns_follow_the_configured_catalog() {
     check(&super::super::super::factory::new(
-        CatalogService,
+        wiring::relations(Off),
         crate::scan::service_test::test_catalog(),
         Off,
     ));

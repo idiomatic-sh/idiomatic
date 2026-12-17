@@ -8,13 +8,14 @@ use super::interface::{
 use super::types::ExactColumnsBuf;
 use super::types::{
     CollectedClauses, ColumnProvenance, DomainColumnAlignment, ExactColumn, ExactField,
-    FactKeyColumn, LocationColumn, Proof, RowDerivation, SourceColumnInfo, TreeDepth,
+    FactKeyColumn, Proof, RowDerivation, SourceColumnInfo, TreeDepth,
 };
 use crate::screen::concepts::clauses::constants::{FIELD_PREFIX, KIND_PREFIX};
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, NEED_EMPTY};
 use crate::screen::concepts::compile::types::CertificateFacts;
 use crate::screen::concepts::compile::types::FactAvailability;
 use crate::screen::types::Availability;
+use crate::screen::types::LocationColumn;
 use crate::screen::types::ScreenLanguage;
 
 use crate::screen::concepts::clauses::types::{

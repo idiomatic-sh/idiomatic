@@ -1,11 +1,11 @@
 //! Tests for witness algebra compilation, arrangement, compaction, and B3 provenance.
 use super::interface::CompileServicePort;
-use super::service;
 use super::types::{
     CompileInput, CompileState, CompileTarget, ConjunctionKind, DomainId, ExactEligibility,
     FactAvailability, FactScalarTest, FactSlot, FlagTarget, NeedId, ReachMode, ScopeTag,
     ScreenDomain, ScreenNeed, StepDirection, TargetOffer, WitnessFact, WitnessProgram,
 };
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::clauses::types::ClauseBinding;
 use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED_ANY, NEED_EMPTY};
 use crate::screen::concepts::cost::interface::CostServicePort as _;
@@ -17,11 +17,6 @@ use crate::screen::concepts::{compact, cost};
 use crate::screen::types::{ScreenRequirements, ScreenTarget};
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
-use ryo_operators::CompareService;
-use ryo_operators::FunctionItems;
-use ryo_operators::OperatorCatalogService;
-use ryo_operators::OperatorItems;
-use ryo_operators::Prepare as _;
 use ryo_operators::compare::types::AliasName;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
@@ -43,7 +38,13 @@ use ryo_operators::operands::types::SelectedColumns;
 use ryo_operators::operands::types::SharedItems;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::LogicalNode;
+
+use ryo_plan::partition::types::{CrossingBound, NodeDemand};
+use ryo_relations::catalog::types::NodeExtent;
+
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
@@ -57,10 +58,10 @@ use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
 use ryo_programs::bind::types::BoundBindingsView;
 use ryo_programs::load::types::LoadEntry;
+use ryo_programs::load::types::ProgramParts;
 use ryo_programs::load::types::Programs;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{Expansions, FactForm, Relation, RowScope};
-use ryo_relations::{CatalogService, DescriptionService};
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -121,7 +122,7 @@ fn witness_builder_simplifies_identity_and_empty_combinators() {
 #[test]
 fn arrange_by_orders_cheaper_branch_first_and_compacts_unreachable() {
     let mut program = WitnessProgram::empty();
-    if let Some(&rel) = CatalogService.all().first() {
+    if let Some(&rel) = wiring::relations(Off).all().first() {
         program.facts.push(WitnessFact {
             relation: rel,
             family: WitnessFamily::Fact,
@@ -360,10 +361,14 @@ fn build_b3_plan() -> (Programs, PreparedProgram, PlanNodeId, PlanNodeId) {
         columns: &cols,
     });
     let (base_call, reorder_select, lower_call, derived_glob) = b3_operators();
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, syntax_tree_shape());
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        tree_in,
+        syntax_tree_shape(),
+    );
     let base_in = [tree_in];
-    let n0 = ryo_operators::prepare::service::node(
+    let n0 = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -372,7 +377,7 @@ fn build_b3_plan() -> (Programs, PreparedProgram, PlanNodeId, PlanNodeId) {
         },
     );
     let from_n0 = [PlanInput::Node(n0)];
-    let n_reordered = ryo_operators::prepare::service::node(
+    let n_reordered = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &reorder_select,
@@ -380,7 +385,7 @@ fn build_b3_plan() -> (Programs, PreparedProgram, PlanNodeId, PlanNodeId) {
             scope: StepScope::PerFile,
         },
     );
-    let n_lower = ryo_operators::prepare::service::node(
+    let n_lower = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &lower_call,
@@ -389,7 +394,7 @@ fn build_b3_plan() -> (Programs, PreparedProgram, PlanNodeId, PlanNodeId) {
         },
     );
     let from_lower = [PlanInput::Node(n_lower)];
-    let n_derived = ryo_operators::prepare::service::node(
+    let n_derived = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &derived_glob,
@@ -398,16 +403,16 @@ fn build_b3_plan() -> (Programs, PreparedProgram, PlanNodeId, PlanNodeId) {
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = wiring::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
-    let programs = ryo_programs::programs(
-        dict_service.freeze(dict),
+    let programs = Programs::from(ProgramParts {
+        symbols: dict_service.freeze(dict),
         absent,
-        Vec::new(),
-        Vec::<LoadEntry>::new(),
-    );
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
     (programs, plan, n_reordered, n_derived)
 }
 
@@ -420,16 +425,13 @@ fn b3_reads_input_shape_and_never_attaches_text_domain_to_derived_column() {
         fields: FxHashMap::default(),
     };
     let compiler = super::factory::new(
-        crate::screen::concepts::word_patterns::factory::new(
-            CompareService::new(FunctionItems::all(), Off),
-            Off,
-        ),
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
         crate::screen::concepts::exact::factory::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
+            wiring::relations(Off),
+            crate::scan::service_test::test_catalog(),
             Off,
         ),
-        DescriptionService,
+        ryo_relations::description::factory::new(Off),
         Off,
     );
     let mut state = CompileState::with_scope(ScopeTag(1_u64));
@@ -485,7 +487,7 @@ fn build_executable_plan() -> (Programs, PreparedProgram, PlanNodeId) {
     let rel_in = PlanInput::Catalog {
         input: RelationInput::from(0_u32),
         relation: Relation::FilesystemExecutable,
-        slot: CatalogService.number_of(Relation::FilesystemExecutable),
+        slot: wiring::relations(Off).number_of(Relation::FilesystemExecutable),
     };
     let base_call = OperatorCall::Base(RelationInput::from(0_u32));
     let filter_call = select_op(
@@ -502,10 +504,14 @@ fn build_executable_plan() -> (Programs, PreparedProgram, PlanNodeId) {
         ),
         RowCondition::Tested(glob_expr("executable", "true").into()),
     );
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, rel_in, shape);
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        rel_in,
+        shape,
+    );
     let base_in = [rel_in];
-    let n0 = ryo_operators::prepare::service::node(
+    let n0 = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -514,7 +520,7 @@ fn build_executable_plan() -> (Programs, PreparedProgram, PlanNodeId) {
         },
     );
     let from_n0 = [PlanInput::Node(n0)];
-    let n1 = ryo_operators::prepare::service::node(
+    let n1 = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         &mut logical,
         LogicalNode {
             call: &filter_call,
@@ -523,16 +529,16 @@ fn build_executable_plan() -> (Programs, PreparedProgram, PlanNodeId) {
         },
     );
     let prepare = crate::scan::service_test::test_prepare();
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = wiring::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
-    let programs = ryo_programs::programs(
-        dict_service.freeze(dict),
+    let programs = Programs::from(ProgramParts {
+        symbols: dict_service.freeze(dict),
         absent,
-        Vec::new(),
-        Vec::<LoadEntry>::new(),
-    );
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
     (programs, plan, n1)
 }
 
@@ -555,16 +561,13 @@ fn filesystem_executable_stays_available_and_never_attaches_symbol_pattern_to_fl
         fields: FxHashMap::default(),
     };
     let compiler = super::factory::new(
-        crate::screen::concepts::word_patterns::factory::new(
-            CompareService::new(FunctionItems::all(), Off),
-            Off,
-        ),
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
         crate::screen::concepts::exact::factory::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
+            wiring::relations(Off),
+            crate::scan::service_test::test_catalog(),
             Off,
         ),
-        DescriptionService,
+        ryo_relations::description::factory::new(Off),
         Off,
     );
     let mut state = CompileState::with_scope(ScopeTag(2_u64));
@@ -656,7 +659,7 @@ fn add_per_file_node<'a>(
     call: &'a OperatorCall,
     inputs: &'a [PlanInput<'a>],
 ) -> PlanNodeId {
-    ryo_operators::prepare::service::node(
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
         logical,
         LogicalNode {
             call,
@@ -707,9 +710,17 @@ fn build_literal_domain_plan() -> LiteralDomainPlan {
         RowCondition::Tested(glob_many_expr("field", &["name"]).into()),
     );
 
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, syntax_tree_shape());
-    ryo_operators::prepare::service::input(&mut logical, edge_in, syntax_edge_shape());
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        tree_in,
+        syntax_tree_shape(),
+    );
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        edge_in,
+        syntax_edge_shape(),
+    );
     let (base_tree_in, base_edge_in) = ([tree_in], [edge_in]);
     let (n_tree, n_edge) = (
         add_per_file_node(&mut logical, &base_tree, &base_tree_in),
@@ -721,16 +732,16 @@ fn build_literal_domain_plan() -> LiteralDomainPlan {
     let n_multi_text = add_per_file_node(&mut logical, &sel_text, &from_tree);
     let n_field = add_per_file_node(&mut logical, &sel_field, &from_edge);
     let prepare = crate::scan::service_test::test_prepare();
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = wiring::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
-    let programs = ryo_programs::programs(
-        dict_service.freeze(dict),
+    let programs = Programs::from(ProgramParts {
+        symbols: dict_service.freeze(dict),
         absent,
-        Vec::new(),
-        Vec::<LoadEntry>::new(),
-    );
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
     LiteralDomainPlan {
         programs,
         plan,
@@ -755,16 +766,13 @@ fn compile_node_emits_kind_field_and_multi_literal_text_domains() {
         fields,
     };
     let compiler = super::factory::new(
-        crate::screen::concepts::word_patterns::factory::new(
-            CompareService::new(FunctionItems::all(), Off),
-            Off,
-        ),
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
         crate::screen::concepts::exact::factory::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
+            wiring::relations(Off),
+            crate::scan::service_test::test_catalog(),
             Off,
         ),
-        DescriptionService,
+        ryo_relations::description::factory::new(Off),
         Off,
     );
     let mut state = CompileState::with_scope(ScopeTag(3_u64));
@@ -954,10 +962,22 @@ fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
         RowCondition::Tested(glob_many_expr("text", &["target"]).into()),
     );
     let (join_eq_id, sel_lines_gte, sel_exec_true) = join_and_scalar_operators();
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, syntax_tree_shape());
-    ryo_operators::prepare::service::input(&mut logical, line_count_in, line_count_shape);
-    ryo_operators::prepare::service::input(&mut logical, exec_in, exec_shape);
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        tree_in,
+        syntax_tree_shape(),
+    );
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        line_count_in,
+        line_count_shape,
+    );
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        exec_in,
+        exec_shape,
+    );
     let (tree_inputs, lines_inputs, exec_inputs) = ([tree_in], [line_count_in], [exec_in]);
     let n_tree = add_per_file_node(&mut logical, &base_tree, &tree_inputs);
     let n_lines = add_per_file_node(&mut logical, &base_lines, &lines_inputs);
@@ -974,16 +994,16 @@ fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
     let n_lines_gte = add_per_file_node(&mut logical, &sel_lines_gte, &from_lines);
     let n_exec_true = add_per_file_node(&mut logical, &sel_exec_true, &from_exec);
     let prepare = crate::scan::service_test::test_prepare();
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = wiring::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
-    let programs = ryo_programs::programs(
-        dict_service.freeze(dict),
+    let programs = Programs::from(ProgramParts {
+        symbols: dict_service.freeze(dict),
         absent,
-        Vec::new(),
-        Vec::<LoadEntry>::new(),
-    );
+        catalogs: Vec::new(),
+        rules: Vec::<LoadEntry>::new(),
+    });
     JoinAndScalarPlan {
         programs,
         plan,
@@ -1004,16 +1024,13 @@ fn select_join_on_node_ids_intersects_domains_and_fact_scalar_filters_emit_typed
         fields: FxHashMap::default(),
     };
     let compiler = super::factory::new(
-        crate::screen::concepts::word_patterns::factory::new(
-            CompareService::new(FunctionItems::all(), Off),
-            Off,
-        ),
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
         crate::screen::concepts::exact::factory::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
+            wiring::relations(Off),
+            crate::scan::service_test::test_catalog(),
             Off,
         ),
-        DescriptionService,
+        ryo_relations::description::factory::new(Off),
         Off,
     );
     let mut state = CompileState::with_scope(ScopeTag(7_u64));
@@ -1079,12 +1096,12 @@ impl RelationFactsServicePort for ProjectFacts {
         if relation == self.0 {
             RowScope::Project
         } else {
-            CatalogService.scope_of(relation)
+            wiring::relations(Off).scope_of(relation)
         }
     }
 
     fn fact_form(&self, relation: Relation) -> FactForm {
-        CatalogService.fact_form(relation)
+        wiring::relations(Off).fact_form(relation)
     }
 }
 
@@ -1092,18 +1109,24 @@ impl RelationFactsServicePort for ProjectFacts {
 fn compiler_uses_injected_scope_for_provider_fills() {
     let relation = Relation::CallArgument;
     let exact = crate::screen::concepts::exact::factory::new(
-        CatalogService,
+        wiring::relations(Off),
         crate::scan::service_test::test_catalog(),
         Off,
     );
-    let compare = || {
-        crate::screen::concepts::word_patterns::factory::new(
-            CompareService::new(FunctionItems::all(), Off),
-            Off,
-        )
-    };
-    let file = super::factory::new(compare(), exact, DescriptionService, Off);
-    let project = super::factory::new(compare(), ProjectFacts(relation), DescriptionService, Off);
+    let compare =
+        || crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off);
+    let file = super::factory::new(
+        compare(),
+        exact,
+        ryo_relations::description::factory::new(Off),
+        Off,
+    );
+    let project = super::factory::new(
+        compare(),
+        ProjectFacts(relation),
+        ryo_relations::description::factory::new(Off),
+        Off,
+    );
     assert_eq!(
         file.is_provider_filled_for_file(relation),
         Presence::Present
@@ -1117,16 +1140,13 @@ fn compiler_uses_injected_scope_for_provider_fills() {
 #[test]
 fn compiler_contract() {
     check(&super::factory::new(
-        crate::screen::concepts::word_patterns::factory::new(
-            CompareService::new(FunctionItems::all(), Off),
-            Off,
-        ),
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
         crate::screen::concepts::exact::factory::new(
-            CatalogService,
+            wiring::relations(Off),
             crate::scan::service_test::test_catalog(),
             Off,
         ),
-        DescriptionService,
+        ryo_relations::description::factory::new(Off),
         Off,
     ));
 }
@@ -1187,5 +1207,50 @@ fn check(service: &impl CompileServicePort<Analysis: ExactServicePort>) {
     assert_eq!(
         service.collect_asked_first(&program, &bound, &admitted),
         Box::<[Relation]>::default()
+    );
+}
+
+#[test]
+fn single_domain_step_extracts_unique_origin_and_ignores_ancestor_bound() {
+    let keyed = CrossingBound::KeyedBy {
+        column: ColumnNumber::from(0_u32),
+        nodes: NodeDemand::Column {
+            step: StepNumber::from(4_usize),
+            column: ColumnNumber::from(0_u32),
+            keys: Vec::new(),
+        },
+    };
+    assert_eq!(
+        super::service::single_domain_step(&keyed),
+        Some(StepNumber::from(4_usize)),
+        "KeyedBy over a single step must resolve that step"
+    );
+
+    let union_two = CrossingBound::Reachable(NodeDemand::Union(vec![
+        NodeDemand::Column {
+            step: StepNumber::from(1_usize),
+            column: ColumnNumber::from(0_u32),
+            keys: Vec::new(),
+        },
+        NodeDemand::Below(
+            Box::new(NodeDemand::Column {
+                step: StepNumber::from(2_usize),
+                column: ColumnNumber::from(0_u32),
+                keys: Vec::new(),
+            }),
+            NodeExtent::Own,
+        ),
+    ]));
+    assert_eq!(
+        super::service::single_domain_step(&union_two),
+        None,
+        "Reachable spanning two distinct steps must return None"
+    );
+
+    let ancestor = CrossingBound::BelowAncestorDomain(StepNumber::from(3_usize));
+    assert_eq!(
+        super::service::single_domain_step(&ancestor),
+        None,
+        "BelowAncestorDomain must yield no domain step"
     );
 }

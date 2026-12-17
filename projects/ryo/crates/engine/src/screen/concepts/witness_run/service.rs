@@ -74,7 +74,7 @@ impl WitnessBitMask {
     /// Marks `position` present in the bitset.
 
     /// Tests whether `position` is set in the bitset.
-    fn contains_position(&self, position: Position) -> BitHit {
+    pub(crate) fn contains_position(&self, position: Position) -> BitHit {
         let raw = usize::try_from(u32::from(position)).unwrap_or(0_usize);
         let hit = self
             .words
@@ -84,7 +84,7 @@ impl WitnessBitMask {
     }
 
     /// Reports whether any position is set in the bitset.
-    fn has_any(&self) -> BitHit {
+    pub(crate) fn has_any(&self) -> BitHit {
         if self.words.iter().any(|word| word.0 != 0_u64) {
             BitHit::Present
         } else {
@@ -93,14 +93,14 @@ impl WitnessBitMask {
     }
 
     /// Counts the number of set positions in the bitset.
-    fn popcount(&self) -> Count {
+    pub(super) fn popcount(&self) -> Count {
         Count::from(self.words.iter().fold(0_usize, |acc, word| {
             acc.saturating_add(usize::try_from(word.0.count_ones()).unwrap_or(0_usize))
         }))
     }
 
     /// Computes the intersection of two bitsets.
-    fn intersect(&self, other: &Self) -> Self {
+    pub(crate) fn intersect(&self, other: &Self) -> Self {
         Self {
             words: self
                 .words
@@ -112,7 +112,7 @@ impl WitnessBitMask {
     }
 
     /// Computes the union of two bitsets.
-    fn unite(&self, other: &Self) -> Self {
+    pub(crate) fn unite(&self, other: &Self) -> Self {
         let len = self.words.len().max(other.words.len());
         let words = (0_usize..len)
             .map(|idx| {
@@ -143,7 +143,7 @@ impl LazyFactWordCache {
 
 impl LiteralPosIndex {
     /// Clears the inverted index and resets the last-file delta at a file boundary.
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.heads.clear();
         self.previous.clear();
         self.scanned_delta = Count::from(0_usize);
@@ -153,7 +153,7 @@ impl LiteralPosIndex {
 impl LiteralPosIndex {
     /// Indexes any unindexed tail of `words` (skipping sentinel `TextId(0)` internal AST positions)
     /// and returns all tree positions holding `target`.
-    fn positions_of(&mut self, target: TextId, words: &[TextId]) -> WitnessBitMask {
+    pub(crate) fn positions_of(&mut self, target: TextId, words: &[TextId]) -> WitnessBitMask {
         let end = PosLink(LITERAL_LIST_END);
         let zero = TextId::from(0_u32);
         if target == zero {
@@ -238,7 +238,7 @@ impl DomainMemoAnswer {
 
 impl WitnessEvalState {
     /// Resets all file-local evaluation state while preserving `tag_cache` across files.
-    fn reset_file(&mut self, need_count: Count, domain_count: Count, fact_count: Count) {
+    pub(crate) fn reset_file(&mut self, need_count: Count, domain_count: Count, fact_count: Count) {
         self.fact_index.clear();
         self.fact_words.clear();
         self.literal_positions.clear();
@@ -1123,7 +1123,7 @@ impl<M: FactWordsServicePort, R: FactWordsSessionServicePort, F: ScreenFileServi
             Presence::Absent
         }
     }
-    fn eval_need(
+    pub(crate) fn eval_need(
         &self,
         program: &WitnessProgram,
         id: NeedId,

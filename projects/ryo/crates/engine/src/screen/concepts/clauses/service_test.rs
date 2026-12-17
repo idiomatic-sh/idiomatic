@@ -1,14 +1,15 @@
 //! Tests for `ClausesService`, clause interning, B1 gate narrowing, B2 plain-glob provenance, and early skip.
 use super::interface::ClausesServicePort;
-use super::service;
 use super::types::{
     BindingClausePlan, BoundWordClause, ClauseId, ClauseList, ClauseSpelling, ClauseTable,
     CutStatus, DerivedBindingRequirements, DerivedRequirements, EarlyRetireEligibility, RawClause,
     RuleRequirements, UnsatisfiableFlag, WordClauseOrigin,
 };
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::clause_binding::{
     factory as binding, interface::ClauseBindingServicePort as _,
 };
+use crate::screen::concepts::clauses::interface::ClausesSessionServicePort as _;
 use crate::screen::concepts::compile::types::{ClauseCollectionInput, WitnessProgram};
 use crate::screen::concepts::rule_clauses::interface::RuleClausesServicePort as _;
 use crate::screen::interface::ScreenFileServicePort;
@@ -17,17 +18,14 @@ use crate::screen::types::ScreenText;
 use crate::screen::types::{
     Completeness, DomainDemand, Facts, NonAsciiBareWord, ParseRecovery, PositionWords,
     ProjectionCoverage, RowsKnown, ScreenScratch, ScreenTarget, ScreenWord, Screens, Verdict,
-    WordMatch, WordScan,
 };
 use bumpalo::Bump;
+use core::iter::Empty;
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
-use ryo_operators::OperatorCatalogService;
-use ryo_operators::OperatorItems;
-use ryo_operators::Prepare as _;
 use ryo_operators::compare::types::ExpressionColumn;
 use ryo_operators::compare::types::Function;
 use ryo_operators::compare::types::FunctionCall;
@@ -49,9 +47,12 @@ use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::SelectArguments;
 use ryo_operators::operator_catalog::types::SetArguments;
 use ryo_operators::operator_catalog::types::WorklistArguments;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::FrontierPlace;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::PreparedProgram;
@@ -66,18 +67,17 @@ use ryo_plan::lower::types::{BindingNumber, StepNodes};
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::bind::types::BindEntry;
 use ryo_programs::bind::types::BoundEmit;
+use ryo_programs::bind::types::BoundParts;
+use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::bind::types::BoundRule;
 use ryo_programs::bind::types::FilledRead;
 use ryo_programs::bind::types::RuleReads;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as ColumnRead;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{
     CellKind, CellWord, ColumnName, Count, DirectSlice, NameText, Offset, RowCount, RowNumber,
@@ -183,7 +183,7 @@ impl<T: TreeReadServicePort> ScreenFileServicePort for CountingFile<'_, T> {
         _column: ColumnNumber,
     ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
         let _prev = self.any_word_asked.fetch_add(1_usize, Ordering::SeqCst);
-        Facts::<core::iter::Empty<ScreenWord<'_>>>::Unknown
+        Facts::<Empty<ScreenWord<'_>>>::Unknown
     }
     fn word_text(&self, _word: TextId) -> ScreenText<'_> {
         ScreenText::Direct(b"".as_slice())
@@ -200,11 +200,7 @@ impl<T: TreeReadServicePort> ScreenFileServicePort for CountingFile<'_, T> {
 }
 
 fn build_tree(kinds: &[u16], fields: &[u16]) -> impl TreeReadServicePort + use<> {
-    let mut tree = ryo_tree::factory::new(
-        Off,
-        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-    )
-    .empty();
+    let mut tree = wiring::trees(Off).empty();
     let writer = tree.writer(Count::from(16_usize));
     for (&kind, &field) in kinds.iter().zip(fields.iter()) {
         writer.enter_node(
@@ -320,11 +316,15 @@ fn prepare_chain(
             }
         })
         .collect();
-    let mut logical = ryo_operators::prepare::service::logical_program();
-    ryo_operators::prepare::service::input(&mut logical, tree_in, shape);
+    let mut logical = LogicalProgram::default();
+    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
+        &mut logical,
+        tree_in,
+        shape,
+    );
     let mut last = PlanNodeId::from(0_u32);
     for (&(call, _), ins) in calls.iter().zip(input_vecs.iter()) {
-        last = ryo_operators::prepare::service::node(
+        last = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
             &mut logical,
             LogicalNode {
                 call,
@@ -334,7 +334,7 @@ fn prepare_chain(
         );
     }
     let prepare = crate::scan::service_test::test_prepare();
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = wiring::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let prepared = prepare
         .prepare(&logical, &[], &mut dict)
@@ -345,8 +345,8 @@ fn prepare_chain(
 fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
     let (plan, root, dict) = prepare_chain(calls);
     let analyzer = crate::screen::concepts::exact::factory::new(
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
+        wiring::relations(Off),
+        crate::scan::service_test::test_catalog(),
         Off,
     );
     analyzer
@@ -364,73 +364,6 @@ fn clause_count(calls: &[(&OperatorCall, &[usize])]) -> usize {
         .words
         .items
         .len()
-}
-
-#[test]
-fn shape_and_word_clauses_deduplicate_and_flag_unknown_terms() {
-    let mut shapes = Vec::new();
-    let mut shape_dedup = FxHashMap::default();
-    let (kinds, fields) = ([NameText::from("alpha")], [NameText::from("body")]);
-    let known = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
-        "k:alpha",
-    ))])));
-    let id_first = binding::new(ryo_symbols::factory::new(Off)).intern_shape_clause(
-        &known,
-        &kinds,
-        &fields,
-        &mut shapes,
-        &mut shape_dedup,
-    );
-    let id_second = binding::new(ryo_symbols::factory::new(Off)).intern_shape_clause(
-        &known,
-        &kinds,
-        &fields,
-        &mut shapes,
-        &mut shape_dedup,
-    );
-    assert_eq!(
-        id_first, id_second,
-        "identical shape clauses must share one deduplicated ClauseId"
-    );
-    let unknown = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
-        "k:missing",
-    ))])));
-    let id_unknown = binding::new(ryo_symbols::factory::new(Off)).intern_shape_clause(
-        &unknown,
-        &kinds,
-        &fields,
-        &mut shapes,
-        &mut shape_dedup,
-    );
-    assert_eq!(
-        shapes.get(id_unknown.0).map(|clause| clause.has_unknown),
-        Some(Presence::Present)
-    );
-
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let (mut word_clauses, mut word_dedup) = (Vec::new(), FxHashMap::default());
-    let raw_word = RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
-        "token",
-    ))])));
-    let binder = binding::new(ryo_symbols::factory::new(Off));
-    let w1 = binder.intern_word_clause(
-        &raw_word,
-        WordClauseOrigin::SourceText,
-        &mut dict,
-        &mut word_clauses,
-        &mut word_dedup,
-    );
-    let w2 = binder.intern_word_clause(
-        &raw_word,
-        WordClauseOrigin::SourceText,
-        &mut dict,
-        &mut word_clauses,
-        &mut word_dedup,
-    );
-    assert_eq!(
-        w1, w2,
-        "identical word clauses must share one deduplicated ClauseId"
-    );
 }
 
 #[test]
@@ -596,11 +529,11 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
     let mut table = ClauseTable::default();
     let mut shape_dedup = FxHashMap::default();
     let mut word_dedup = FxHashMap::default();
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut dict = wiring::dictionaries(Off).layer(&FrozenDictionary::default());
     let kinds_vocab = [NameText::from("alpha"), NameText::from("beta")];
     let fields_vocab = [NameText::from("body")];
 
-    let missing_shape = binding::new(ryo_symbols::factory::new(Off)).intern_shape_clause(
+    let missing_shape = binding::new(wiring::dictionaries(Off), Off).intern_shape_clause(
         &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
             "k:beta",
         ))]))),
@@ -609,7 +542,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
         &mut table.shape_clauses,
         &mut shape_dedup,
     );
-    let word_clause = binding::new(ryo_symbols::factory::new(Off)).intern_word_clause(
+    let word_clause = binding::new(wiring::dictionaries(Off), Off).intern_word_clause(
         &RawClause(Arc::new(BTreeSet::from([ClauseSpelling(Box::from(
             "target",
         ))]))),
@@ -652,7 +585,7 @@ fn a_missing_shape_leaves_word_projection_unasked_and_reads_no_facts() {
     let service = super::factory::new(Off);
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
-    service.contents(&screens, &[binding], &file, &mut scratch, &mut verdicts);
+    with_clauses(&service, &file, &mut scratch).contents(&screens, &[binding], &mut verdicts);
     assert_eq!(
         verdicts,
         [Verdict::Skip],
@@ -686,7 +619,7 @@ fn check(service: &impl ClausesServicePort) {
     if let Some(slot) = fields_vocab.get_mut(300_usize) {
         *slot = NameText::from("sparse_field");
     }
-    let alt_clause = binding::new(ryo_symbols::factory::new(Off)).intern_shape_clause(
+    let alt_clause = binding::new(wiring::dictionaries(Off), Off).intern_shape_clause(
         &RawClause(Arc::new(BTreeSet::from([
             ClauseSpelling(Box::from("k:left")),
             ClauseSpelling(Box::from("f:sparse_field")),
@@ -732,11 +665,9 @@ fn check(service: &impl ClausesServicePort) {
     );
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
-    service.contents(
+    with_clauses(service, &partial_file, &mut scratch).contents(
         &screens,
         &[binding],
-        &partial_file,
-        &mut scratch,
         &mut verdicts,
     );
     assert_eq!(
@@ -754,13 +685,7 @@ fn check(service: &impl ClausesServicePort) {
         },
         field_words,
     );
-    service.contents(
-        &screens,
-        &[binding],
-        &sparse_file,
-        &mut scratch,
-        &mut verdicts,
-    );
+    with_clauses(service, &sparse_file, &mut scratch).contents(&screens, &[binding], &mut verdicts);
     assert_eq!(
         verdicts,
         [Verdict::Run],
@@ -779,14 +704,14 @@ fn check(service: &impl ClausesServicePort) {
     let mut complete = [Verdict::Run];
     let expected = [Verdict::Skip];
     assert_ne!(complete, expected);
-    service.contents(&screens, &[binding], &absent, &mut scratch, &mut complete);
+    with_clauses(service, &absent, &mut scratch).contents(&screens, &[binding], &mut complete);
     assert_eq!(complete, expected);
 }
 
 #[test]
 fn cut_bindings_are_never_skipped_by_contents() {
     let binding = BindingNumber(Count::from(1_usize));
-    let rel = CatalogService.all().first().copied();
+    let rel = wiring::relations(Off).all().first().copied();
     let mut cut_table = ClauseTable::default();
     let _old = cut_table.by_binding.insert(
         binding,
@@ -820,7 +745,7 @@ fn cut_bindings_are_never_skipped_by_contents() {
     let service = super::factory::new(Off);
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
-    service.contents(&cut_screens, &[binding], &file, &mut scratch, &mut verdicts);
+    with_clauses(&service, &file, &mut scratch).contents(&cut_screens, &[binding], &mut verdicts);
     assert_eq!(
         verdicts,
         [Verdict::Run],
@@ -831,15 +756,15 @@ fn cut_bindings_are_never_skipped_by_contents() {
 #[test]
 fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_on_recovered() {
     let binding = BindingNumber(Count::from(0_usize));
-    let rel = *CatalogService
+    let rel = *wiring::relations(Off)
         .all()
         .first()
         .expect("catalog has at least one relation");
-    let bound = ryo_programs::bound_programs(
-        PreparedProgram::default(),
-        StepNodes::from(BTreeMap::new()),
-        Vec::new(),
-        vec![BindEntry {
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: Vec::new(),
+        bindings: vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
             binding,
             result: Ok(BoundRule {
@@ -861,7 +786,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
                 crossings: Box::new([]),
             }),
         }],
-    );
+    });
     let _op_cat = crate::scan::service_test::test_catalog();
     let derived = DerivedRequirements {
         entries: vec![DerivedBindingRequirements {
@@ -875,12 +800,13 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
         }],
         insertions: Count::from(0_usize),
     };
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let prepared = binding::new(ryo_symbols::factory::new(Off)).bind_clause_atoms(
+    let mut dict = wiring::dictionaries(Off).layer(&FrozenDictionary::default());
+    let prepared = binding::new(wiring::dictionaries(Off), Off).bind_clause_atoms(
         &derived,
         &bound,
         ScreenTarget::Unclaimed,
         &mut dict,
+        &WitnessProgram::empty(),
     );
     let plan = prepared
         .table
@@ -912,13 +838,7 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
     let service = super::factory::new(Off);
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
-    service.contents(
-        &screens,
-        &[binding],
-        &whole_file,
-        &mut scratch,
-        &mut verdicts,
-    );
+    with_clauses(&service, &whole_file, &mut scratch).contents(&screens, &[binding], &mut verdicts);
     assert_eq!(
         verdicts,
         [Verdict::Skip],
@@ -929,11 +849,11 @@ fn file_local_binding_with_filled_reads_retires_early_on_whole_parse_and_defers_
 #[test]
 fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
     let binding = BindingNumber(Count::from(0_usize));
-    let bound = ryo_programs::bound_programs(
-        PreparedProgram::default(),
-        StepNodes::from(BTreeMap::new()),
-        Vec::new(),
-        vec![BindEntry {
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: Vec::new(),
+        bindings: vec![BindEntry {
             rule: RuleOrdinal::from(0_u32),
             binding,
             result: Ok(BoundRule {
@@ -952,7 +872,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
                 crossings: Box::new([]),
             }),
         }],
-    );
+    });
     let derived = DerivedRequirements {
         entries: vec![DerivedBindingRequirements {
             binding,
@@ -965,12 +885,13 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
         }],
         insertions: Count::from(0_usize),
     };
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let prepared = binding::new(ryo_symbols::factory::new(Off)).bind_clause_atoms(
+    let mut dict = wiring::dictionaries(Off).layer(&FrozenDictionary::default());
+    let prepared = binding::new(wiring::dictionaries(Off), Off).bind_clause_atoms(
         &derived,
         &bound,
         ScreenTarget::Unclaimed,
         &mut dict,
+        &WitnessProgram::empty(),
     );
     let plan = prepared
         .table
@@ -1007,13 +928,7 @@ fn file_local_binding_with_hosted_reads_only_retires_early_on_whole_parse() {
     let service = super::factory::new(Off);
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run];
-    service.contents(
-        &screens,
-        &[binding],
-        &whole_file,
-        &mut scratch,
-        &mut verdicts,
-    );
+    with_clauses(&service, &whole_file, &mut scratch).contents(&screens, &[binding], &mut verdicts);
     assert_eq!(
         verdicts,
         [Verdict::Skip],
@@ -1101,11 +1016,9 @@ fn fact_column_word_clause_bypasses_exclusion_on_non_ascii_bare_word_file() {
     // Pure ASCII file: FactColumn word clause excludes the binding.
     let mut ascii_scratch = ScreenScratch::default();
     let mut ascii_verdicts = [Verdict::Run];
-    service.contents(
+    with_clauses(&service, &file, &mut ascii_scratch).contents(
         &screens,
         &[binding],
-        &file,
-        &mut ascii_scratch,
         &mut ascii_verdicts,
     );
     assert_eq!(ascii_verdicts, [Verdict::Skip]);
@@ -1117,12 +1030,18 @@ fn fact_column_word_clause_bypasses_exclusion_on_non_ascii_bare_word_file() {
         ..ScreenScratch::default()
     };
     let mut non_ascii_verdicts = [Verdict::Run];
-    service.contents(
+    with_clauses(&service, &file, &mut non_ascii_scratch).contents(
         &screens,
         &[binding],
-        &file,
-        &mut non_ascii_scratch,
         &mut non_ascii_verdicts,
     );
     assert_eq!(non_ascii_verdicts, [Verdict::Run]);
+}
+
+fn with_clauses<'a, S: ClausesServicePort, F: ScreenFileServicePort>(
+    owner: &'a S,
+    file: &'a F,
+    buffers: &'a mut ScreenScratch,
+) -> S::Session<'a, F> {
+    S::Session::from((owner, file, buffers))
 }

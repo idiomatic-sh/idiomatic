@@ -1,12 +1,12 @@
 //! Tree relations expose their precise scope and coverage.
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::exact::interface::RelationFactsServicePort;
 use instrumentation::Off;
-use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::{FactForm, NodeExtent, Relation, RowScope};
 #[test]
 fn relations_follow_the_configured_catalog() {
     check(&super::super::super::factory::new(
-        CatalogService,
+        wiring::relations(Off),
         crate::scan::service_test::test_catalog(),
         Off,
     ));

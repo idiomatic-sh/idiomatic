@@ -1,18 +1,19 @@
 //! Both projection paths preserve location, order and guard metadata.
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::compile::types::ExactProjectionSpec;
 use crate::screen::concepts::exact::interface::ProjectExactServicePort;
 use crate::screen::concepts::{
-    compile::types::{DOMAIN_EMPTY, NEED_EMPTY},
-    exact::types::{ExactField, LocationColumn, Proof},
+    compile::constants::{DOMAIN_EMPTY, NEED_EMPTY},
+    exact::types::{ExactField, Proof},
 };
+use crate::screen::types::LocationColumn;
 use instrumentation::Off;
 use ryo_operators::prepare::types::InputNumber;
-use ryo_relations::CatalogService;
 use ryo_tree::tree_read::types::Presence;
 #[test]
 fn projections_follow_the_configured_catalog() {
     check(&super::super::super::factory::new(
-        CatalogService,
+        wiring::relations(Off),
         crate::scan::service_test::test_catalog(),
         Off,
     ));

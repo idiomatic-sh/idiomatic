@@ -45,13 +45,13 @@ fn compile_lazy_edges_recognizes_parent_and_child_intersections() {
         ScreenDomain::HasParent,
         ScreenDomain::Parents(DomainId(2_usize)),
         ScreenDomain::Both {
-            left: crate::screen::concepts::compile::types::DOMAIN_ANY,
+            left: crate::screen::concepts::compile::constants::DOMAIN_ANY,
             right: DomainId(3_usize),
         },
         ScreenDomain::Children(DomainId(2_usize)),
         ScreenDomain::Both {
             left: DomainId(5_usize),
-            right: crate::screen::concepts::compile::types::DOMAIN_ANY,
+            right: crate::screen::concepts::compile::constants::DOMAIN_ANY,
         },
     ];
     let edges = LazyEdges::from(domains.as_slice()).0;

@@ -10,7 +10,6 @@ pub mod fact_words;
 pub mod probe;
 pub mod roots;
 pub mod rule_clauses;
-pub mod screen_cleanup;
 pub mod witness_run;
 pub mod word_patterns;
 

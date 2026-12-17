@@ -1,15 +1,16 @@
 //! Tests for `NodeSet`, `ScreenScratch`, `Screens`, and auto-trait guarantees.
 use super::concepts::compile::types::{BindingWitnessPlan, RootCertificate, RootIndex};
-use super::concepts::exact::types::LocationColumn;
-use super::concepts::screen_cleanup::interface::ScreenCleanupServicePort as _;
 use super::concepts::witness_run::types::TaggedSlot;
+use super::interface::ScreenCleanupServicePort as _;
 use super::types::{
     Availability, NodeSet, Numbering, Occupancy, ScreenRequirements, ScreenScratch, Screens,
     Verdict,
 };
 use crate::screen::concepts::compile::constants::{DOMAIN_EMPTY, NEED_EMPTY};
 use crate::screen::concepts::witness_run::types::{BitWord, WitnessBitMask};
+use crate::screen::service_test as screening;
 use crate::screen::types::LocatedNodesIter;
+use crate::screen::types::LocationColumn;
 use crate::screen::types::ScreenResults;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingNumber;
@@ -125,7 +126,7 @@ fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
         .insert(binding, vec![WitnessBitMask::default()]);
     scratch.eval.literal_positions.scanned_delta = Count::from(3_usize);
     scratch.eval.distinct_pairs = Count::from(4_usize);
-    scratch.end_file_and_shrink();
+    screening::cleanup(&screening::new_screen_service(), &mut scratch).end_file_and_shrink();
     assert!(!scratch.exact.contains_key(&binding));
     assert_eq!(
         ScreenResults::from(&scratch).literal_positions,
@@ -142,7 +143,8 @@ fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
         Count::from(0_usize)
     );
     assert_eq!(&scratch[binding], &[]);
-    scratch.clear_ephemeral_words(TextCount::from(2_u64));
+    screening::cleanup(&screening::new_screen_service(), &mut scratch)
+        .clear_ephemeral_words(TextCount::from(2_u64));
     assert_eq!(scratch.eval.tag_cache.slots.capacity(), capacity);
     let subjects: Vec<_> = scratch
         .eval

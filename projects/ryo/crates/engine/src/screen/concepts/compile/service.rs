@@ -15,9 +15,10 @@ use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
 use crate::screen::concepts::exact::types::{
-    ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, LocationColumn, Proof,
-    RowDerivation, TreeDepth,
+    ColumnProvenance, DomainColumnAlignment, ExactField, FactKeyColumn, Proof, RowDerivation,
+    TreeDepth,
 };
+use crate::screen::types::LocationColumn;
 use core::fmt::Debug;
 use core::fmt::Error as FmtError;
 use core::fmt::Formatter;
@@ -2474,11 +2475,13 @@ where
         let Ok(bound_crossings) = BoundCrossingsView::from((bound, entry.binding)).0 else {
             return;
         };
+        let first_root = state.program.roots.len();
         let mut roots = Vec::with_capacity(split.crossing.len());
         let mut domain_roots = Vec::new();
         for (cross_idx, crossing) in split.crossing.iter().enumerate() {
             let Ok(cross_node) = BoundNodeView::from((bound, entry.binding, crossing.step)).0
             else {
+                state.program.roots.truncate(first_root);
                 return;
             };
             let mut witness = self.compile_node(state, input, cross_node);
@@ -2508,6 +2511,7 @@ where
             if let Some(domain_step) = domain_step {
                 let Ok(dom_node) = BoundNodeView::from((bound, entry.binding, domain_step)).0
                 else {
+                    state.program.roots.truncate(first_root);
                     return;
                 };
                 let dom_witness = self.compile_node(state, input, dom_node);
@@ -3896,7 +3900,7 @@ fn collect_demand_steps(demand: &NodeDemand, out: &mut Vec<StepNumber>) {
 
 /// Resolves the single file-local origin step of a crossing bound, ignoring `BelowAncestorDomain`.
 #[must_use = "Use the resolved StepNumber to build a crossing's dead-origin witness root."]
-fn single_domain_step(bound: &CrossingBound) -> Option<StepNumber> {
+pub(super) fn single_domain_step(bound: &CrossingBound) -> Option<StepNumber> {
     let nodes = match bound {
         CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => nodes,
         CrossingBound::All | CrossingBound::BelowAncestorDomain(_) => return None,

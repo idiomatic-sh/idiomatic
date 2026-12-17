@@ -1,17 +1,17 @@
 //! Tree metadata and calls retain their declared meaning.
+use crate::scan::service_test as wiring;
 use crate::screen::concepts::exact::interface::SourceMetadataServicePort;
 use crate::screen::concepts::exact::types::FactKeyColumn;
 use instrumentation::Off;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::prepare::types::PreparedNode;
-use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::{
     Expansions, FactForm, NodeExtent, Relation, TreeCoverage, TreeReading,
 };
 #[test]
 fn metadata_follow_the_configured_catalog() {
     check(&super::super::super::factory::new(
-        CatalogService,
+        wiring::relations(Off),
         crate::scan::service_test::test_catalog(),
         Off,
     ));
