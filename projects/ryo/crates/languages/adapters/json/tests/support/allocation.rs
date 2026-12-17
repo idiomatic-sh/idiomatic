@@ -910,15 +910,9 @@ impl CheckFile for Reuse<'_> {
         let before = matches!(mode, FillMode::Measure).then(HeapStats::get);
         let answer = super::tables_fake::fill(facts, rel, demand, file.fact_words, sink);
         assert!(
-            !matches!(answer, FactAnswer::Refused(_)),
-            "column reuse fill refused {rel:?}: {answer:?}"
+            matches!(answer, FactAnswer::Answered(_)),
+            "column reuse requires a complete answer for {rel:?}: {answer:?}"
         );
-        if matches!(mode, FillMode::Columns) {
-            assert!(
-                matches!(answer, FactAnswer::Answered(_)),
-                "column crossing fill must answer: {answer:?}"
-            );
-        }
         if let Some(before) = before {
             let after = HeapStats::get();
             *fill_blocks = after.total_blocks.saturating_sub(before.total_blocks);
