@@ -31,7 +31,7 @@ pub(crate) struct ImportSource<'a> {
     pub import: &'a ImportDeclaration,
 }
 /// The source location and cause of a refusal.
-pub(crate) struct Refusal<'a, T> {
+pub(crate) struct LinkRefusal<'a, T> {
     /// Document containing the refusal.
     pub source_id: &'a QuerySourceId,
     /// Byte range in the original source.

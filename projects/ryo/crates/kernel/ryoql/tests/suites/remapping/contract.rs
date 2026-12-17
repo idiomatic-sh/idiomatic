@@ -1,7 +1,7 @@
 //! Exercise remapping on a checked query fixture.
 use crate::support::syntax::builder;
 use instrumentation::Off;
-use ryo_ryoql::binding::types::Bindings;
+use ryo_ryoql::fragment_binding::types::Bindings;
 use ryo_ryoql::query_syntax::types::Expression;
 use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_ryoql::query_tokens::types::QueryView;

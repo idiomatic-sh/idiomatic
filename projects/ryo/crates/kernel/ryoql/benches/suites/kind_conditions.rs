@@ -7,7 +7,7 @@ use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, Re
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
-use ryo_ryoql::conditions::interface::ConditionsServicePort;
+use ryo_ryoql::kind_conditions::interface::KindConditionsServicePort;
 use ryo_ryoql::program::types::WrittenProgram;
 use ryo_ryoql::query_tokens::types::{Attribution, QuerySourceId};
 
@@ -165,7 +165,7 @@ pub(crate) fn verify_conditions(
 /// Directly measure attribution on the already checked program. The existing
 /// location replay keeps the checker path and its original clock.
 pub(crate) struct SiteReplay;
-impl<K: Instruments, I: ConditionsServicePort + 'static> ReplayCase<K, I> for SiteReplay {
+impl<K: Instruments, I: KindConditionsServicePort + 'static> ReplayCase<K, I> for SiteReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.condition-site");
     type Prepared = (I, WrittenProgram, String);
     type Output<'a> = Attribution;

@@ -1,9 +1,6 @@
 //! Front checks composed with the caller's syntax, relation catalog, operator catalog and instruments.
 use super::errors::CheckError;
 use super::interface::CheckServicePort;
-use crate::binding::interface::BindingServicePort;
-use crate::binding::types::BoundArguments;
-use crate::binding::types::CallSite;
 use crate::check::types::BoundObservationInput;
 use crate::check::types::CheckedQuery;
 use crate::check::types::NamedRelationSchema;
@@ -12,17 +9,20 @@ use crate::check::types::QuerySummary;
 use crate::check::types::{CallBinding, CheckCatalogs, InputChecks, ModuleChecks};
 use crate::checking::interface::CheckingServicePort;
 use crate::checking::types::ImportGraph;
-use crate::conditions::interface::ConditionsServicePort;
 use crate::expanding::interface::ExpandingServicePort;
 use crate::expanding::types::ExpansionState;
 use crate::expanding::types::FragmentInvocation;
 use crate::expanding::types::PreparedRootLink;
 use crate::expanding::types::RemapContext;
+use crate::fragment_binding::interface::FragmentBindingServicePort;
+use crate::fragment_binding::types::BoundArguments;
+use crate::fragment_binding::types::CallSite;
+use crate::kind_conditions::interface::KindConditionsServicePort;
 use crate::linking::errors::{LinkFault, LinkingError};
 use crate::linking::interface::LinkingServicePort;
 use crate::linking::types::ImportTarget;
+use crate::linking::types::LinkRefusal;
 use crate::linking::types::LinkedCall;
-use crate::linking::types::Refusal;
 use crate::observation_inputs::errors::ObservationInputsError;
 use crate::observation_inputs::interface::ObservationInputsServicePort;
 use crate::operation_shapes::constants as operation_shapes;
@@ -106,10 +106,10 @@ impl<
     S: RyoQlSyntaxServicePort,
     C: CatalogServicePort + Send + Sync,
     O: OperatorCatalogServicePort + Send + Sync,
-    T: ConditionsServicePort,
+    T: KindConditionsServicePort,
     V: ObservationInputsServicePort,
     A: ValidationServicePort,
-    B: BindingServicePort,
+    B: FragmentBindingServicePort,
     D: CheckingServicePort,
     F: ExpandingServicePort,
     G: LinkingServicePort,
@@ -341,7 +341,7 @@ impl<
         let target = import.target.as_ref().map_err(Clone::clone)?;
         let linked = self.linking.link_call(source, import, span, parents)?;
         if linked.target != *target {
-            return Err(LinkingError::from(Refusal {
+            return Err(LinkingError::from(LinkRefusal {
                 source_id: source,
                 span,
                 trace: parents,
@@ -453,7 +453,7 @@ impl<
             trace,
         } = *invocation;
         let fragment = state.fragments.get(source).ok_or_else(|| {
-            LinkingError::from(Refusal {
+            LinkingError::from(LinkRefusal {
                 source_id: source,
                 span: call.span,
                 trace,
@@ -609,10 +609,10 @@ impl<
     S: RyoQlSyntaxServicePort,
     C: CatalogServicePort + Send + Sync,
     O: OperatorCatalogServicePort + Send + Sync,
-    T: ConditionsServicePort,
+    T: KindConditionsServicePort,
     V: ObservationInputsServicePort,
     A: ValidationServicePort,
-    B: BindingServicePort,
+    B: FragmentBindingServicePort,
     D: CheckingServicePort,
     F: ExpandingServicePort,
     G: LinkingServicePort,

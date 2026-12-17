@@ -6,10 +6,10 @@ use ryo_ryoql::parse::types::RuleProgram;
 use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleSource;
-use ryo_ryoql::ryo_ql_syntax::types::ModuleText;
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
 
 fn check(parser: &impl ParseServicePort) {
-    let source = QueryModuleSource::try_from(ModuleText {
+    let source = QueryModuleSource::try_from(QueryModuleText {
         id: "heads".into(),
         text: include_str!("../../fixtures/check/django/fragments/noqa-heads.ryoql").into(),
     })

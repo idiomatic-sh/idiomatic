@@ -10,7 +10,7 @@ use ryo_store::tables::concepts::packed_population::interface::PackedPopulationS
 use ryo_store::tables::concepts::packed_table::interface::PackedTableServicePort as _;
 use ryo_store::tables::concepts::packed_table::types::PackedTable;
 use ryo_store::tables::concepts::packed_words::interface::PackedWordsServicePort as _;
-use ryo_store::tables::concepts::packed_words::types::PackedCell;
+use ryo_store::tables::concepts::packed_words::types::Words;
 use ryo_store::tables::concepts::prepared_shape::interface::PreparedShapeServicePort;
 use ryo_store::tables::concepts::worker_column::interface::WorkerColumnServicePort as _;
 use ryo_store::tables::concepts::worker_column::types::{ColumnCache, WordTranslation};
@@ -301,6 +301,44 @@ fn main() -> IoResult<()> {
     Ok(())
 }
 
+/// Compare an encoding to independent capture keys without using the production decoder.
+fn check_encoding(words: &Words, keys: &[CellWord]) -> Result<(), ReplayError> {
+    let matches = match words {
+        Words::Constant(value) => keys.iter().all(|key| key == value),
+        Words::Sequence(base) => keys.iter().enumerate().all(|(row, key)| {
+            u64::try_from(row)
+                .ok()
+                .and_then(|offset| u64::from(*base).checked_add(offset))
+                == Some(u64::from(*key))
+        }),
+        Words::Byte(base, deltas) => {
+            deltas.len() == keys.len()
+                && keys.iter().zip(deltas.iter()).all(|(key, delta)| {
+                    u64::from(*base).checked_add(u64::from(delta.0)) == Some(u64::from(*key))
+                })
+        }
+        Words::Short(base, deltas) => {
+            deltas.len() == keys.len()
+                && keys.iter().zip(deltas.iter()).all(|(key, delta)| {
+                    u64::from(*base).checked_add(u64::from(delta.0)) == Some(u64::from(*key))
+                })
+        }
+        Words::Int(base, deltas) => {
+            deltas.len() == keys.len()
+                && keys.iter().zip(deltas.iter()).all(|(key, delta)| {
+                    u64::from(*base).checked_add(u64::from(delta.0)) == Some(u64::from(*key))
+                })
+        }
+        Words::Full(values) => values.as_ref() == keys,
+        _ => false,
+    };
+    if matches {
+        Ok(())
+    } else {
+        Err(ReplayError::new("encoded words differ from captured keys"))
+    }
+}
+
 /// Cross-check the direct component paths on the same capture in a separate, unmeasured room.
 fn check_components(
     shape: &Shape,
@@ -370,10 +408,7 @@ fn check_components(
     let inspected = receiver.inspect(&packed);
     let encoder = packed_words::factory::new(Off);
     let payload = encoder.encode(keys);
-    let decoded: Vec<_> = (0_u32..)
-        .zip(keys)
-        .map(|(row, _)| CellWord::from(PackedCell(&payload, row.into())))
-        .collect();
+    check_encoding(&payload, keys)?;
     let observed: Vec<_> = (0_u32..)
         .zip(keys)
         .map(|(row, _)| inspected.cell(row.into(), 1.into()))
@@ -384,7 +419,6 @@ fn check_components(
         .collect();
     if published_keys != keys
         || observed != keys
-        || decoded != keys
         || published.rows() != expected.rows
         || inspected.rows() != expected.rows
     {

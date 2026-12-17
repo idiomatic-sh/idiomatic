@@ -3,7 +3,7 @@ use super::errors::LinkingError;
 use super::interface::LinkingServicePort;
 use super::schema::ResolvedImport;
 use crate::linking::types::ImportSource;
-use crate::linking::types::Refusal;
+use crate::linking::types::LinkRefusal;
 use crate::program::types::ImportDeclaration;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QuerySpan;
@@ -59,7 +59,7 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         })
         .map(|target| target.0)
         .map(|id| Cow::Owned(id.to_string())),
-        Scenario::LocatedRefusal => Err(LinkingError::from(Refusal {
+        Scenario::LocatedRefusal => Err(LinkingError::from(LinkRefusal {
             source_id: &root,
             span: fixture_span(),
             trace: &[],
@@ -121,7 +121,7 @@ fn nested_calls_append_both_sites_and_balance_failed_resolution() {
     assert_eq!(child.trace[3].span, crate::cases::span(24, 27));
     assert_eq!(child.trace[3].source_id, parent.target);
     assert_eq!(child.trace[3].target_id, child.target);
-    let refusal = LinkingError::from(Refusal {
+    let refusal = LinkingError::from(LinkRefusal {
         source_id: &child.target,
         span: fixture_span(),
         trace: &child.trace,

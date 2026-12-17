@@ -9,7 +9,7 @@ use crate::check::types::BoundObservationInput;
 use crate::check::types::NamedRelationSchema;
 use crate::check::types::RefusedQuery;
 use crate::check::types::{CallBinding, CheckCatalogs, InputChecks, ModuleChecks};
-use crate::conditions::interface::ConditionsServicePort;
+use crate::kind_conditions::interface::KindConditionsServicePort;
 use crate::linking::errors::LinkingError;
 use crate::linking::interface::LinkingServicePort;
 use crate::linking::types::{ImportTarget, LinkedCall};
@@ -488,7 +488,7 @@ fn catalog_identity_uses_deterministic_precomputed_content_digest() {
 }
 
 struct EmitOriginLocator;
-impl ConditionsServicePort for EmitOriginLocator {
+impl KindConditionsServicePort for EmitOriginLocator {
     fn located(&self, program: &WrittenProgram, _: QueryView<'_>) -> Attribution {
         program.emit_origin.clone()
     }
@@ -520,7 +520,7 @@ fn checker_uses_the_selected_locator_input_and_validation_services() {
             rooting: crate::rooting::factory::new(cases::operators(Off), Off),
         },
         CallBinding {
-            binding: crate::binding::factory::new(Off),
+            binding: crate::fragment_binding::factory::new(Off),
             remapping: crate::remapping::factory::new(Off),
         },
         Off,

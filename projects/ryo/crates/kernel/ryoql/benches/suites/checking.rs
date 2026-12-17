@@ -11,7 +11,7 @@ use ryo_ryoql::ryo_ql_syntax::schema::CatalogSources;
 use ryo_ryoql::ryo_ql_syntax::schema::{
     QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery,
 };
-use ryo_ryoql::ryo_ql_syntax::types::ModuleText;
+use ryo_ryoql::ryo_ql_syntax::types::QueryModuleText;
 
 /// Replay the authenticated checked fragment output columns expectation.
 pub(crate) struct CheckingReplay;
@@ -46,12 +46,12 @@ impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for Checkin
                     let changed =
                         original.replacen(&mutations.checking_from, &mutations.checking_to, 1);
                     found = changed != original;
-                    QueryModuleSource::try_from(ModuleText {
+                    QueryModuleSource::try_from(QueryModuleText {
                         id,
                         text: changed.as_str().into(),
                     })
                 } else {
-                    QueryModuleSource::try_from(ModuleText {
+                    QueryModuleSource::try_from(QueryModuleText {
                         id,
                         text: source.text,
                     })

@@ -19,8 +19,8 @@ mod program_text;
 #[path = "check/allocations_suite.rs"]
 mod check;
 
-#[path = "conditions/allocations_suite.rs"]
-mod conditions;
+#[path = "kind_conditions/allocations_suite.rs"]
+mod kind_conditions;
 
 #[path = "validation/allocations_suite.rs"]
 mod validation;
@@ -43,8 +43,8 @@ mod checking;
 #[path = "linking/allocations_suite.rs"]
 mod linking;
 
-#[path = "binding/allocations_suite.rs"]
-mod binding;
+#[path = "fragment_binding/allocations_suite.rs"]
+mod fragment_binding;
 
 #[path = "remapping/allocations_suite.rs"]
 mod remapping;
