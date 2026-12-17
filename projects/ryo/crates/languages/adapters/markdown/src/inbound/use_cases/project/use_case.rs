@@ -145,7 +145,7 @@ where
     where
         Worker: ManifestServicePort,
     {
-        // standard: mdast.md and micromark-util-types.d.ts: neither defines a project manifest; a Markdown file is a document, not a package.
+        // Markdown provides no manifest here. Document module identity is still unread.
         Support::from(AbsenceCause::NotYetRead)
     }
 

@@ -5,6 +5,7 @@ Ryo’s Markdown provider parses CommonMark and GitHub extensions so queries can
 ## Usage example
 
 ```rust
+// This example uses development fixtures. Production callers select their storage and catalog.
 use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName, TreesServicePort};
 use ryo_language::author::concepts::{
     builders, diagnostics, element_reads, files, project_context, source_trees, symbol_table, token_words,
@@ -14,7 +15,6 @@ use ryo_language::author::types::{ProjectDependencies, SourcePath};
 use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
 use ryo_language::connection::types::Recognition;
 use ryo_language::project::types::TextRoles;
-use ryo_language::TermsServicePort;
 use ryo_language::walk::concepts::registrar;
 use ryo_provider_fixtures as provider;
 

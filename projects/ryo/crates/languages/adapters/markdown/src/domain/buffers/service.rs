@@ -55,6 +55,9 @@ impl<I: Instruments> WalkScratchServicePort for BuffersService<I> {
             stringify!(BuffersService.reset_after_file)
         )));
         let state = &mut self.state;
+        // Measure the amount of work and check for stale state independently.
+        let decoded_bytes = state.parser.decodings.text.0.len();
+        let decoded_spans = state.parser.decodings.places.len();
         state.parser.decodings.places.clear();
         if state.parser.decodings.places.capacity() > SOFT_CAP_DECODINGS {
             state.parser.decodings.places.shrink_to(SOFT_CAP_DECODINGS);
@@ -91,6 +94,14 @@ impl<I: Instruments> WalkScratchServicePort for BuffersService<I> {
         self.instruments.leave(
             start,
             &[
+                MeasurementCount {
+                    name: CountName::from(stringify!(decoded_bytes)),
+                    value: u64::try_from(decoded_bytes).unwrap_or(u64::MAX).into(),
+                },
+                MeasurementCount {
+                    name: CountName::from(stringify!(decoded_spans)),
+                    value: u64::try_from(decoded_spans).unwrap_or(u64::MAX).into(),
+                },
                 MeasurementCount {
                     name: CountName::from(stringify!(remaining_decoded_bytes)),
                     value: u64::try_from(state.parser.decodings.text.0.len())

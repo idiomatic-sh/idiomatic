@@ -86,7 +86,7 @@ fn subject(question: Input) -> Value {
 /// Compare the complete ordered vocabulary with the independent replay answer.
 fn check(service: &impl SyntaxServicePort) {
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
-    let builder = TreeRead::writer(&mut tree, Count::from(34_usize));
+    let builder = TreeRead::writer(&mut tree, Count::from(43_usize));
     let field = FieldCode::from(0_u16);
     let start = Offset::from(0_u32);
     let end = Offset::from(4_u32);

@@ -1,8 +1,8 @@
 //! Conformance runner for `idiomatic-sh-ryo-markdown`:
-//! - verifies all 12 catalog relation fixtures against `expected.rs`,
-//! - verifies walk coverage across the entire catalog,
-//! - walks every pinned `.md` file in `tests/fixtures/suite/`, `tests/fixtures/corpus/`, and `tests/fixtures/spelled/`,
-//! - verifies spelled kind coverage against `tests/fixtures/unreachable_kinds.tsv`.
+//! - verifies all 12 catalog relation fixtures against `tests/fixtures/relations/*/expected.rs`,
+//! - verifies coverage of every catalog relation (`Answers` / `Absent` / `Elsewhere`),
+//! - walks every pinned `.md` file in `tests/fixtures/suite/` (652 `CommonMark` spec examples),
+//!   `tests/fixtures/corpus/` (12 real-world Markdown documents), and `tests/fixtures/spelled/`.
 use super::contract::{Cell, QuietKit, Reading, offset_to_point};
 use super::tables_fake::CheckFile;
 use super::tables_fake::ColumnSink;
@@ -29,7 +29,9 @@ use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
 use ryo_language::connection::concepts::manifest::types::PerFileSupport;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
 use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::concepts::walk_engine::interface::{
+    NumberedReaderServicePort, WalkEngineServicePort,
+};
 use ryo_language::connection::types::Coverage;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FieldRequest;
@@ -149,6 +151,11 @@ enum TreeRelation {
 /// Projects one of the four native tree relations into sorted `Cell` rows.
 fn project_tree_relation(relation: TreeRelation, view: &TreeView<'_>) -> Vec<Vec<Cell>> {
     let total = usize::from(FileSummary::from(view.tree).elements);
+    assert_eq!(
+        view.dfs_map.len(),
+        total,
+        "each tree element needs a DFS index"
+    );
     let own = usize::try_from(u32::from(FileSummary::from(view.tree).own_end))
         .unwrap_or(total)
         .min(total);
@@ -236,13 +243,33 @@ pub(super) fn read_catalog_fixture(
     relation: Relation,
     shown: &str,
     source: &[u8],
-    seen_spelled: &mut BTreeSet<String>,
+    seen_spelled: &mut BTreeSet<u16>,
 ) -> Result<Reading, String> {
     let walk = linked.as_ref().walk.as_ref();
     let vocabulary = walk.vocabulary();
     let unknowns = walk.unknown_reasons();
     let mut reader = walk.open();
     let mut symbols = Symbols::default();
+    let mut sink = ColumnSink::default();
+    read_fixture(
+        (&mut reader, &mut symbols, &mut sink),
+        (relation, shown, source),
+        (&vocabulary, unknowns),
+        seen_spelled,
+    )
+}
+
+/// Reuse one reader, dictionary and sink across the entire fixture suite.
+fn read_fixture(
+    (reader, symbols, sink): (
+        &mut impl NumberedReaderServicePort,
+        &mut Symbols,
+        &mut ColumnSink,
+    ),
+    (relation, shown, source): (Relation, &str, &[u8]),
+    (vocabulary, unknowns): (&WalkVocabulary, &[UnknownName]),
+    seen_spelled: &mut BTreeSet<u16>,
+) -> Result<Reading, String> {
     let visit = VisitRequest {
         request: WalkRequest {
             path: SourcePath::from(shown),
@@ -256,15 +283,16 @@ pub(super) fn read_catalog_fixture(
     };
     let mut out = None;
     super::tables_fake::check_file(
-        &mut reader,
+        reader,
         visit,
-        &mut symbols,
+        symbols,
         Decode {
+            sink,
             seen_spelled,
             shown,
             source,
             relation,
-            vocabulary: &vocabulary,
+            vocabulary,
             unknowns,
             out: &mut out,
         },
@@ -340,8 +368,13 @@ fn check_catalog_coverage(
 fn check_relation_fixtures(
     linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     fixtures_root: &Path,
-    seen_spelled: &mut BTreeSet<String>,
+    seen_spelled: &mut BTreeSet<u16>,
 ) -> Result<(), String> {
+    let walk = linked.as_ref().walk.as_ref();
+    let vocabulary = walk.vocabulary();
+    let mut reader = walk.open();
+    let mut symbols = Symbols::default();
+    let mut sink = ColumnSink::default();
     for fixture in relations::catalog_fixtures() {
         let folder = fixture.expected.relation;
         let shown = format!("{folder}/input.md");
@@ -351,7 +384,12 @@ fn check_relation_fixtures(
             .join("input.md");
         let bytes = std::fs::read(&input_path)
             .map_err(|err| format!("read {}: {err}", input_path.display()))?;
-        let actual = read_catalog_fixture(linked, fixture.relation, &shown, &bytes, seen_spelled)?;
+        let actual = read_fixture(
+            (&mut reader, &mut symbols, &mut sink),
+            (fixture.relation, &shown, &bytes),
+            (&vocabulary, walk.unknown_reasons()),
+            seen_spelled,
+        )?;
         assert_eq!(
             actual, fixture.expected.reading,
             "conformance mismatch for relation fixture `{folder}`"
@@ -365,7 +403,7 @@ fn check_relation_fixtures(
 fn walk_pinned_files(
     linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     fixtures_root: &Path,
-    seen_spelled: &mut BTreeSet<String>,
+    seen_spelled: &mut BTreeSet<u16>,
 ) -> Result<(), String> {
     let walk = linked.as_ref().walk.as_ref();
     let answered: Vec<Relation> = ryo_provider_fixtures::catalog(QuietKit)
@@ -471,8 +509,10 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), String> {
 
 /// Inspect one file with the selected worker's bound facts.
 struct Decode<'a> {
+    /// Column buffers shared by this reader.
+    sink: &'a mut ColumnSink,
     /// Kinds seen with at least one nonempty spelling.
-    seen_spelled: &'a mut BTreeSet<String>,
+    seen_spelled: &'a mut BTreeSet<u16>,
     /// File path displayed in decoded rows.
     shown: &'a str,
     /// Source text supplied to the parser.
@@ -494,6 +534,7 @@ impl CheckFile for Decode<'_> {
         facts: &mut impl FileFactsServicePort,
     ) {
         let Self {
+            sink,
             seen_spelled,
             shown,
             source,
@@ -535,8 +576,8 @@ impl CheckFile for Decode<'_> {
         }
         let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(relation);
         let demand = contract::all_columns(kinds.len());
-        let mut sink = ColumnSink::default();
-        let answer = super::tables_fake::fill(facts, relation, &demand, file.fact_words, &mut sink);
+        sink.recycle();
+        let answer = super::tables_fake::fill(facts, relation, &demand, file.fact_words, sink);
         let shape = ryo_replay::rows::validate_fill(
             relation,
             &answer,
@@ -546,7 +587,7 @@ impl CheckFile for Decode<'_> {
         );
         assert!(shape.is_ok(), "{shown}: {shape:?}");
         let lookup = &*file.fact_words;
-        let decoded = contract::decode_columns(&sink, kinds, lookup, source, shown, unknowns);
+        let decoded = contract::decode_columns(sink, kinds, lookup, source, shown, unknowns);
         *out = Some(Reading {
             rows: remap_nodes(decoded, &dfs_map),
             answer: Some(answer),
@@ -563,7 +604,7 @@ struct Corpus<'a> {
     /// Names of the worker’s kinds and fields.
     vocabulary: &'a WalkVocabulary,
     /// Kinds seen with at least one nonempty spelling.
-    seen_spelled: &'a mut BTreeSet<String>,
+    seen_spelled: &'a mut BTreeSet<u16>,
     /// Path of this document in the corpus.
     rel: &'a str,
 }

@@ -469,6 +469,10 @@ pub(crate) fn decode_columns(
     shown: &str,
     unknowns: &[UnknownName],
 ) -> Vec<Vec<Cell>> {
+    if sink.columns.is_empty() {
+        return Vec::new();
+    }
+    assert_eq!(sink.columns.len(), kinds.len(), "catalog column count");
     let context = DecodeContext {
         lookup,
         bytes: text,
@@ -476,6 +480,10 @@ pub(crate) fn decode_columns(
         unknowns,
     };
     let row_count = sink.columns.first().map_or(0, Vec::len);
+    assert!(
+        sink.columns.iter().all(|column| column.len() == row_count),
+        "ragged catalog columns"
+    );
     let mut rows = Vec::with_capacity(row_count);
     for row_idx in 0..row_count {
         let mut row = Vec::with_capacity(kinds.len());
@@ -531,7 +539,7 @@ pub(crate) fn record_spelled_kinds(
     tree: &FileColumns,
     words: &[Symbol],
     kinds: &[NameText<'static>],
-    seen_spelled: &mut BTreeSet<String>,
+    seen_spelled: &mut BTreeSet<u16>,
 ) {
     let total = usize::from(FileSummary::from(tree).elements);
     for raw in 0..total {
@@ -540,10 +548,9 @@ pub(crate) fn record_spelled_kinds(
             continue;
         }
         let pos = Position::from(u32::try_from(raw).unwrap_or(u32::MAX));
-        let kind_idx = usize::from(u16::from(Element::from((tree, pos)).kind));
-        if let Some(name_text) = kinds.get(kind_idx) {
-            let _: bool = seen_spelled.insert(<&str>::from(*name_text).to_owned());
-        }
+        let kind = u16::from(Element::from((tree, pos)).kind);
+        assert!(usize::from(kind) < kinds.len(), "kind outside vocabulary");
+        let _: bool = seen_spelled.insert(kind);
     }
 }
 
@@ -551,35 +558,35 @@ pub(crate) fn record_spelled_kinds(
 /// `seen_spelled` or listed in `unreachable`, and that no entry in `unreachable` is stale or non-spelled.
 pub(crate) fn verify_spelled_kind_coverage(
     linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
-    seen_spelled: &BTreeSet<String>,
+    seen_spelled: &BTreeSet<u16>,
     unreachable: &BTreeMap<String, String>,
 ) -> Result<(), String> {
     let walk = linked.as_ref().walk.as_ref();
     let vocabulary = walk.vocabulary();
     let mut all_spelled = BTreeSet::new();
+    let mut missing = Vec::new();
     for (idx, name_text) in vocabulary.kinds.0.iter().enumerate() {
         let bits = KindBits::from(u16::try_from(idx).unwrap_or(u16::MAX));
         if walk.spells(bits) == TextCarriage::Carries {
-            let _: bool = all_spelled.insert(<&str>::from(*name_text).to_owned());
+            let name = <&str>::from(*name_text);
+            let _: bool = all_spelled.insert(name);
+            let seen = seen_spelled.contains(&u16::from(bits));
+            let exempt = unreachable.contains_key(name);
+            if seen && exempt {
+                return Err(format!("stale unreachable_kinds.tsv entry: {name}"));
+            }
+            if !seen && !exempt {
+                missing.push(name);
+            }
         }
     }
     for kind in unreachable.keys() {
-        if !all_spelled.contains(kind) {
+        if !all_spelled.contains(kind.as_str()) {
             return Err(format!(
                 "unreachable_kinds.tsv lists `{kind}` which is not a spelled kind in vocabulary()"
             ));
         }
-        if seen_spelled.contains(kind) {
-            return Err(format!(
-                "stale entry in unreachable_kinds.tsv: `{kind}` WAS seen with text in fixture walks"
-            ));
-        }
     }
-    let missing: Vec<&str> = all_spelled
-        .iter()
-        .filter(|kind| !seen_spelled.contains(*kind) && !unreachable.contains_key(*kind))
-        .map(String::as_str)
-        .collect();
     if !missing.is_empty() {
         return Err(format!(
             "spelled kinds missing from fixture walks and unreachable_kinds.tsv: {missing:?}"

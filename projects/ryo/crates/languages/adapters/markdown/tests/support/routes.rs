@@ -1,6 +1,7 @@
 //! Frozen build-139 routes verification for `idiomatic-sh-ryo-markdown`:
-//! holds the walk's catalog relations, completeness, node-table projections, token words,
-//! and language metadata against `tests/frozen/`.
+//! holds the walk's 8 filled catalog relations (136 digests), completeness (17 samples),
+//! adapter node-table projections and token words (85 digests), and language metadata (101 lines)
+//! against `tests/frozen/`.
 use super::contract;
 use super::contract::{Cell, QuietKit, Want};
 use super::tables_fake::CheckFile;
@@ -91,7 +92,7 @@ fn digest_with_refusal(
     (count, hex)
 }
 
-/// Computes the build-139 SHA-256 digest over sorted rendered rows.
+/// Computes the build-139 SHA-256 digest over sorted rendered rows and partial causes.
 fn digest(rows: Vec<String>, causes: &[&str]) -> (usize, String) {
     digest_with_refusal(rows, causes, None)
 }
@@ -674,7 +675,7 @@ struct RouteCheck<'a> {
     /// Totals checked across the corpus.
     counts: &'a mut SampleCounts,
     /// Kinds seen with at least one nonempty spelling.
-    seen_spelled: &'a mut BTreeSet<String>,
+    seen_spelled: &'a mut BTreeSet<u16>,
     /// Original file identity and source.
     walk_req: WalkRequest<'a>,
 }

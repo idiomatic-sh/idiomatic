@@ -1,6 +1,5 @@
 //! Unit test helpers for the `walk` use case.
 use crate::fixtures::contract::{ColumnSink, QuietKit};
-use ryo_language::AbsenceCause;
 use ryo_language::ColumnNumber;
 use ryo_language::ColumnSet;
 use ryo_language::Count;
@@ -98,6 +97,7 @@ impl<I: Instruments, W: FillersServicePort<Instruments = I>> ParsedVisitServiceP
         let mut sink = ColumnSink::default();
         let answer = bind_sink(&mut facts, &mut sink).fill(self.relation, &self.demand, &mut words);
         let row_count = sink.columns.first().map_or(0, Vec::len);
+        assert!(self.summary.is_none(), "duplicate file delivery");
         self.summary = Some(FillSummary {
             answer,
             row_count,
@@ -147,16 +147,7 @@ impl<'a, W: WalkProviderServicePort<Instruments = I>, I: Instruments> FillProbe<
             source,
             fields: FieldRequest::Wanted,
         })?;
-        Ok(capture.summary.unwrap_or(FillSummary {
-            answer: FactAnswer::Refused(AbsenceCause::NotYetRead),
-            row_count: 0,
-            sink: ColumnSink::default(),
-            preorder: Vec::new(),
-            lookup: Dictionaries::layer(
-                &ryo_provider_fixtures::dictionaries(self.storage),
-                &FrozenDictionary::default(),
-            ),
-        }))
+        capture.summary.ok_or(WalkError::Unsupported)
     }
 }
 

@@ -115,6 +115,9 @@ where
 
 /// Registers Markdown's concrete walk and project reader with `registrar`.
 ///
+/// The registration encoder and worker cells must agree on the wire format.
+/// Their instruments can differ so storage and worker measurements stay separate.
+///
 /// # Errors
 ///
 /// Returns `FixedNamesError` if Markdown's fixed vocabulary contains an empty or duplicate entry.
