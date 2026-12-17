@@ -30,8 +30,8 @@ thiserror.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 tracing.workspace = true
-ryo = { package = "idiomatic-sh-ryo-sdk", version = "0.2.3" }
-tastemaker_values = { package = "idiomatic-sh-tastemaker-values", path = "../values", version = "0.1.9" }
+ryo = { package = "idiomatic-sh-ryo-sdk", version = "0.2.4" }
+tastemaker_values = { package = "idiomatic-sh-tastemaker-values", path = "../values", version = "0.1.10" }
 
 [dev-dependencies]
 cargo_metadata.workspace = true

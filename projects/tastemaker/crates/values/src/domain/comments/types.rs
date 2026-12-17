@@ -16,7 +16,7 @@ pub struct ByteSpan {
 }
 
 /// What a comment is.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CommentKind {
     /// The body of a single-line comment, without language-specific delimiters.
     Line(CommentBody),
@@ -44,7 +44,7 @@ pub enum Passing {
 }
 
 /// One comment of a file.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Comment {
     /// Where it is.
     pub span: ByteSpan,

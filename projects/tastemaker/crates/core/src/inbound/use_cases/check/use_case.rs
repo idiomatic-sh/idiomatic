@@ -10,7 +10,9 @@ use rayon::prelude::*;
 
 use super::errors::CheckError;
 use super::interface::CheckUseCase;
-use super::service::{checked_of, lint_answers, listing, manifest_error, package_of, reusable};
+use super::service::{
+    checked_of, lint_answers, listing, manifest_error, package_of, reusable, scoped,
+};
 use super::types::{CheckReport, CheckRequest, Fixing, LintInputs, LockOutcome, PreparedPlan};
 use crate::domain::contract_rendering::service::{rendered, requests};
 use crate::domain::contract_rendering::types::{Rendered, Requested};
@@ -1068,17 +1070,14 @@ impl CheckUseCaseImpl {
         Ok(files)
     }
 
-    /// The answer the last check kept, when the check is unscoped and every file it rests on is as it was, and the
+    /// The answer the last check kept, when every file it rests on is as it was and the
     /// versions the lock pins are proven; none when it must check again.
     fn answered(
         &self,
         repository: &dyn Repository,
         inputs: &Inputs,
-        kept: &Checked,
+        kept: &mut Checked,
     ) -> Result<Option<Report>, CheckError> {
-        if !inputs.within.is_empty() {
-            return Ok(None);
-        }
         // A package's file is kept by its path on the machine: the package it is in is the one whose directory is
         // the longest that holds it.
         let packages = if kept.files.is_empty() {
@@ -1115,16 +1114,22 @@ impl CheckUseCaseImpl {
                 .map(|read_lock| read_lock.packages)
                 .unwrap_or_default();
             self.consulted(packages, &lock)?;
+            // A cache hit consumes this invocation's snapshot. The store retains the full answer.
+            let answer = std::mem::take(kept);
             return Ok(Some(Report {
                 workspace: inputs.section.name.clone(),
-                findings: kept.findings.clone(),
-                suppressed: kept.suppressed.clone(),
-                evaluated: kept.evaluated.clone(),
-                sourced: kept
-                    .sourced
-                    .iter()
-                    .map(|each| (RepoPath(each.path.0.clone()), each.incoming))
-                    .collect(),
+                findings: answer.findings,
+                suppressed: answer.suppressed,
+                evaluated: answer.evaluated,
+                sourced: if inputs.within.is_empty() {
+                    answer
+                        .sourced
+                        .into_iter()
+                        .map(|each| (RepoPath(each.path.0), each.incoming))
+                        .collect()
+                } else {
+                    BTreeMap::new()
+                },
             }));
         }
         Ok(None)
@@ -1134,7 +1139,6 @@ impl CheckUseCaseImpl {
     fn judge(
         &self,
         repository: &dyn Repository,
-        inputs: &Inputs,
         plan: &Plan,
         report: AnalysisReport,
         findings: Vec<Finding>,
@@ -1146,7 +1150,8 @@ impl CheckUseCaseImpl {
                 plan,
                 answers: lint_answers(plan, report),
                 findings,
-                within: &inputs.within,
+                // The engine analyzes the entire plan. Settle one reusable workspace answer.
+                within: &[],
                 reuse,
             },
         )?;
@@ -1172,17 +1177,10 @@ impl CheckUseCase for CheckUseCaseImpl {
         let repository = &*found;
         let mut inputs = self.inputs(&request, &*found)?;
         drop(reading);
-        // While no file the last answer rests on changed, the answer is the last.
-        // A scoped check neither reuses nor keeps an answer, so it reads none.
-        let whole = inputs.within.is_empty();
-        let kept = if whole {
-            self.store.checked()
-        } else {
-            Checked::default()
-        };
-        if let Some(report) = self.answered(repository, &inputs, &kept)? {
+        let mut kept = self.store.checked();
+        if let Some(report) = self.answered(repository, &inputs, &mut kept)? {
             return Ok(CheckReport {
-                report,
+                report: scoped(report, &inputs.within),
                 repository: inputs.repository,
                 lock: LockOutcome::Current,
             });
@@ -1228,11 +1226,7 @@ impl CheckUseCase for CheckUseCaseImpl {
                 file: PackageFile(file.file.0.clone()),
             })
             .collect::<Vec<_>>();
-        let current = if whole {
-            self.files(repository, &inputs, &read, &kept.files)?
-        } else {
-            Vec::new()
-        };
+        let current = self.files(repository, &inputs, &read, &kept.files)?;
         let linting = tracing::info_span!("lint").entered();
         let report = self.lint(
             plan,
@@ -1249,15 +1243,14 @@ impl CheckUseCase for CheckUseCaseImpl {
         let known = self.known_digest(plan);
         let reuse = reusable(&kept, &current, &known);
         let judging = tracing::info_span!("judge").entered();
-        let judged = self.judge(repository, &inputs, plan, report, findings, &reuse)?;
+        let judged = self.judge(repository, plan, report, findings, &reuse)?;
         drop(judging);
         // Judging also reads sources. Publish only if the inputs stayed stable through both
         // stages, retaining the pre-lint fingerprints even if an edit races the store write.
-        if whole
-            && self
-                .files(repository, &inputs, &read, &current)
-                .inspect_err(|error| tracing::warn!(message = %error))
-                .is_ok_and(|after| after == current)
+        if self
+            .files(repository, &inputs, &read, &current)
+            .inspect_err(|error| tracing::warn!(message = %error))
+            .is_ok_and(|after| after == current)
         {
             let checked = checked_of(&judged, current, known);
             // A store that cannot be written costs the next run its answer, never this run its answer: the failure is
@@ -1267,7 +1260,7 @@ impl CheckUseCase for CheckUseCaseImpl {
             }
         }
         Ok(CheckReport {
-            report: judged,
+            report: scoped(judged, &inputs.within),
             repository: inputs.repository,
             lock: lock_outcome,
         })
