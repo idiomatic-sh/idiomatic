@@ -1,5 +1,6 @@
 //! The types of the `references` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-use ryo_language::{Position, Symbol};
+use ryo_language::Position;
+use ryo_language::Symbol;
 
 /// What a call calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

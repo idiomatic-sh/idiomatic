@@ -4,15 +4,19 @@ use super::constants::{
     BENCHES, BIN, BUILD, CRATE_SEPARATOR, EXAMPLES, EXTENSION, HIDDEN, LIBRARY, MAIN,
     PACKAGE_SEPARATOR, SOURCE, TESTS,
 };
-use super::interface::{Batch, DiscoverTargets, RustTargets};
-use super::types::{TargetBatch, TargetDiscovery};
-use crate::domain::paths::interface::Paths;
+use super::interface::{
+    BatchServicePort, CrateNamesServicePort, DiscoverTargetsServicePort, RustTargetsServicePort,
+};
+use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{Asked, Entry, EntryKind, Relative, RepoPath, Section};
+use crate::domain::rust_targets::types::Package;
 use crate::domain::rust_targets::types::{
     Build, Discovery, LibrarySection, Manifest, PackageName, PackageSection, SourcePresence,
     TargetName, TargetSection,
 };
-use ryo_language::{Instruments, NameText, PointName};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The name a crate's code writes for the package `name`, or for a dependency a manifest binds to `name`: its `-` written `_`, as
@@ -22,12 +26,7 @@ fn crate_name(name: &PackageName) -> TargetName {
     TargetName(name.0.replace(PACKAGE_SEPARATOR, CRATE_SEPARATOR).into())
 }
 
-impl<P: Paths> DiscoverTargets for TargetDiscovery<P> {
-    type Paths = P;
-    /// Bind target discovery to the repository's path conventions.
-    fn new(paths: P) -> Self {
-        Self { paths }
-    }
+impl<I: Instruments, P: Paths> DiscoverTargetsServicePort for RustTargetsService<I, P> {
     fn library_of(
         &self,
         directory: &RepoPath,
@@ -46,8 +45,10 @@ impl<P: Paths> DiscoverTargets for TargetDiscovery<P> {
         match &manifest.lib {
             Section::Present(_) => Some(self.paths.written(&source, &Relative(LIBRARY.into()))),
             Section::Absent => (package.autolib == Discovery::Automatic
-                && in_source(&self.paths.told(entries, &source, Vec::new), LIBRARY.into())
-                    == SourcePresence::Present)
+                && in_source(
+                    self.paths.told(entries, &source).as_deref().unwrap_or(&[]),
+                    LIBRARY.into(),
+                ) == SourcePresence::Present)
                 .then(|| self.paths.written(&source, &Relative(LIBRARY.into()))),
         }
     }
@@ -73,44 +74,6 @@ impl<P: Paths> DiscoverTargets for TargetDiscovery<P> {
         package: &PackageSection,
         entries: &mut Asked<RepoPath, Vec<Entry>>,
     ) -> BTreeSet<RepoPath> {
-        // Infer targets in a subdirectory using Cargo's file and main.rs conventions.
-        let inferred = |sub: &[Relative],
-                        directories: &mut Asked<RepoPath, Vec<Entry>>|
-         -> BTreeMap<TargetName, RepoPath> {
-            let Some(folder) = sub
-                .iter()
-                .try_fold(directory.clone(), |at, part| self.paths.join(&at, part))
-            else {
-                return BTreeMap::new();
-            };
-            self.paths
-                .told(directories, &folder, Vec::new)
-                .into_iter()
-                .filter(|entry| !entry.name.starts_with(HIDDEN))
-                .filter_map(|Entry { name, kind }| {
-                    if kind == EntryKind::Directory {
-                        let inside = self.paths.written(&folder, &Relative(name.0.clone()));
-                        self.paths
-                            .told(directories, &inside, Vec::new)
-                            .iter()
-                            .any(|each| &*each.name == MAIN && each.kind == EntryKind::File)
-                            .then(|| {
-                                (
-                                    TargetName(name.0.clone()),
-                                    self.paths.written(&inside, &Relative(MAIN.into())),
-                                )
-                            })
-                    } else {
-                        name.strip_suffix(EXTENSION).map(|stem| {
-                            (
-                                TargetName(stem.into()),
-                                self.paths.written(&folder, &Relative(name.0.clone())),
-                            )
-                        })
-                    }
-                })
-                .collect()
-        };
         // A named declaration takes precedence over any automatically discovered target.
         let of_kind = |declared: &[TargetSection],
                        found: &BTreeMap<TargetName, RepoPath>,
@@ -141,13 +104,16 @@ impl<P: Paths> DiscoverTargets for TargetDiscovery<P> {
         // The library.
         targets.extend(self.library_of(directory, manifest, package, &mut *entries));
         // The binaries: `src/main.rs` is the one named for the package.
-        let mut bins = inferred(
+        let mut bins = self.inferred(
+            directory,
             &[Relative(SOURCE.into()), Relative(BIN.into())],
             &mut *entries,
         );
         if let Some(source) = self.paths.join(directory, &Relative(SOURCE.into()))
-            && in_source(&self.paths.told(entries, &source, Vec::new), MAIN.into())
-                == SourcePresence::Present
+            && in_source(
+                self.paths.told(entries, &source).as_deref().unwrap_or(&[]),
+                MAIN.into(),
+            ) == SourcePresence::Present
         {
             bins.extend([(
                 TargetName(package.name.0.clone()),
@@ -160,7 +126,7 @@ impl<P: Paths> DiscoverTargets for TargetDiscovery<P> {
             (TESTS, &manifest.tests, package.autotests),
             (BENCHES, &manifest.benches, package.autobenches),
         ] {
-            let found = inferred(&[Relative(sub.into())], entries);
+            let found = self.inferred(directory, &[Relative(sub.into())], entries);
             targets.extend(of_kind(declared, &found, discovery));
         }
         // The build script.
@@ -170,8 +136,13 @@ impl<P: Paths> DiscoverTargets for TargetDiscovery<P> {
                 targets.extend(self.paths.join(directory, &Relative(path.0.clone())));
             }
             Build::Found => {
-                if in_source(&self.paths.told(entries, directory, Vec::new), BUILD.into())
-                    == SourcePresence::Present
+                if in_source(
+                    self.paths
+                        .told(entries, directory)
+                        .as_deref()
+                        .unwrap_or(&[]),
+                    BUILD.into(),
+                ) == SourcePresence::Present
                 {
                     targets.extend([self.paths.written(directory, &Relative(BUILD.into()))]);
                 }
@@ -181,30 +152,86 @@ impl<P: Paths> DiscoverTargets for TargetDiscovery<P> {
     }
 }
 
-/// Cargo crate naming and target discovery for `RustTargets`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct RustTargetsService;
+/// Resolve names and source roots from the same repository conventions.
+#[derive(Debug)]
+pub(super) struct RustTargetsService<I, P> {
+    /// Repository path conventions.
+    paths: P,
+    /// Recorder selected for this project worker.
+    instruments: I,
+}
 
-impl RustTargets for RustTargetsService {
-    type Discovery<P: Paths> = TargetDiscovery<P>;
-    type Batch<I: Instruments, P: Paths> = TargetBatch<I, P>;
-    fn crate_name(&self, name: &PackageName) -> TargetName {
-        crate_name(name)
+impl<I: Instruments, P: Paths> RustTargetsService<I, P> {
+    /// Discover implicit file and directory targets under a Cargo source directory.
+    fn inferred(
+        &self,
+        directory: &RepoPath,
+        sub: &[Relative],
+        directories: &mut Asked<RepoPath, Vec<Entry>>,
+    ) -> BTreeMap<TargetName, RepoPath> {
+        let Some(folder) = sub
+            .iter()
+            .try_fold(directory.clone(), |at, part| self.paths.join(&at, part))
+        else {
+            return BTreeMap::new();
+        };
+        self.paths
+            .told(directories, &folder)
+            .into_iter()
+            .flatten()
+            .filter(|entry| !entry.name.starts_with(HIDDEN))
+            .filter_map(|Entry { name, kind }| {
+                if kind == EntryKind::Directory {
+                    let inside = self.paths.written(&folder, &Relative(name.0.clone()));
+                    self.paths
+                        .told(directories, &inside)
+                        .into_iter()
+                        .flatten()
+                        .any(|each| &*each.name == MAIN && each.kind == EntryKind::File)
+                        .then(|| {
+                            (
+                                TargetName(name.0.clone()),
+                                self.paths.written(&inside, &Relative(MAIN.into())),
+                            )
+                        })
+                } else {
+                    name.strip_suffix(EXTENSION).map(|stem| {
+                        (
+                            TargetName(stem.into()),
+                            self.paths.written(&folder, &Relative(name.0.clone())),
+                        )
+                    })
+                }
+            })
+            .collect()
+    }
+    /// Bind the project worker to the selected policies and recorder.
+    pub(super) const fn new(paths: P, instruments: I) -> Self {
+        Self { paths, instruments }
     }
 }
 
-impl<I: Instruments, P: Paths> Batch for TargetBatch<I, P> {
-    type Paths = P;
-    type Instruments = I;
-    fn new(paths: P, instruments: I) -> Self {
-        Self { paths, instruments }
+impl<I: Instruments, P: Paths> RustTargetsServicePort for RustTargetsService<I, P> {}
+
+impl<I: Instruments, P: Paths> CrateNamesServicePort for RustTargetsService<I, P> {
+    fn crate_name(&self, name: &PackageName) -> TargetName {
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RustTargetsService.crate_name)
+            )),
+            || crate_name(name),
+        )
     }
+}
+
+impl<I: Instruments, P: Paths> BatchServicePort for RustTargetsService<I, P> {
     fn visit_roots(
         &self,
         files: &BTreeSet<RepoPath>,
         roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
-        mut emit: impl FnMut(RepoPath, Vec<RepoPath>),
-    ) {
+    ) -> Vec<Package> {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
@@ -212,6 +239,7 @@ impl<I: Instruments, P: Paths> Batch for TargetBatch<I, P> {
                 stringify!(TargetBatch.visit_roots)
             )),
             || {
+                let mut packages = Vec::new();
                 for manifest in files.iter().filter(|path| {
                     path.rsplit('/').next() == Some(crate::domain::paths::constants::MANIFEST)
                 }) {
@@ -227,10 +255,14 @@ impl<I: Instruments, P: Paths> Batch for TargetBatch<I, P> {
                         .filter(|root| files.contains(root))
                         .collect();
 
-                    emit(package, declared);
+                    packages.push(Package {
+                        directory: package,
+                        roots: declared,
+                    });
                 }
+                packages
             },
-        );
+        )
     }
 }
 

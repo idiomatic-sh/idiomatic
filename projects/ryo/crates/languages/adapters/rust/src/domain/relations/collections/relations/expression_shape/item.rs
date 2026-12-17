@@ -6,10 +6,18 @@ use crate::domain::nodes::types::Node;
 use crate::domain::rust_shapes::interface::RustShapesServicePort;
 use crate::domain::syntax::constants::SHAPES_INCOMPLETE;
 use crate::domain::syntax::types::{Kind, Leaf, kind_bits};
-use ryo_language::{
-    ByteSpan, Cells, Dictionary, ElementReads, ExpressionShape, ExpressionShapeRow, FillItem,
-    Instruments, Missing, PreparedShapes, ReportText, Rows, ShapeClass,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CellsServicePort as Cells;
+
+use ryo_language::ExpressionShape;
+use ryo_language::ExpressionShapeRow;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+
+use ryo_language::Missing;
+use ryo_language::ReportText;
+use ryo_language::author::concepts::shapes::types::PreparedShapes;
+
+use ryo_language::author::concepts::shapes::types::ShapeClass;
 
 /// The reader implementing the `expression_shape` relation's rows; a tree the parser could not read completely gives none.
 pub(super) struct ExpressionShapeItem<I, V, H, E, C> {
@@ -38,57 +46,46 @@ impl<I, V, H, E, C> ExpressionShapeItem<I, V, H, E, C> {
     }
 }
 
-impl<I: Instruments, V: FileViewServicePort, H: RustShapesServicePort, E: ElementReads, C: Cells>
-    FillItem for ExpressionShapeItem<I, V, H, E, C>
-{
-    type Instruments = I;
-    type File<'a> = FileParts<'a>;
-    type Relation = ExpressionShape;
-
-    ryo_language::fills! {
-        method ExpressionShapeItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<ExpressionShapeRow>,
-        ) {
-            let FileParts {
-                tree,
-                symbols,
-                model,
-            } = FileParts::from(file);
-            let root_kind = kind_bits(Kind::Node(Node::SourceFile));
-            for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
-                if self.elements.kind_at(tree.elements, at) != root_kind {
-                    continue;
-                }
-                match self.shapes.prepare(&tree, model, symbols) {
-                    PreparedShapes::Ready(index) => {
-                        for expression in self.elements.positions(tree.elements) {
-                            if Leaf::from(self.elements.flags_at(tree.elements, expression)) != Leaf::Node || expression == at {
-                                continue;
-                            }
-                            let ShapeClass::Class(shape) =
-                                self.shapes.class_at(&index, expression)
-                            else {
-                                continue;
-                            };
-                            rows.write(ExpressionShapeRow {
-                                id: self.cells.node_id(tree.file, expression),
-                                shape: self.cells.node_id(tree.file, shape),
-                                file: tree.file,
-                                span: ByteSpan {
-                                    start: self.elements.start_at(tree.elements, expression),
-                                    end: self.elements.end_at(tree.elements, expression),
-                                },
-                            });
+ryo_language::fills! {
+    ExpressionShapeItem<I, V: FileViewServicePort, H: RustShapesServicePort, E: ElementReads, C: Cells> => ExpressionShape,
+    file<'f>(FileParts<'f>) |file, _words, rows, _kit, owner| {
+        let FileParts {
+            tree,
+            symbols,
+            model,
+        } = FileParts::from(file);
+        let root_kind = kind_bits(Kind::Node(Node::SourceFile));
+        for at in owner.view.visited(tree.elements, VisitScope::OwnOnly) {
+            if owner.elements.kind_at(tree.elements, at) != root_kind {
+                continue;
+            }
+            match owner.shapes.prepare(&tree, model, symbols) {
+                PreparedShapes::Ready(index) => {
+                    for expression in owner.elements.positions(tree.elements) {
+                        if Leaf::from(owner.elements.flags_at(tree.elements, expression)) != Leaf::Node || expression == at {
+                            continue;
                         }
+                        let ShapeClass::Class(shape) =
+                            owner.shapes.class_at(&index, expression)
+                        else {
+                            continue;
+                        };
+                        rows.write(ExpressionShapeRow {
+                            id: owner.cells.node_id(tree.file, expression),
+                            shape: owner.cells.node_id(tree.file, shape),
+                            file: tree.file,
+                            span: ByteSpan {
+                                start: owner.elements.start_at(tree.elements, expression),
+                                end: owner.elements.end_at(tree.elements, expression),
+                            },
+                        });
                     }
-                    PreparedShapes::IncompleteSyntax | PreparedShapes::Partial => {
-                        rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
-                    }
+                }
+                PreparedShapes::IncompleteSyntax | PreparedShapes::Partial => {
+                    rows.partial(ReportText::from(SHAPES_INCOMPLETE), Missing::Any);
                 }
             }
         }
+
     }
 }

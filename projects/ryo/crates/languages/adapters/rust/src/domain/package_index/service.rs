@@ -1,10 +1,14 @@
 //! The packages of a repository as extents of directories: which package holds a file, and which files belong to a package at all.
-use super::interface::PackageIndex;
-use super::types::{ExtentReach, Index, IndexedProject, ListIndex, Package, PackageDirectory};
-use crate::domain::paths::interface::Paths;
+use super::interface::PackageIndexServicePort;
+use super::types::{ExtentReach, Index, IndexedProject, ListIndex, PackageDirectory};
+use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{Lying, RepoPath};
-use crate::domain::rust_targets::interface::Batch;
-use ryo_language::{Count, FilePath, Instruments, PointName};
+use crate::domain::rust_targets::interface::BatchServicePort as Batch;
+use crate::domain::rust_targets::types::Package;
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many directories deep a path is.
@@ -14,7 +18,7 @@ fn depth(path: &RepoPath) -> Count {
 
 /// Package ownership and target discovery bound to one worker.
 #[derive(Debug)]
-pub(crate) struct PackageIndexService<I, P, T> {
+pub(super) struct PackageIndexService<I, P, T> {
     /// Worker that requested the index.
     instruments: I,
     /// Repository path semantics.
@@ -25,7 +29,7 @@ pub(crate) struct PackageIndexService<I, P, T> {
 
 impl<I: Instruments, P: Paths, T: Batch> PackageIndexService<I, P, T> {
     /// Bind both indexing passes to the provider's selections.
-    pub(crate) const fn new(paths: P, targets: T, instruments: I) -> Self {
+    pub(super) const fn new(paths: P, targets: T, instruments: I) -> Self {
         Self {
             instruments,
             paths,
@@ -33,7 +37,7 @@ impl<I: Instruments, P: Paths, T: Batch> PackageIndexService<I, P, T> {
         }
     }
 }
-impl<I: Instruments, P: Paths, T: Batch> PackageIndex for PackageIndexService<I, P, T> {
+impl<I: Instruments, P: Paths, T: Batch> PackageIndexServicePort for PackageIndexService<I, P, T> {
     fn package_of<'a>(&self, index: &'a Index, file: &RepoPath) -> Option<&'a RepoPath> {
         index
             .extents
@@ -64,9 +68,20 @@ impl<I: Instruments, P: Paths, T: Batch> PackageIndex for PackageIndexService<I,
                     .any(|each| !each.is_empty() && self.paths.within(file, each) == Lying::Within)
             })
             .collect();
-        let mut owners = Index::default();
-        self.targets.visit_roots(&kept, roots, |package, declared| {
-            let at = ListIndex(owners.directories.len());
+        let directories = self.targets.visit_roots(&kept, roots);
+        let mut owners = Index {
+            directories,
+            extents: Vec::new(),
+        };
+        for (
+            position,
+            Package {
+                directory: package,
+                roots: declared,
+            },
+        ) in owners.directories.iter().enumerate()
+        {
+            let at = ListIndex(position);
             owners.extents.push(PackageDirectory {
                 directory: package.clone(),
                 package: at,
@@ -75,18 +90,14 @@ impl<I: Instruments, P: Paths, T: Batch> PackageIndex for PackageIndexService<I,
             owners.extents.extend(
                 declared
                     .iter()
-                    .filter(|root| self.paths.within(root, &package) == Lying::Apart)
+                    .filter(|root| self.paths.within(root, package) == Lying::Apart)
                     .map(|root| PackageDirectory {
                         directory: self.paths.directory_of(root),
                         package: at,
                         reach: ExtentReach::Target,
                     }),
             );
-            owners.directories.push(Package {
-                directory: package,
-                roots: declared,
-            });
-        });
+        }
         let project = IndexedProject { kept, owners };
         self.instruments.leave(start, &[]);
         project

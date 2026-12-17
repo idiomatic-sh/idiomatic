@@ -5,8 +5,10 @@ use crate::domain::module_tree::types::{
 use crate::domain::package_index::types::ListIndex;
 use crate::domain::packages::types::Located;
 use crate::domain::paths::types::RepoPath;
-use ryo_language::{DependencyKind, FileId, FilePath, Offset};
-use std::collections::{BTreeMap, BTreeSet};
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::FilePath;
+use std::collections::BTreeSet;
 
 /// What examining one file came to: the dependencies it has, and its place when it was analyzed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -92,26 +94,6 @@ pub(crate) struct LinkRun<'a> {
     pub facts: &'a [Option<ModuleFacts>],
 }
 
-/// The library of another package of the repository that a package depends on: the directory of that package and the library's root
-/// file.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct ExternCrate {
-    /// The directory of the package depended on.
-    pub directory: RepoPath,
-    /// The root file of its library.
-    pub root: RepoPath,
-    /// How it is depended on: which of the package's targets may name it.
-    pub kind: DependencyKind,
-}
-
-/// The libraries of the repository each package's code can name, by the directory of the package, then by the name its code writes
-/// for each.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Externs {
-    /// The libraries, by the depending package's directory, then by name: one entry per kind the name is depended on as.
-    pub by_package: BTreeMap<RepoPath, BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
-}
-
 /// Key into a file's local `use` binding index: enclosing inline modules plus the bound identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct BindingKey<'w> {
@@ -131,21 +113,4 @@ pub(crate) enum TargetRole {
     Test,
     /// The build script.
     Build,
-}
-
-/// Project merge bound at provider construction.
-#[derive(Debug)]
-pub(crate) struct LinkMerger<I, N, P, D, X, M> {
-    /// Repository paths used to resolve dependency packages.
-    pub(crate) paths: P,
-    /// Resolve the names each dependency exposes.
-    pub(crate) dependencies: D,
-    /// Identify the owning package for each source.
-    pub(crate) index: X,
-    /// Resolve names in the crates of the project.
-    pub(crate) modules: M,
-    /// Converts each parsed note into linkable facts.
-    pub(crate) notes: N,
-    /// Measuring kit selected by the provider root.
-    pub(crate) instruments: I,
 }

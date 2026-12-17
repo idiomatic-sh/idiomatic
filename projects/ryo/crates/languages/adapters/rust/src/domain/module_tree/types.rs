@@ -1,7 +1,9 @@
 //! The types of the `module_tree` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 use crate::domain::paths::types::{RepoPath, Section};
 use crate::domain::rust_targets::types::WrittenPath;
-use ryo_language::{ByteSpan, Offset};
+use ryo_language::ByteSpan;
+use ryo_language::Offset;
+use ryo_language::author::types::FilePath;
 use std::borrow::Borrow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::{Display, Formatter, Result as FmtResult};
@@ -249,4 +251,13 @@ pub(crate) struct ModuleLocation<'a> {
     pub(crate) module: &'a [ModuleSegment],
     /// Directory relative to which nested modules resolve.
     pub(crate) base: &'a RepoPath,
+}
+
+/// Parsed module facts in the same order as the sorted project files.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ModuleSources<'a> {
+    /// Repository paths in file-number order.
+    pub files: &'a [FilePath],
+    /// A missing entry denotes a source with no module facts.
+    pub facts: &'a [Option<ModuleFacts>],
 }

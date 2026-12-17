@@ -37,3 +37,11 @@ pub(crate) struct Import {
     /// The path it imports, its segments joined with `::`.
     pub target: Symbol,
 }
+
+/// Operations for joining the segments of one import path.
+pub(crate) struct ImportSpelling<N, A> {
+    /// Assemble the spelling in the file symbol table.
+    pub(crate) names: N,
+    /// Follow the syntax tree to each segment.
+    pub(crate) navigation: A,
+}

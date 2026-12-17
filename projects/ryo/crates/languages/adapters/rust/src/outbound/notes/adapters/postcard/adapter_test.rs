@@ -2,9 +2,8 @@
 //! writes, and what is nothing.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
-use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::fact_notes::types::{Naming, Note, NoteFlag};
+use crate::domain::fact_notes::interface::FactNotesServicePort as _;
+use crate::domain::fact_notes::types::{Note, NoteFlag};
 use crate::domain::module_tree::types::{
     Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     WrittenPathRef,
@@ -14,8 +13,11 @@ use crate::domain::rust_targets::types::WrittenPath;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
-use ryo_language::{ByteSlice, Bytes, Offset};
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 use ryo_replay::PointProbe;
+use std::collections::BTreeSet;
 
 /// A scenario: what is done with the notes, shown.
 type Input = fn() -> Result<String, NotesError>;
@@ -75,15 +77,22 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenP
 
 fn written_bytes(facts: &ModuleFacts) -> Bytes {
     let mut out = Bytes::default();
-    super::factory::new(QuietKit).write(&FactNotesService::new(QuietKit).note_of(facts), &mut out);
+    super::factory::new(QuietKit).write(
+        &crate::domain::fact_notes::factory::new(QuietKit).note_of(facts),
+        &mut out,
+    );
     out
 }
 
 fn read_back() -> Result<String, NotesError> {
     let bytes = written_bytes(&facts());
-    let note = super::factory::new(QuietKit).note_in(bytes.as_slice());
+    let note = super::factory::new(QuietKit).note_in(ByteSlice::from(&bytes));
     note.map(|each| {
-        (FactNotesService::new(QuietKit).facts_of(&each, &|_| Naming::Known) == facts()).to_string()
+        (crate::domain::fact_notes::factory::new(QuietKit).facts_of(
+            &each,
+            &BTreeSet::from([ModuleSegment("serde".into()), ModuleSegment("leaf".into())]),
+        ) == facts())
+        .to_string()
     })
 }
 
@@ -101,7 +110,7 @@ fn trailing() -> Result<String, NotesError> {
     raw.push(0);
     let extended = Bytes::from(raw);
     super::factory::new(QuietKit)
-        .note_in(extended.as_slice())
+        .note_in(ByteSlice::from(&extended))
         .map(|_| String::new())
 }
 
@@ -118,7 +127,10 @@ fn tiny_bytes() -> String {
         }],
         written: Vec::new(),
     };
-    format!("{:?}", <&[u8]>::from(written_bytes(&tiny).as_slice()))
+    format!(
+        "{:?}",
+        <&[u8]>::from(ByteSlice::from(&written_bytes(&tiny)))
+    )
 }
 
 /// The rows of what is specific to this adapter.
@@ -194,8 +206,8 @@ fn factory_uses_the_callers_recorder(point: &PointProbe) -> Vec<u8> {
     );
     let decoder = super::factory::new(read.worker());
     let answer = read
-        .verify_once(|| decoder.note_in(bytes.as_slice()))
+        .verify_once(|| decoder.note_in(ByteSlice::from(&bytes)))
         .expect("one measured read");
     assert_eq!(answer, Ok(note));
-    <&[u8]>::from(bytes.as_slice()).to_vec()
+    <&[u8]>::from(ByteSlice::from(&bytes)).to_vec()
 }

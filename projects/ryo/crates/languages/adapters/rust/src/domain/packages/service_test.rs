@@ -1,20 +1,24 @@
 //! The `packages` service's cases, over repositories held in memory and read by the real manifest and matching adapters.
 use super::errors::PackagesError;
-use super::types::{PackageReader, Packages};
+use super::types::Diagnoses;
+use super::types::Packages;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
-use crate::domain::link_state::interface::LinkState as _;
-use crate::domain::link_state::service::LinkStateService;
-use crate::domain::packages::interface::{Packages as _, ReadPackages as _};
-use crate::domain::packages::service::PackagesService;
+use crate::domain::link_state::interface::LinkStateServicePort as _;
+use crate::domain::packages::interface::PackagesServicePort;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::workspaces::errors::WorkspacesError;
 use crate::domain::workspaces::fixtures;
 use crate::domain::workspaces::fixtures::{Files, PATH_MEMBER};
-use crate::domain::workspaces::interface::Workspaces as _;
+use crate::domain::workspaces::interface::WorkspacesServicePort as _;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::project::NoDeclarations;
-use ryo_language::{FilePath, Instruments, MeasurementCount, Optionality, OutcomeName, PointName};
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::Optionality;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -161,7 +165,7 @@ fn numbers(input: Files, listed: &[&str]) -> Value {
         .map(|path| FilePath::from((*path).to_owned()))
         .collect();
     let names = reader.named_manifests(&packages);
-    let mut placed: Vec<(u32, String)> = LinkStateService::new(QuietKit)
+    let mut placed: Vec<(u32, String)> = crate::domain::link_state::factory::new(QuietKit)
         .located_of(&files, names, packages)
         .listed
         .expect("requested manifest numbering")
@@ -187,8 +191,8 @@ fn diagnoses(input: Files) -> Value {
         .map(|manifest| FilePath::from(manifest.0.as_ref().to_owned()))
         .collect();
     files.sort_by(|left, right| left.as_ref().cmp(right.as_ref()));
-    let lines: Vec<String> = PackagesService
-        .diagnoses_in(&files, &packages)
+    let lines: Vec<String> = Diagnoses::from((files.as_slice(), &packages))
+        .0
         .iter()
         .map(|each| {
             format!(
@@ -215,7 +219,7 @@ fn memberships(input: Files) -> Value {
             format!(
                 "{}: {:?}",
                 refused.manifest.0,
-                PackagesService.refused_membership(refused)
+                super::types::Analysis::from(refused)
             )
         })
         .collect();
@@ -416,13 +420,19 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn check(service: &impl PackagesServicePort) {
+    assert_eq!(service.candidates(&[]).len(), 0);
+}
+
 #[test]
 fn succeeds() {
+    let service = crate::factory::package_reader(QuietKit);
+    check(&service);
     cases::run(CASES, Word::Succeeds, subject);
     let depender = RepoPath("app/Cargo.toml".into());
     let target = RepoPath("support/Cargo.toml".into());
     assert_eq!(
-        PackagesService.unanalyzed_cause(&depender, &target),
+        super::types::Cause::from((&depender, &target)),
         super::types::Cause::Unanalyzed { depender, target }
     );
 }
@@ -439,7 +449,10 @@ fn fails() {
 
 /// Count completed package reads, including passes requesting more workspace data.
 #[derive(Clone, Debug, Default)]
-struct Completed(Arc<AtomicUsize>);
+struct Completed {
+    reads: Arc<AtomicUsize>,
+    nested_paths: Arc<AtomicUsize>,
+}
 
 impl Instruments for Completed {
     type Start = PointName;
@@ -449,11 +462,12 @@ impl Instruments for Completed {
     }
 
     fn leave(&self, start: Self::Start, _counts: &[MeasurementCount]) {
-        assert_eq!(
-            start,
-            PointName::from("ryo_rust::domain::packages::service::PackageReader.read")
-        );
-        let _previous = self.0.fetch_add(1, Ordering::Relaxed);
+        if start == PointName::from("ryo_rust::domain::packages::service::PackageReader.read") {
+            let _previous = self.reads.fetch_add(1, Ordering::Relaxed);
+        }
+        if start == PointName::from("ryo_rust::domain::paths::service::PathsService.name_of") {
+            let _previous = self.nested_paths.fetch_add(1, Ordering::Relaxed);
+        }
     }
     fn outcome(&self, _point: Self::Start, _outcome: OutcomeName) {}
 }
@@ -463,7 +477,8 @@ fn discovery() -> Value {
     let reader = crate::factory::package_reader(log.clone());
     let manifests = manifests_of(GLOB_MEMBERS);
     let packages = fixtures::answering(GLOB_MEMBERS, |looking| reader.read(&manifests, looking));
-    let count = log.0.load(Ordering::Relaxed);
+    assert!(log.nested_paths.load(Ordering::Relaxed) > 0);
+    let count = log.reads.load(Ordering::Relaxed);
     Box::leak(format!("{count} passes, {} members", packages.members.len()).into_boxed_str())
 }
 
@@ -472,12 +487,12 @@ fn without_declarations() -> Value {
     let selected = crate::factory::package_reader(QuietKit);
     let manifests = manifests_of(PATH_MEMBER);
     let baseline = fixtures::answering(PATH_MEMBER, |looking| selected.read(&manifests, looking));
-    let reader = PackageReader::new(
-        selected.instruments,
-        selected.paths,
-        selected.workspaces,
-        selected.targets,
+    let reader = super::factory::new(
+        crate::domain::paths::factory::new(QuietKit),
+        crate::factory::workspaces(QuietKit),
+        crate::factory::target_batch(QuietKit),
         NoDeclarations,
+        QuietKit,
     );
     let swapped = fixtures::answering(PATH_MEMBER, |looking| reader.read(&manifests, looking));
     if !baseline.dependencies.is_empty()

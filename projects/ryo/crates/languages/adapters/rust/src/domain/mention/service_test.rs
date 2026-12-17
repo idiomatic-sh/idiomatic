@@ -3,7 +3,7 @@
 //! `macro_rules!` bodies, nested token trees, raw identifiers, item-position macros, and nested
 //! owners) via `FactSource::named`, checking 5-column layout and exact build-139 parity.
 use super::constants::MENTION;
-use super::interface::MentionServicePort as _;
+use super::interface::MentionServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::RustFile;
@@ -12,15 +12,42 @@ use crate::domain::syntax::types as syntax_types;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 use crate::fixtures::decode::Cell;
 use crate::fixtures::{contract, contracts};
+use crate::inbound::use_cases::walk::fixtures;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
-use crate::inbound::use_cases::walk::use_case::RustScratch;
-use ryo_language::walk::interface::WalkUseCase as _;
-use ryo_language::{
-    ByteSlice, CellKind, CellsService, ChildOrdinal, Children, Count, Diagnostic, Dictionaries,
-    ElementReads, ElementReadsService, Elements, FactSource as _, FieldRequest, FileId, FileRows,
-    FileTrees, Fillers, FirstToken, Flags, FrozenDictionary, KindBits, NamedRequest, Offset,
-    ParsedFile, ParsedVisitServicePort, Position, SourcePath, Symbol, TreeRead, WalkRequest,
+use ryo_language::CellKind;
+use ryo_language::ChildOrdinal;
+use ryo_language::Count;
+use ryo_language::Diagnostic;
+use ryo_language::FileId;
+use ryo_language::Flags;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::KindBits;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Children;
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::element_reads::types::FirstToken;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::{
+    NamedFillServicePort as _, WorkerFactsServicePort as _,
 };
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRows;
+use ryo_language::connection::types::NamedRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
@@ -54,16 +81,22 @@ impl<D: Dictionaries<Instruments = CountingKit>, W: Fillers<Instruments = Counti
     where
         W: 'file,
     {
-        let mut facts = ryo_language::connection::factory::new(self.worker, file.model);
+        let policies = ryo_language::connection::concepts::facts::factory::new(
+            ryo_language::connection::concepts::filler_writer::factory::new(
+                ryo_provider_fixtures::cells(self.worker.instruments().clone()),
+                self.worker.instruments().clone(),
+            ),
+            self.worker.instruments().clone(),
+        );
+        let bound = fixtures::bind(&policies, self.worker);
+        let mut facts = bound.open(file.model);
+
         let mut words = self.dictionaries.layer(&FrozenDictionary::default());
         let mut sink = ColumnSink::default();
-        let results = facts.named(
-            NamedRequest {
-                relations: &[&MENTION],
-                words: &mut words,
-            },
-            &mut [&mut sink],
-        );
+        let results = fixtures::bind_named(&mut facts, &mut [&mut sink]).named(NamedRequest {
+            relations: &[&MENTION],
+            words: &mut words,
+        });
         self.complete = matches!(results.as_slice(), [Ok(FileRows::Complete)]);
         self.columns = sink.columns.len();
         let lookup = words;
@@ -85,12 +118,12 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         source: ByteSlice::from(source.as_bytes()),
         fields: FieldRequest::Wanted,
     };
-    let mut scratch = RustScratch::default();
-    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(kit.clone()));
+    let mut scratch = instance.parser_scratch();
+    let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(kit.clone()));
     let tree = TreeRead::writer(&mut file_tree, Count(syntax_types::kinds().count()));
     let mut visitor = MentionVisitor {
         worker: &instance,
-        dictionaries: ryo_language::testing::dictionaries::factory::new(kit.clone()),
+        dictionaries: ryo_provider_fixtures::dictionaries(kit.clone()),
         source: source.as_bytes(),
         shown,
         kinds: MENTION.columns.iter().map(|col| col.kind).collect(),
@@ -98,8 +131,7 @@ fn run_mention(shown: &str, source: &str) -> (bool, usize, Vec<Vec<Cell>>) {
         columns: 0,
         complete: false,
     };
-    let walk_res =
-        ryo_language::walk::factory::new(&instance, tree, &mut scratch, &mut visitor).walk(request);
+    let walk_res = walk(&instance, tree, &mut scratch, &mut visitor, request);
     assert_eq!(walk_res, Ok(()));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
@@ -267,13 +299,24 @@ fn subject(scenario: Input) -> Value {
 
 #[test]
 fn succeeds() {
+    check(&super::factory::new(
+        QuietKit,
+        contracts::file_view(
+            QuietKit,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        ),
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
+        contracts::scopes(QuietKit),
+    ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
 /// Treat all elements as their own parents so identifiers cannot have a token-tree parent.
-struct Detached(ElementReadsService);
+struct Detached<E>(E);
 
-impl ElementReads for Detached {
+impl<E: ElementReads> ElementReads for Detached<E> {
     fn children<'e>(&self, elements: &'e Elements, parent: Position) -> Children<'e> {
         self.0.children(elements, parent)
     }
@@ -319,6 +362,21 @@ impl ElementReads for Detached {
 }
 
 fn detached_identifiers_do_not_produce_mentions() -> Value {
+    let service = super::factory::new(
+        QuietKit,
+        contracts::file_view(
+            QuietKit,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        ),
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
+        contracts::scopes(QuietKit),
+    );
+    check(&service);
+    "selected"
+}
+fn check(service: &impl MentionServicePort) {
     let piece =
         crate::scripted_tree!(SourceFile { TokenTree { LParen("("),Ident("target"),RParen(")") } });
     let (mut elements, mut symbols, text) =
@@ -330,43 +388,38 @@ fn detached_identifiers_do_not_produce_mentions() -> Value {
         symbols: &mut symbols,
         model: &mut ReadIndexes::default(),
     };
-    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
-        .layer(&FrozenDictionary::default());
-    let mut baseline = ColumnSink::default();
-    let mut swapped = ColumnSink::default();
+    let mut words =
+        ryo_provider_fixtures::dictionaries(QuietKit).layer(&FrozenDictionary::default());
+
     let selected = super::factory::new(
         QuietKit,
         contracts::file_view(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ElementReadsService,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         ),
-        Detached(ElementReadsService),
-        CellsService,
-        crate::domain::scopes::factory::new(QuietKit, CellsService),
-    );
-    assert!(matches!(
-        super::factory::new(
+        Detached(ryo_language::author::concepts::element_reads::factory::new(
             QuietKit,
-            contracts::file_view(
-                QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
-                ElementReadsService
-            ),
-            ElementReadsService,
-            CellsService,
-            crate::domain::scopes::factory::new(QuietKit, CellsService)
-        )
-        .fill(&mut file, &mut words, &mut baseline),
-        FileRows::Complete
-    ));
-    assert!(matches!(
-        selected.fill(&mut file, &mut words, &mut swapped),
-        FileRows::Complete
-    ));
-    assert_eq!(baseline.columns.len(), 5);
-    assert!(baseline.columns.iter().all(|column| column.len() == 1));
-    assert_eq!(swapped.columns.len(), 5);
-    assert!(swapped.columns.iter().all(Vec::is_empty));
-    "selected"
+        )),
+        ryo_provider_fixtures::cells(QuietKit),
+        contracts::scopes(QuietKit),
+    );
+    let baseline = service.fill(&mut file, &mut words).count();
+    assert_eq!(baseline, 1);
+    assert_eq!(selected.fill(&mut file, &mut words).count(), 0);
+}
+
+fn walk<W, T, V>(
+    worker: &W,
+    tree: &mut T,
+    scratch: &mut W::Scratch,
+    visit: &mut V,
+    request: WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    W: WalkProviderServicePort,
+    T: TreeRead,
+    V: ParsedVisitServicePort<W>,
+{
+    W::UseCase::from((worker, tree, scratch, visit)).walk(request)
 }

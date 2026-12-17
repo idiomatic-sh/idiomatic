@@ -1,7 +1,10 @@
 //! The types of the `ra_ap_syntax` adapter: plain data, public fields and derives, with no constructor and no inherent impl.
 use crate::domain::syntax::types::OpaqueMacros;
 use ra_ap_syntax::SyntaxKind;
-use ryo_language::{Count, Flag, Offset, Position};
+use ryo_language::Count;
+use ryo_language::Flag;
+use ryo_language::Offset;
+use ryo_language::Position;
 use std::borrow::Cow;
 use std::ops::Deref;
 
@@ -152,11 +155,4 @@ pub(crate) struct Walker {
     pub found: Vec<Expansion>,
     /// The text an argument list is parsed from, kept between calls.
     pub buffer: ArgumentList,
-}
-
-/// Parser passes sharing the adapter's single instrument kit.
-#[derive(Debug)]
-pub(super) struct RustPasses<I> {
-    /// The root's statically selected instruments.
-    pub(super) instruments: I,
 }

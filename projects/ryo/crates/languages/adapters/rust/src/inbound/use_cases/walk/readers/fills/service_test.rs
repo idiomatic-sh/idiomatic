@@ -7,10 +7,13 @@ use crate::domain::relations::collections::relations::fixtures::contract::Source
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::fixtures::FillProbe;
 use crate::types::RustReaderInputs;
-use ryo_language::{
-    AbsenceCause, CellsService, Comment, Coverage, ElementReadsService, FileTrees, Instruments,
-    NamesService, ProjectInputsServicePort as _, Relation, ShapesService,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::Comment;
+use ryo_language::Instruments;
+use ryo_language::Relation;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::Coverage;
 use ryo_replay::PointProbe;
 
 type Input = Relation;
@@ -57,7 +60,7 @@ where
 
 fn subject(input: Input) -> Value {
     let provider = crate::fixtures::contracts::linked().expect("link the production worker");
-    provider.walk().coverage(input)
+    provider.as_ref().walk.as_ref().coverage(input)
 }
 
 #[test]
@@ -66,18 +69,23 @@ fn succeeds() {
         QuietKit,
         crate::fixtures::contracts::file_view(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ElementReadsService,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         ),
         RustReaderInputs {
-            elements: ElementReadsService,
-            cells: CellsService,
-            scopes: crate::domain::scopes::factory::new(QuietKit, CellsService),
-            decoded: ryo_language::factory::new(QuietKit).decoded(),
+            elements: ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            cells: ryo_provider_fixtures::cells(QuietKit),
+            scopes: crate::fixtures::contracts::scopes(QuietKit),
+            decoded: crate::lib_test::wiring::roles(QuietKit).decoded,
             refinements: crate::domain::refinements::factory::new(QuietKit),
-            names: NamesService,
-            index: ryo_language::factory::new(QuietKit).shapes(),
-            model: crate::domain::model::factory::new(QuietKit, ShapesService),
+            names: crate::lib_test::wiring::roles(QuietKit).names,
+            shapes: crate::lib_test::wiring::roles(QuietKit).shapes,
+            navigation: crate::fixtures::contracts::navigation(QuietKit),
+            keys: crate::lib_test::wiring::roles(QuietKit).index,
+            model: crate::domain::model::factory::new(
+                QuietKit,
+                crate::lib_test::wiring::roles(QuietKit).shapes,
+            ),
         },
     );
     check(&super::factory::new(QuietKit, readers));
@@ -94,7 +102,7 @@ fn measured_dispatch() {
     let reader = FillProbe::new(
         &worker,
         point.storage(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage())),
+        FileTrees::empty(&ryo_provider_fixtures::trees(point.storage())),
     );
     let source = Source::Fixture(
         "comment",

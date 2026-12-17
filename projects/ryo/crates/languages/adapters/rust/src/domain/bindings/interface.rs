@@ -1,10 +1,21 @@
 //! Contract for the `bindings` domain concept.
-use super::types::{Annotated, Binding, BindingSpread, Constness, LetPattern, PossibleConstant};
+use super::types::Annotated;
+use super::types::Binding;
+use super::types::BindingSpread;
+use super::types::Constness;
+use super::types::LetPattern;
+use super::types::PossibleConstant;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{AnnotatesRow, AssignsRow, Dictionary, ParameterRow, Position, Rows, Tree};
+use ryo_language::AnnotatesRow;
+use ryo_language::AssignsRow;
+use ryo_language::Dictionary;
+use ryo_language::ParameterRow;
+use ryo_language::Position;
+
+use ryo_language::author::concepts::element_reads::types::Tree;
 
 /// Operations provided by the `bindings` domain concept.
-pub(crate) trait Bindings {
+pub(crate) trait BindingsServicePort {
     /// The `NAME` node a `let` or a parameter at `owner` binds: its pattern is one name, and not a
     /// destructuring or a wildcard.
     fn bound_name(&self, tree: &Tree<'_>, owner: Position) -> Option<Position>;
@@ -26,7 +37,7 @@ pub(crate) trait Bindings {
 
     /// The receiver and the parameters of the parameter list at `list`, in order.
     fn parameters_of<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         list: Position,
     ) -> impl Iterator<Item = Position> + 'a;
@@ -39,28 +50,22 @@ pub(crate) trait Bindings {
 
     /// The types the element at `at` annotates, each with what it annotates.
     fn annotations<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         at: Position,
     ) -> impl Iterator<Item = Annotated> + 'a;
-}
-
-/// Stream bindings in source order, one relation per request.
-pub(crate) trait WriteBindings {
     /// Parameters in binding order, with a receiver first when present.
-    fn parameter_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<ParameterRow>,
-    );
+    fn parameter_rows<'a>(
+        &'a self,
+        file: &'a mut FileParts<'_>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = ParameterRow> + 'a;
     /// Written type annotations for bindings and return types.
-    fn annotates_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<AnnotatesRow>,
-    );
+    fn annotates_rows<'a>(
+        &'a self,
+        file: &'a mut FileParts<'_>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = AnnotatesRow> + 'a;
     /// Direct assignments of string literals to names.
-    fn assigns_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<AssignsRow>);
+    fn assigns_rows(&self, file: &mut FileParts<'_>) -> impl Iterator<Item = AssignsRow>;
 }

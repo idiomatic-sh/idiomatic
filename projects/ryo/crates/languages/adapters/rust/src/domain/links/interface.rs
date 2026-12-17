@@ -1,69 +1,22 @@
 //! Contract for the `links` domain concept.
-use super::types::{Drawn, Examination, Externs, LinkRun, Linked, Placed, SourceDependencyLink};
-use crate::domain::dependencies::interface::Batch;
-use crate::domain::fact_notes::interface::FactNotes;
+use super::types::{Drawn, Examination, LinkRun, Linked, Placed};
+use crate::domain::dependencies::types::Externs;
 use crate::domain::fact_notes::types::Note;
-use crate::domain::module_tree::interface::ModuleTree as ResolveModules;
 use crate::domain::module_tree::types::{ModuleFacts, ModuleSegment, ModuleTree, Unfollowed};
-use crate::domain::package_index::interface::PackageIndex;
-use crate::domain::package_index::types::{Index, IndexedProject, ListIndex, Package};
+use crate::domain::package_index::types::{Index, IndexedProject, ListIndex};
 use crate::domain::packages::types::Packages;
-use crate::domain::paths::interface::Paths;
 use crate::domain::paths::types::RepoPath;
-use ryo_language::{ByteSpan, FileId, FilePath, Instruments, ManifestInput};
+use crate::domain::rust_targets::types::Package;
+use ryo_language::author::types::FilePath;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Operations provided by the `links` domain concept.
-pub(crate) trait Links {
-    /// The merger bound to the collaborators chosen for this provider.
-    type Merger<
-        I: Instruments,
-        N: FactNotes,
-        P: Paths,
-        D: Batch,
-        X: PackageIndex,
-        M: ResolveModules,
-    >: MergeLinks;
-
-    /// The place of a file among the repository's, as the number the rows hold it by.
-    fn file_id(&self, place: ListIndex) -> FileId;
-
-    /// Where the path of a link is written.
-    fn link_span(&self, link: &SourceDependencyLink) -> ByteSpan;
-
+pub(crate) trait LinksServicePort {
     /// The modules that could not be followed in any of the trees, each once.
     fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed>;
 
     /// The names the modules declared in one file bear, from the notes the parse left of it.
     fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment>;
-
-    /// How the files of the project refer to one another, as the `project` contract worked it out when it resolved the manifests.
-    fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked;
-}
-
-/// Combines completed per-file work into one project result.
-pub(crate) trait MergeLinks {
-    /// Resolves repository-relative files and directories.
-    type Paths;
-    /// Resolves dependency declarations for this pass.
-    type Dependencies;
-    /// Maps source files to owning packages.
-    type Index;
-    /// Resolves paths within a crate.
-    type Modules;
-    /// Reads module declarations from file notes.
-    type Notes;
-    /// Measures work on the current project worker.
-    type Instruments;
-    /// Assemble one link worker with the project’s readers and resolver.
-    fn new(
-        paths: Self::Paths,
-        dependencies: Self::Dependencies,
-        index: Self::Index,
-        modules: Self::Modules,
-        notes: Self::Notes,
-        instruments: Self::Instruments,
-    ) -> Self;
     /// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
     fn packaged_in(&self, files: &[FilePath], indexed: IndexedProject) -> Vec<Placed>;
 

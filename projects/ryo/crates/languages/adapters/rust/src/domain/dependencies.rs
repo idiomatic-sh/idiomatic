@@ -1,8 +1,9 @@
 //! The rust domain's `dependencies` concept: what a package depends on by path, as Cargo's metadata says it.
 
 pub(crate) mod constants;
+pub(crate) mod factory;
 pub(crate) mod interface;
-pub(crate) mod service;
+mod service;
 pub(crate) mod types;
 
 #[cfg(test)]

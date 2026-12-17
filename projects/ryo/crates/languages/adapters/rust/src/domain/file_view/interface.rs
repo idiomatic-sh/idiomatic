@@ -1,8 +1,13 @@
 //! Contract for splitting a walked Rust file view, iterating its positions, and converting cells.
 use super::types::{FileParts, RustFile, VisitScope};
-use ryo_language::{
-    ByteSlice, Dictionary, Elements, NameText, Position, Symbol, SymbolText, Symbols,
-};
+use ryo_language::Dictionary;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
 
 /// Operations over a walked Rust file view.
 pub(crate) trait FileViewServicePort {
@@ -42,14 +47,5 @@ pub(crate) trait FileViewServicePort {
 
     /// Lend a split view to one relation and measure its lifetime through the last row.
     #[must_use = "hold the relation scope until the last row has been written"]
-    fn fill_relation<'a>(
-        &'a self,
-        file: &'a mut RustFile<'_>,
-    ) -> impl RelationScopeServicePort + 'a;
-}
-
-/// The split data cannot outlive the measured scope that lends it.
-pub(crate) trait RelationScopeServicePort {
-    /// Reborrow the file for the duration of the relation read.
-    fn parts(&mut self) -> FileParts<'_>;
+    fn fill_relation<'a>(&'a self, file: &'a mut RustFile<'_>) -> impl AsMut<FileParts<'a>> + 'a;
 }

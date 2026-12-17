@@ -166,13 +166,13 @@ sha256 = "859eaf6769d67272c55e0c45c47c441c13a1f0b6cce440ecaec084800a287455"
 [[files]]
 path = "missing-module-facts.txt"
 roles = ["expected"]
-sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
+sha256 = "18bcc9a923e826e82bbbd96832d21a7569166103d226079d528c0583bce4dd05"
 
 [components]
 "rust_targets.visit_roots" = "src/domain/rust_targets/service.rs"
 "dependencies.visit_externs" = "src/domain/dependencies/service.rs"
 "link_state.locate" = "src/domain/link_state/service.rs"
-"conditions.resolve" = "src/domain/conditions/service.rs"
+"conditions.pending" = "src/domain/conditions/service.rs"
 "workspaces.candidates" = "src/domain/workspaces/service.rs"
 "paths.linking" = "src/domain/paths/service.rs"
 "paths.supply" = "src/domain/paths/service.rs"
@@ -186,9 +186,9 @@ sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 "project.platform" = "src/outbound/conditions/adapters/cargo_platform/adapter.rs"
 "parser.toml.valid" = "src/outbound/manifest/adapters/toml/adapter.rs"
 "parser.toml.invalid" = "src/outbound/manifest/adapters/toml/adapter.rs"
-"manifest.analyzed_source" = "src/domain/links/collections/links/analyzed_source/item.rs"
-"manifest.file_package" = "src/domain/links/collections/links/file_package/item.rs"
-"manifest.source_dependency" = "src/domain/links/collections/links/source_dependency/item.rs"
+"manifest.analyzed_source" = "src/domain/manifests/collections/manifests/analyzed_source/item.rs"
+"manifest.file_package" = "src/domain/manifests/collections/manifests/file_package/item.rs"
+"manifest.source_dependency" = "src/domain/manifests/collections/manifests/source_dependency/item.rs"
 "manifest.manifest_diagnostic" = "src/domain/manifests/collections/manifests/manifest_diagnostic/item.rs"
 "manifest.package_dependency" = "src/domain/manifests/collections/manifests/package_dependency/item.rs"
 "manifest.workspace_member" = "src/domain/manifests/collections/manifests/workspace_member/item.rs"
@@ -197,7 +197,7 @@ sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 "rust_targets.visit_roots" = 1
 "dependencies.visit_externs" = 1
 "link_state.locate" = 1
-"conditions.resolve" = 1
+"conditions.pending" = 1
 "workspaces.candidates" = 1
 "paths.linking" = 1
 "paths.supply" = 1
@@ -222,10 +222,10 @@ sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 "rust_targets.visit_roots" = "ryo_rust::domain::rust_targets::service::TargetBatch.visit_roots"
 "dependencies.visit_externs" = "ryo_rust::domain::dependencies::service::DependencyBatch.visit_externs"
 "link_state.locate" = "ryo_rust::domain::link_state::service::LinkStateService.located_of"
-"conditions.resolve" = "ryo_rust::domain::conditions::service::PlatformBatch.resolve"
+"conditions.pending" = "ryo_rust::domain::conditions::service::ConditionsService.pending"
 "workspaces.candidates" = "ryo_rust::domain::workspaces::service::WorkspaceInputs.candidates"
-"paths.linking" = "ryo_rust::domain::paths::service::ProjectSelector.linking_of"
-"paths.supply" = "ryo_rust::domain::paths::service::ProjectSelector.supply_of"
+"paths.linking" = "ryo_rust::domain::paths::service::PathsService.linking_of"
+"paths.supply" = "ryo_rust::domain::paths::service::PathsService.supply_of"
 "module_tree.draw" = "ryo_rust::domain::module_tree::service::TreeBuilder.tree"
 "fact_notes.restore" = "ryo_rust::domain::fact_notes::service::FactNotesService.facts_of"
 "package_index.build" = "ryo_rust::domain::package_index::service::PackageIndexBuilder.build"
@@ -236,28 +236,28 @@ sha256 = "67e76bcf57f2e968c8d3e3397cde8255978e241685b6630d9941fbf956557a11"
 "project.platform" = "ryo_rust::outbound::conditions::adapters::cargo_platform::adapter::ConditionsCargoPlatformAdapter.show"
 "parser.toml.valid" = "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read"
 "parser.toml.invalid" = "ryo_rust::outbound::manifest::adapters::toml::adapter::ManifestTomlAdapter.read"
-"manifest.analyzed_source" = "ryo_rust::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem.read"
-"manifest.file_package" = "ryo_rust::domain::links::collections::links::file_package::item::FilePackageItem.read"
-"manifest.source_dependency" = "ryo_rust::domain::links::collections::links::source_dependency::item::SourceDependencyItem.read"
+"manifest.analyzed_source" = "ryo_rust::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
+"manifest.file_package" = "ryo_rust::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
+"manifest.source_dependency" = "ryo_rust::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read"
 "manifest.manifest_diagnostic" = "ryo_rust::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read"
 "manifest.package_dependency" = "ryo_rust::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem.read"
 "manifest.workspace_member" = "ryo_rust::domain::manifests::collections::manifests::workspace_member::item::WorkspaceMemberItem.read"
 
 [[points]]
 operation = "manifest.analyzed_source"
-point = "ryo_rust::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem.read"
+point = "ryo_rust::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "manifest.file_package"
-point = "ryo_rust::domain::links::collections::links::file_package::item::FilePackageItem.read"
+point = "ryo_rust::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "manifest.source_dependency"
-point = "ryo_rust::domain::links::collections::links::source_dependency::item::SourceDependencyItem.read"
+point = "ryo_rust::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read"
 calls = 1
 counts = {}
 
@@ -313,7 +313,7 @@ counts = {}
 "rust_targets.visit_roots" = ["project-answer"]
 "dependencies.visit_externs" = ["project-answer"]
 "link_state.locate" = ["project-answer"]
-"conditions.resolve" = ["project-answer"]
+"conditions.pending" = ["project-answer"]
 "workspaces.candidates" = ["project-answer"]
 "paths.linking" = ["project-answer"]
 "paths.supply" = ["project-answer"]
@@ -366,13 +366,13 @@ counts = {}
 
 [[points]]
 operation = "paths.supply"
-point = "ryo_rust::domain::paths::service::ProjectSelector.supply_of"
+point = "ryo_rust::domain::paths::service::PathsService.supply_of"
 calls = 1
 counts = {}
 
 [[points]]
 operation = "paths.linking"
-point = "ryo_rust::domain::paths::service::ProjectSelector.linking_of"
+point = "ryo_rust::domain::paths::service::PathsService.linking_of"
 calls = 1
 counts = {}
 
@@ -383,8 +383,8 @@ calls = 1
 counts = {}
 
 [[points]]
-operation = "conditions.resolve"
-point = "ryo_rust::domain::conditions::service::PlatformBatch.resolve"
+operation = "conditions.pending"
+point = "ryo_rust::domain::conditions::service::ConditionsService.pending"
 calls = 1
 counts = {}
 

@@ -3,14 +3,15 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::dependencies::types::Dependency;
-use crate::domain::link_state::interface::LinkState as _;
-use crate::domain::link_state::service::LinkStateService;
-use crate::domain::packages::interface::ReadPackages as _;
+use crate::domain::link_state::interface::LinkStateServicePort;
+use crate::domain::packages::interface::PackagesServicePort as _;
 use crate::domain::packages::types::{Located, Packages, WorkspacePackageMembership};
 use crate::domain::paths::types::{RepoPath, Section};
 use crate::domain::rust_targets::types::{BindingName, Checkout, Inheritance, PackageName};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FilePath, Optionality};
+use ryo_language::Optionality;
+use ryo_language::author::types::FilePath;
+use ryo_replay::PointProbe;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A scenario: what is asked of what the manifests declared, shown.
@@ -58,7 +59,7 @@ fn files() -> Vec<FilePath> {
 
 fn located(files: &[FilePath]) -> Located {
     let names = crate::factory::package_reader(QuietKit).named_manifests(&declared());
-    LinkStateService::new(QuietKit).located_of(files, names, declared())
+    crate::domain::link_state::factory::new(QuietKit).located_of(files, names, declared())
 }
 
 fn listed() -> String {
@@ -117,7 +118,19 @@ fn subject(scenario: Input) -> Value {
     Box::leak(scenario().into_boxed_str())
 }
 
+/// Check a single measured call with no matching project names.
+fn check(service: &impl LinkStateServicePort) {
+    let located = service.located_of(&files(), BTreeSet::new(), declared());
+    assert_eq!(located.packages, declared());
+    assert!(located.listed.is_some_and(|names| names.is_empty()));
+}
 #[test]
 fn succeeds() {
+    let name = "ryo_rust::domain::link_state::service::LinkStateService.located_of";
+    let probe = PointProbe::new(name);
+    let service = super::factory::new(probe.worker().at_point(name));
+    probe
+        .verify_once(|| check(&service))
+        .expect("one measured project read");
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

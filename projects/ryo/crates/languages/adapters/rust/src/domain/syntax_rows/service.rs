@@ -12,10 +12,18 @@ use crate::domain::syntax::constants::{
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Cells, ChildOrdinal, CommentRow, Dictionary, ElementReads, Flag, Instruments,
-    NameText, PointName, SyntaxErrorRow,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::ChildOrdinal;
+use ryo_language::CommentRow;
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::SyntaxErrorRow;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
 
 /// Strip delimiters and classify documentation with the same rustdoc exceptions.
 fn comment(source: NameText<'_>) -> CommentBody<'_> {
@@ -98,8 +106,11 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells> SyntaxRo
                     start: self.ports.elements.start_at(tree.elements, at),
                     end: self.ports.elements.end_at(tree.elements, at),
                 };
-                let CommentBody { text: body, doc } =
-                    comment(tree.source.row_text(span.start, span.end));
+                let CommentBody { text: body, doc } = comment(NameText::from(SymbolText::from((
+                    tree.source,
+                    span.start,
+                    span.end,
+                ))));
                 let text = self.ports.view.intern_derived(symbols, tree.source, body);
                 Some(CommentRow {
                     id: self.ports.cells.node_id(tree.file, at),

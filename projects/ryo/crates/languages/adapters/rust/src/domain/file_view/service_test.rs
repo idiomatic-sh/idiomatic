@@ -1,15 +1,21 @@
 //! Unit tests for the `file_view` domain service.
-use super::interface::{FileViewServicePort, RelationScopeServicePort as _};
+use super::interface::FileViewServicePort;
 use super::types::{FileParts, RustFile, VisitScope};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::ReadIndexes;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::{script, trees};
-use ryo_language::{
-    ByteSlice, Dictionaries, ElementReads, ElementReadsService, FileId, FrozenDictionary, NameText,
-    Position, Symbol, SymbolTableService, Symbols,
-};
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
 
 /// Scenarios exercising `FileViewService`.
 #[derive(Clone, Copy)]
@@ -47,8 +53,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 fn subject(scenario: Scenario) -> &'static str {
     let view = crate::fixtures::contracts::file_view(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ElementReadsService,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
     );
     match scenario {
         Scenario::SplitAndVisit => {
@@ -70,7 +76,7 @@ fn subject(scenario: Scenario) -> &'static str {
         Scenario::UnreadableSymbolBecomesNull => {
             let symbols = Symbols::default();
             let mut words = Dictionaries::layer(
-                &ryo_language::testing::dictionaries::factory::new(QuietKit),
+                &ryo_provider_fixtures::dictionaries(QuietKit),
                 &FrozenDictionary::default(),
             );
             let out_of_range = view.cell(
@@ -102,7 +108,7 @@ fn check(service: &impl FileViewServicePort) {
     };
     assert_eq!(service.split(&mut file).tree.file, FileId::from(9_u32));
     let mut scope = service.fill_relation(&mut file);
-    let parts = scope.parts();
+    let parts = scope.as_mut();
     assert_eq!(parts.tree.file, FileId::from(9_u32));
     assert_eq!(
         service
@@ -112,18 +118,18 @@ fn check(service: &impl FileViewServicePort) {
         [0, 1]
     );
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let name = ElementReads::text_at(
-        &ElementReadsService,
+        &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         parts.tree.elements,
         Position::from(1_u32),
     );
     let derived = service.intern_derived(parts.symbols, parts.tree.source, NameText::from("hello"));
     assert_eq!(
         service.text_of(parts.symbols, parts.tree.source, derived),
-        ryo_language::SymbolText::Text(NameText::from("hello"))
+        SymbolText::Text(NameText::from("hello"))
     );
     let cell = service.cell(name, parts.symbols, parts.tree.source, &mut words);
     assert_ne!(cell, Symbol::NO_SYMBOL);
@@ -146,9 +152,9 @@ fn check(service: &impl FileViewServicePort) {
 fn succeeds() {
     check(&super::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
-        ElementReadsService,
-        SymbolTableService,
+        ryo_provider_fixtures::dictionaries(QuietKit),
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        crate::lib_test::wiring::table(QuietKit),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

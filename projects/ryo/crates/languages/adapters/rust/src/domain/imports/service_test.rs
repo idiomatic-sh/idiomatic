@@ -5,17 +5,31 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::FileParts;
 use crate::domain::imports::interface::ImportsServicePort;
 use crate::domain::model::types::ReadIndexes;
+use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service as syntax;
+
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::{script, trees};
-use ryo_language::{
-    ByteSlice, ByteSpan, CellsService, Dictionaries as _, ElementReads, ElementReadsService,
-    FileId, FrozenDictionary, Lookup, NameText, NamesService, NodeId, Offset, Position,
-    StaticImportRow, Symbol, SymbolTable as _, SymbolTableService, TextBytes, TextCount, TextId,
-    TextLookup, Tree,
-};
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as _;
+use ryo_language::LookupServicePort as Lookup;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::StaticImportRow;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TextCount;
+use ryo_language::TextId;
+use ryo_language::TextLookup;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::types::ByteSlice;
 
 /// The source of a `use`.
 type Input = &'static str;
@@ -26,8 +40,14 @@ type Failure = ();
 /// The text of the element at `at`.
 fn text(tree: &Tree<'_>, at: Position) -> &'static str {
     let (from, to) = (
-        usize::try_from(u32::from(syntax::start(tree, at))).unwrap_or(0),
-        usize::try_from(u32::from(syntax::end(tree, at))).unwrap_or(0),
+        usize::try_from(u32::from(
+            crate::fixtures::contracts::navigation(QuietKit).start(tree, at),
+        ))
+        .unwrap_or(0),
+        usize::try_from(u32::from(
+            crate::fixtures::contracts::navigation(QuietKit).end(tree, at),
+        ))
+        .unwrap_or(0),
     );
     let source: &[u8] = tree.source.into();
     Box::leak(
@@ -45,9 +65,15 @@ fn subject(service: &impl ImportsServicePort, source: Input) -> Result<Value, Fa
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let root = ElementReads::positions(&ElementReadsService, tree.elements)
-        .find(|at| syntax::kind(&tree, *at) == Kind::Node(Node::UseTree))
-        .ok_or(())?;
+    let root = ElementReads::positions(
+        &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        tree.elements,
+    )
+    .find(|at| {
+        crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at)
+            == Kind::Node(Node::UseTree)
+    })
+    .ok_or(())?;
     let found: Vec<&'static str> = service
         .leaves(tree, root)
         .map(|leaf| text(&tree, leaf))
@@ -73,30 +99,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 #[test]
 fn succeeds() {
-    let service = super::factory::new(
-        QuietKit,
-        crate::fixtures::contracts::file_view(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ElementReadsService,
-        ),
-        ElementReadsService,
-        CellsService,
-        crate::domain::scopes::factory::new(QuietKit, CellsService),
-        crate::domain::references::factory::new(
-            QuietKit,
-            crate::fixtures::contracts::file_view(
-                QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
-                ElementReadsService,
-            ),
-            ElementReadsService,
-            CellsService,
-            NamesService,
-            crate::domain::scopes::factory::new(QuietKit, CellsService),
-        ),
-        NamesService,
-    );
+    let service = crate::fixtures::contracts::imports(QuietKit);
     check(&service);
     cases::run(CASES, Word::Succeeds, |source| subject(&service, source));
 }
@@ -116,7 +119,11 @@ fn check(service: &impl ImportsServicePort) {
         file,
     };
     let [qualified, local] = ["a::b", "b"].map(|name| {
-        SymbolTableService.intern_derived(&mut symbols, tree.source, NameText::from(name))
+        crate::lib_test::wiring::table(QuietKit).intern_derived(
+            &mut symbols,
+            tree.source,
+            NameText::from(name),
+        )
     });
     let leaf = Position::from(4);
     assert_eq!(service.leaves(tree, leaf).collect::<Vec<_>>(), [leaf]);
@@ -127,7 +134,7 @@ fn check(service: &impl ImportsServicePort) {
             target: qualified
         })
     );
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
     let mut input = FileParts {
         tree,
@@ -208,7 +215,7 @@ fn nested_imports(service: &impl ImportsServicePort) {
         symbols: &mut symbols,
         model: &mut ReadIndexes::default(),
     };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(QuietKit);
+    let dictionaries = ryo_provider_fixtures::dictionaries(QuietKit);
     let mut words = dictionaries.layer(&FrozenDictionary::default());
     let before = u64::from(TextCount::from(&words));
     let rows = service

@@ -1,7 +1,9 @@
 //! Resolve the Rust spelling of a declaration on the selected worker.
 use super::interface::RefinementsServicePort;
 use super::types::Declared;
-use ryo_language::{Instruments, NameText, PointName};
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
 
 /// What a declaration is in Rust's own words: text that leaves the engine.
 #[must_use = "discarding the returned value drops computed data"]

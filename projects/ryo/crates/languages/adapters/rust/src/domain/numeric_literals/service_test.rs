@@ -8,10 +8,15 @@ use crate::fixtures::contract::QuietKit;
 use crate::fixtures::decode::RewrittenNumber;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script;
-use ryo_language::{
-    ByteSlice, CellsService, Dictionaries as _, ElementReadsService, FileId, Flag,
-    FrozenDictionary, PointName, ProjectInputsServicePort as _, ReportText, TextId, Tree,
-};
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as _;
+use ryo_language::PointName;
+use ryo_language::ReportText;
+use ryo_language::TextId;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::types::ByteSlice;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -39,8 +44,8 @@ fn check(service: &impl NumericLiteralsServicePort) {
         symbols: &mut symbols,
         model: &mut ReadIndexes::default(),
     };
-    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
-        .layer(&FrozenDictionary::default());
+    let mut words =
+        ryo_provider_fixtures::dictionaries(QuietKit).layer(&FrozenDictionary::default());
     assert_eq!(
         service
             .numeric_literal_rows(file, &mut words)
@@ -61,14 +66,15 @@ fn subject(raw: Input) -> Value {
     let service = super::factory::new(
         kit.clone(),
         crate::fixtures::contracts::file_view(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ElementReadsService,
+            kit.clone(),
+            ryo_provider_fixtures::dictionaries(kit.clone()),
+            ryo_language::author::concepts::element_reads::factory::new(kit.clone()),
         ),
-        ElementReadsService,
-        CellsService,
+        ryo_language::author::concepts::element_reads::factory::new(kit.clone()),
+        ryo_provider_fixtures::cells(kit.clone()),
         RewrittenNumber {
-            decoder: ryo_language::factory::new(QuietKit).decoded(),
+            reads: ryo_language::author::concepts::element_reads::factory::new(kit.clone()),
+            decoder: crate::lib_test::wiring::roles(kit.clone()).decoded,
             writes: Arc::default(),
             checks: Arc::default(),
         },
@@ -84,8 +90,8 @@ fn subject(raw: Input) -> Value {
         symbols: &mut symbols,
         model: &mut ReadIndexes::default(),
     };
-    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
-        .layer(&FrozenDictionary::default());
+    let mut words =
+        ryo_provider_fixtures::dictionaries(QuietKit).layer(&FrozenDictionary::default());
     let rows = service.numeric_literal_rows(file, &mut words);
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 0);
@@ -115,12 +121,12 @@ fn succeeds() {
         QuietKit,
         crate::fixtures::contracts::file_view(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ElementReadsService,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         ),
-        ElementReadsService,
-        CellsService,
-        ryo_language::factory::new(QuietKit).decoded(),
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
+        crate::lib_test::wiring::roles(QuietKit).decoded,
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

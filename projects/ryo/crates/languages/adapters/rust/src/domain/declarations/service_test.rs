@@ -1,17 +1,21 @@
 //! Declaration kinds and the decimal names assigned to positional tuple fields.
+use super::interface::DeclarationsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::declarations::interface::Declarations as _;
-use crate::domain::declarations::service::DeclarationsService;
+use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::refinements::types::Declared;
-use crate::domain::syntax::service as syntax;
+use crate::fixtures::contract::QuietKit;
+
 use crate::domain::syntax::types::Kind;
 use crate::outbound::syntax::fixtures::script;
-use ryo_language::{
-    ByteSlice, DeclarationKind, ElementReads as _, ElementReadsService, FileId, SymbolTable as _,
-    SymbolTableService, SymbolText, Tree,
-};
+use ryo_language::DeclarationKind;
+use ryo_language::FileId;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::types::ByteSlice;
 
 /// What Rust declares.
 type Input = Declared;
@@ -155,17 +159,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-fn subject(declared: Input) -> Value {
-    DeclarationsService.declaration_kind(declared)
+fn subject(service: &impl DeclarationsServicePort, declared: Input) -> Value {
+    service.declaration_kind(declared)
 }
 
 #[test]
 fn succeeds() {
-    cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
-    tuple_field_names();
+    let service = crate::fixtures::contracts::declarations(QuietKit);
+    check(&service);
+    cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
+}
+fn check(service: &impl DeclarationsServicePort) {
+    tuple_field_names(service);
 }
 
-fn tuple_field_names() {
+fn tuple_field_names(service: &impl DeclarationsServicePort) {
     let children = std::iter::repeat_with(|| crate::scripted_tree!(TupleField { Ident("u8") }))
         .take(11)
         .collect();
@@ -176,16 +184,18 @@ fn tuple_field_names() {
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let fields = ElementReadsService
-        .positions(&elements)
-        .filter(|at| syntax::kind(&tree, *at) == Kind::Node(Node::TupleField));
+    let reads = ryo_language::author::concepts::element_reads::factory::new(QuietKit);
+    let fields = reads.positions(&elements).filter(|at| {
+        crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at)
+            == Kind::Node(Node::TupleField)
+    });
     let names = fields
         .map(|at| {
-            let field = DeclarationsService
+            let field = service
                 .declaration(&tree, &mut symbols, at)
                 .expect("tuple field");
             let SymbolText::Text(text) =
-                SymbolTableService.text_of(&symbols, tree.source, field.name)
+                crate::lib_test::wiring::table(QuietKit).text_of(&symbols, tree.source, field.name)
             else {
                 panic!("expected a decimal field name")
             };

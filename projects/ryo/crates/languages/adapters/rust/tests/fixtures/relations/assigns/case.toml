@@ -44,3 +44,10 @@ operation = "fill.assigns"
 point = "ryo_rust::domain::bindings::service::BindingWriter.assigns_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.assigns"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 1
+counts = {}

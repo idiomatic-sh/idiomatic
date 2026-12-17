@@ -11,7 +11,9 @@ use crate::domain::rust_targets::types::{
 };
 use crate::domain::workspaces::types::Reason;
 use crate::outbound::manifest::errors::ManifestError;
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::Optionality;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use toml::Value;
@@ -167,16 +169,11 @@ fn section<T>(value: Option<T>) -> Section<T> {
     value.map_or(Section::Absent, Section::Present)
 }
 
-/// A part that may be absent and is text, as the type that names the text.
-fn text<T>(value: Option<TomlTextSchema>, make: impl FnOnce(TomlTextSchema) -> T) -> Section<T> {
-    section(value.map(make))
-}
-
 /// A target table as the port has it.
 fn target(schema: TargetSchema) -> TargetSection {
     TargetSection {
-        name: text(schema.name, |raw| TargetName(raw.0.into())),
-        path: text(schema.path, |raw| WrittenPath(raw.0.into())),
+        name: section(schema.name.map(|raw| TargetName(raw.0.into()))),
+        path: section(schema.path.map(|raw| WrittenPath(raw.0.into()))),
     }
 }
 
@@ -309,7 +306,7 @@ impl TryFrom<ManifestSchema> for Manifest {
         Ok(Self {
             package: section(schema.package.map(|package| PackageSection {
                 name: PackageName(package.name.0.into()),
-                workspace: text(package.workspace, |raw| WrittenPath(raw.0.into())),
+                workspace: section(package.workspace.map(|raw| WrittenPath(raw.0.into()))),
                 build: match package.build {
                     None | Some(BuildSchema::Enabled(TomlFlagSchema(true))) => Build::Found,
                     Some(BuildSchema::Enabled(TomlFlagSchema(false))) => Build::Disabled,
@@ -323,8 +320,8 @@ impl TryFrom<ManifestSchema> for Manifest {
             })),
             workspace: section(schema.workspace.map(workspace_section)),
             lib: section(schema.lib.map(|lib| LibrarySection {
-                path: text(lib.path, |raw| WrittenPath(raw.0.into())),
-                name: text(lib.name, |raw| TargetName(raw.0.into())),
+                path: section(lib.path.map(|raw| WrittenPath(raw.0.into()))),
+                name: section(lib.name.map(|raw| TargetName(raw.0.into()))),
             })),
             bins: schema.bin.into_iter().map(target).collect(),
             examples: schema.example.into_iter().map(target).collect(),
@@ -346,7 +343,7 @@ impl TryFrom<ConfigSchema> for Config {
             return Err(ManifestSchemaError::EmptyTargetDir);
         }
         Ok(Self {
-            target_dir: text(target_dir, |raw| WrittenPath(raw.0.into())),
+            target_dir: section(target_dir.map(|raw| WrittenPath(raw.0.into()))),
         })
     }
 }
@@ -465,15 +462,15 @@ fn dependency(
             (
                 WorkspaceDependency {
                     key,
-                    version: text(version, |raw| Version(raw.0.into())),
-                    path: text(path, |raw| WrittenPath(raw.0.into())),
-                    package: text(package, |raw| PackageName(raw.0.into())),
+                    version: section(version.map(|raw| Version(raw.0.into()))),
+                    path: section(path.map(|raw| WrittenPath(raw.0.into()))),
+                    package: section(package.map(|raw| PackageName(raw.0.into()))),
                     source,
                     origin,
                     checkout: Checkout {
-                        branch: text(branch, |raw| Revision(raw.0.into())),
-                        tag: text(tag, |raw| Revision(raw.0.into())),
-                        rev: text(rev, |raw| Revision(raw.0.into())),
+                        branch: section(branch.map(|raw| Revision(raw.0.into()))),
+                        tag: section(tag.map(|raw| Revision(raw.0.into()))),
+                        rev: section(rev.map(|raw| Revision(raw.0.into()))),
                     },
                 },
                 chosen(

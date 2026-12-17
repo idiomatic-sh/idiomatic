@@ -1,11 +1,14 @@
 //! The `paths` service: free functions named by verb that place and cut the paths of a repository, with no IO and no ports.
 use super::constants::{CUTS, DIRECTORY_OWNER, HERE, MANIFEST, SEPARATOR, UP};
-use super::interface::{Paths, SelectProject};
-use super::types::{
-    Asked, Lying, ManifestSupply, Ownership, PathLinking, ProjectSelector, Relative, Settlement,
-};
+use super::interface::PathsServicePort;
+use super::types::{Asked, Lying, ManifestSupply, Ownership, PathLinking, Relative, Settlement};
 use crate::domain::paths::types::{Entry, EntryKind, EntryName, Height, RepoPath, Section};
-use ryo_language::{FilePath, Instruments, ManifestFile, PointName, Relation};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use std::collections::BTreeSet;
 
 /// What a section holds, none when it is absent.
 fn present<T>(section: Section<T>) -> Option<T> {
@@ -136,17 +139,17 @@ fn found_above(directory: &RepoPath, height: Height, name: &EntryName) -> RepoPa
     RepoPath(parts.join(SEPARATOR).into())
 }
 
-/// What `asked` was told of `key`; `pending` when nothing yet, and `key` is wanted.
-fn told<K, V>(asked: &mut Asked<K, V>, key: &K, pending: impl FnOnce() -> V) -> V
+/// Return a known answer or record the key for the next project pass.
+fn told<K, V>(asked: &mut Asked<K, V>, key: &K) -> Option<V>
 where
     K: Ord + Clone,
     V: Clone,
 {
     if let Some(seen) = asked.seen.get(key) {
-        return seen.clone();
+        return Some(seen.clone());
     }
     asked.wanted.extend([key.clone()]);
-    pending()
+    None
 }
 
 /// Whether `asked` wants nothing told.
@@ -199,17 +202,6 @@ fn entries_among(
     found
 }
 
-/// Tells `asked` what it wanted: `answer` gives the value of each key the pass met unseen, and the pass is run again.
-fn fulfil<K, V>(asked: &mut Asked<K, V>, mut answer: impl FnMut(&K) -> V)
-where
-    K: Ord,
-{
-    for key in std::mem::take(&mut asked.wanted) {
-        let value = answer(&key);
-        drop(asked.seen.insert(key, value));
-    }
-}
-
 /// Whether the manifests a run supplies include a manifest of the language.
 #[must_use = "discarding the returned value drops computed data"]
 fn supply_of(manifests: &[ManifestFile]) -> ManifestSupply {
@@ -236,69 +228,169 @@ fn linking_of(wanted: &[Relation]) -> PathLinking {
     }
 }
 
-/// Stateless service implementing `Paths`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PathsService;
+/// Measured service implementing `Paths`.
+#[derive(Clone, Debug)]
+pub(super) struct PathsService<I> {
+    /// Recorder selected for this project worker.
+    instruments: I,
+}
 
-impl Paths for PathsService {
-    type Selector<I: Instruments> = ProjectSelector<I>;
+impl<I: Instruments> PathsService<I> {
+    /// Bind the project worker to the selected policies and recorder.
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
+    }
+}
+
+impl<Kit: Instruments> PathsServicePort for PathsService<Kit> {
     fn present<T>(&self, section: Section<T>) -> Option<T> {
-        present(section)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.present)
+            )),
+            || present(section),
+        )
     }
 
     fn directory_of(&self, path: &RepoPath) -> RepoPath {
-        directory_of(path)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.directory_of)
+            )),
+            || directory_of(path),
+        )
     }
 
     fn name_of(&self, path: &RepoPath) -> EntryName {
-        name_of(path)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.name_of)
+            )),
+            || name_of(path),
+        )
     }
 
     fn join(&self, directory: &RepoPath, relative: &Relative) -> Option<RepoPath> {
-        join(directory, relative)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.join)
+            )),
+            || join(directory, relative),
+        )
     }
 
     fn written(&self, directory: &RepoPath, relative: &Relative) -> RepoPath {
-        written(directory, relative)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.written)
+            )),
+            || written(directory, relative),
+        )
     }
 
     fn manifest_in(&self, directory: &RepoPath) -> RepoPath {
-        manifest_in(directory)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.manifest_in)
+            )),
+            || manifest_in(directory),
+        )
     }
 
     fn within(&self, path: &RepoPath, directory: &RepoPath) -> Lying {
-        within(path, directory)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.within)
+            )),
+            || within(path, directory),
+        )
     }
 
     fn stem(&self, file: &RepoPath) -> EntryName {
-        stem(file)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.stem)
+            )),
+            || stem(file),
+        )
     }
 
     fn owns_directory(&self, file: &RepoPath) -> Ownership {
-        owns_directory(file)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.owns_directory)
+            )),
+            || owns_directory(file),
+        )
     }
 
     fn lexical_join(&self, base: &RepoPath, relative: &Relative) -> Option<RepoPath> {
-        lexical_join(base, relative)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.lexical_join)
+            )),
+            || lexical_join(base, relative),
+        )
     }
 
     fn found_above(&self, directory: &RepoPath, height: Height, name: &EntryName) -> RepoPath {
-        found_above(directory, height, name)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.found_above)
+            )),
+            || found_above(directory, height, name),
+        )
     }
 
-    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K, pending: impl FnOnce() -> V) -> V
+    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K) -> Option<V>
     where
         K: Ord + Clone,
         V: Clone,
     {
-        told(asked, key, pending)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.told)
+            )),
+            || told(asked, key),
+        )
     }
 
     fn settlement_of<K, V>(&self, asked: &Asked<K, V>) -> Settlement
     where
         K: Ord,
     {
-        settlement_of(asked)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.settlement_of)
+            )),
+            || settlement_of(asked),
+        )
     }
 
     fn entries_among(
@@ -307,27 +399,35 @@ impl Paths for PathsService {
         supplied: &[ManifestFile],
         directory: &RepoPath,
     ) -> Vec<Entry> {
-        entries_among(files, supplied, directory)
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.entries_among)
+            )),
+            || entries_among(files, supplied, directory),
+        )
     }
 
-    fn fulfil<K, V>(&self, asked: &mut Asked<K, V>, answer: impl FnMut(&K) -> V)
+    fn pending<K, V>(&self, asked: &mut Asked<K, V>) -> BTreeSet<K>
     where
         K: Ord,
     {
-        fulfil(asked, answer);
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PathsService.pending)
+            )),
+            || std::mem::take(&mut asked.wanted),
+        )
     }
-}
 
-impl<I: Instruments> SelectProject for ProjectSelector<I> {
-    type Instruments = I;
-    fn new(instruments: I) -> Self {
-        Self { instruments }
-    }
     fn supply_of(&self, manifests: &[ManifestFile]) -> ManifestSupply {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
-            stringify!(ProjectSelector.supply_of)
+            stringify!(PathsService.supply_of)
         )));
         let answer = supply_of(manifests);
         self.instruments.leave(start, &[]);
@@ -338,7 +438,7 @@ impl<I: Instruments> SelectProject for ProjectSelector<I> {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
-            stringify!(ProjectSelector.linking_of)
+            stringify!(PathsService.linking_of)
         )));
         let answer = linking_of(wanted);
         self.instruments.leave(start, &[]);

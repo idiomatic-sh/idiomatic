@@ -1,7 +1,11 @@
 //! Implementation of `Model`: maintains reusable per-file indexes.
 use super::interface::ModelServicePort;
 use super::types::ReadIndexes;
-use ryo_language::{ByteSlice, Instruments, Offset, PointName, Shapes};
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::author::concepts::shapes::interface::ShapesServicePort as Shapes;
+use ryo_language::author::types::ByteSlice;
 
 /// Lazily build and clear the worker's reusable file indexes.
 #[derive(Clone, Debug)]

@@ -10,7 +10,10 @@ use crate::domain::fact_notes::types::{
     DeclaredNote, Note, NoteFlag, NoteName, NoteOffset, NotePath, StepNote, WrittenNote,
 };
 use crate::outbound::notes::errors::NotesError;
-use ryo_language::{ByteSlice, ByteSpan, Bytes, Offset};
+use ryo_language::ByteSpan;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 use serde::ser::SerializeStruct as _;
 use serde::{Deserialize, Serialize, Serializer};
 use std::borrow::Cow;

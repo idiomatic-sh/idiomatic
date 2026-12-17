@@ -113,3 +113,17 @@ operation = "fill.static_import"
 point = "symbols.intern"
 calls = 8
 counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.static_import"
+point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+# Joining and prefix checks read self five times along its path, Write six, the glob four, and crate::service four.
+calls = 19
+counts = {}

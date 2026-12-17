@@ -2,19 +2,29 @@
 use super::interface::ResolutionsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::declarations::service::DeclarationsService;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::model::types::ReadIndexes;
+use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service as syntax;
+
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::script;
-use ryo_language::{
-    ByteSlice, ByteSpan, CellsService, Dictionaries, ElementReads as _, ElementReadsService,
-    FileId, FrozenDictionary, NameText, NamesService, NodeId, Offset, Position, ResolvesRow,
-    Symbol, SymbolTable as _, SymbolTableService, TextBytes, Tree,
-};
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::ResolvesRow;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::types::ByteSlice;
 
 /// Scenarios exercising `ResolutionsService`.
 #[derive(Clone, Copy)]
@@ -68,13 +78,19 @@ fn subject(resolutions: &impl ResolutionsServicePort, scenario: Input) -> Value 
                 file: FileId::from(0_u32),
             };
 
-            let resolved = ElementReadsService
+            let resolved = ryo_language::author::concepts::element_reads::factory::new(QuietKit)
                 .positions(&elements)
-                .find(|at| syntax::kind(&tree, *at) == Kind::Node(Node::PathType))
+                .find(|at| {
+                    crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at)
+                        == Kind::Node(Node::PathType)
+                })
                 .and_then(|at| {
                     let sym = resolutions.plain_type_name(&tree, at)?;
                     let def = resolutions.binding_of(&tree, at, sym)?;
-                    Some(syntax::kind(&tree, def) == Kind::Node(Node::Struct))
+                    Some(
+                        crate::fixtures::contracts::navigation(QuietKit).kind(&tree, def)
+                            == Kind::Node(Node::Struct),
+                    )
                 })
                 .unwrap_or(false);
             if resolved { "resolved" } else { "unresolved" }
@@ -84,29 +100,7 @@ fn subject(resolutions: &impl ResolutionsServicePort, scenario: Input) -> Value 
 
 #[test]
 fn succeeds() {
-    let service = super::factory::new(
-        QuietKit,
-        crate::fixtures::contracts::file_view(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ElementReadsService,
-        ),
-        ElementReadsService,
-        CellsService,
-        crate::domain::references::factory::new(
-            QuietKit,
-            crate::fixtures::contracts::file_view(
-                QuietKit,
-                ryo_language::testing::dictionaries::factory::new(QuietKit),
-                ElementReadsService,
-            ),
-            ElementReadsService,
-            CellsService,
-            NamesService,
-            crate::domain::scopes::factory::new(QuietKit, CellsService),
-        ),
-        DeclarationsService,
-    );
+    let service = crate::fixtures::contracts::resolutions(QuietKit);
     check(&service);
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(&service, input)));
 }
@@ -126,7 +120,11 @@ fn check(service: &impl ResolutionsServicePort) {
         source: ByteSlice::from(source.as_bytes()),
         file,
     };
-    let symbol = SymbolTableService.intern_derived(&mut symbols, tree.source, NameText::from("S"));
+    let symbol = crate::lib_test::wiring::table(QuietKit).intern_derived(
+        &mut symbols,
+        tree.source,
+        NameText::from("S"),
+    );
     let at = Position::from(16);
     assert_eq!(service.plain_type_name(&tree, at), Some(symbol));
     assert_eq!(service.plain_type_name(&tree, Position::from(22)), None);
@@ -135,10 +133,10 @@ fn check(service: &impl ResolutionsServicePort) {
         Some(Position::from(1))
     );
     assert_eq!(service.holder(&tree, at), NodeId::from(8));
-    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
-        .layer(&FrozenDictionary::default());
+    let mut words =
+        ryo_provider_fixtures::dictionaries(QuietKit).layer(&FrozenDictionary::default());
     let name = Symbol::from(u32::from(Dictionaries::intern(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &mut words,
         TextBytes::from("S".as_bytes()),
     )));

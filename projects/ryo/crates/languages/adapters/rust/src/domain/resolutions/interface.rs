@@ -1,6 +1,11 @@
 //! Contract for the `resolutions` domain concept.
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Dictionary, NodeId, Position, ResolvesRow, Symbol, Tree};
+use ryo_language::Dictionary;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::ResolvesRow;
+use ryo_language::Symbol;
+use ryo_language::author::concepts::element_reads::types::Tree;
 
 /// Operations provided by the `resolutions` domain concept.
 pub(crate) trait ResolutionsServicePort {

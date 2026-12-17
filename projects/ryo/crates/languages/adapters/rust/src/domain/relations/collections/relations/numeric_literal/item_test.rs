@@ -9,11 +9,21 @@ use crate::domain::numeric_literals::interface::NumericLiteralsServicePort;
 use crate::fixtures::contract::{Collect, QuietKit};
 use crate::inbound::use_cases::walk::fixtures::{CountingKit, FillProbe};
 use crate::outbound::syntax::fixtures::script;
-use ryo_language::{
-    ByteSlice, CellsService, Dictionaries as _, Dictionary, ElementReadsService, FileId, FileTrees,
-    FillItem as _, FrozenDictionary, Missing, NumericLiteral, NumericLiteralRow, PointName,
-    ProjectInputsServicePort as _, Relation, ReportText, Tree,
-};
+use ryo_language::Dictionary;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as _;
+use ryo_language::Missing;
+use ryo_language::NumericLiteral;
+use ryo_language::NumericLiteralRow;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::ReportText;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::concepts::fill_item::interface::FillItemServicePort as _;
 use ryo_replay::PointProbe;
 use std::sync::atomic::Ordering;
 
@@ -76,11 +86,11 @@ fn fill_with(writer: impl NumericLiteralsServicePort + Send + Sync + 'static) ->
         symbols: &mut symbols,
         model: &mut model,
     };
-    let mut words = ryo_language::testing::dictionaries::factory::new(kit.clone())
-        .layer(&FrozenDictionary::default());
+    let mut words =
+        ryo_provider_fixtures::dictionaries(kit.clone()).layer(&FrozenDictionary::default());
     let mut rows = Collect::default();
     assert_eq!(kit.enters.load(Ordering::Relaxed), 0);
-    reader.fill(&mut file, &mut words, &mut rows);
+    fill(&reader, &mut file, &mut words, &mut rows);
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
     rows
@@ -92,12 +102,12 @@ fn check_writer_selection() {
         QuietKit,
         crate::fixtures::contracts::file_view(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ElementReadsService,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         ),
-        ElementReadsService,
-        CellsService,
-        ryo_language::factory::new(QuietKit).decoded(),
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
+        crate::lib_test::wiring::roles(QuietKit).decoded,
     );
     assert_eq!(fill_with(writer).partials, []);
     assert_eq!(
@@ -121,7 +131,7 @@ fn subject(source: Input) -> Value {
     let reader = FillProbe::new(
         &worker,
         (point.storage()).clone(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage())),
+        FileTrees::empty(&ryo_provider_fixtures::trees(point.storage())),
     );
     contract::check(source, |path, text| {
         point
@@ -134,4 +144,11 @@ fn subject(source: Input) -> Value {
 fn succeeds() {
     check_writer_selection();
     cases::run(CASES, Word::Succeeds, |source| Ok(subject(source)));
+}
+
+fn fill<T>(reader: &T, file: &mut FileParts<'_>, words: &mut Dictionary, rows: &mut Collect)
+where
+    T: for<'a> FillBindingServicePort<File<'a> = FileParts<'a>, Relation = NumericLiteral>,
+{
+    T::Reader::from((reader, rows, ())).fill(file, words);
 }

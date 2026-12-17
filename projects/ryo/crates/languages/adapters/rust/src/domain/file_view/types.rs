@@ -1,7 +1,13 @@
 //! Per-file Rust views and the split borrows used while writing rows.
 
 use crate::domain::model::types::ReadIndexes;
-use ryo_language::{ByteSlice, Elements, FileId, Symbols, Tree};
+use crate::domain::syntax::types::ParserScratch;
+use ryo_language::FileId;
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::{Offset, Position};
 
 /// One walked file as the fillers read it: the finished file tree, the file's syntax elements in
 /// preorder, and reusable indexes.
@@ -54,4 +60,42 @@ pub(crate) enum VisitScope {
     OwnOnly,
     /// The file's own elements followed by adopted macro expansion trees.
     WithExpansions,
+}
+
+/// The measurement stays open until the caller finishes publishing every row.
+pub(crate) struct RelationScope<'a, Span> {
+    /// File contents borrowed from this visit.
+    pub(crate) parts: FileParts<'a>,
+    /// The owning worker's measurement.
+    pub(crate) _span: Span,
+}
+
+/// Open node frame kept while lazily hydrating `Elements` from `FileColumns`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OpenHydrateFrame {
+    /// Exclusive preorder end position of the open node's subtree.
+    pub(crate) subtree_end: Position,
+    /// Closing byte offset of the open node.
+    pub(crate) end: Offset,
+}
+
+/// The buffers a worker's walk keeps from file to file: refilled for each file, never reallocated.
+#[derive(Debug, Default)]
+pub(crate) struct RustScratch {
+    /// The elements of the file in hand, hydrated lazily when a semantic filler or note runs.
+    pub(crate) elements: Elements,
+    /// The names of the file in hand, hydrated lazily alongside `elements`.
+    pub(crate) symbols: Symbols,
+    /// What the fillers work out of the file.
+    pub(crate) model: ReadIndexes,
+    /// Parser-owned buffers and token positions for this file.
+    pub(crate) parser: ParserScratch,
+    /// Reusable open-node stack used while lazily hydrating `elements` from `FileColumns`.
+    pub(crate) hydrate_open: Vec<OpenHydrateFrame>,
+}
+
+impl<'a, Span> AsMut<FileParts<'a>> for RelationScope<'a, Span> {
+    fn as_mut(&mut self) -> &mut FileParts<'a> {
+        &mut self.parts
+    }
 }

@@ -44,3 +44,10 @@ operation = "fill.scope"
 point = "ryo_rust::domain::scopes::service::ScopeWriter.scope_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.scope"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 12
+counts = {}

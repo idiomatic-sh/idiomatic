@@ -2,16 +2,16 @@
 use super::errors::WorkspacesError;
 use super::fixtures;
 use super::fixtures::{Files, PATH_MEMBER};
-use super::service::WorkspacesService;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
-use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::{RepoPath, Section};
-use crate::domain::workspaces::interface::Workspaces as _;
+use crate::domain::workspaces::interface::WorkspacesServicePort;
 use crate::domain::workspaces::types::Exclusion;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::project::{NoDeclarations, RestrictedPaths};
-use ryo_language::{FilePath, ManifestFile, ManifestText};
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 /// What a row of the cases asks of a repository.
 #[derive(Clone, Copy)]
@@ -229,8 +229,14 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn check(service: &impl WorkspacesServicePort) {
+    assert_eq!(service.candidates(&[]).len(), 0);
+}
+
 #[test]
 fn succeeds() {
+    let service = crate::factory::workspaces(QuietKit);
+    check(&service);
     cases::run(CASES, Word::Succeeds, subject);
     let discovered = fixtures::answering(FILES, |looking| {
         crate::factory::workspaces(QuietKit).members_of(looking, &RepoPath("Cargo.toml".into()))
@@ -250,9 +256,9 @@ fn refuses() {
 /// Check both selectors on real workspace manifests.
 fn restricted_members() -> Result<Value, Failure> {
     let path = |text: &str| RepoPath(text.into());
-    let restricted = WorkspacesService::new(
-        RestrictedPaths(PathsService),
-        crate::factory::declarations(),
+    let restricted = crate::domain::workspaces::factory::new(
+        RestrictedPaths(crate::domain::paths::factory::new(QuietKit)),
+        crate::factory::declarations(QuietKit),
         QuietKit,
     );
     assert!(
@@ -265,7 +271,11 @@ fn restricted_members() -> Result<Value, Failure> {
         crate::factory::workspaces(QuietKit).members_of(looking, &root)
     })?;
     assert!(standard.members.contains(&path("helper/Cargo.toml")));
-    let reader = WorkspacesService::new(PathsService, NoDeclarations, QuietKit);
+    let reader = crate::domain::workspaces::factory::new(
+        crate::domain::paths::factory::new(QuietKit),
+        NoDeclarations,
+        QuietKit,
+    );
     let found = fixtures::answering(PATH_MEMBER, |looking| reader.members_of(looking, &root))?;
     Ok(Box::leak(
         found

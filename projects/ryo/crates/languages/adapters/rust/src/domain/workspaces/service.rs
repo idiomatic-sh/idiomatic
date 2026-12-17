@@ -2,23 +2,25 @@
 //! files hold is what the pass has been told; what it has not been told, it wants (`Looking`).
 use super::constants::{HERE, PATTERN, PENDING, SEPARATOR, UP};
 use super::errors::WorkspacesError;
-use super::interface::Workspaces;
+use super::interface::WorkspacesServicePort;
 use super::types::{
     Exclusion, Globbing, Looking, Reason, SegmentMatch, WorkspaceConfiguration, WorkspaceMembers,
 };
-use crate::domain::dependencies::interface::ReadDeclarations;
+use crate::domain::dependencies::interface::ReadDeclarationsServicePort as ReadDeclarations;
 use crate::domain::dependencies::types::Shared;
-use crate::domain::paths::interface::Paths;
+use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{
     Entry, EntryKind, EntryName, Lying, Matching, Relative, RepoPath, Section, Settlement,
 };
 use crate::domain::rust_targets::types::{Manifest, Pattern, WorkspaceSection};
-use ryo_language::{Instruments, ManifestFile, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use std::collections::BTreeSet;
 
 /// Read workspace membership using the provider's paths and manifest resolver.
 #[derive(Debug)]
-pub(crate) struct WorkspacesService<P, D, I> {
+pub(super) struct WorkspacesService<P, D, I> {
     /// Resolve paths relative to workspace directories.
     paths: P,
     /// Resolve declared path dependencies.
@@ -29,7 +31,7 @@ pub(crate) struct WorkspacesService<P, D, I> {
 
 impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesService<P, D, I> {
     /// Bind workspace discovery once for this provider.
-    pub(crate) const fn new(paths: P, dependencies: D, instruments: I) -> Self {
+    pub(super) const fn new(paths: P, dependencies: D, instruments: I) -> Self {
         Self {
             paths,
             dependencies,
@@ -38,9 +40,15 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesService<P, D, I> {
     }
 
     /// What the directory `directory` holds, as it was told.
-    fn entries_of(&self, looking: &mut Looking, directory: &RepoPath) -> Vec<Entry> {
+    fn entries_of(
+        &self,
+        looking: &mut Looking,
+        directory: &RepoPath,
+    ) -> impl Iterator<Item = Entry> + use<P, D, I> {
         self.paths
-            .told(&mut looking.directories, directory, Vec::new)
+            .told(&mut looking.directories, directory)
+            .into_iter()
+            .flatten()
     }
 
     /// Whether `name` matches `pattern`, as it was told, or why `pattern` is invalid.
@@ -50,14 +58,15 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesService<P, D, I> {
         pattern: &Pattern,
         name: &EntryName,
     ) -> Result<Matching, Reason> {
-        self.paths.told(
-            &mut looking.matches,
-            &SegmentMatch {
-                pattern: pattern.clone(),
-                name: name.clone(),
-            },
-            || Ok(Matching::Differs),
-        )
+        self.paths
+            .told(
+                &mut looking.matches,
+                &SegmentMatch {
+                    pattern: pattern.clone(),
+                    name: name.clone(),
+                },
+            )
+            .unwrap_or(Ok(Matching::Differs))
     }
 
     /// Whether the text has a pattern's characters.
@@ -122,19 +131,24 @@ impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesService<P, D, I> {
     }
 }
 
-impl<P: Paths, D: ReadDeclarations, I: Instruments> Workspaces for WorkspacesService<P, D, I> {
+impl<P: Paths, D: ReadDeclarations, I: Instruments> WorkspacesServicePort
+    for WorkspacesService<P, D, I>
+{
     fn load(&self, looking: &mut Looking, path: &RepoPath) -> Result<Manifest, Reason> {
         self.paths
-            .told(&mut looking.manifests, path, || Err(Reason(PENDING.into())))
+            .told(&mut looking.manifests, path)
+            .unwrap_or_else(|| Err(Reason(PENDING.into())))
     }
 
     fn configurations_above(
         &self,
         looking: &mut Looking,
         directory: &RepoPath,
-    ) -> Vec<WorkspaceConfiguration> {
+    ) -> impl Iterator<Item = WorkspaceConfiguration> + use<P, D, I> {
         self.paths
-            .told(&mut looking.configurations, directory, Vec::new)
+            .told(&mut looking.configurations, directory)
+            .into_iter()
+            .flatten()
     }
 
     fn root_of(&self, looking: &mut Looking, path: &RepoPath) -> Option<RepoPath> {

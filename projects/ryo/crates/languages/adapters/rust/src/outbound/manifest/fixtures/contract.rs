@@ -5,7 +5,8 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::paths::types::{FileText, Section};
 use crate::domain::rust_targets::types::{Config, Inheritance, Manifest};
-use ryo_language::{DependencyKind, Optionality};
+use ryo_language::DependencyKind;
+use ryo_language::Optionality;
 use std::ops::Deref;
 
 /// What a row of the contract is given: the text of a manifest.
@@ -143,5 +144,8 @@ pub(crate) fn check(adapter: &impl ManifestOutboundPort) {
             .configuration(&FileText(text.into()))
             .map(|config| configured(&config))
     });
+    let _refusal = adapter
+        .configuration(&FileText("[build]\ntarget-dir = \"\"".into()))
+        .expect_err("empty target directory");
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }

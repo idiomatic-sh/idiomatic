@@ -1,10 +1,9 @@
 //! The test support of the `workspaces` concept: a repository held in memory that answers what a pass of the domain wants, and a
 //! pass run again until it wants nothing.
 
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
+use crate::domain::paths::interface::PathsServicePort as _;
 use crate::domain::paths::types::Settlement;
-use crate::domain::workspaces::interface::Workspaces as _;
+use crate::domain::workspaces::interface::WorkspacesServicePort as _;
 
 use crate::domain::workspaces::types::{Looking, Reason};
 use crate::fixtures::contract::QuietKit;
@@ -39,7 +38,7 @@ pub(crate) fn answering<T>(files: Files, mut pass: impl FnMut(&mut Looking) -> T
             return result;
         }
         for path in std::mem::take(&mut looking.manifests.wanted) {
-            let told = PathsService
+            let told = crate::domain::paths::factory::new(QuietKit)
                 .present(fake.text(&path))
                 .ok_or_else(|| Reason(path.0.clone()))
                 .and_then(|text| {

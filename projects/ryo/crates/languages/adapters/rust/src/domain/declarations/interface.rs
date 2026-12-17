@@ -1,14 +1,23 @@
 //! Contract for the `declarations` domain concept.
-use super::types::{Declaration, Implementation};
+use super::types::Declaration;
+use super::types::Implementation;
+use super::types::IncompleteDeclaration;
 use crate::domain::file_view::types::FileParts;
 use crate::domain::refinements::types::Declared;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    ByteSpan, DeclarationKind, DefinesRow, Dictionary, InheritsRow, Position, Rows, Symbols, Tree,
-};
+use ryo_language::ByteSpan;
+use ryo_language::DeclarationKind;
+use ryo_language::DefinesRow;
+use ryo_language::Dictionary;
+use ryo_language::InheritsRow;
+
+use ryo_language::Position;
+
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
 
 /// Operations provided by the `declarations` domain concept.
-pub(crate) trait Declarations {
+pub(crate) trait DeclarationsServicePort {
     /// What a declaration is under the shared closed set of kinds every language answers in.
     fn declaration_kind(&self, declared: Declared) -> DeclarationKind;
 
@@ -36,14 +45,10 @@ pub(crate) trait Declarations {
 
     /// The bound positions of the trait at `at` that may name a supertrait.
     fn supertrait_bounds<'a>(
-        &self,
+        &'a self,
         tree: &'a Tree<'a>,
         at: Position,
     ) -> impl Iterator<Item = Position> + 'a;
-}
-
-/// Stream declarations in source order, one relation per request.
-pub(crate) trait WriteDeclarations {
     /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
     /// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a
     /// reference, a slice) the `impl` itself.
@@ -56,15 +61,13 @@ pub(crate) trait WriteDeclarations {
     /// Declared names with refinements and lexical owners.
     fn defines_rows(
         &self,
-        file: FileParts<'_>,
+        file: &mut FileParts<'_>,
         words: &mut Dictionary,
-        rows: &mut impl Rows<DefinesRow>,
-    );
+    ) -> impl Iterator<Item = Result<DefinesRow, IncompleteDeclaration>>;
     /// Supertrait and implementation targets in syntax order.
-    fn inherits_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<InheritsRow>,
-    );
+    fn inherits_rows<'a>(
+        &'a self,
+        file: &'a mut FileParts<'_>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = InheritsRow> + 'a;
 }

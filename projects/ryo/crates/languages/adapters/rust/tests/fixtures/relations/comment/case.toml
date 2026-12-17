@@ -90,3 +90,10 @@ operation = "fill.comment"
 point = "ryo_rust::domain::syntax_rows::service::SyntaxRowsService.comment_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.comment"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 7
+counts = {}

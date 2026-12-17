@@ -24,7 +24,7 @@ fn succeeds() {
         )],
     );
     let made = crate::outbound::syntax::fixtures::contract::made_by(
-        &SyntaxFake(vec![tree.clone()]),
+        &SyntaxFake::new(vec![tree.clone()]),
         &script::text_of(&tree),
     );
     let want = |kind, text| Made {
@@ -74,6 +74,6 @@ fn passes_contract() {
                 }
             }));
         }
-        SyntaxFake(scripts)
+        SyntaxFake::new(scripts)
     });
 }

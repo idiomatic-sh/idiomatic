@@ -1,10 +1,30 @@
 //! Bind the worker to the ports selected at the provider edge.
-use super::use_case::{RustScratch, WalkNotes, WalkPorts, WalkProviderService};
+use super::readers::fills::interface::FillsServicePort;
+use super::use_case::{WalkNotes, WalkPorts, WalkProviderService};
+use crate::domain::buffers::interface::BuffersServicePort;
+use crate::domain::fact_extraction::interface::FactExtractionServicePort;
 use crate::domain::fields::interface::FieldsServicePort;
+use crate::domain::file_view::interface::FileViewServicePort;
+use crate::domain::file_view::types::RustScratch;
+use crate::domain::mention::interface::MentionServicePort;
+use crate::domain::model::interface::ModelServicePort;
 use crate::domain::syntax::types::OpaqueMacros;
-use crate::types::{RustParser, RustReaderInputs};
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{ExpansionRoles, FieldNames, Instruments, TextRoles, WalkParts};
+use crate::domain::syntax::types::ParserScratch;
+use crate::outbound::notes::interface::NotesOutboundPort;
+use crate::types::RustReaderInputs;
+use ryo_language::Instruments;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::concepts::builders::interface::BuildersServicePort as BuilderPolicy;
+use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as ExpansionMarks;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::project::types::ExpansionRoles;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::bound_walk::types::WalkParts;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// Keep the selected ports for the lifetime of this worker.
 pub(crate) fn new<
@@ -18,6 +38,7 @@ pub(crate) fn new<
     Labels,
     D,
     ScopeReader,
+    Navigation,
     M,
     Refinements,
     F,
@@ -31,11 +52,14 @@ pub(crate) fn new<
     FieldsFactory,
     LabelsFactory,
     ModelFactory,
+    NavigationFactory,
     ScopesFactory,
     MentionFactory,
     RefinementsFactory,
     FactsFactory,
     ReadersFactory,
+    Reset,
+    Buffers,
     I,
     Cells,
     Lookup,
@@ -53,7 +77,7 @@ pub(crate) fn new<
 >(
     instruments: I,
     parts: WalkParts<TextRoles<Words, Lookup, Cells, (), (), Policies>, Constructors>,
-) -> impl WalkProviderServicePort<Instruments = I, Scratch = RustScratch>
+) -> impl WalkProviderServicePort<Instruments = I>
 where
     I: Instruments,
     Constructors: Into<(
@@ -66,13 +90,15 @@ where
         FieldsFactory,
         LabelsFactory,
         ModelFactory,
+        NavigationFactory,
         ScopesFactory,
         MentionFactory,
         RefinementsFactory,
         FactsFactory,
         ReadersFactory,
+        Reset,
     )>,
-    ParserFactory: FnOnce(OpaqueMacros<'static>, I, Decoded) -> RustParser<S>,
+    ParserFactory: FnOnce(OpaqueMacros<'static>, I, Decoded) -> S,
     LanguageFactory: FnOnce(I) -> L,
     VocabularyFactory: FnOnce(I, Cells, Lookup, Fields, fn(&Fields) -> FieldNames) -> Y,
     FillsFactory: FnOnce(I, Items) -> H,
@@ -81,27 +107,52 @@ where
     FieldsFactory: FnOnce(I, Labels) -> Fields,
     LabelsFactory: FnOnce(I) -> Labels,
     ModelFactory: FnOnce(I, Shapes) -> D,
-    ScopesFactory: FnOnce(I, Cells) -> ScopeReader,
+    NavigationFactory: FnOnce(I, Elements, Names, Symbols) -> Navigation,
+    Navigation: Clone,
+    ScopesFactory: FnOnce(I, V, Elements, Cells, Navigation) -> ScopeReader,
     MentionFactory: FnOnce(I, V, Elements, Cells, ScopeReader) -> M,
     RefinementsFactory: FnOnce(I) -> Refinements,
     FactsFactory: FnOnce(I, Elements, Decoded) -> F,
     ReadersFactory: FnOnce(
         I,
         V,
-        RustReaderInputs<Elements, Cells, ScopeReader, Decoded, Refinements, Names, Index, D>,
+        RustReaderInputs<
+            Elements,
+            Cells,
+            ScopeReader,
+            Decoded,
+            Refinements,
+            Names,
+            Shapes,
+            Navigation,
+            Index,
+            D,
+        >,
     ) -> Items,
-    Lookup: Clone,
-    V: Clone,
-    Cells: Copy,
-    Elements: Copy,
+    Cells: Clone,
+    Elements: Clone,
+    Symbols: Clone,
+    Names: Clone,
+    Shapes: Clone,
     Decoded: Clone,
     ScopeReader: Clone,
-    D: Clone,
-    Fields: FieldsServicePort<Instruments = I> + Clone,
     Policies:
         Into<ExpansionRoles<Elements, Decoded, Symbols, Names, Builders, Marks, Shapes, Index>>,
-    WalkProviderService<WalkPorts<S, N, I, F, H, M, Builders, Marks, V, D, L, Fields, Lookup, Y>>:
-        WalkProviderServicePort<Instruments = I, Scratch = RustScratch>,
+    Lookup: Clone + TreeLookup,
+    Builders: BuilderPolicy + Send + Sync + 'static,
+    Marks: ExpansionMarks + Send + Sync + 'static,
+    V: Clone + FileViewServicePort + Send + Sync + 'static,
+    D: Clone + ModelServicePort + Send + Sync + 'static,
+    L: LanguageServicePort + Send + Sync + 'static,
+    Fields: Clone + FieldsServicePort<Instruments = I> + Send + Sync + 'static,
+    Y: SyntaxServicePort + Send + Sync + 'static,
+    F: FactExtractionServicePort + Send + Sync + 'static,
+    H: FillsServicePort<I>,
+    M: MentionServicePort + Send + Sync + 'static,
+    S: AsRef<SourceWords> + SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    N: NotesOutboundPort + 'static,
+    Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
+    Buffers: BuffersServicePort,
 {
     let (
         parser,
@@ -113,20 +164,21 @@ where
         fields,
         labels,
         model,
+        navigation,
         scopes,
         mention,
         refinements,
         facts,
         readers,
+        reset,
     ) = parts.constructors.into();
 
     let TextRoles {
         dictionaries,
         lookup,
         cells,
-        source: (),
-        diagnostics: (),
         relations,
+        ..
     } = parts.roles;
     let ExpansionRoles {
         elements,
@@ -139,21 +191,25 @@ where
         index,
     } = relations.into();
     let kit = || instruments.clone();
-    let files = view(kit(), dictionaries, elements, symbols);
+    let files = view(kit(), dictionaries, elements.clone(), symbols.clone());
     let fields = fields(kit(), labels(kit()));
     let vocabulary = vocabulary(
         kit(),
-        cells,
+        cells.clone(),
         lookup.clone(),
         fields.clone(),
         Fields::vocabulary,
     );
-    let model = model(kit(), shapes);
-    let scopes = scopes(kit(), cells);
-    let RustParser {
-        syntax,
-        source_words,
-    } = parser(
+    let model = model(kit(), shapes.clone());
+    let navigation = navigation(kit(), elements.clone(), names.clone(), symbols);
+    let scopes = scopes(
+        kit(),
+        files.clone(),
+        elements.clone(),
+        cells.clone(),
+        navigation.clone(),
+    );
+    let syntax = parser(
         OpaqueMacros(&crate::domain::syntax::constants::OPAQUE_MACROS),
         kit(),
         decoded.clone(),
@@ -162,34 +218,39 @@ where
         kit(),
         files.clone(),
         RustReaderInputs {
-            elements,
-            cells,
+            elements: elements.clone(),
+            cells: cells.clone(),
             scopes: scopes.clone(),
             decoded: decoded.clone(),
             refinements: refinements(kit()),
             names,
-            index,
+            shapes,
+            navigation,
+            keys: index,
             model: model.clone(),
         },
     );
-    let mentions = mention(kit(), files.clone(), elements, cells, scopes);
-    WalkProviderService::new(WalkPorts {
-        lookup,
-        builders,
-        expansion_marks,
-        files,
-        model,
-        mentions,
-        fills: dispatch(kit(), items),
-        fields,
-        vocabulary,
-        language: language(kit()),
-        syntax,
-        source_words,
-        notes: WalkNotes {
-            facts: facts(kit(), elements, decoded),
-            codec: codec(kit()),
+    let mentions = mention(kit(), files.clone(), elements.clone(), cells, scopes);
+    WalkProviderService::new(
+        WalkPorts {
+            lookup,
+            builders,
+            expansion_marks,
+            files,
+            model,
+            mentions,
+            fills: dispatch(kit(), items),
+            fields,
+            vocabulary,
+            language: language(kit()),
+            source_words: *syntax.as_ref(),
+            syntax,
+            notes: WalkNotes {
+                facts: facts(kit(), elements, decoded),
+                codec: codec(kit()),
+            },
+            instruments,
         },
-        instruments,
-    })
+        reset,
+    )
 }

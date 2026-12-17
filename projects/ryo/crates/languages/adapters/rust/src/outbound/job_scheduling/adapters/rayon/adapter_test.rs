@@ -2,8 +2,9 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort as _;
+use crate::outbound::job_scheduling::interface::JobSchedulingOutboundPort;
 use rayon::ThreadPoolBuilder;
+use ryo_language::Count;
 use ryo_replay::PointProbe;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -31,7 +32,7 @@ fn subject(threads: Input) -> Value {
     let items: Vec<u32> = (0..16_u32).collect();
     let adapter = super::factory::new(QuietKit);
     let results = pool.install(|| {
-        adapter.run(&items, &|index, item| {
+        run(&adapter, &items, |index, item| {
             if rayon::current_thread_index().is_none_or(|worker| worker >= threads) {
                 inside.store(false, Ordering::Relaxed);
             }
@@ -63,6 +64,16 @@ fn succeeds() {
 fn factory_uses_the_callers_recorder(point: &PointProbe) -> Vec<usize> {
     let adapter = super::factory::new(point.worker());
     point
-        .verify_once(|| adapter.run(&[7_usize, 2, 5], &|at, n| usize::from(at) + n))
+        .verify_once(|| run(&adapter, &[7_usize, 2, 5], |at, n| usize::from(at) + n))
         .expect("one measured run")
+}
+
+fn run<S, T, R, F>(worker: &S, items: &[T], job: F) -> Vec<R>
+where
+    S: JobSchedulingOutboundPort,
+    T: Sync,
+    R: Send,
+    F: Fn(Count, &T) -> R + Send + Sync,
+{
+    S::Bound::from((worker.as_ref(), job)).run(items)
 }

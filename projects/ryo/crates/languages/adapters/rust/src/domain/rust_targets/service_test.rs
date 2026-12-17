@@ -1,14 +1,12 @@
 //! The `targets` service's cases, on repositories held in memory.
-use super::interface::Batch as _;
-use super::types::TargetBatch;
+use super::interface::RustTargetsServicePort;
+use super::interface::{BatchServicePort as _, DiscoverTargetsServicePort as _};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::{Asked, RepoPath, Section};
-use crate::domain::rust_targets::interface::DiscoverTargets as _;
 use crate::domain::rust_targets::types::{
-    Build, Discovery, LibrarySection, Manifest, PackageName, PackageSection, TargetDiscovery,
-    TargetName, TargetSection, WrittenPath,
+    Build, Discovery, LibrarySection, Manifest, PackageName, PackageSection, TargetName,
+    TargetSection, WrittenPath,
 };
 use crate::domain::workspaces::fixtures;
 use crate::fixtures::contract::QuietKit;
@@ -144,7 +142,7 @@ fn subject(scenario: Input) -> Value {
             .into_boxed_slice(),
     );
     let found = fixtures::answering(held, |looking| {
-        TargetDiscovery::new(PathsService).targets_of(
+        crate::factory::target_batch(QuietKit).targets_of(
             &RepoPath(directory.into()),
             &manifest,
             &package,
@@ -209,8 +207,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
+fn check(service: &impl RustTargetsServicePort) {
+    assert_eq!(
+        &*service.crate_name(&PackageName("one-two".into())).0,
+        "one_two"
+    );
+}
+
 #[test]
 fn succeeds() {
+    let service = super::factory::new(crate::domain::paths::factory::new(QuietKit), QuietKit);
+    check(&service);
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
 
@@ -244,14 +251,15 @@ fn retained() -> Value {
         ),
     ]);
     let mut visited = Vec::new();
-    TargetBatch::new(RestrictedPaths(PathsService), QuietKit).visit_roots(
-        &files,
-        &roots,
-        |directory, targets| {
-            assert_eq!(targets, Vec::<RepoPath>::new());
-            visited.push(directory);
-        },
-    );
+    for package in super::factory::new(
+        RestrictedPaths(crate::domain::paths::factory::new(QuietKit)),
+        QuietKit,
+    )
+    .visit_roots(&files, &roots)
+    {
+        assert_eq!(package.roots.len(), 0);
+        visited.push(package.directory);
+    }
     assert_eq!(visited, [path("app"), path("empty")]);
     let explicit = Manifest {
         lib: library("explicit.rs"),
@@ -261,26 +269,26 @@ fn retained() -> Value {
     let package = package("app");
     let mut entries = Asked::default();
     assert_eq!(
-        TargetDiscovery::new(PathsService).library_of(&app, &explicit, &package, &mut entries),
+        crate::factory::target_batch(QuietKit).library_of(&app, &explicit, &package, &mut entries),
         Some(path("app/explicit.rs"))
     );
     assert_eq!(
-        TargetDiscovery::new(RestrictedPaths(PathsService)).library_of(
-            &app,
-            &explicit,
-            &package,
-            &mut entries
-        ),
+        super::factory::new(
+            RestrictedPaths(crate::domain::paths::factory::new(QuietKit)),
+            QuietKit
+        )
+        .library_of(&app, &explicit, &package, &mut entries),
         None
     );
     let mut actual = Vec::new();
-    crate::factory::target_batch(QuietKit).visit_roots(&files, &roots, |directory, roots| {
-        let names = roots
+    for retained in crate::factory::target_batch(QuietKit).visit_roots(&files, &roots) {
+        let names = retained
+            .roots
             .into_iter()
             .map(|root| root.0)
             .collect::<Vec<_>>()
             .join(",");
-        actual.push(format!("{}={names}", directory.0));
-    });
+        actual.push(format!("{}={names}", retained.directory.0));
+    }
     Box::leak(actual.join(";").into_boxed_str())
 }

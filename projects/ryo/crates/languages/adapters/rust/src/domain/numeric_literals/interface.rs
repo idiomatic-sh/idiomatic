@@ -1,7 +1,9 @@
 //! Contract for reading stored Rust numeric literals.
 
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Dictionary, NumericLiteralRow, ReportText};
+use ryo_language::Dictionary;
+use ryo_language::NumericLiteralRow;
+use ryo_language::ReportText;
 
 /// Stream numeric facts and unread literal notices in syntax order.
 pub(crate) trait NumericLiteralsServicePort {

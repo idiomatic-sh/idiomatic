@@ -2,7 +2,8 @@
 //! arguments of a standard macro whose arguments are expressions is read there too. A sign is not part of the literal.
 use crate::domain::file_view::types::FileParts;
 use crate::domain::numeric_literals::interface::NumericLiteralsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, NumericLiteral, NumericLiteralRow, Rows};
+
+use ryo_language::NumericLiteral;
 
 /// The reader implementing the `numeric_literal` relation's rows.
 pub(super) struct NumericLiteralItem<I, W> {
@@ -22,24 +23,15 @@ impl<I, W> NumericLiteralItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: NumericLiteralsServicePort> FillItem for NumericLiteralItem<I, W> {
-    type Instruments = I;
-    type File<'a> = FileParts<'a>;
-    type Relation = NumericLiteral;
-
-    ryo_language::fills! {
-        method NumericLiteralItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<NumericLiteralRow>,
-        ) {
-            for number in self.writer.numeric_literal_rows(file.into(), words) {
-                match number {
-                    Ok(row) => rows.write(row),
-                    Err(cause) => rows.partial(cause, ryo_language::Missing::Any),
-                }
+ryo_language::fills! {
+    NumericLiteralItem<I, W: NumericLiteralsServicePort> => NumericLiteral,
+    file<'f>(FileParts<'f>) |file, words, rows, _kit, owner| {
+        for number in owner.writer.numeric_literal_rows(file.into(), words) {
+            match number {
+                Ok(row) => rows.write(row),
+                Err(cause) => rows.partial(cause, ryo_language::Missing::Any),
             }
         }
+
     }
 }

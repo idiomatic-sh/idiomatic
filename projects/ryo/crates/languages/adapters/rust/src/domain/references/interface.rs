@@ -1,10 +1,16 @@
 //! Contract for the `references` domain concept.
-use super::types::{Called, Usage};
+use super::types::Called;
+use super::types::Usage;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{
-    CallArgumentRow, DecoratesRow, Dictionary, Position, ReferenceRow, StaticCallRow, Symbol,
-    Symbols, Tree,
-};
+use ryo_language::CallArgumentRow;
+use ryo_language::DecoratesRow;
+use ryo_language::Dictionary;
+use ryo_language::Position;
+use ryo_language::ReferenceRow;
+use ryo_language::StaticCallRow;
+use ryo_language::Symbol;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
 
 /// Operations provided by the `references` domain concept.
 pub(crate) trait ReferencesServicePort {

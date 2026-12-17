@@ -3,7 +3,8 @@
 //! arguments, a `cfg` predicate or an ABI. The file a `#[path = "…"]` names is an import specifier.
 use crate::domain::file_view::types::FileParts;
 use crate::domain::string_literals::interface::StringLiteralsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, Rows, StringLiteral, StringLiteralRow};
+
+use ryo_language::StringLiteral;
 
 /// The reader implementing the `string_literal` relation's rows.
 pub(super) struct StringLiteralItem<I, W> {
@@ -23,19 +24,10 @@ impl<I, W> StringLiteralItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: StringLiteralsServicePort> FillItem for StringLiteralItem<I, W> {
-    type Instruments = I;
-    type File<'a> = FileParts<'a>;
-    type Relation = StringLiteral;
+ryo_language::fills! {
+    StringLiteralItem<I, W: StringLiteralsServicePort> => StringLiteral,
+    file<'f>(FileParts<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.writer.string_literal_rows(file,words) { rows.write(row); }
 
-    ryo_language::fills! {
-        method StringLiteralItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<StringLiteralRow>,
-        ) {
-            self.writer.string_literal_rows(file.into(), words, rows);
-        }
     }
 }

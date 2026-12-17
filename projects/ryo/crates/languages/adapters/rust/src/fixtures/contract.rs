@@ -2,12 +2,35 @@
 //! collection over `ryo_language::RowWriter` and `TableFill`, and quiet measuring kit.
 use super::decode;
 use super::decode::{Cell, DecodeContext, Point};
-use ryo_language::{
-    Catalog as _, CatalogService, CellKind, CellWord, Dictionary, FileId, Instruments, Integer,
-    KindBits, MeasurementCount, Missing, Offset, OutcomeName, PointName, Position, ProjectEngine,
-    ProjectError, ProjectFileRows, ProjectRequest, Relation, RelationsItem, ReportText, Resolved,
-    Rows, SourcePath, Symbols, TableFill, UnknownName,
-};
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellKind;
+use ryo_language::CellWord;
+use ryo_language::CellsServicePort as _;
+use ryo_language::Dictionary;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::Missing;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::UnknownName;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Resolved;
+use ryo_language::connection::concepts::project_rows::types::Delivery;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use std::collections::BTreeMap;
 
 /// Measuring kit that records nothing, for tests that do not inspect points.
@@ -515,7 +538,7 @@ macro_rules! collect_rows {
             $(
                 impl Rows<ryo_language::$row> for Collect {
                     fn write(&mut self, row: ryo_language::$row) {
-                        let words = <ryo_language::$variant as RelationsItem>::words(row);
+                        let words = ryo_provider_fixtures::cells(QuietKit).encode_row::<ryo_language::$variant>(row);
                         self.by_relation
                             .entry(Relation::$variant)
                             .or_default()
@@ -543,7 +566,34 @@ macro_rules! collect_rows {
     };
 }
 
-ryo_language::each_relation!(collect_rows);
+collect_rows! {
+    syntax {
+        Comment comment CommentRow CommentColumn;
+        SyntaxError syntax_error SyntaxErrorRow SyntaxErrorColumn;
+        NumericLiteral numeric_literal NumericLiteralRow NumericLiteralColumn;
+    }
+}
+
+impl Collect {
+    /// Preserve the project sink's original reports before aggregate formatting.
+    pub(crate) fn deliver(&mut self, rows: &mut ProjectFileRows) {
+        let mut written = ryo_provider_fixtures::collect(QuietKit);
+        let Delivery = Delivery::from((rows, &mut written));
+        for (relation, entries) in written.rows() {
+            self.by_relation
+                .entry(*relation)
+                .or_default()
+                .extend_from_slice(entries);
+        }
+        self.partials.extend_from_slice(written.raw_partials());
+        self.partials_at.extend(
+            written
+                .raw_partials_at()
+                .iter()
+                .map(|(relation, file, cause, _)| (*relation, *file, cause.clone())),
+        );
+    }
+}
 
 /// Runs `resolve` then `read` on a `ProjectUseCase`, collecting rows into `out`.
 ///
@@ -563,9 +613,9 @@ pub(crate) fn read_project<P>(
 where
     P: ProjectEngine,
 {
-    let mut rows = ProjectFileRows::new();
+    let mut rows = ProjectFileRows::default();
     let result = project.project(request, symbols, &mut rows);
-    rows.drain_into(out);
+    out.deliver(&mut rows);
     result
 }
 
@@ -646,7 +696,7 @@ pub(crate) fn written(
             causes.push(Box::leak(formatted.into_boxed_str()));
         }
     }
-    let kinds = CatalogService.kinds(relation);
+    let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(relation);
     let shown_str: &str = shown.into();
     let context = DecodeContext {
         symbols: Some(symbols),
@@ -665,7 +715,9 @@ pub(crate) fn written(
             kinds
                 .iter()
                 .zip(words.iter())
-                .map(|(kind, word)| decode::decode_word(*kind, CellWord::from(*word), &context))
+                .map(|(kind, word)| {
+                    decode::decode_word(*kind, CellWord::from(*word), &context, QuietKit)
+                })
                 .collect()
         })
         .collect();
@@ -700,7 +752,12 @@ pub(crate) fn decode_columns(
         let mut row = Vec::with_capacity(kinds.len());
         for (col_idx, kind) in kinds.iter().enumerate() {
             if let Some(word) = sink.columns.get(col_idx).and_then(|col| col.get(row_idx)) {
-                row.push(decode::decode_word(*kind, CellWord::from(*word), &context));
+                row.push(decode::decode_word(
+                    *kind,
+                    CellWord::from(*word),
+                    &context,
+                    QuietKit,
+                ));
             }
         }
         rows.push(row);

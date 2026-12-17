@@ -5,7 +5,8 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Count, Flags};
+use ryo_language::Count;
+use ryo_language::Flags;
 
 /// What a node or a token of a Rust syntax tree is: a node or a token of rust-analyzer's parser, or an extra it lacks. The element table
 /// holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.

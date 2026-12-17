@@ -1,26 +1,29 @@
 //! The `link_state` service: what the language hands from its resolving of the project to the readers of the manifests' relations: what
 //! the manifests declared, read in process on every run. Nothing of it is kept for another run.
-use super::interface::LinkState;
+use super::interface::LinkStateServicePort;
 use crate::domain::packages::types::{Located, Packages};
 use crate::domain::paths::types::RepoPath;
-use ryo_language::{FileId, FilePath, Instruments, PointName};
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
 use std::collections::BTreeSet;
 
 /// Resolves manifest numbers using the reader's worker.
 #[derive(Debug)]
-pub(crate) struct LinkStateService<I> {
+pub(super) struct LinkStateService<I> {
     /// The provider's selected worker.
     instruments: I,
 }
 
 impl<I: Instruments> LinkStateService<I> {
     /// Bind the worker that requested the relation.
-    pub(crate) const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
 
-impl<I: Instruments> LinkState for LinkStateService<I> {
+impl<I: Instruments> LinkStateServicePort for LinkStateService<I> {
     fn located_of(
         &self,
         files: &[FilePath],

@@ -1,26 +1,55 @@
 //! The `dependencies` service: the dependencies of a package on packages of the repository, with no IO and no ports.
 use super::constants::INHERITED;
-use super::interface::{Batch, Dependencies, ReadDeclarations};
-use super::types::{DeclarationReader, DeclaredDependency, Dependency, DependencyBatch, Shared};
-use crate::domain::conditions::interface::Conditions;
+use super::interface::{BatchServicePort, DependenciesServicePort, ReadDeclarationsServicePort};
+use super::types::{DeclaredDependency, Dependency, ExternCrate, Externs, Shared};
+use crate::domain::conditions::interface::ConditionsServicePort as Conditions;
 use crate::domain::conditions::types::PlatformCondition;
-use crate::domain::paths::interface::Paths;
+use crate::domain::module_tree::types::ModuleSegment;
+use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{Asked, Relative, RepoPath, Section};
-use crate::domain::rust_targets::interface::RustTargets;
+use crate::domain::rust_targets::interface::CrateNamesServicePort as RustTargets;
 use crate::domain::rust_targets::types::{
-    Inheritance, Library, Manifest, PackageName, Platform, Replacement, Revision, TargetName,
-    Version,
+    Inheritance, Library, Manifest, PackageName, Platform, Replacement, Revision, Version,
 };
-use ryo_language::{Flag, Instruments, NameText, PointName};
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
 use std::collections::BTreeMap;
 
-impl<P: Paths, C: Conditions> ReadDeclarations for DeclarationReader<P, C> {
-    type Paths = P;
-    type Conditions = C;
-    /// Bind declaration discovery at registration.
-    fn new(paths: P, conditions: C) -> Self {
-        Self { paths, conditions }
+/// Resolve Cargo dependencies with the selected worker policies.
+#[derive(Debug)]
+pub(super) struct DependenciesService<P, C, T, I> {
+    /// Repository path conventions.
+    paths: P,
+    /// Platform condition policy for manifest declarations.
+    conditions: C,
+    /// Cargo target naming and discovery.
+    targets: T,
+    /// Recorder selected for this project worker.
+    instruments: I,
+}
+
+impl<P: Paths, C: Conditions, T: RustTargets, I: Instruments> DependenciesService<P, C, T, I> {
+    /// Bind the project worker to the selected policies and recorder.
+    pub(super) const fn new(paths: P, conditions: C, targets: T, instruments: I) -> Self {
+        Self {
+            paths,
+            conditions,
+            targets,
+            instruments,
+        }
     }
+}
+
+impl<P: Paths, C: Conditions, T: RustTargets, I: Instruments> DependenciesServicePort
+    for DependenciesService<P, C, T, I>
+{
+}
+
+impl<P: Paths, C: Conditions, T: RustTargets, I: Instruments> ReadDeclarationsServicePort
+    for DependenciesService<P, C, T, I>
+{
     /// The dependencies of the manifest in `directory`, each with the manifest of its package when it names a directory of the repository.
     /// A dependency that takes the rest from the
     /// workspace names the directory the workspace gives it, from the workspace's own; one that names none names the directory the root
@@ -34,82 +63,92 @@ impl<P: Paths, C: Conditions> ReadDeclarations for DeclarationReader<P, C> {
         shared: Shared<'_>,
         platforms: &mut Asked<Platform, PlatformCondition>,
     ) -> Vec<DeclaredDependency> {
-        let mut found = Vec::new();
-        for each in &manifest.dependencies {
-            let (base, path, package, source, origin, requirement, checkout) =
-                if each.workspace == Inheritance::Workspace {
-                    let Some(inherited) = shared
-                        .dependencies
-                        .iter()
-                        .find(|entry| entry.key == each.key)
-                        .map(|entry| (shared.directory, entry))
-                    else {
-                        continue;
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(DependenciesService.declared_of)
+            )),
+            || {
+                let mut found = Vec::new();
+                for each in &manifest.dependencies {
+                    let (base, path, package, source, origin, requirement, checkout) =
+                        if each.workspace == Inheritance::Workspace {
+                            let Some(inherited) = shared
+                                .dependencies
+                                .iter()
+                                .find(|entry| entry.key == each.key)
+                                .map(|entry| (shared.directory, entry))
+                            else {
+                                continue;
+                            };
+                            (
+                                inherited.0,
+                                &inherited.1.path,
+                                &inherited.1.package,
+                                &inherited.1.source,
+                                inherited.1.origin,
+                                &inherited.1.version,
+                                &inherited.1.checkout,
+                            )
+                        } else {
+                            (
+                                directory,
+                                &each.path,
+                                &each.package,
+                                &each.source,
+                                each.origin,
+                                &each.version,
+                                &each.checkout,
+                            )
+                        };
+                    let package = match package {
+                        Section::Present(name) => name.clone(),
+                        Section::Absent => PackageName(each.key.0.clone()),
                     };
-                    (
-                        inherited.0,
-                        &inherited.1.path,
-                        &inherited.1.package,
-                        &inherited.1.source,
-                        inherited.1.origin,
-                        &inherited.1.version,
-                        &inherited.1.checkout,
-                    )
-                } else {
-                    (
-                        directory,
-                        &each.path,
-                        &each.package,
-                        &each.source,
-                        each.origin,
-                        &each.version,
-                        &each.checkout,
-                    )
-                };
-            let package = match package {
-                Section::Present(name) => name.clone(),
-                Section::Absent => PackageName(each.key.0.clone()),
-            };
-            let patching = match path {
-                Section::Present(_) => None,
-                Section::Absent => shared
-                    .patches
-                    .iter()
-                    .find(|patch| &patch.source == source && patch.package == package),
-            };
-            let target = match path {
-                Section::Present(path) => self.paths.join(base, &Relative(path.0.clone())),
-                Section::Absent => patching.and_then(|patch| match &patch.replacement {
-                    Replacement::Directory(written) => self
-                        .paths
-                        .join(shared.directory, &Relative(written.0.clone())),
-                    Replacement::Repository(_) => None,
-                }),
-            };
-            found.push(DeclaredDependency {
-                target: target
-                    .as_ref()
-                    .map(|target_dir| self.paths.manifest_in(target_dir)),
-                origin,
-                binding: each.key.clone(),
-                package,
-                kind: each.kind,
-                condition: match &each.platform {
-                    Section::Present(platform) => self.paths.told(platforms, platform, || {
-                        PlatformCondition(platform.0.clone())
-                    }),
-                    Section::Absent => self.conditions.unconditional(),
-                },
-                optional: each.optional,
-                requirement: requirement.clone(),
-                checkout: checkout.clone(),
-                inheritance: each.workspace,
-                replacement: patching.map_or(Section::Absent, |patch| {
-                    Section::Present(patch.replacement.clone())
-                }),
-            });
-        }
-        found
+                    let patching = match path {
+                        Section::Present(_) => None,
+                        Section::Absent => shared
+                            .patches
+                            .iter()
+                            .find(|patch| &patch.source == source && patch.package == package),
+                    };
+                    let target = match path {
+                        Section::Present(path) => self.paths.join(base, &Relative(path.0.clone())),
+                        Section::Absent => patching.and_then(|patch| match &patch.replacement {
+                            Replacement::Directory(written) => self
+                                .paths
+                                .join(shared.directory, &Relative(written.0.clone())),
+                            Replacement::Repository(_) => None,
+                        }),
+                    };
+                    found.push(DeclaredDependency {
+                        target: target
+                            .as_ref()
+                            .map(|target_dir| self.paths.manifest_in(target_dir)),
+                        origin,
+                        binding: each.key.clone(),
+                        package,
+                        kind: each.kind,
+                        condition: match &each.platform {
+                            Section::Present(platform) => self
+                                .paths
+                                .told(platforms, platform)
+                                .unwrap_or_else(|| PlatformCondition(platform.0.clone())),
+                            Section::Absent => self.conditions.unconditional(),
+                        },
+                        optional: each.optional,
+                        requirement: requirement.clone(),
+                        checkout: checkout.clone(),
+                        inheritance: each.workspace,
+                        replacement: patching.map_or(Section::Absent, |patch| {
+                            Section::Present(patch.replacement.clone())
+                        }),
+                    });
+                }
+                found
+            },
+        )
     }
 }
 
@@ -173,50 +212,14 @@ fn exactness(requirement: &Section<Version>) -> Flag {
     if pinned { Flag::Raised } else { Flag::Lowered }
 }
 
-/// Stateless service implementing `Dependencies`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DependenciesService;
-
-impl Dependencies for DependenciesService {
-    type Reader<P: Paths, C: Conditions> = DeclarationReader<P, C>;
-    type Batch<I: Instruments, T: RustTargets> = DependencyBatch<I, T>;
-
-    fn requirement_text<'a>(&self, requirement: &'a Section<Version>) -> NameText<'a> {
-        requirement_text(requirement)
-    }
-
-    fn revision_text<'a>(&self, revision: &'a Section<Revision>) -> NameText<'a> {
-        revision_text(revision)
-    }
-
-    fn catalog_text(&self, inheritance: Inheritance) -> NameText<'static> {
-        catalog_text(inheritance)
-    }
-
-    fn replacement_text<'a>(&self, replacement: &'a Section<Replacement>) -> NameText<'a> {
-        replacement_text(replacement)
-    }
-
-    fn exactness(&self, requirement: &Section<Version>) -> Flag {
-        exactness(requirement)
-    }
-}
-
-impl<I: Instruments, T: RustTargets> Batch for DependencyBatch<I, T> {
-    type Targets = T;
-    type Instruments = I;
-    fn new(targets: T, instruments: I) -> Self {
-        Self {
-            targets,
-            instruments,
-        }
-    }
+impl<P: Paths, C: Conditions, T: RustTargets, I: Instruments> BatchServicePort
+    for DependenciesService<P, C, T, I>
+{
     fn visit_externs(
         &self,
         dependencies: &[Dependency],
         libraries: &BTreeMap<RepoPath, Library>,
-        mut emit: impl FnMut(&Dependency, &RepoPath, &Library, TargetName),
-    ) {
+    ) -> Externs {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
@@ -224,6 +227,7 @@ impl<I: Instruments, T: RustTargets> Batch for DependencyBatch<I, T> {
                 stringify!(DependencyBatch.visit_externs)
             )),
             || {
+                let mut externs = Externs::default();
                 for dependency in dependencies {
                     let Some(target) = dependency
                         .target
@@ -241,9 +245,50 @@ impl<I: Instruments, T: RustTargets> Batch for DependencyBatch<I, T> {
                         self.targets
                             .crate_name(&PackageName(dependency.binding.0.clone()))
                     };
-                    emit(dependency, target, library, name);
+                    externs
+                        .by_package
+                        .entry(self.paths.directory_of(&dependency.source))
+                        .or_default()
+                        .entry(ModuleSegment(name.0))
+                        .or_default()
+                        .push(ExternCrate {
+                            directory: self.paths.directory_of(target),
+                            root: library.root.clone(),
+                            kind: dependency.kind,
+                        });
                 }
+                externs
             },
-        );
+        )
+    }
+}
+
+impl<'a> From<&'a Section<Version>> for NameText<'a> {
+    fn from(value: &'a Section<Version>) -> Self {
+        requirement_text(value)
+    }
+}
+
+impl<'a> From<&'a Section<Revision>> for NameText<'a> {
+    fn from(value: &'a Section<Revision>) -> Self {
+        revision_text(value)
+    }
+}
+
+impl<'a> From<&'a Section<Replacement>> for NameText<'a> {
+    fn from(value: &'a Section<Replacement>) -> Self {
+        replacement_text(value)
+    }
+}
+
+impl From<Inheritance> for NameText<'static> {
+    fn from(value: Inheritance) -> Self {
+        catalog_text(value)
+    }
+}
+
+impl From<&Section<Version>> for Flag {
+    fn from(value: &Section<Version>) -> Self {
+        exactness(value)
     }
 }

@@ -1,42 +1,49 @@
 //! The `links` service: free functions named by verb that link the files of a repository: the module tree of a package is drawn, and
 //! the paths each file writes are resolved against the trees, with no IO and no ports. How the work spreads over the machine is the use
 //! case's: each function here works on one package, one file or one note.
-use super::interface::{Links, MergeLinks};
+use super::interface::LinksServicePort;
 use super::types::{
-    BindingKey, Drawn, Examination, ExternCrate, Externs, LinkMerger, LinkRun, Linked, Placed,
-    SourceDependencyLink, TargetRole, UnplacedLink,
+    BindingKey, Drawn, Examination, LinkRun, Linked, Placed, SourceDependencyLink, TargetRole,
+    UnplacedLink,
 };
-use crate::domain::dependencies::interface::Batch;
-use crate::domain::fact_notes::interface::FactNotes;
-use crate::domain::fact_notes::types::{Naming, Note};
+use crate::domain::dependencies::interface::BatchServicePort as Batch;
+use crate::domain::dependencies::types::{ExternCrate, Externs};
+use crate::domain::fact_notes::interface::FactNotesServicePort as FactNotes;
+use crate::domain::fact_notes::types::Note;
 use crate::domain::module_tree::constants::{CRATE, SOURCE};
-use crate::domain::module_tree::interface::ModuleTree as ResolveModules;
+use crate::domain::module_tree::interface::ModuleTreeServicePort as ResolveModules;
+use crate::domain::module_tree::types::ModuleSources;
 use crate::domain::module_tree::types::{
     Cleanliness, ModuleFacts, ModulePath, ModuleSegment, ModuleTree, Unfollowed, WrittenPathRef,
 };
-use crate::domain::package_index::interface::PackageIndex;
-use crate::domain::package_index::types::{Index, IndexedProject, ListIndex, Package};
+use crate::domain::package_index::interface::PackageIndexServicePort as PackageIndex;
+use crate::domain::package_index::types::{Index, IndexedProject, ListIndex};
 use crate::domain::packages::types::Packages;
 use crate::domain::paths::constants::SEPARATOR;
-use crate::domain::paths::interface::Paths;
+use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::RepoPath;
 use crate::domain::rust_targets::constants::{BENCHES, BUILD, EXAMPLES, TESTS};
-use ryo_language::{ByteSpan, FileId, FilePath, Instruments, ManifestInput, PointName};
+use crate::domain::rust_targets::types::Package;
+use ryo_language::ByteSpan;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The place of a file among the repository's, as the number the rows hold it by.
-#[must_use = "discarding the returned value drops computed data"]
-fn file_id(place: ListIndex) -> FileId {
-    FileId::from(u32::try_from(place.0).unwrap_or(u32::MAX))
+impl From<ListIndex> for FileId {
+    fn from(place: ListIndex) -> Self {
+        Self::from(u32::try_from(place.0).unwrap_or(u32::MAX))
+    }
 }
 
-/// Where the path of a link is written.
-#[must_use = "discarding the returned value drops computed data"]
-fn link_span(link: &SourceDependencyLink) -> ByteSpan {
-    ByteSpan {
-        start: link.start,
-        end: link.end,
+impl From<&SourceDependencyLink> for ByteSpan {
+    fn from(link: &SourceDependencyLink) -> Self {
+        Self {
+            start: link.start,
+            end: link.end,
+        }
     }
 }
 
@@ -183,61 +190,38 @@ fn declared_in(note: &Note<'_>) -> Vec<ModuleSegment> {
 #[must_use = "discarding the returned value drops computed data"]
 fn gap_file(files: &[FilePath], gap: &Unfollowed) -> FileId {
     let (Unfollowed::Files { file, .. } | Unfollowed::Loading { file, .. }) = gap;
-    place_of(files, file).map_or(FileId::from(u32::MAX), file_id)
+    place_of(files, file).map_or(FileId::from(u32::MAX), FileId::from)
 }
 
-/// How the files of the project refer to one another, as the `project` contract worked it out when it resolved the manifests: nothing
-/// is linked when the project has no manifest of the language or no relation of the links was asked for.
-#[must_use = "discarding the returned value drops computed data"]
-fn linked_in(input: &ManifestInput<'_, Linked>) -> Linked {
-    input.derived.clone()
-}
-
-/// Stateless service implementing `Links`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct LinksService;
-
-impl Links for LinksService {
-    type Merger<
-        I: Instruments,
-        N: FactNotes,
-        P: Paths,
-        D: Batch,
-        X: PackageIndex,
-        M: ResolveModules,
-    > = LinkMerger<I, N, P, D, X, M>;
-    fn file_id(&self, place: ListIndex) -> FileId {
-        file_id(place)
-    }
-
-    fn link_span(&self, link: &SourceDependencyLink) -> ByteSpan {
-        link_span(link)
-    }
-
-    fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed> {
-        gaps_in(trees)
-    }
-
-    fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment> {
-        declared_in(note)
-    }
-
-    fn linked_in(&self, input: &ManifestInput<'_, Linked>) -> Linked {
-        linked_in(input)
-    }
+/// Project merge bound at provider construction.
+#[derive(Debug)]
+pub(super) struct LinksService<I, N, P, D, X, M> {
+    /// Repository paths used to resolve dependency packages.
+    paths: P,
+    /// Resolve the names each dependency exposes.
+    dependencies: D,
+    /// Identify the owning package for each source.
+    index: X,
+    /// Resolve names in the crates of the project.
+    modules: M,
+    /// Converts each parsed note into linkable facts.
+    notes: N,
+    /// Measuring kit selected by the provider root.
+    instruments: I,
 }
 
 impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: ResolveModules>
-    MergeLinks for LinkMerger<I, N, P, D, X, M>
+    LinksService<I, N, P, D, X, M>
 {
-    type Paths = P;
-    type Dependencies = D;
-    type Index = X;
-    type Modules = M;
-    type Notes = N;
-    type Instruments = I;
-    /// Assemble one link worker with the project’s readers and resolver.
-    fn new(paths: P, dependencies: D, index: X, modules: M, notes: N, instruments: I) -> Self {
+    /// Bind the project worker to the selected policies and recorder.
+    pub(super) const fn new(
+        paths: P,
+        dependencies: D,
+        index: X,
+        modules: M,
+        notes: N,
+        instruments: I,
+    ) -> Self {
         Self {
             paths,
             dependencies,
@@ -247,7 +231,32 @@ impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: Resol
             instruments,
         }
     }
+}
 
+impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: ResolveModules>
+    LinksServicePort for LinksService<I, N, P, D, X, M>
+{
+    fn gaps_in(&self, trees: &BTreeMap<RepoPath, Vec<ModuleTree>>) -> Vec<Unfollowed> {
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LinksService.gaps_in)
+            )),
+            || gaps_in(trees),
+        )
+    }
+
+    fn declared_in(&self, note: &Note<'_>) -> Vec<ModuleSegment> {
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(LinksService.declared_in)
+            )),
+            || declared_in(note),
+        )
+    }
     /// The package of each file of the repository, from what the manifests declared: the innermost one that holds it, by its manifest.
     fn packaged_in(&self, files: &[FilePath], indexed: IndexedProject) -> Vec<Placed> {
         let IndexedProject {
@@ -379,51 +388,30 @@ impl<I: Instruments, N: FactNotes, P: Paths, D: Batch, X: PackageIndex, M: Resol
     }
 
     fn externs_in(&self, packages: &Packages) -> Externs {
-        let mut externs = Externs::default();
-        self.dependencies.visit_externs(
-            &packages.dependencies,
-            &packages.libraries,
-            |dependency, target, library, name| {
-                externs
-                    .by_package
-                    .entry(self.paths.directory_of(&dependency.source))
-                    .or_default()
-                    .entry(ModuleSegment(name.0))
-                    .or_default()
-                    .push(ExternCrate {
-                        directory: self.paths.directory_of(target),
-                        root: library.root.clone(),
-                        kind: dependency.kind,
-                    });
-            },
-        );
-        externs
+        self.dependencies
+            .visit_externs(&packages.dependencies, &packages.libraries)
     }
 
     fn facts_in(&self, note: &Note<'_>, names: &BTreeSet<ModuleSegment>) -> ModuleFacts {
-        self.notes.facts_of(note, &|first| {
-            if names.contains(first) {
-                Naming::Known
-            } else {
-                Naming::Unknown
-            }
-        })
+        self.notes.facts_of(note, names)
     }
 
     fn draw(&self, run: LinkRun<'_>, package: &Package) -> Drawn {
-        let facts_of = |path: &RepoPath| {
-            place_of(run.files, path)
-                .and_then(|place| run.facts.get(place.0))
-                .and_then(Option::as_ref)
-        };
         Drawn {
             directory: package.directory.clone(),
             trees: package
                 .roots
                 .iter()
                 .map(|root| {
-                    self.modules
-                        .tree(run.kept, &package.directory, root, &facts_of)
+                    self.modules.tree(
+                        run.kept,
+                        &package.directory,
+                        root,
+                        ModuleSources {
+                            files: run.files,
+                            facts: run.facts,
+                        },
+                    )
                 })
                 .collect::<Vec<ModuleTree>>(),
         }

@@ -63,7 +63,7 @@ counts = {}
 
 [[points]]
 operation = "fill.inherits"
-point = "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note"
+point = "ryo_language::author::concepts::notes::service::NotesService.set_note"
 calls = 1
 counts = {}
 
@@ -71,4 +71,18 @@ counts = {}
 operation = "fill.inherits"
 point = "symbols.intern"
 calls = 5
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 5
+counts = {}
+
+[[points]]
+operation = "fill.inherits"
+point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+# Three supertrait names, two trait names, and Service plus module::Service as implementation targets.
+calls = 8
 counts = {}

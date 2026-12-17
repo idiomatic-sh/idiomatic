@@ -1,16 +1,23 @@
 # idiomatic-sh-ryo-rust
 
-Ryo’s Rust provider reads source files and Cargo manifests so queries can examine Rust syntax alongside package dependencies and build targets.
+Ryo’s Rust provider reads source files and Cargo manifests so queries can examine Rust syntax alongside package dependencies and build targets. This example runs in the Ryo workspace with its private test dependency `ryo_provider_fixtures`. Applications supply their own services at registration.
 
 ## Usage example
 
 ```rust
-use ryo_language::ProjectInputsServicePort as _;
-use ryo_language::{
-    FixedNamesError, Instruments, MeasurementCount, OutcomeName, PointName, Recognition,
+use ryo_language::{Instruments, MeasurementCount, OutcomeName, PointName, TreesServicePort};
+use ryo_language::author::concepts::{
+    builders, decoded, element_reads, expansion_marks, files, keys, names, project_context, shapes, symbol_table, token_words,
 };
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::{ProjectDependencies, SourcePath};
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::Recognition;
+use ryo_language::project::types::{TextRoles, ExpansionRoles};
+use ryo_language::walk::concepts::registrar;
+use ryo_provider_fixtures as provider;
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Quiet;
 
 impl Instruments for Quiet {
@@ -22,46 +29,50 @@ impl Instruments for Quiet {
 
 fn main() -> Result<(), FixedNamesError> {
     let kit = Quiet;
-    let dependencies = || ryo_language::ProjectDependencies {
-        files: ryo_language::factory::new(kit.clone()).files(),
-        context: ryo_language::factory::new(kit.clone()).context(),
+    let project = || ProjectDependencies {
+        files: files::factory::new(kit),
+        context: project_context::factory::new(kit),
     };
-    // The testing feature exposes production dictionary wiring for standalone examples.
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let dictionaries = provider::dictionaries(kit);
+    let trees = provider::trees(kit);
     let words = dictionaries.clone();
-    let lookup = ryo_language::FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(ryo_language::WalkSelection {
-        instruments: kit.clone(),
-        project: dependencies,
-        worker: move |observer: Quiet| ryo_language::TextRoles {
+    let lookup = trees.lookup().clone();
+    let table = |kit| symbol_table::factory::new(provider::terms(kit), kit);
+    let selected = ryo_language::factory::new(kit, project, move |observer: Quiet| {
+        let elements = element_reads::factory::new(observer);
+        let symbols = table(observer);
+        let keys = keys::factory::new(observer);
+        TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: ryo_language::CellsService,
+            cells: provider::cells(observer),
             source: (),
             diagnostics: (),
-            relations: ryo_language::ExpansionRoles {
-                elements: ryo_language::ElementReadsService,
-                decoded: ryo_language::factory::new(observer.clone()).decoded(),
-                symbols: ryo_language::SymbolTableService,
-                names: ryo_language::NamesService,
-                builders: ryo_language::BuildersService,
-                expansion_marks: ryo_language::ExpansionMarksService,
-                shapes: ryo_language::ShapesService,
-                index: ryo_language::factory::new(observer).shapes(),
+            relations: ExpansionRoles {
+                names: names::factory::new(symbols.clone(), observer),
+                builders: builders::factory::new(observer, elements.clone(), symbols.clone()),
+                expansion_marks: expansion_marks::factory::new(observer, elements.clone()),
+                shapes: shapes::factory::new(observer, keys.clone()),
+                decoded: decoded::factory::new(observer),
+                index: keys,
+                elements,
+                symbols,
             },
-        },
-    })
-    .registration();
-    let provider = ryo_rust::factory::new(
-        kit.clone(),
+        }
+    });
+    let registrar = registrar::factory::new(token_words::factory::new(table(kit), kit), trees, kit);
+    let rust = ryo_rust::factory::new(
         selected,
         dictionaries,
-        &mut ryo_language::OrdinaryRegistration(ryo_language::SymbolTableService, trees),
+        provider::cells(kit),
+        provider::catalog(kit),
+        provider::description(kit),
+        &registrar,
     )?;
-    let path = "src/lib.rs".into();
-    assert_eq!(provider.walk().recognizes(path), Recognition::Reads);
+    fn owns_inputs<T: 'static>(_: &T) {}
+    owns_inputs(&rust);
+    let path = SourcePath::from("src/lib.rs");
+    assert_eq!(rust.as_ref().walk.recognizes(path), Recognition::Reads);
     Ok(())
 }
-
 ```

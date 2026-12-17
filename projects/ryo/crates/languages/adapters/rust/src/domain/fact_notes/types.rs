@@ -3,15 +3,6 @@
 use ryo_language::ByteSpan;
 use std::borrow::Cow;
 
-/// Whether the first segment of a path names a module of the repository.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Naming {
-    /// It does.
-    Known,
-    /// It names none.
-    Unknown,
-}
-
 /// A name or a path in the notes: borrowed from the file when the parse writes it, and the reader's own when it is read back.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct NoteName<'a>(pub Cow<'a, str>);

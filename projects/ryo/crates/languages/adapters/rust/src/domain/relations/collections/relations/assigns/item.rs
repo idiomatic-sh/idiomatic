@@ -1,7 +1,7 @@
 //! The `assigns` relation of the language: the string literal a single-name `let` binds, linked to the binding and the literal.
-use crate::domain::bindings::interface::WriteBindings;
+use crate::domain::bindings::interface::BindingsServicePort;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Assigns, AssignsRow, Dictionary, FillItem, Instruments, Rows};
+use ryo_language::Assigns;
 
 /// The reader implementing the `assigns` relation's rows.
 pub(super) struct AssignsItem<I, W> {
@@ -21,19 +21,10 @@ impl<I, W> AssignsItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: WriteBindings> FillItem for AssignsItem<I, W> {
-    type Instruments = I;
-    type File<'a> = FileParts<'a>;
-    type Relation = Assigns;
+ryo_language::fills! {
+    AssignsItem<I, W: BindingsServicePort> => Assigns,
+    file<'f>(FileParts<'f>) |file, _words, rows, _kit, owner| {
+        for row in owner.writer.assigns_rows(file) { rows.write(row); }
 
-    ryo_language::fills! {
-        method AssignsItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<AssignsRow>,
-        ) {
-            self.writer.assigns_rows(file.into(), rows);
-        }
     }
 }

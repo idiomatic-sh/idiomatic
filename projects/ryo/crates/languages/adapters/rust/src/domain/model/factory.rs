@@ -1,7 +1,8 @@
 //! Select the index reader for one worker.
 use super::interface::ModelServicePort;
 use super::service::ModelService;
-use ryo_language::{Instruments, Shapes};
+use ryo_language::Instruments;
+use ryo_language::author::concepts::shapes::interface::ShapesServicePort as Shapes;
 /// Share the reset operation with the line reader.
 pub(crate) fn new(
     instruments: impl Instruments,

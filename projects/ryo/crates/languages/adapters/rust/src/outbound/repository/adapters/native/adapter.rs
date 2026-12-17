@@ -9,7 +9,10 @@ use crate::domain::paths::types::{
 use crate::domain::rust_targets::types::WrittenPath;
 use crate::outbound::repository::interface::RepositoryOutboundPort;
 use crate::outbound::repository::types::{Entries, Looks};
-use ryo_language::{Bytes, Instruments, PointName, RootPath};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::RootPath;
 use std::path::{Component, Path, PathBuf};
 
 /// The `native` repository adapter.
@@ -114,64 +117,91 @@ impl<I: Instruments> RepositoryOutboundPort for RepositoryNativeAdapter<I> {
     }
 
     fn entries(&self, directory: &RepoPath) -> Entries {
-        let Ok(listing) = std::fs::read_dir(self.placed_under(directory)) else {
-            return Entries(Vec::new());
-        };
-        Entries(
-            listing
-                // An entry the system cannot list, or whose name is not text, is not in the listing, as the port's contract says.
-                .filter_map(|listed| {
-                    let Ok(entry) = listed else {
-                        return None;
-                    };
-                    let Ok(each) = schemas::entry_of(entry) else {
-                        return None;
-                    };
-                    Some(each)
-                })
-                .collect(),
+        self.kit.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RepositoryNativeAdapter.entries)
+            )),
+            || {
+                let Ok(listing) = std::fs::read_dir(self.placed_under(directory)) else {
+                    return Entries(Vec::new());
+                };
+                Entries(
+                    listing
+                        // An entry the system cannot list, or whose name is not text, is not in the listing, as the port's contract says.
+                        .filter_map(|listed| {
+                            let Ok(entry) = listed else {
+                                return None;
+                            };
+                            let Ok(each) = schemas::entry_of(entry) else {
+                                return None;
+                            };
+                            Some(each)
+                        })
+                        .collect(),
+                )
+            },
         )
     }
 
     fn above(&self, directory: &RepoPath, name: &EntryName) -> Looks {
-        Looks(
-            self.start(directory)
-                .ancestors()
-                .zip(0_u32..)
-                .map(|(each, height)| Look {
-                    height: Height(height),
-                    text: read(&each.join(&*name.0)),
-                })
-                .collect(),
+        self.kit.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RepositoryNativeAdapter.above)
+            )),
+            || {
+                Looks(
+                    self.start(directory)
+                        .ancestors()
+                        .zip(0_u32..)
+                        .map(|(each, height)| Look {
+                            height: Height(height),
+                            text: read(&each.join(&*name.0)),
+                        })
+                        .collect(),
+                )
+            },
         )
     }
 
     fn placed(&self, directory: &RepoPath, height: Height, written: &WrittenPath) -> Placement {
-        let start = self.start(directory);
-        let Some(base) = start
-            .ancestors()
-            .nth(usize::try_from(height.0).unwrap_or(usize::MAX))
-        else {
-            return Placement::Outside;
-        };
-        let Some(resolved) = normalize_lexical(&base.join(&*written.0)) else {
-            return Placement::Outside;
-        };
-        let Some(root) = normalize_lexical(&self.absolute()) else {
-            return Placement::Outside;
-        };
-        resolved
-            .strip_prefix(&root)
-            .map_or(Placement::Outside, |inside| {
-                // Joined by `/` on every platform: a repository path is the same record everywhere.
-                Placement::Inside(RepoPath(
-                    inside
-                        .components()
-                        .map(|part| part.as_os_str().to_string_lossy())
-                        .collect::<Vec<_>>()
-                        .join(SEPARATOR)
-                        .into(),
-                ))
-            })
+        self.kit.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(RepositoryNativeAdapter.placed)
+            )),
+            || {
+                let start = self.start(directory);
+                let Some(base) = start
+                    .ancestors()
+                    .nth(usize::try_from(height.0).unwrap_or(usize::MAX))
+                else {
+                    return Placement::Outside;
+                };
+                let Some(resolved) = normalize_lexical(&base.join(&*written.0)) else {
+                    return Placement::Outside;
+                };
+                let Some(root) = normalize_lexical(&self.absolute()) else {
+                    return Placement::Outside;
+                };
+                resolved
+                    .strip_prefix(&root)
+                    .map_or(Placement::Outside, |inside| {
+                        // Joined by `/` on every platform: a repository path is the same record everywhere.
+                        Placement::Inside(RepoPath(
+                            inside
+                                .components()
+                                .map(|part| part.as_os_str().to_string_lossy())
+                                .collect::<Vec<_>>()
+                                .join(SEPARATOR)
+                                .into(),
+                        ))
+                    })
+            },
+        )
     }
 }

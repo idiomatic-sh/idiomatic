@@ -3,9 +3,10 @@ use super::interface::ManifestsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{
-    FilesServicePort, ManifestName, PrimaryFileRole, ProjectInputsServicePort as _, SourcePath,
-};
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::SourcePath;
 
 /// Treat even Cargo manifests as source to prove the caller chooses classification.
 struct SourceOnly;
@@ -54,13 +55,13 @@ fn check(service: &impl ManifestsServicePort, expected: PrimaryFileRole) {
 }
 
 fn subject(path: Input) -> Value {
-    let files = ryo_language::factory::new(QuietKit).files();
+    let files = ryo_language::author::concepts::files::factory::new(QuietKit);
     super::factory::new(QuietKit, files).primary_role(SourcePath::from(path))
 }
 
 #[test]
 fn succeeds() {
-    let files = ryo_language::factory::new(QuietKit).files();
+    let files = ryo_language::author::concepts::files::factory::new(QuietKit);
     check(
         &super::factory::new(QuietKit, files),
         PrimaryFileRole::Configuration,

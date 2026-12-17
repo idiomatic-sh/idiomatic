@@ -1,7 +1,10 @@
 //! The text and the kinds the `ra_ap_syntax` adapter's code uses.
 
 use ra_ap_syntax::SyntaxKind;
-use ryo_language::{DeclaredColumn, NameRef, SegmentSeparator, Spelling};
+use ryo_language::NameRef;
+use ryo_language::connection::concepts::vocabulary::types::DeclaredColumn;
+use ryo_language::connection::concepts::vocabulary::types::SegmentSeparator;
+use ryo_language::connection::concepts::vocabulary::types::Spelling;
 
 /// Catalog columns whose identifier spellings are guaranteed to appear verbatim in Rust's token words
 /// (preserving raw identifier `r#` prefixes; `string-literal.value` is excluded because Rust stores

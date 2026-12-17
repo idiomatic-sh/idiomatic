@@ -1,7 +1,7 @@
 //! What the files of the machine give, which the language does not control, and its checked conversion into the port's own types: a
 //! name or a text that is not text is refused.
 
-use ryo_language::Bytes;
+use ryo_language::author::types::Bytes;
 use std::fs::DirEntry;
 
 use crate::domain::paths::types::Entry;

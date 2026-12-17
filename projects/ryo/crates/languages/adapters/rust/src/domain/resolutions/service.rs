@@ -1,59 +1,55 @@
 //! Resolve unqualified type names in the current file.
-use super::interface::ResolutionsServicePort;
-use crate::domain::declarations::interface::Declarations;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{FileParts, VisitScope};
+use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::VisitScope;
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::ReferencesServicePort;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
-use crate::domain::syntax::{service as syntax, types as syntax_types};
-use ryo_language::{
-    ByteSpan, Cells, Dictionary, ElementReads, Instruments, NodeId, PointName, Position,
-    ResolvesRow, Symbol, Tree,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::NodeId;
 
-/// What holds the element at `at`: the nearest item it is written in, else the file.
-#[must_use = "discarding the returned value drops computed data"]
-fn holder(tree: &Tree<'_>, at: Position) -> Position {
-    syntax::ancestors(tree, at)
-        .find(|each| {
-            matches!(
-                syntax::kind(tree, *each),
-                Kind::Node(
-                    Node::Struct
-                        | Node::Enum
-                        | Node::Union
-                        | Node::TypeAlias
-                        | Node::Fn
-                        | Node::Trait
-                        | Node::Impl
-                        | Node::Const
-                        | Node::Static
-                )
-            )
-        })
-        .unwrap_or(Position::from(0))
-}
-
-/// Reads resolves rows for one requested file.
-#[derive(Debug)]
-pub(super) struct ResolutionsService<I, V, E, C, P, D> {
-    /// Kit selected when linking the provider.
+use super::interface::ResolutionsServicePort;
+use crate::domain::declarations::interface::DeclarationsServicePort;
+use crate::domain::navigation::interface::NavigationServicePort;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ResolvesRow;
+use ryo_language::Symbol;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
+/// Rust resolutions and their worker-bound policies.
+#[derive(Clone)]
+pub(super) struct ResolutionsService<I, V, E, C, P, D, A> {
+    /// Worker recorder.
     instruments: I,
-    /// Walked file traversal and cell conversion.
+    /// Visited file and symbol access.
     view: V,
-    /// Read visited syntax elements.
+    /// Typed syntax element reader.
     elements: E,
-    /// Encode node identifiers.
+    /// Catalog cell encoder.
     cells: C,
-    /// Shared path reader.
+    /// Resolve name references.
     references: P,
-    /// Companion reader for binding lookup.
+    /// Rust declaration semantics.
     declarations: D,
+    /// Syntax navigation selected by the worker.
+    navigation: A,
 }
-
-impl<I: Instruments, V, E, C, P, D> ResolutionsService<I, V, E, C, P, D> {
-    /// Bind the worker kit and file access once.
+impl<
+    I: Instruments,
+    V: FileViewServicePort,
+    E: ElementReads,
+    C: Cells,
+    P: ReferencesServicePort,
+    D: DeclarationsServicePort,
+    A: NavigationServicePort,
+> ResolutionsService<I, V, E, C, P, D, A>
+{
+    /// Bind the worker's reader dependencies once.
     pub(super) const fn new(
         instruments: I,
         view: V,
@@ -61,6 +57,7 @@ impl<I: Instruments, V, E, C, P, D> ResolutionsService<I, V, E, C, P, D> {
         cells: C,
         references: P,
         declarations: D,
+        navigation: A,
     ) -> Self {
         Self {
             instruments,
@@ -69,19 +66,44 @@ impl<I: Instruments, V, E, C, P, D> ResolutionsService<I, V, E, C, P, D> {
             cells,
             references,
             declarations,
+            navigation,
         }
     }
 }
-
 impl<
     I: Instruments,
     V: FileViewServicePort,
     E: ElementReads,
     C: Cells,
     P: ReferencesServicePort,
-    D: Declarations,
-> ResolutionsServicePort for ResolutionsService<I, V, E, C, P, D>
+    D: DeclarationsServicePort,
+    A: NavigationServicePort,
+> ResolutionsServicePort for ResolutionsService<I, V, E, C, P, D, A>
 {
+    fn holder(&self, tree: &Tree<'_>, at: Position) -> NodeId {
+        self.cells.node_id(
+            tree.file,
+            self.navigation
+                .ancestors(tree, at)
+                .find(|each| {
+                    matches!(
+                        self.navigation.kind(tree, *each),
+                        Kind::Node(
+                            Node::Struct
+                                | Node::Enum
+                                | Node::Union
+                                | Node::TypeAlias
+                                | Node::Fn
+                                | Node::Trait
+                                | Node::Impl
+                                | Node::Const
+                                | Node::Static
+                        )
+                    )
+                })
+                .unwrap_or(Position::from(0)),
+        )
+    }
     fn resolves_rows(
         &self,
         file: FileParts<'_>,
@@ -111,40 +133,39 @@ impl<
                     definition: self.cells.node_id(tree.file, definition),
                     file: tree.file,
                     span: ByteSpan {
-                        start: syntax::start(&tree, at),
-                        end: syntax::end(&tree, at),
+                        start: self.navigation.start(&tree, at),
+                        end: self.navigation.end(&tree, at),
                     },
                 })
             })
     }
-
     fn plain_type_name(&self, tree: &Tree<'_>, at: Position) -> Option<Symbol> {
-        let path = syntax::child(tree, at, Kind::Node(Node::Path))?;
+        let path = self.navigation.child(tree, at, Kind::Node(Node::Path))?;
         let mut parts = self.references.segments(tree, path);
         let name = parts.next()?;
         parts.next().is_none().then_some(name)
     }
-
     fn binding_of(&self, tree: &Tree<'_>, at: Position, name: Symbol) -> Option<Position> {
-        syntax::ancestors(tree, at).find_map(|scope| {
+        self.navigation.ancestors(tree, at).find_map(|scope| {
             let named = |item: Position| {
-                syntax::child(tree, item, Kind::Node(Node::Name))
-                    .and_then(|each| syntax::name_text(tree, each))
+                self.navigation
+                    .child(tree, item, Kind::Node(Node::Name))
+                    .and_then(|each| self.navigation.name_text(tree, each))
                     == Some(name)
             };
-            match syntax::kind(tree, scope) {
+            match self.navigation.kind(tree, scope) {
                 Kind::Node(Node::SourceFile | Node::ItemList | Node::StmtList) => self
                     .elements
                     .children(tree.elements, scope)
-                    .find_map(|item| match syntax::kind(tree, item) {
+                    .find_map(|item| match self.navigation.kind(tree, item) {
                         Kind::Node(
                             Node::Struct | Node::Enum | Node::Union | Node::TypeAlias | Node::Trait,
                         ) => named(item).then_some(item),
                         Kind::Node(Node::Use) => (u32::from(item) + 1
-                            ..=u32::from(syntax::last_descendant(tree, item)))
+                            ..=u32::from(self.navigation.last_descendant(tree, item)))
                             .map(Position::from)
                             .find(|each| {
-                                syntax::kind(tree, *each) == Kind::Node(Node::UseTree)
+                                self.navigation.kind(tree, *each) == Kind::Node(Node::UseTree)
                                     && self
                                         .declarations
                                         .imported(tree, *each)
@@ -161,17 +182,16 @@ impl<
                     | Node::TypeAlias
                     | Node::Impl,
                 ) => {
-                    let list = syntax::child(tree, scope, Kind::Node(Node::GenericParamList))?;
+                    let list =
+                        self.navigation
+                            .child(tree, scope, Kind::Node(Node::GenericParamList))?;
                     self.elements.children(tree.elements, list).find(|each| {
-                        syntax::kind(tree, *each) == Kind::Node(Node::TypeParam) && named(*each)
+                        self.navigation.kind(tree, *each) == Kind::Node(Node::TypeParam)
+                            && named(*each)
                     })
                 }
                 Kind::Node(_) | Kind::Token(_) | Kind::Extra(_) => None,
             }
         })
-    }
-
-    fn holder(&self, tree: &Tree<'_>, at: Position) -> NodeId {
-        self.cells.node_id(tree.file, holder(tree, at))
     }
 }

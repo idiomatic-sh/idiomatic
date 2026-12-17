@@ -50,3 +50,17 @@ operation = "fill.reference"
 point = "symbols.intern"
 calls = 8
 counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 8
+counts = {}
+
+[[points]]
+operation = "fill.reference"
+point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+# Six single-segment references and two two-segment paths.
+calls = 10
+counts = {}

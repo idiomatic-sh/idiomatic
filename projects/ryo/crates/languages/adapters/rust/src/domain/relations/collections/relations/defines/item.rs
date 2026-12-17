@@ -1,7 +1,7 @@
 //! The `defines` relation of the language: every name a file declares or brings in, its refinement under its shared kind.
-use crate::domain::declarations::interface::WriteDeclarations;
+use crate::domain::declarations::interface::DeclarationsServicePort;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Defines, DefinesRow, Dictionary, FillItem, Instruments, Rows};
+use ryo_language::Defines;
 
 /// The reader implementing the `defines` relation's rows.
 pub(super) struct DefinesItem<I, W> {
@@ -21,19 +21,10 @@ impl<I, W> DefinesItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: WriteDeclarations> FillItem for DefinesItem<I, W> {
-    type Instruments = I;
-    type File<'a> = FileParts<'a>;
-    type Relation = Defines;
+ryo_language::fills! {
+    DefinesItem<I, W: DeclarationsServicePort> => Defines,
+    file<'f>(FileParts<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.writer.defines_rows(file,words) { match row {Ok(value)=>rows.write(value),Err(problem)=>rows.partial(problem.reason,problem.missing)} }
 
-    ryo_language::fills! {
-        method DefinesItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<DefinesRow>,
-        ) {
-            self.writer.defines_rows(file.into(), words, rows);
-        }
     }
 }

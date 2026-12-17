@@ -8,12 +8,8 @@ pub(crate) mod consulted_test;
 pub(crate) mod contract;
 pub(crate) mod contracts;
 pub(crate) mod decode;
-mod invalid_manifest;
 pub(crate) mod kinds;
-#[cfg(test)]
 pub(crate) mod manifest;
-mod packages;
-mod patched;
 pub(crate) mod project;
 #[cfg(test)]
 pub(crate) mod reading;
@@ -25,11 +21,7 @@ pub(crate) fn expected() -> Fixtures {
     Fixtures {
         kinds: kinds::shown(),
         relations: stated_relations(),
-        manifests: vec![
-            invalid_manifest::expected(),
-            packages::expected(),
-            patched::expected(),
-        ],
+        manifests: manifest::expected(),
         shape: Some(Shape::Walk(library::walk())),
         oracle: Some(library::oracle()),
         unfilled: stated_unfilled(),

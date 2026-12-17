@@ -1,16 +1,14 @@
 //! Unit tests for the `conditions` domain service.
-use super::interface::{Batch as _, Conditions as _};
-use super::service::ConditionsService;
-use super::types::{PlatformBatch, PlatformCondition};
+use super::interface::ConditionsServicePort;
+use super::types::PlatformCondition;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::Asked;
 use crate::domain::rust_targets::types::Platform;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::project::RestrictedPaths;
 
-/// Scenarios exercising `ConditionsService`.
+/// Scenarios exercising `crate::factory::platform_batch(QuietKit)`.
 #[derive(Clone, Copy)]
 enum Scenario {
     /// Returns the unconditional platform condition (empty text).
@@ -55,18 +53,20 @@ fn subject(scenario: Scenario) -> &'static str {
             let _new = pending.wanted.insert(other.clone());
             let mut restricted = Asked::default();
             let _added = restricted.wanted.insert(other.clone());
-            PlatformBatch::new(RestrictedPaths(PathsService), QuietKit)
-                .resolve(&mut restricted, |_| {
-                    panic!("restricted paths discard platform requests")
-                });
+            let policy = super::factory::new(
+                RestrictedPaths(crate::domain::paths::factory::new(QuietKit)),
+                QuietKit,
+            );
+            assert!(policy.pending(&mut restricted).is_empty());
             assert!(restricted.wanted.is_empty() && restricted.seen.is_empty());
             let mut calls = 0_usize;
             let batch = crate::factory::platform_batch(QuietKit);
             for _ in 0..2 {
-                batch.resolve(&mut pending, |platform| {
+                for platform in batch.pending(&mut pending) {
                     calls += 1;
-                    PlatformCondition(platform.0.clone())
-                });
+                    let answer = PlatformCondition(platform.0.clone());
+                    let _answer = pending.seen.insert(platform, answer);
+                }
             }
             if calls == 1
                 && pending.wanted.is_empty()
@@ -79,13 +79,19 @@ fn subject(scenario: Scenario) -> &'static str {
             }
         }
         Scenario::Unconditional => {
-            let cond = ConditionsService.unconditional();
+            let cond = crate::factory::platform_batch(QuietKit).unconditional();
             Box::leak(cond.0.into_string().into_boxed_str())
         }
     }
 }
 
+fn check(service: &impl ConditionsServicePort) {
+    assert_eq!(&*service.unconditional().0, "");
+}
+
 #[test]
 fn succeeds() {
+    let service = super::factory::new(crate::domain::paths::factory::new(QuietKit), QuietKit);
+    check(&service);
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

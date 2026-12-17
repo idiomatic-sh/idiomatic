@@ -50,3 +50,10 @@ operation = "fill.syntax_error"
 point = "ryo_rust::domain::syntax_rows::service::SyntaxRowsService.syntax_error_rows"
 calls = 1
 counts = {}
+
+[[points]]
+operation = "fill.syntax_error"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 3
+counts = {}

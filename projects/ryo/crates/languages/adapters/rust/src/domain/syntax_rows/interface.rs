@@ -1,6 +1,8 @@
 //! Row extraction from a parsed Rust file.
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{CommentRow, Dictionary, SyntaxErrorRow};
+use ryo_language::CommentRow;
+use ryo_language::Dictionary;
+use ryo_language::SyntaxErrorRow;
 
 /// Read the comments and parser diagnostics preserved in the original source.
 pub(crate) trait SyntaxRowsServicePort {

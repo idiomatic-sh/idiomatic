@@ -1,12 +1,19 @@
 //! What every `repository` adapter must pass.
+
 use super::super::interface::RepositoryOutboundPort;
 use crate::cases;
-use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
-use crate::domain::paths::types::{
-    Entry, EntryKind, EntryName, Height, Look, Placement, RepoPath, Section,
-};
+use crate::cases::Case;
+use crate::cases::CaseName;
+use crate::cases::Expect;
+use crate::cases::Word;
+use crate::domain::paths::types::Entry;
+use crate::domain::paths::types::EntryKind;
+use crate::domain::paths::types::EntryName;
+use crate::domain::paths::types::Height;
+use crate::domain::paths::types::Look;
+use crate::domain::paths::types::Placement;
+use crate::domain::paths::types::RepoPath;
+use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
 
 /// The files the contract's repository holds: the path and the text of each.
@@ -94,9 +101,10 @@ fn shown(adapter: &impl RepositoryOutboundPort, scenario: Scenario) -> &'static 
             Placement::Inside(path) => path.to_string(),
             Placement::Outside => "outside".to_owned(),
         },
-        Scenario::Text(path) => PathsService
-            .present(adapter.text(&RepoPath(path.into())))
-            .map_or_else(String::new, |text| text.to_string()),
+        Scenario::Text(path) => match adapter.text(&RepoPath(path.into())) {
+            Section::Absent => String::new(),
+            Section::Present(text) => text.to_string(),
+        },
         Scenario::Entries(directory) => {
             let mut names: Vec<String> = adapter
                 .entries(&RepoPath(directory.into()))
@@ -138,5 +146,16 @@ pub(crate) fn check(adapter: &impl RepositoryOutboundPort) {
     cases::run(CASES, Word::Succeeds, |scenario| {
         Ok(shown(adapter, scenario))
     });
+    let path = adapter.placed(
+        &RepoPath("app".into()),
+        Height(0),
+        &WrittenPath(r"src\lib.rs".into()),
+    );
+    let expected = if cfg!(windows) {
+        "app/src/lib.rs"
+    } else {
+        r"app/src\lib.rs"
+    };
+    assert_eq!(path, Placement::Inside(RepoPath(expected.into())));
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }

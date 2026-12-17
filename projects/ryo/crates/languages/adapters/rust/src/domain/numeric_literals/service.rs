@@ -8,10 +8,20 @@ use crate::domain::syntax::constants::{NUMBER_UNREAD, NUMERIC_KIND, NUMERIC_VALU
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Cells, Decoded, DecodedText, Dictionary, ElementReads, Flag, FloatBits, Instruments,
-    NameText, NumericLiteralRow, PointName, ReportText, Tree,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NumericLiteralRow;
+use ryo_language::PointName;
+use ryo_language::ReportText;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::author::concepts::decoded::types::DecodedText;
+use ryo_language::author::concepts::decoded::types::FloatBits;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
 
 /// Reads Rust numbers with the worker's syntax and symbol services.
 #[derive(Debug)]

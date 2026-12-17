@@ -1,7 +1,8 @@
 //! The `static_import` relation of the language: each name a `use` brings into scope, by the path it imports.
 use crate::domain::file_view::types::FileParts;
 use crate::domain::imports::interface::ImportsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, Rows, StaticImport, StaticImportRow};
+
+use ryo_language::StaticImport;
 
 /// The reader implementing the `static_import` relation's rows.
 pub(super) struct StaticImportItem<I, W> {
@@ -21,19 +22,10 @@ impl<I, W> StaticImportItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: ImportsServicePort> FillItem for StaticImportItem<I, W> {
-    type Instruments = I;
-    type File<'a> = FileParts<'a>;
-    type Relation = StaticImport;
+ryo_language::fills! {
+    StaticImportItem<I, W: ImportsServicePort> => StaticImport,
+    file<'f>(FileParts<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.writer.static_import_rows(file.into(), words) { rows.write(row); }
 
-    ryo_language::fills! {
-        method StaticImportItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<StaticImportRow>,
-        ) {
-            for row in self.writer.static_import_rows(file.into(), words) { rows.write(row); }
-        }
     }
 }

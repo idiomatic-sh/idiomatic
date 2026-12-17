@@ -50,3 +50,17 @@ operation = "fill.decorates"
 point = "symbols.intern"
 calls = 12
 counts = {}
+
+[[points]]
+operation = "fill.decorates"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 6
+counts = {}
+
+[[points]]
+operation = "fill.decorates"
+point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+# inline, derive, serde, allow and path use a path segment. cfg has its own token.
+calls = 5
+counts = {}

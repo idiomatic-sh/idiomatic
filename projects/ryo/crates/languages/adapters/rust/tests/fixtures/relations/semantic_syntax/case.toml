@@ -13,7 +13,7 @@ roles = ["expected"]
 sha256 = "b9682eaabc7ca46dd18331e6ee6a3c5f80f8d69b137eac4aae3fc04ddfc593f0"
 
 [components]
-"ra.expand_arguments" = "src/outbound/syntax/adapters/ra_ap_syntax/arguments/service.rs"
+"ra.expand_arguments" = "src/outbound/syntax/adapters/ra_ap_syntax/passes/arguments.rs"
 
 [operations]
 "ra.expand_arguments" = 1
@@ -22,10 +22,10 @@ sha256 = "b9682eaabc7ca46dd18331e6ee6a3c5f80f8d69b137eac4aae3fc04ddfc593f0"
 "ra.expand_arguments" = ["decoded-rows"]
 
 [entry_clocks]
-"ra.expand_arguments" = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::arguments::service::RustPasses.expand_arguments"
+"ra.expand_arguments" = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::passes::arguments::RustPassesReader.expand_arguments"
 
 [[points]]
 operation = "ra.expand_arguments"
-point = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::arguments::service::RustPasses.expand_arguments"
+point = "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::passes::arguments::RustPassesReader.expand_arguments"
 calls = 1
 counts = {}

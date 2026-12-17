@@ -1,15 +1,51 @@
 //! Verifies that the instrumented provider enters and leaves
 //! every Rust point in pairs.
 use super::contract;
-use super::contract::FixtureLanguage;
-use super::tables_fake::{Collect, ColumnSink};
-use ryo_language::{
-    ByteSlice, Bytes, Catalog as _, CatalogService, Element, FactAnswer, FieldCode, FieldRequest,
-    FileColumns, FileId, FilePath, FillExtent, GivenProjectInventory, Instruments, LanguageNaming,
-    ManifestFile, ManifestText, MeasurementCount, NoteRequest, NumberedReader, ObservedEntries,
-    OutcomeName, PointName, PrimaryFileRole, ProjectFileRows, ProjectRequest, ProjectSearchScope,
-    Relation, Repository, RootPath, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
-};
+use super::contract::QuietKit;
+use super::observe::Observe as _;
+use super::tables_fake::CheckFile;
+use super::tables_fake::ColumnSink;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellsServicePort;
+use ryo_language::Element;
+use ryo_language::FieldCode;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::project_rows::types::Delivery;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_language::connection::concepts::walk_engine::interface::NumberedReaderServicePort as NumberedReader;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as _;
+use ryo_provider_fixtures::Collect;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 
@@ -158,7 +194,7 @@ fn check_declined_walk_balanced<R>(
     log: &PointLog,
 ) -> Result<(), String>
 where
-    R: NumberedReader + ?Sized,
+    R: NumberedReader,
 {
     let bad_visit = VisitRequest {
         request: WalkRequest {
@@ -190,7 +226,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let linked = contract::provider(log.clone())
         .map_err(|err| format!("ryo_rust::factory::new failed: {err}"))?;
 
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     // Project path lookup uses binary search. Walk files in the same sorted order.
@@ -247,7 +283,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
         text: ManifestText::from(manifest_text.to_owned()),
     }];
     let files = project_files(&sources);
-    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
+    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(ByteSlice::from).collect();
     let wanted = [
         Relation::SourceDependency,
         Relation::FilePackage,
@@ -266,13 +302,15 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     };
     check_project_selection(req)?;
     let mut proj_symbols = Symbols::default();
-    let mut rows = ProjectFileRows::new();
-    let mut out = Collect::default();
+    let mut rows = ProjectFileRows::default();
+    let mut out = ryo_provider_fixtures::collect(log.clone());
     let resolved = linked
-        .project()
+        .as_ref()
+        .project
+        .as_ref()
         .project(&req, &mut proj_symbols, &mut rows)
         .map_err(|err| format!("project spread failed: {err}"))?;
-    rows.drain_into(&mut out);
+    let Delivery = Delivery::from((&mut rows, &mut out));
     assert!(
         resolved.refused.is_empty(),
         "demo workspace manifest must not be refused: {:?}",
@@ -282,7 +320,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     assert_project_link(&out);
     let events = log.snapshot()?;
     assert_all_points_paired(&events);
-    check_declined_walk_balanced(&mut *reader, &mut symbols, &log)?;
+    check_declined_walk_balanced(&mut reader, &mut symbols, &log)?;
     Ok(())
 }
 
@@ -313,8 +351,12 @@ fn check_reference_batches() -> Result<(), String> {
     check_writer_batches(
         writers,
         [
-            ("#[inline] fn run() { f(x); y.g(z); }", [5, 2, 3, 1]),
-            ("fn run() {}", [0; 4]),
+            (
+                "#[inline] fn run() { f(x); y.g(z); }",
+                [5, 2, 3, 1],
+                [5, 1, 4, 1],
+            ),
+            ("fn run() {}", [0; 4], [0; 4]),
         ],
     )
 }
@@ -322,21 +364,23 @@ fn check_reference_batches() -> Result<(), String> {
 /// Compare repeated rows and the exact nested owner sequence on both inputs.
 fn check_writer_batches<const N: usize>(
     writers: [(Relation, &'static str, &'static str); N],
-    cases: [(&str, [usize; N]); 2],
+    cases: [(&str, [usize; N], [usize; N]); 2],
 ) -> Result<(), String> {
-    check_writer_cases(writers, cases.map(|(source, counts)| (source, counts, 0)))
+    check_writer_cases(
+        writers,
+        cases.map(|(source, counts, tokens)| (source, counts, tokens, 0)),
+    )
 }
 
 /// Include the expected cold implementation index builds for each source.
 fn check_writer_cases<const N: usize, const M: usize>(
     writers: [(Relation, &'static str, &'static str); N],
-    cases: [(&str, [usize; N], usize); M],
+    cases: [(&str, [usize; N], [usize; N], usize); M],
 ) -> Result<(), String> {
     const INDEX: &str = "ryo_rust::domain::implementations::service::ImplementationNames.index";
-    const TOKEN: &str = "ryo_language::author::concepts::element_reads::service::FirstTokenService.first_token_text";
-    const NOTE: &str =
-        "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note";
-    for (source, counts, builds) in cases {
+    const TOKEN: &str = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text";
+    const NOTE: &str = "ryo_language::author::concepts::notes::service::NotesService.set_note";
+    for (source, counts, tokens, builds) in cases {
         let log = PointLog::default();
         let linked =
             contract::provider(log.clone()).map_err(|err| format!("writer link: {err}"))?;
@@ -351,39 +395,23 @@ fn check_writer_cases<const N: usize, const M: usize>(
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        linked
-            .walk()
-            .open()
-            .visit(request, &mut Symbols::default(), &mut |file, _| {
-                for ((relation, _, _), count) in writers.into_iter().zip(counts) {
-                    let demand = contract::all_columns(CatalogService.kinds(relation).len());
-                    let mut first = ColumnSink::default();
-                    let mut again = ColumnSink::default();
-                    for sink in [&mut first, &mut again] {
-                        let answer = file.facts.fill(relation, &demand, file.fact_words, sink);
-                        assert_eq!(
-                            answer,
-                            FactAnswer::Answered(FillExtent::Asked),
-                            "{relation:?}"
-                        );
-                    }
-                    assert_eq!(
-                        first.columns.first().map_or(0, Vec::len),
-                        count,
-                        "{relation:?}"
-                    );
-                    assert_eq!(first.columns, again.columns, "repeated {relation:?}");
-                }
-            })
-            .map_err(|err| format!("writer walk failed: {err:?}"))?;
+        super::tables_fake::check_file(
+            &mut linked.as_ref().walk.open(),
+            request,
+            &mut Symbols::default(),
+            Writers { writers, counts },
+        )
+        .map_err(|err| format!("writer walk failed: {err:?}"))?;
         let actual = log.selected(0, |name| {
-            matches!(name, FILE_VIEW | INDEX | NOTE | TOKEN | REFINEMENT)
+            matches!(name, FILE_VIEW | INDEX | NOTE | REFINEMENT)
+                || name == TOKEN
                 || writers
                     .iter()
                     .any(|(_, item, point)| name == *item || name == *point)
         })?;
         let mut expected = Vec::new();
-        for ((relation, item, point), count) in writers.into_iter().zip(counts) {
+        for (((relation, item, point), count), reads) in writers.into_iter().zip(counts).zip(tokens)
+        {
             for attempt in 0..2 {
                 expected.extend([
                     Event::Enter(FILE_VIEW),
@@ -395,10 +423,8 @@ fn check_writer_cases<const N: usize, const M: usize>(
                         expected.extend([Event::Enter(REFINEMENT), Event::Leave(REFINEMENT, 0)]);
                     }
                 }
-                if relation == Relation::Function {
-                    for _ in 0..count {
-                        expected.extend([Event::Enter(TOKEN), Event::Leave(TOKEN, 0)]);
-                    }
+                for _ in 0..reads {
+                    expected.extend([Event::Enter(TOKEN), Event::Leave(TOKEN, 0)]);
                 }
                 // Only the first inheritance fill indexes the fixture's single struct.
                 if relation == Relation::Inherits && attempt < builds {
@@ -451,8 +477,9 @@ fn check_declaration_batches() -> Result<(), String> {
             (
                 "#[inline] pub fn run(x: T) {} struct T; use a::{b,c};",
                 [1, 1, 2, 1],
+                [0, 0, 8, 1],
             ),
-            ("fn run() {}", [0; 4]),
+            ("fn run() {}", [0; 4], [0; 4]),
         ],
     )
 }
@@ -474,8 +501,12 @@ fn check_literal_batches() -> Result<(), String> {
     check_writer_batches(
         writers,
         [
-            (r#"fn run() { consume(123, 4.5, "ok", ""); }"#, [2, 2]),
-            ("fn run() {}", [0; 2]),
+            (
+                r#"fn run() { consume(123, 4.5, "ok", ""); }"#,
+                [2, 2],
+                [0; 2],
+            ),
+            ("fn run() {}", [0; 2], [0; 2]),
         ],
     )
 }
@@ -496,7 +527,10 @@ fn check_scope_batches() -> Result<(), String> {
     ];
     check_writer_batches(
         writers,
-        [("mod demo { fn run() {} }", [3, 1]), ("", [1, 0])],
+        [
+            ("mod demo { fn run() {} }", [3, 1], [0, 1]),
+            ("", [1, 0], [0; 2]),
+        ],
     )
 }
 
@@ -522,8 +556,12 @@ fn check_binding_batches() -> Result<(), String> {
     check_writer_batches(
         writers,
         [
-            (r#"fn f(a: T, b: T) { let x: T = "one"; }"#, [2, 3, 1]),
-            ("", [0, 0, 0]),
+            (
+                r#"fn f(a: T, b: T) { let x: T = "one"; }"#,
+                [2, 3, 1],
+                [0; 3],
+            ),
+            ("", [0, 0, 0], [0; 3]),
         ],
     )
 }
@@ -548,11 +586,12 @@ fn check_definition_batches() -> Result<(), String> {
             (
                 "trait Parent {} trait Child: Parent {} struct S; impl Parent for S {}",
                 [4, 2],
+                [0, 3],
                 1,
             ),
-            ("struct S; impl S {}", [2, 0], 0),
-            ("struct S;", [1, 0], 0),
-            ("", [0, 0], 0),
+            ("struct S; impl S {}", [2, 0], [0; 2], 0),
+            ("struct S;", [1, 0], [0; 2], 0),
+            ("", [0, 0], [0; 2], 0),
         ],
     )
 }
@@ -592,8 +631,8 @@ fn check_direct_readers() -> Result<(), String> {
         ),
     ];
     let log = PointLog::default();
-    let linked = FixtureLanguage::linked(log.clone())
-        .map_err(|error| format!("link direct readers: {error}"))?;
+    let linked =
+        contract::provider(log.clone()).map_err(|error| format!("link direct readers: {error}"))?;
     let fixtures = super::relations::catalog_fixtures();
     for (relation, shown, source, item, child) in cases {
         let offset = log.snapshot()?.len();
@@ -608,7 +647,7 @@ fn check_direct_readers() -> Result<(), String> {
             .iter()
             .find(|case| case.relation == relation)
             .ok_or_else(|| format!("no typed fixture for {relation:?}"))?;
-        assert_eq!(rows, fixture.expected.rows, "{relation:?}");
+        assert_eq!(rows, fixture.expected.reading, "{relation:?}");
         let actual = log.selected(offset, |name| {
             matches!(name, FILE_VIEW | SHAPES | LINES) || name.ends_with("Item.fill")
         })?;
@@ -635,13 +674,13 @@ fn check_relation_writers() -> Result<(), String> {
 /// One worker reuses its buffers across files but builds the line index only on the first request.
 fn check_line_index_lifetime() -> Result<(), String> {
     const ADOPT: &str =
-        "ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService.adopt";
+        "ryo_language::author::concepts::expansion_marks::service::ExpansionMarksService.adopt";
     const INDEX: &str = "ryo_rust::domain::model::service::RustLineIndex.line_starts";
     const ITEM: &str = "ryo_rust::domain::relations::collections::relations::source_location::item::SourceLocationItem.fill";
     let log = PointLog::default();
     let linked =
         contract::provider(log.clone()).map_err(|err| format!("line reader link: {err}"))?;
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     let mut expected = Vec::new();
@@ -662,25 +701,7 @@ fn check_line_index_lifetime() -> Result<(), String> {
             notes: NoteRequest::Unwanted,
             words: WordRequest::Unwanted,
         };
-        reader
-            .visit(request, &mut symbols, &mut |file, _| {
-                let demand = contract::all_columns(CatalogService.kinds(relation).len());
-                let mut first = ColumnSink::default();
-                let mut repeated = ColumnSink::default();
-                for sink in [&mut first, &mut repeated] {
-                    let answer = file.facts.fill(relation, &demand, file.fact_words, sink);
-                    assert_eq!(
-                        answer,
-                        FactAnswer::Answered(FillExtent::Asked),
-                        "{relation:?}"
-                    );
-                }
-                assert!(
-                    first.columns.first().is_some_and(|rows| !rows.is_empty()),
-                    "empty {relation:?}"
-                );
-                assert_eq!(first.columns, repeated.columns, "repeated {relation:?}");
-            })
+        super::tables_fake::check_file(&mut reader, request, &mut symbols, Repeat { relation })
             .map_err(|err| format!("line index walk: {err:?}"))?;
         // Three hydrated hosts on the first request only, including the nested macro.
         if id == 4 {
@@ -724,50 +745,50 @@ fn project_files(sources: &[(&str, &[u8])]) -> Vec<FilePath> {
 }
 
 /// The import and call in src/a.rs target src/b.rs in the sorted file table.
-fn assert_project_link(out: &Collect) {
-    let links = out.rows.get(&Relation::SourceDependency);
+fn assert_project_link(out: &Collect<impl CellsServicePort>) {
+    let links = out.rows().get(&Relation::SourceDependency);
     assert!(
         links.is_some_and(|rows| !rows.is_empty() && rows.iter().all(|row| row.starts_with(&[1, 2]))),
         "expected a link from src/a.rs to src/b.rs, got {links:?}"
     );
 }
 
-/// An absent manifest stops before linking demand is inspected. A package-only read skips the link index.
+/// An absent manifest skips linking demand. Otherwise validate demand before workspace discovery.
 fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
     const ROOTS: &str = "ryo_rust::domain::rust_targets::service::TargetBatch.visit_roots";
     const EXTERNS: &str = "ryo_rust::domain::dependencies::service::DependencyBatch.visit_externs";
     const LOCATED: &str = "ryo_rust::domain::link_state::service::LinkStateService.located_of";
-    const CONDITIONS: &str = "ryo_rust::domain::conditions::service::PlatformBatch.resolve";
+    const CONDITIONS: &str = "ryo_rust::domain::conditions::service::ConditionsService.pending";
     const CANDIDATES: &str = "ryo_rust::domain::workspaces::service::WorkspaceInputs.candidates";
-    const SUPPLY: &str = "ryo_rust::domain::paths::service::ProjectSelector.supply_of";
-    const LINKING: &str = "ryo_rust::domain::paths::service::ProjectSelector.linking_of";
+    const SUPPLY: &str = "ryo_rust::domain::paths::service::PathsService.supply_of";
+    const LINKING: &str = "ryo_rust::domain::paths::service::PathsService.linking_of";
     const INDEX: &str = "ryo_rust::domain::package_index::service::PackageIndexBuilder.build";
     let conditional = [conditional_manifest()];
-    let mut batch = ProjectFileRows::new();
+    let mut batch = ProjectFileRows::default();
     for (manifests, wanted, expected, answer) in [
         (
             &conditional[..],
             &[Relation::PackageDependency][..],
-            &[SUPPLY, CANDIDATES, CONDITIONS, LINKING, LOCATED][..],
+            &[SUPPLY, LINKING, CANDIDATES, CONDITIONS, LOCATED][..],
             Some(Relation::PackageDependency),
         ),
         (
             request.manifests,
             &[Relation::WorkspaceMember][..],
-            &[SUPPLY, CANDIDATES, LINKING, LOCATED][..],
+            &[SUPPLY, LINKING, CANDIDATES, LOCATED][..],
             Some(Relation::WorkspaceMember),
         ),
         (&[][..], request.wanted, &[SUPPLY][..], None),
         (
             request.manifests,
             &[Relation::FilePackage][..],
-            &[SUPPLY, CANDIDATES, LINKING, INDEX, LOCATED][..],
+            &[SUPPLY, LINKING, CANDIDATES, INDEX, LOCATED][..],
             Some(Relation::FilePackage),
         ),
         (
             request.manifests,
             request.wanted,
-            &[SUPPLY, CANDIDATES, LINKING, INDEX, EXTERNS, LOCATED][..],
+            &[SUPPLY, LINKING, CANDIDATES, INDEX, EXTERNS, LOCATED][..],
             Some(Relation::SourceDependency),
         ),
     ] {
@@ -779,12 +800,14 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
             wanted,
             ..request
         };
-        let mut out = Collect::default();
+        let mut out = ryo_provider_fixtures::collect(log.clone());
         let result = linked
-            .project()
+            .as_ref()
+            .project
+            .as_ref()
             .project(&req, &mut Symbols::default(), &mut batch)
             .map_err(|err| format!("select project phases: {err}"))?;
-        batch.drain_into(&mut out);
+        let Delivery = Delivery::from((&mut batch, &mut out));
         assert!(
             result.refused.is_empty(),
             "unexpected refusal: {:?}",
@@ -792,11 +815,13 @@ fn check_project_selection(request: ProjectRequest<'_>) -> Result<(), String> {
         );
         match answer {
             None => assert!(
-                out.rows.values().all(Vec::is_empty),
+                out.rows().values().all(Vec::is_empty),
                 "unexpected rows without a manifest"
             ),
             Some(relation) => assert!(
-                out.rows.get(&relation).is_some_and(|rows| !rows.is_empty()),
+                out.rows()
+                    .get(&relation)
+                    .is_some_and(|rows| !rows.is_empty()),
                 "empty {relation:?} rows {out:?}"
             ),
         }
@@ -855,7 +880,11 @@ fn check_manifest_roles() -> Result<(), String> {
     ] {
         let offset = log.snapshot()?.len();
         assert_eq!(
-            linked.project().primary_role(SourcePath::from(path)),
+            linked
+                .as_ref()
+                .project
+                .as_ref()
+                .primary_role(SourcePath::from(path)),
             expected,
             "role for {path}"
         );
@@ -882,7 +911,7 @@ fn check_field_names() -> Result<(), String> {
     let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
     for _ in 0_usize..2 {
         let offset = log.snapshot()?.len();
-        let names = linked.walk().vocabulary().fields;
+        let names = linked.as_ref().walk.as_ref().vocabulary().fields;
         let expected: Vec<_> = include_str!("../fixtures/field_names/expected.txt")
             .lines()
             .collect();
@@ -910,7 +939,7 @@ fn check_field_classification() -> Result<(), String> {
     const SOURCE: &[u8] = b"impl Collect for Store {} impl Reader {} fn main() { if yes { a(); } else { b(); } while ready { c(); } for n in ns { d(); } items[3..=5]; 1 + 2 }";
     let log = PointLog::default();
     let linked = contract::provider(log.clone()).map_err(|err| err.to_string())?;
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
     for fields in [
@@ -1010,4 +1039,84 @@ fn check_field_spans(tree: &FileColumns, source: &[u8]) -> Result<(), String> {
         );
     }
     Ok(())
+}
+
+/// Inspect this request before its tree and symbols are released.
+struct Writers<const N: usize> {
+    /// Pairs of point names for each selected writer.
+    writers: [(Relation, &'static str, &'static str); N],
+    /// Expected observations for this input.
+    counts: [usize; N],
+}
+impl<const N: usize> CheckFile for Writers<N> {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self { writers, counts } = self;
+
+        for ((relation, _, _), count) in writers.into_iter().zip(counts) {
+            let demand = contract::all_columns(
+                ryo_provider_fixtures::catalog(QuietKit)
+                    .kinds(relation)
+                    .len(),
+            );
+            let mut first = ColumnSink::default();
+            let mut again = ColumnSink::default();
+            for sink in [&mut first, &mut again] {
+                let answer =
+                    super::tables_fake::fill(facts, relation, &demand, file.fact_words, sink);
+                assert_eq!(
+                    answer,
+                    FactAnswer::Answered(FillExtent::Asked),
+                    "{relation:?}"
+                );
+            }
+            assert_eq!(
+                first.columns.first().map_or(0, Vec::len),
+                count,
+                "{relation:?}"
+            );
+            assert_eq!(first.columns, again.columns, "repeated {relation:?}");
+        }
+    }
+}
+
+/// Inspect this request before its tree and symbols are released.
+struct Repeat {
+    /// Relation under inspection.
+    relation: Relation,
+}
+impl CheckFile for Repeat {
+    fn inspect(
+        self,
+        file: NumberedFile<'_>,
+        _symbols: &mut Symbols,
+        facts: &mut impl FileFactsServicePort,
+    ) {
+        let Self { relation } = self;
+
+        let demand = contract::all_columns(
+            ryo_provider_fixtures::catalog(QuietKit)
+                .kinds(relation)
+                .len(),
+        );
+        let mut first = ColumnSink::default();
+        let mut repeated = ColumnSink::default();
+        for sink in [&mut first, &mut repeated] {
+            let answer = super::tables_fake::fill(facts, relation, &demand, file.fact_words, sink);
+            assert_eq!(
+                answer,
+                FactAnswer::Answered(FillExtent::Asked),
+                "{relation:?}"
+            );
+        }
+        assert!(
+            first.columns.first().is_some_and(|rows| !rows.is_empty()),
+            "empty {relation:?}"
+        );
+        assert_eq!(first.columns, repeated.columns, "repeated {relation:?}");
+    }
 }

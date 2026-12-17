@@ -1,43 +1,48 @@
 //! Implementation of `Conditions`.
-use super::interface::{Batch, Conditions};
-use super::types::{PlatformBatch, PlatformCondition};
-use crate::domain::paths::interface::Paths;
+use super::interface::ConditionsServicePort;
+use super::types::PlatformCondition;
+use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::Asked;
 use crate::domain::rust_targets::types::Platform;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use std::collections::BTreeSet;
 
-/// Stateless service implementing `Conditions`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct ConditionsService;
+/// Measured service implementing `Conditions`.
+#[derive(Clone, Debug)]
+pub(super) struct ConditionsService<I, P> {
+    /// Repository path conventions.
+    paths: P,
+    /// Recorder selected for this project worker.
+    instruments: I,
+}
 
-impl Conditions for ConditionsService {
-    type Batch<I: Instruments, P: Paths> = PlatformBatch<I, P>;
-    fn unconditional(&self) -> PlatformCondition {
-        PlatformCondition::default()
+impl<I: Instruments, P: Paths> ConditionsService<I, P> {
+    /// Bind the project worker to the selected policies and recorder.
+    pub(super) const fn new(paths: P, instruments: I) -> Self {
+        Self { paths, instruments }
     }
 }
 
-impl<I: Instruments, P: Paths> Batch for PlatformBatch<I, P> {
-    type Paths = P;
-    type Instruments = I;
-    fn new(paths: P, instruments: I) -> Self {
-        Self { paths, instruments }
-    }
-    fn resolve(
-        &self,
-        pending: &mut Asked<Platform, PlatformCondition>,
-        show: impl FnMut(&Platform) -> PlatformCondition,
-    ) {
-        if pending.wanted.is_empty() {
-            return;
-        }
+impl<Kit: Instruments, P: Paths> ConditionsServicePort for ConditionsService<Kit, P> {
+    fn unconditional(&self) -> PlatformCondition {
         self.instruments.measure(
             PointName::from(concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(PlatformBatch.resolve)
+                stringify!(ConditionsService.unconditional)
             )),
-            || self.paths.fulfil(pending, show),
-        );
+            PlatformCondition::default,
+        )
+    }
+    fn pending(&self, asked: &mut Asked<Platform, PlatformCondition>) -> BTreeSet<Platform> {
+        self.instruments.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(ConditionsService.pending)
+            )),
+            || self.paths.pending(asked),
+        )
     }
 }

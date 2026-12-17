@@ -1,8 +1,7 @@
 //! The `workspace_member` relation of the language: each package a workspace holds.
 
 use crate::domain::links::types::Linked;
-use crate::domain::packages::interface::Packages as _;
-use crate::domain::packages::service::PackagesService;
+use crate::domain::packages::types::Cause;
 use core::convert::identity;
 
 use crate::domain::packages::types::{Analysis, Located};
@@ -16,9 +15,9 @@ ryo_language::reads! {
     WorkspaceMemberItem => ryo_language::WorkspaceMember, manifests(Linked) |input, symbols|
     model located: Located = (input.derived.located.as_ref()) {
         each (&located.packages.refused) as refused {
-            when identity(PackagesService.refused_membership(refused)) {
+            when identity(Analysis::from(refused)) {
                 Analysis::Unanalyzed => {
-                    partial PackagesService.refusal_cause(refused).to_string() => ryo_language::Missing::Any;
+                    partial Cause::from(refused).to_string() => ryo_language::Missing::Any;
                 }
                 Analysis::Analyzed => {}
             }

@@ -1,355 +1,100 @@
 //! Read Rust declarations and stream their rows in syntax order.
-use super::constants::{NAME_LIKE_CONSTANT, NAMED};
-use super::interface::{Declarations, WriteDeclarations};
-use super::types::{Declaration, DeclarationReaders, Implementation};
-use crate::domain::bindings::interface::Bindings as _;
-use crate::domain::bindings::service::BindingsService;
-use crate::domain::bindings::types::{Constness, LetPattern, PossibleConstant};
+use super::constants::NAME_LIKE_CONSTANT;
+use super::constants::NAMED;
+use super::types::Declaration;
+use super::types::DeclarationReaders;
+use super::types::IncompleteDeclaration;
+
+use super::types::Implementation;
+use crate::domain::bindings::types::Constness;
+use crate::domain::bindings::types::LetPattern;
+use crate::domain::bindings::types::PossibleConstant;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{FileParts, VisitScope};
-use crate::domain::implementations::interface::{Implementations as _, Index as _};
-use crate::domain::implementations::service::ImplementationsService;
+use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::VisitScope;
 use crate::domain::nodes::types::Node;
 use crate::domain::references::interface::ReferencesServicePort;
 use crate::domain::refinements::interface::RefinementsServicePort;
 use crate::domain::refinements::types::Declared;
 use crate::domain::scopes::interface::ScopesServicePort;
-use crate::domain::syntax::types::{Kind, Leaf, Offspring, Typeness};
-use crate::domain::syntax::{service as syntax, types as syntax_types};
+use crate::domain::syntax::types as syntax_types;
+use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::Leaf;
+use crate::domain::syntax::types::Offspring;
+use crate::domain::syntax::types::Typeness;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Cells, ChildOrdinal, DeclarationKind, DefinesRow, Dictionary, ElementReads,
-    ElementReadsService, InheritsRow, Instruments, Missing, NameText, PointName, Position,
-    ReportText, Rows, Symbol, SymbolTable, SymbolTableService, Symbols, Tree,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::ChildOrdinal;
+use ryo_language::DeclarationKind;
+use ryo_language::DefinesRow;
+use ryo_language::Dictionary;
+use ryo_language::InheritsRow;
+use ryo_language::Instruments;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ReportText;
 
-/// What a declaration is under the shared closed set of kinds every language answers in.
-#[must_use = "discarding the returned value drops computed data"]
-fn declaration_kind(declared: Declared) -> DeclarationKind {
-    match declared {
-        Declared::Function => DeclarationKind::Function,
-        Declared::Struct | Declared::Union => DeclarationKind::Struct,
-        Declared::Enum => DeclarationKind::Enum,
-        Declared::Trait => DeclarationKind::Trait,
-        Declared::Variable | Declared::Static => DeclarationKind::Variable,
-        Declared::Const => DeclarationKind::Constant,
-        Declared::Module => DeclarationKind::Namespace,
-        Declared::TypeAlias => DeclarationKind::TypeAlias,
-        Declared::MacroRules | Declared::Macro => DeclarationKind::Macro,
-        Declared::Method | Declared::AssociatedFunction => DeclarationKind::Method,
-        Declared::Variant => DeclarationKind::EnumMember,
-        Declared::Field | Declared::TupleField => DeclarationKind::Property,
-        Declared::TypeParameter | Declared::LifetimeParameter | Declared::ConstParameter => {
-            DeclarationKind::TypeParameter
-        }
-        Declared::Use | Declared::ExternCrate => DeclarationKind::Import,
-        Declared::Implementation => DeclarationKind::Implementation,
-        Declared::Label => DeclarationKind::Label,
-    }
-}
+use ryo_language::Symbol;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
 
-/// What a node that declares its own `NAME` declares.
-fn named_kind(node: Kind) -> Option<Declared> {
-    NAMED
-        .iter()
-        .find(|(each, _)| *each == node)
-        .map(|(_, declared)| *declared)
-}
-
-/// A declaration whose name is the node `named`, written where it is.
-fn written(tree: &Tree<'_>, declared: Declared, named: Position) -> Option<Declaration> {
-    Some(Declaration {
-        declared,
-        name: syntax::name_text(tree, named)?,
-        named,
-        from: syntax::start(tree, named),
-        to: syntax::end(tree, named),
-    })
-}
-
-/// The name a leaf of a `use` tree binds, and what it declares: its `as` name, else its last
-/// segment, else, for `self`, the module the enclosing tree names. A glob binds no name of its
-/// own, a group is no leaf, and `as _` binds none.
-fn imported(tree: &Tree<'_>, node: Position) -> Option<Declaration> {
-    if syntax::child(tree, node, Kind::Node(Node::UseTreeList)).is_some()
-        || syntax::child(tree, node, Kind::Token(Token::Star)).is_some()
-    {
-        return None;
-    }
-    if let Some(rename) = syntax::child(tree, node, Kind::Node(Node::Rename)) {
-        return written(
-            tree,
-            Declared::Use,
-            syntax::child(tree, rename, Kind::Node(Node::Name))?,
-        );
-    }
-    let segment = syntax::child(
-        tree,
-        syntax::child(tree, node, Kind::Node(Node::Path))?,
-        Kind::Node(Node::PathSegment),
-    )?;
-    let mut name = syntax::child(tree, segment, Kind::Node(Node::NameRef))?;
-    if ElementReads::children(&ElementReadsService, tree.elements, name).any(|token| {
-        (syntax::is_token(tree, token) == Leaf::Token)
-            && syntax::kind(tree, token) == Kind::Token(Token::SelfKw)
-    }) {
-        let outer = syntax::ancestors(tree, node)
-            .find(|each| syntax::kind(tree, *each) == Kind::Node(Node::UseTree))?;
-        name = syntax::child(
-            tree,
-            syntax::child(
-                tree,
-                syntax::child(tree, outer, Kind::Node(Node::Path))?,
-                Kind::Node(Node::PathSegment),
-            )?,
-            Kind::Node(Node::NameRef),
-        )?;
-    }
-    written(tree, Declared::Use, name)
-}
-
-/// What the node at `at` declares, when it declares a name.
-fn declaration(tree: &Tree<'_>, symbols: &mut Symbols, at: Position) -> Option<Declaration> {
-    let element = syntax::kind(tree, at);
-    if element == Kind::Node(Node::LetStmt) {
-        return written(
-            tree,
-            Declared::Variable,
-            BindingsService.bound_name(tree, at)?,
-        );
-    }
-    // A name bound by a destructuring `let`, unless it is written as a constant is: it may be one.
-    if element == Kind::Node(Node::IdentPat) {
-        if BindingsService.in_let_pattern(tree, at) == LetPattern::Outside {
-            return None;
-        }
-        let name = syntax::child(tree, at, Kind::Node(Node::Name))?;
-        if BindingsService.looks_like_constant(tree, name) == Constness::Constant {
-            return None;
-        }
-        return written(tree, Declared::Variable, name);
-    }
-    if element == Kind::Node(Node::Fn) {
-        let declared =
-            if syntax::kind(tree, syntax::parent(tree, at)) == Kind::Node(Node::AssocItemList) {
-                let receives =
-                    syntax::child(tree, at, Kind::Node(Node::ParamList)).is_some_and(|list| {
-                        syntax::child(tree, list, Kind::Node(Node::SelfParam)).is_some()
-                    });
-                if receives {
-                    Declared::Method
-                } else {
-                    Declared::AssociatedFunction
-                }
-            } else {
-                Declared::Function
-            };
-        return written(
-            tree,
-            declared,
-            syntax::child(tree, at, Kind::Node(Node::Name))?,
-        );
-    }
-    if element == Kind::Node(Node::TupleField) {
-        let index = ElementReads::children(
-            &ElementReadsService,
-            tree.elements,
-            syntax::parent(tree, at),
-        )
-        .filter(|each| syntax::is_token(tree, *each) == Leaf::Node)
-        .position(|each| each == at)?;
-        return Some(Declaration {
-            declared: Declared::TupleField,
-            name: number(
-                tree,
-                symbols,
-                ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX)),
-            ),
-            named: at,
-            from: syntax::start(tree, at),
-            to: syntax::end(tree, at),
-        });
-    }
-    if element == Kind::Node(Node::Label) {
-        return written(
-            tree,
-            Declared::Label,
-            syntax::child(tree, at, Kind::Node(Node::Lifetime))?,
-        );
-    }
-    if element == Kind::Node(Node::LifetimeParam) {
-        return written(
-            tree,
-            Declared::LifetimeParameter,
-            syntax::child(tree, at, Kind::Node(Node::Lifetime))?,
-        );
-    }
-    if element == Kind::Node(Node::UseTree) {
-        return imported(tree, at);
-    }
-    if element == Kind::Node(Node::Impl) {
-        return ImplementationsService
-            .implemented(tree, symbols, at)
-            .map(|header| Declaration {
-                declared: Declared::Implementation,
-                name: header.name,
-                named: at,
-                from: header.from,
-                to: header.to,
-            });
-    }
-    if element == Kind::Node(Node::ExternCrate) {
-        let name = match syntax::child(tree, at, Kind::Node(Node::Rename)) {
-            Some(rename) => syntax::child(tree, rename, Kind::Node(Node::Name))?,
-            None => syntax::child(tree, at, Kind::Node(Node::NameRef))?,
-        };
-        return written(tree, Declared::ExternCrate, name);
-    }
-    written(
-        tree,
-        named_kind(element)?,
-        syntax::child(tree, at, Kind::Node(Node::Name))?,
-    )
-}
-
-/// The name of a whole number, written out in decimal, with nothing allocated.
-fn number(tree: &Tree<'_>, symbols: &mut Symbols, ordinal: ChildOrdinal) -> Symbol {
-    let mut value = u32::from(ordinal);
-    let mut digits = [0_u8; 20];
-    let mut used = 0;
-    // Written from the last slot back, one digit a slot, until the value is spent.
-    for (slot, count) in digits.iter_mut().rev().zip(1..) {
-        *slot = b'0' + u8::try_from(value % 10).unwrap_or(0);
-        value /= 10;
-        used = count;
-        if value == 0 {
-            break;
-        }
-    }
-    // All slots written above are ASCII digits. Never intern an empty field name
-    // if an invalid range or encoding is produced.
-    let Some(written) = digits.get(digits.len() - used..) else {
-        return Symbol::NO_SYMBOL;
-    };
-    let Ok(text) = std::str::from_utf8(written) else {
-        return Symbol::NO_SYMBOL;
-    };
-    SymbolTable::intern_derived(
-        &SymbolTableService,
-        symbols,
-        tree.source,
-        NameText::from(text),
-    )
-}
-
-/// The element a declaration is known by: a binding by where its name is, any other declaration by where it starts.
-#[must_use = "discarding the returned value drops computed data"]
-fn identity(declaration: &Declaration, at: Position) -> Position {
-    if declaration.declared == Declared::Variable {
-        declaration.named
-    } else {
-        at
-    }
-}
-
-/// Where a declaration's name is written.
-#[must_use = "discarding the returned value drops computed data"]
-fn declaration_span(declaration: &Declaration) -> ByteSpan {
-    ByteSpan {
-        start: declaration.from,
-        end: declaration.to,
-    }
-}
-
-/// The path a type is, when it is a path type.
-fn path_of(tree: &Tree<'_>, ty: Position) -> Option<Position> {
-    if syntax::kind(tree, ty) == Kind::Node(Node::PathType) {
-        syntax::child(tree, ty, Kind::Node(Node::Path))
-    } else {
-        None
-    }
-}
-
-/// The bound positions of the trait at `at` that may name a supertrait.
-fn supertrait_bounds<'a>(tree: &'a Tree<'a>, at: Position) -> impl Iterator<Item = Position> + 'a {
-    syntax::child(tree, at, Kind::Node(Node::TypeBoundList))
-        .into_iter()
-        .flat_map(move |bounds| {
-            ElementReads::children(&ElementReadsService, tree.elements, bounds)
-                .filter(move |each| syntax::kind(tree, *each) == Kind::Node(Node::TypeBound))
-        })
-}
-
-/// Stateless service implementing `Declarations`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct DeclarationsService;
-
-impl Declarations for DeclarationsService {
-    fn declaration_kind(&self, declared: Declared) -> DeclarationKind {
-        declaration_kind(declared)
-    }
-
-    fn named_kind(&self, node: Kind) -> Option<Declared> {
-        named_kind(node)
-    }
-
-    fn imported(&self, tree: &Tree<'_>, node: Position) -> Option<Declaration> {
-        imported(tree, node)
-    }
-
-    fn declaration(
-        &self,
-        tree: &Tree<'_>,
-        symbols: &mut Symbols,
-        at: Position,
-    ) -> Option<Declaration> {
-        declaration(tree, symbols, at)
-    }
-
-    fn identity(&self, declaration: &Declaration, at: Position) -> Position {
-        identity(declaration, at)
-    }
-
-    fn declaration_span(&self, declaration: &Declaration) -> ByteSpan {
-        declaration_span(declaration)
-    }
-
-    fn supertrait_bounds<'a>(
-        &self,
-        tree: &'a Tree<'a>,
-        at: Position,
-    ) -> impl Iterator<Item = Position> + 'a {
-        supertrait_bounds(tree, at)
-    }
-}
-
-/// Streams the requested rows using this worker's file view.
-#[derive(Clone, Debug)]
-pub(crate) struct DeclarationWriter<I, V, E, C, T, S, R, P> {
-    /// The provider recorder.
+use super::interface::DeclarationsServicePort;
+use crate::domain::bindings::interface::BindingsServicePort;
+use crate::domain::implementations::interface::ImplementationsServicePort;
+use crate::domain::navigation::interface::NavigationServicePort;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+/// Rust declarations and their worker-bound policies.
+#[derive(Clone)]
+pub(super) struct DeclarationsService<I, V, E, C, X, B, P, A, S, R> {
+    /// Worker recorder.
     instruments: I,
-    /// Walked file traversal and cell conversion.
+    /// Visited file and symbol access.
     view: V,
-    /// Read the syntax elements visited by the file view.
+    /// Typed syntax element reader.
     elements: E,
-    /// Encode node identifiers.
+    /// Catalog cell encoder.
     cells: C,
-    /// Interpret Rust syntax for this family of rows.
-    readers: DeclarationReaders<T, P>,
-    /// Find the scope enclosing each row.
+    /// Implementation declarations.
+    implementations: X,
+    /// Pattern bindings.
+    bindings: B,
+    /// Resolve name references.
+    references: P,
+    /// Syntax navigation selected by the worker.
+    navigation: A,
+    /// Lexical scopes and owners.
     scopes: S,
-    /// Resolve declaration spellings for this worker.
+    /// Refine declared kinds.
     refinements: R,
 }
-
-impl<I: Instruments, V, E, C, T, S, R, P> DeclarationWriter<I, V, E, C, T, S, R, P> {
-    /// Bind the recorder and file view once per worker.
-    pub(crate) const fn new(
+impl<
+    I: Instruments,
+    V: FileViewServicePort,
+    E: ElementReads,
+    C: Cells,
+    X: ImplementationsServicePort,
+    B: BindingsServicePort,
+    P: ReferencesServicePort,
+    A: NavigationServicePort,
+    S: ScopesServicePort,
+    R: RefinementsServicePort<Instruments = I>,
+> DeclarationsService<I, V, E, C, X, B, P, A, S, R>
+{
+    /// Bind the worker's reader dependencies once.
+    pub(super) fn new(
         instruments: I,
         view: V,
         elements: E,
         cells: C,
-        readers: DeclarationReaders<T, P>,
+        DeclarationReaders {
+            implementations,
+            bindings,
+            references,
+            navigation,
+        }: DeclarationReaders<X, B, P, A>,
         scopes: S,
         refinements: R,
     ) -> Self {
@@ -358,47 +103,315 @@ impl<I: Instruments, V, E, C, T, S, R, P> DeclarationWriter<I, V, E, C, T, S, R,
             view,
             elements,
             cells,
-            readers,
+            implementations,
+            bindings,
+            references,
+            navigation,
             scopes,
             refinements,
         }
     }
+    /// Distinguish methods with a receiver from associated and free functions.
+    fn function_kind(&self, tree: &Tree<'_>, at: Position) -> Declared {
+        if self.navigation.kind(tree, self.navigation.parent(tree, at))
+            == Kind::Node(Node::AssocItemList)
+        {
+            let receives = self
+                .navigation
+                .child(tree, at, Kind::Node(Node::ParamList))
+                .is_some_and(|list| {
+                    self.navigation
+                        .child(tree, list, Kind::Node(Node::SelfParam))
+                        .is_some()
+                });
+            if receives {
+                Declared::Method
+            } else {
+                Declared::AssociatedFunction
+            }
+        } else {
+            Declared::Function
+        }
+    }
+    /// Capture the name and span of a written declaration.
+    fn written(&self, tree: &Tree<'_>, declared: Declared, named: Position) -> Option<Declaration> {
+        Some(Declaration {
+            declared,
+            name: self.navigation.name_text(tree, named)?,
+            named,
+            from: self.navigation.start(tree, named),
+            to: self.navigation.end(tree, named),
+        })
+    }
+    /// Intern the decimal spelling of a tuple field ordinal.
+    fn number(&self, tree: &Tree<'_>, symbols: &mut Symbols, ordinal: ChildOrdinal) -> Symbol {
+        let mut value = u32::from(ordinal);
+        let mut digits = [0_u8; 20];
+        let mut used = 0;
+        // Written from the last slot back, one digit a slot, until the value is spent.
+        for (slot, count) in digits.iter_mut().rev().zip(1..) {
+            *slot = b'0' + u8::try_from(value % 10).unwrap_or(0);
+            value /= 10;
+            used = count;
+            if value == 0 {
+                break;
+            }
+        }
+        // All slots written above are ASCII digits. Never intern an empty field name
+        // if an invalid range or encoding is produced.
+        let Some(written) = digits.get(digits.len() - used..) else {
+            return Symbol::NO_SYMBOL;
+        };
+        let Ok(text) = std::str::from_utf8(written) else {
+            return Symbol::NO_SYMBOL;
+        };
+        self.view
+            .intern_derived(symbols, tree.source, NameText::from(text))
+    }
+    /// Find a type path through enclosing parentheses.
+    fn path_of(&self, tree: &Tree<'_>, ty: Position) -> Option<Position> {
+        if self.navigation.kind(tree, ty) == Kind::Node(Node::PathType) {
+            self.navigation.child(tree, ty, Kind::Node(Node::Path))
+        } else {
+            None
+        }
+    }
 }
-
 impl<
     I: Instruments,
     V: FileViewServicePort,
     E: ElementReads,
     C: Cells,
-    T: Declarations,
+    X: ImplementationsServicePort,
+    B: BindingsServicePort,
     P: ReferencesServicePort,
+    A: NavigationServicePort,
     S: ScopesServicePort,
     R: RefinementsServicePort<Instruments = I>,
-> WriteDeclarations for DeclarationWriter<I, V, E, C, T, S, R, P>
+> DeclarationsServicePort for DeclarationsService<I, V, E, C, X, B, P, A, S, R>
 {
-    /// The trait the `impl` at `at` implements, written before its `for`: what inherits it is the declaration of the type it is
-    /// implemented for when that is a plain name the file declares once, otherwise (a type of another file or crate, a generic parameter, a
-    /// reference, a slice) the `impl` itself.
+    fn declaration_kind(&self, declared: Declared) -> DeclarationKind {
+        match declared {
+            Declared::Function => DeclarationKind::Function,
+            Declared::Struct | Declared::Union => DeclarationKind::Struct,
+            Declared::Enum => DeclarationKind::Enum,
+            Declared::Trait => DeclarationKind::Trait,
+            Declared::Variable | Declared::Static => DeclarationKind::Variable,
+            Declared::Const => DeclarationKind::Constant,
+            Declared::Module => DeclarationKind::Namespace,
+            Declared::TypeAlias => DeclarationKind::TypeAlias,
+            Declared::MacroRules | Declared::Macro => DeclarationKind::Macro,
+            Declared::Method | Declared::AssociatedFunction => DeclarationKind::Method,
+            Declared::Variant => DeclarationKind::EnumMember,
+            Declared::Field | Declared::TupleField => DeclarationKind::Property,
+            Declared::TypeParameter | Declared::LifetimeParameter | Declared::ConstParameter => {
+                DeclarationKind::TypeParameter
+            }
+            Declared::Use | Declared::ExternCrate => DeclarationKind::Import,
+            Declared::Implementation => DeclarationKind::Implementation,
+            Declared::Label => DeclarationKind::Label,
+        }
+    }
+    fn named_kind(&self, node: Kind) -> Option<Declared> {
+        NAMED
+            .iter()
+            .find(|(each, _)| *each == node)
+            .map(|(_, declared)| *declared)
+    }
+    fn imported(&self, tree: &Tree<'_>, node: Position) -> Option<Declaration> {
+        if self
+            .navigation
+            .child(tree, node, Kind::Node(Node::UseTreeList))
+            .is_some()
+            || self
+                .navigation
+                .child(tree, node, Kind::Token(Token::Star))
+                .is_some()
+        {
+            return None;
+        }
+        if let Some(rename) = self.navigation.child(tree, node, Kind::Node(Node::Rename)) {
+            return self.written(
+                tree,
+                Declared::Use,
+                self.navigation
+                    .child(tree, rename, Kind::Node(Node::Name))?,
+            );
+        }
+        let segment = self.navigation.child(
+            tree,
+            self.navigation.child(tree, node, Kind::Node(Node::Path))?,
+            Kind::Node(Node::PathSegment),
+        )?;
+        let mut name = self
+            .navigation
+            .child(tree, segment, Kind::Node(Node::NameRef))?;
+        if ElementReads::children(&self.elements, tree.elements, name).any(|token| {
+            (self.navigation.is_token(tree, token) == Leaf::Token)
+                && self.navigation.kind(tree, token) == Kind::Token(Token::SelfKw)
+        }) {
+            let outer = self
+                .navigation
+                .ancestors(tree, node)
+                .find(|each| self.navigation.kind(tree, *each) == Kind::Node(Node::UseTree))?;
+            name = self.navigation.child(
+                tree,
+                self.navigation.child(
+                    tree,
+                    self.navigation.child(tree, outer, Kind::Node(Node::Path))?,
+                    Kind::Node(Node::PathSegment),
+                )?,
+                Kind::Node(Node::NameRef),
+            )?;
+        }
+        self.written(tree, Declared::Use, name)
+    }
+    fn declaration(
+        &self,
+        tree: &Tree<'_>,
+        symbols: &mut Symbols,
+        at: Position,
+    ) -> Option<Declaration> {
+        let element = self.navigation.kind(tree, at);
+        if element == Kind::Node(Node::LetStmt) {
+            return self.written(
+                tree,
+                Declared::Variable,
+                self.bindings.bound_name(tree, at)?,
+            );
+        }
+        // A name bound by a destructuring `let`, unless it is written as a constant is: it may be one.
+        if element == Kind::Node(Node::IdentPat) {
+            if self.bindings.in_let_pattern(tree, at) == LetPattern::Outside {
+                return None;
+            }
+            let name = self.navigation.child(tree, at, Kind::Node(Node::Name))?;
+            if self.bindings.looks_like_constant(tree, name) == Constness::Constant {
+                return None;
+            }
+            return self.written(tree, Declared::Variable, name);
+        }
+        if element == Kind::Node(Node::Fn) {
+            let declared = self.function_kind(tree, at);
+            return self.written(
+                tree,
+                declared,
+                self.navigation.child(tree, at, Kind::Node(Node::Name))?,
+            );
+        }
+        if element == Kind::Node(Node::TupleField) {
+            let index = ElementReads::children(
+                &self.elements,
+                tree.elements,
+                self.navigation.parent(tree, at),
+            )
+            .filter(|each| self.navigation.is_token(tree, *each) == Leaf::Node)
+            .position(|each| each == at)?;
+            return Some(Declaration {
+                declared: Declared::TupleField,
+                name: self.number(
+                    tree,
+                    symbols,
+                    ChildOrdinal::from(u32::try_from(index).unwrap_or(u32::MAX)),
+                ),
+                named: at,
+                from: self.navigation.start(tree, at),
+                to: self.navigation.end(tree, at),
+            });
+        }
+        if element == Kind::Node(Node::Label) {
+            return self.written(
+                tree,
+                Declared::Label,
+                self.navigation
+                    .child(tree, at, Kind::Node(Node::Lifetime))?,
+            );
+        }
+        if element == Kind::Node(Node::LifetimeParam) {
+            return self.written(
+                tree,
+                Declared::LifetimeParameter,
+                self.navigation
+                    .child(tree, at, Kind::Node(Node::Lifetime))?,
+            );
+        }
+        if element == Kind::Node(Node::UseTree) {
+            return self.imported(tree, at);
+        }
+        if element == Kind::Node(Node::Impl) {
+            return self
+                .implementations
+                .implemented(tree, symbols, at)
+                .map(|header| Declaration {
+                    declared: Declared::Implementation,
+                    name: header.name,
+                    named: at,
+                    from: header.from,
+                    to: header.to,
+                });
+        }
+        if element == Kind::Node(Node::ExternCrate) {
+            let name = match self.navigation.child(tree, at, Kind::Node(Node::Rename)) {
+                Some(rename) => self
+                    .navigation
+                    .child(tree, rename, Kind::Node(Node::Name))?,
+                None => self.navigation.child(tree, at, Kind::Node(Node::NameRef))?,
+            };
+            return self.written(tree, Declared::ExternCrate, name);
+        }
+        self.written(
+            tree,
+            self.named_kind(element)?,
+            self.navigation.child(tree, at, Kind::Node(Node::Name))?,
+        )
+    }
+    fn identity(&self, declaration: &Declaration, at: Position) -> Position {
+        if declaration.declared == Declared::Variable {
+            declaration.named
+        } else {
+            at
+        }
+    }
+    fn declaration_span(&self, declaration: &Declaration) -> ByteSpan {
+        ByteSpan {
+            start: declaration.from,
+            end: declaration.to,
+        }
+    }
+    fn supertrait_bounds<'a>(
+        &'a self,
+        tree: &'a Tree<'a>,
+        at: Position,
+    ) -> impl Iterator<Item = Position> + 'a {
+        self.navigation
+            .child(tree, at, Kind::Node(Node::TypeBoundList))
+            .into_iter()
+            .flat_map(move |bounds| {
+                ElementReads::children(&self.elements, tree.elements, bounds).filter(move |each| {
+                    self.navigation.kind(tree, *each) == Kind::Node(Node::TypeBound)
+                })
+            })
+    }
     fn implementation(
         &self,
         tree: &Tree<'_>,
         symbols: &mut Symbols,
         at: Position,
     ) -> Option<Implementation> {
-        let written_for = syntax::child(tree, at, Kind::Token(Token::ForKw))?;
+        let written_for = self.navigation.child(tree, at, Kind::Token(Token::ForKw))?;
         let before = ElementReads::children(&self.elements, tree.elements, at)
             .take_while(|each| *each != written_for)
-            .find(|each| syntax::is_type(tree, *each) == Typeness::Type)?;
+            .find(|each| self.navigation.is_type(tree, *each) == Typeness::Type)?;
         let after = ElementReads::children(&self.elements, tree.elements, at)
             .skip_while(|each| *each != written_for)
-            .find(|each| syntax::is_type(tree, *each) == Typeness::Type)?;
+            .find(|each| self.navigation.is_type(tree, *each) == Typeness::Type)?;
         let target = self
-            .readers
             .references
-            .name(tree, symbols, path_of(tree, before)?)?;
-        let only = path_of(tree, after)
+            .name(tree, symbols, self.path_of(tree, before)?)?;
+        let only = self
+            .path_of(tree, after)
             .and_then(|path| {
-                let mut parts = self.readers.references.segments(tree, path);
+                let mut parts = self.references.segments(tree, path);
                 let first = parts.next()?;
                 parts.next().is_none().then_some(first)
             })
@@ -406,25 +419,24 @@ impl<
         Some(Implementation {
             contract: before,
             target,
-            declaration: ImplementationsService
-                .index(&self.instruments)
+            declaration: self
+                .implementations
                 .declared_once(tree, symbols, only)
                 .unwrap_or(at),
         })
     }
-
     fn defines_rows(
         &self,
-        file: FileParts<'_>,
+        file: &mut FileParts<'_>,
         words: &mut Dictionary,
-        rows: &mut impl Rows<DefinesRow>,
-    ) {
-        let start_point = self.instruments.enter(PointName::from(concat!(
+    ) -> impl Iterator<Item = Result<DefinesRow, IncompleteDeclaration>> {
+        let span = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(DeclarationWriter.defines_rows)
         )));
-        let FileParts { tree, symbols, .. } = file;
+        let tree = &file.tree;
+        let symbols = &mut *file.symbols;
         let wanted = [
             syntax_types::kind_bits(Kind::Node(Node::Struct)),
             syntax_types::kind_bits(Kind::Node(Node::Enum)),
@@ -450,106 +462,107 @@ impl<
             syntax_types::kind_bits(Kind::Node(Node::Impl)),
             syntax_types::kind_bits(Kind::Node(Node::Label)),
         ];
-        for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&self.elements.kind_at(tree.elements, at)) {
-                continue;
-            }
-            match self.readers.syntax.declaration(&tree, symbols, at) {
-                Some(declared) => {
-                    let refinement = syntax::interned(
-                        &tree,
-                        symbols,
-                        self.refinements.refinement_name(declared.declared),
-                    );
-                    let owner = self.scopes.owner(&tree, at);
-                    rows.write(DefinesRow {
-                        id: self
-                            .cells
-                            .node_id(tree.file, self.readers.syntax.identity(&declared, at)),
-                        kind: self.readers.syntax.declaration_kind(declared.declared),
-                        refinement: self.view.cell(refinement, symbols, tree.source, words),
-                        name: self.view.cell(declared.name, symbols, tree.source, words),
-                        owner,
-                        file: tree.file,
-                        span: self.readers.syntax.declaration_span(&declared),
-                    });
+        self.view
+            .visited(tree.elements, VisitScope::OwnOnly)
+            .filter_map(move |at| {
+                let _span = &span;
+                if !wanted.contains(&self.elements.kind_at(tree.elements, at)) {
+                    return None;
                 }
-                None => {
-                    if BindingsService.names_a_possible_constant(&tree, at)
-                        == PossibleConstant::Possible
-                    {
-                        rows.partial(
-                            ReportText::from(NAME_LIKE_CONSTANT),
-                            Missing::Kind(<&str>::from(DeclarationKind::Variable).into()),
+                match self.declaration(tree, symbols, at) {
+                    Some(declared) => {
+                        let refinement = self.navigation.interned(
+                            tree,
+                            symbols,
+                            self.refinements.refinement_name(declared.declared),
                         );
+                        let owner = self.scopes.owner(tree, at);
+                        Some(Ok(DefinesRow {
+                            id: self.cells.node_id(tree.file, self.identity(&declared, at)),
+                            kind: self.declaration_kind(declared.declared),
+                            refinement: self.view.cell(refinement, symbols, tree.source, words),
+                            name: self.view.cell(declared.name, symbols, tree.source, words),
+                            owner,
+                            file: tree.file,
+                            span: self.declaration_span(&declared),
+                        }))
                     }
+                    None => (self.bindings.names_a_possible_constant(tree, at)
+                        == PossibleConstant::Possible)
+                        .then(|| {
+                            Err(IncompleteDeclaration {
+                                reason: ReportText::from(NAME_LIKE_CONSTANT),
+                                missing: Missing::Kind(
+                                    <&str>::from(DeclarationKind::Variable).into(),
+                                ),
+                            })
+                        }),
                 }
-            }
-        }
-        self.instruments.leave(start_point, &[]);
+            })
     }
-    fn inherits_rows(
-        &self,
-        file: FileParts<'_>,
-        words: &mut Dictionary,
-        rows: &mut impl Rows<InheritsRow>,
-    ) {
-        let start_point = self.instruments.enter(PointName::from(concat!(
+    fn inherits_rows<'a>(
+        &'a self,
+        file: &'a mut FileParts<'_>,
+        words: &'a mut Dictionary,
+    ) -> impl Iterator<Item = InheritsRow> + 'a {
+        let span = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(DeclarationWriter.inherits_rows)
         )));
-        let FileParts { tree, symbols, .. } = file;
+        let tree = &file.tree;
+        let symbols = &mut *file.symbols;
         let wanted = [
             syntax_types::kind_bits(Kind::Node(Node::Trait)),
             syntax_types::kind_bits(Kind::Node(Node::Impl)),
         ];
-        for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
-            if !wanted.contains(&self.elements.kind_at(tree.elements, at)) {
-                continue;
-            }
-            if syntax::kind(&tree, at) == Kind::Node(Node::Trait) {
-                if syntax::has_child(&tree, at, Kind::Node(Node::Name)) != Offspring::Has {
-                    continue;
+        self.view
+            .visited(tree.elements, VisitScope::OwnOnly)
+            .filter_map(move |at| {
+                let _span = &span;
+                if !wanted.contains(&self.elements.kind_at(tree.elements, at)) {
+                    return None;
                 }
-                for raw_bound in self.readers.syntax.supertrait_bounds(&tree, at) {
-                    let Some(contract) = syntax::first_node(&tree, raw_bound) else {
-                        continue;
-                    };
-                    let Some(target) = path_of(&tree, contract)
-                        .and_then(|path| self.readers.references.name(&tree, symbols, path))
-                    else {
-                        continue;
-                    };
-                    rows.write(InheritsRow {
-                        occurrence: self.cells.node_id(tree.file, contract),
-                        declaration: self.cells.node_id(tree.file, at),
-                        target: self.view.cell(target, symbols, tree.source, words),
-                        file: tree.file,
-                        span: ByteSpan {
-                            start: syntax::start(&tree, contract),
-                            end: syntax::end(&tree, contract),
-                        },
-                    });
+                let is_trait = self.navigation.kind(tree, at) == Kind::Node(Node::Trait);
+                if is_trait
+                    && self.navigation.has_child(tree, at, Kind::Node(Node::Name)) != Offspring::Has
+                {
+                    return None;
                 }
-            } else {
-                let Some(implemented) = self.implementation(&tree, symbols, at) else {
-                    continue;
+                Some((at, is_trait))
+            })
+            .flat_map(move |(at, is_trait)| {
+                let bounds = is_trait
+                    .then(|| self.supertrait_bounds(tree, at))
+                    .into_iter()
+                    .flatten()
+                    .map(move |bound| (at, Some(bound)));
+                bounds.chain((!is_trait).then_some((at, None)))
+            })
+            .filter_map(move |(at, bound)| {
+                let edge = if let Some(bound) = bound {
+                    let contract = self.navigation.first_node(tree, bound)?;
+                    let target =
+                        self.references
+                            .name(tree, symbols, self.path_of(tree, contract)?)?;
+                    Implementation {
+                        contract,
+                        target,
+                        declaration: at,
+                    }
+                } else {
+                    self.implementation(tree, symbols, at)?
                 };
-                rows.write(InheritsRow {
-                    occurrence: self.cells.node_id(tree.file, implemented.contract),
-                    declaration: self.cells.node_id(tree.file, implemented.declaration),
-                    target: self
-                        .view
-                        .cell(implemented.target, symbols, tree.source, words),
+                Some(InheritsRow {
+                    occurrence: self.cells.node_id(tree.file, edge.contract),
+                    declaration: self.cells.node_id(tree.file, edge.declaration),
+                    target: self.view.cell(edge.target, symbols, tree.source, words),
                     file: tree.file,
                     span: ByteSpan {
-                        start: syntax::start(&tree, implemented.contract),
-                        end: syntax::end(&tree, implemented.contract),
+                        start: self.navigation.start(tree, edge.contract),
+                        end: self.navigation.end(tree, edge.contract),
                     },
-                });
-            }
-        }
-        self.instruments.leave(start_point, &[]);
+                })
+            })
     }
 }

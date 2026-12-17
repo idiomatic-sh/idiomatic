@@ -1,6 +1,8 @@
 //! The types of the `targets` concept: what a manifest declares, as the packages and their targets need it. Plain data, public fields and derives, with no constructor and no inherent impl.
 use crate::domain::paths::types::{RepoPath, Section};
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::Optionality;
 use std::fmt::{Display, Formatter, Result as FmtResult};
 use std::ops::Deref;
 
@@ -350,18 +352,11 @@ pub(crate) struct Library {
     pub name: TargetName,
 }
 
-/// Project target enumeration bound to the provider's worker.
-#[derive(Debug)]
-pub(crate) struct TargetBatch<I, P> {
-    /// Repository path semantics.
-    pub(crate) paths: P,
-    /// Instruments selected by the provider.
-    pub(crate) instruments: I,
-}
-
-/// Resolve a package's declared and implicit source locations.
-#[derive(Debug)]
-pub(crate) struct TargetDiscovery<P> {
-    /// Path semantics selected by the Rust provider.
-    pub(crate) paths: P,
+/// A package: the directory of its manifest and the files its crates are rooted in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Package {
+    /// The directory of the package's manifest.
+    pub directory: RepoPath,
+    /// The crate roots among the files.
+    pub roots: Vec<RepoPath>,
 }

@@ -6,62 +6,79 @@ use crate::domain::extras::types::Extra;
 use crate::domain::fact_extraction::interface::FactExtractionServicePort;
 use crate::domain::fields::interface::FieldsServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{FileParts, RustFile};
-use crate::domain::language::constants::{COUNT_ELEMENTS, SKIPS};
+use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::RustFile;
+use crate::domain::language::constants::COUNT_ELEMENTS;
+use crate::domain::language::constants::SKIPS;
 use crate::domain::mention::constants::MENTION;
 use crate::domain::mention::interface::MentionServicePort;
 use crate::domain::model::interface::ModelServicePort;
-use crate::domain::model::types::ReadIndexes;
-use crate::domain::nodes::types::Node;
-use crate::domain::syntax::constants::{
-    NO_CONFIGURATION, NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE,
-};
-use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Leaf, ParserScratch, TokenBitWord};
+use ryo_language::author::concepts::element_reads::types::TableBuilder;
+use ryo_language::author::types::{SourcePath, SyntaxCompleteness};
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort, NamedFills,
+};
+use ryo_language::connection::types::{
+    Coverage, FieldRequest, FileCompleteness, FileRelation, FileRows, Fill, FillCompleteness,
+    ProjectUse, Recognition, WalkRequest,
+};
+use ryo_language::walk::concepts::walk_provider::interface::{
+    WalkProviderServicePort, WalkServicePort as WalkUseCase,
+};
+use ryo_language::{
+    AbsenceCause, Count, CountName, Demand, DiagnosticRows as FileDiagnostics, Dictionary, Element,
+    EmbeddedSpans, ExpansionId, Expansions, FileColumns, FileSummary, Flag, Instruments, KindBits,
+    MeasurementCount, OptionalCapability, PointName, Position, PropertyId, PropertyText, Relation,
+    RelationsItem, ReportText, RowsServicePort as Rows, TableFillServicePort as TableFill,
+    TextCarriage, TreeLookupServicePort as TreeLookup, TreeReadServicePort as TreeRead,
+    UnknownName,
+};
+
+use crate::domain::nodes::types::Node;
+use crate::domain::syntax::constants::NO_CONFIGURATION;
+use crate::domain::syntax::constants::NUMERIC_KIND;
+use crate::domain::syntax::constants::NUMERIC_SUFFIX;
+use crate::domain::syntax::constants::NUMERIC_VALUE;
+use crate::domain::syntax::types as syntax_types;
 use crate::domain::tokens::types::Token;
 use crate::outbound::notes::interface::NotesOutboundPort;
 use crate::types::RustPoint;
-use ryo_language::author::concepts::builders::service::TableBuilderService;
-use ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService;
-use ryo_language::walk::interface::{
-    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort as _, SyntaxServicePort,
-    WalkProviderServicePort, WalkScratch, WalkUseCase,
-};
-use ryo_language::{
-    AbsenceCause, Builders, Count, CountName, Coverage, Demand, Dictionary, Element, Elements,
-    EmbeddedSpans, ExpansionId, ExpansionMarks, Expansions, FieldRequest, FileColumns,
-    FileCompleteness, FileDiagnostics, FileNotes, FileRelation, FileSummary, Fill,
-    FillCompleteness, Fillers, Flag, Instruments, KindBits, MeasurementCount, NamedFills,
-    NoSyntaxRenderer, Offset, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
-    ParsedVisitServicePort, PointName, Position, ProjectUse, PropertyId, PropertyText, Recognition,
-    Relation, RelationsItem, ReportText, Rows, SkippedDirectory, SourcePath, SourceWords, Symbols,
-    SyntaxCompleteness, TableBuilder, TableFill, TextCarriage, TreeLookup, TreeRead, UnknownName,
-    WalkError, WalkRequest, WalkVocabulary,
-};
+use ryo_language::author::concepts::builders::interface::BuildersServicePort as Builders;
+
+use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as ExpansionMarks;
+
+use crate::domain::buffers::interface::BuffersServicePort;
+use crate::domain::file_view::types::{OpenHydrateFrame, RustScratch};
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
 use std::ops::Range;
 use strum::EnumCount as _;
 
 /// Worker that retains the caller's ports across files.
-pub(crate) struct WalkProviderService<P> {
+pub(super) struct WalkProviderService<P, Reset> {
     /// Parser, relation services and vocabulary selected at the provider edge.
     ports: P,
+    /// Select retained state for this worker.
+    reset: Reset,
 }
 
-impl<P> WalkProviderService<P> {
+impl<P, Reset> WalkProviderService<P, Reset> {
     /// Bind the ports once when the provider opens a worker.
     #[must_use = "the worker owns its bound ports"]
-    pub(super) const fn new(ports: P) -> Self {
-        Self { ports }
+    pub(super) const fn new(ports: P, reset: Reset) -> Self {
+        Self { ports, reset }
     }
-}
-
-/// Open node frame kept while lazily hydrating `Elements` from `FileColumns`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct OpenHydrateFrame {
-    /// Exclusive preorder end position of the open node's subtree.
-    pub(crate) subtree_end: Position,
-    /// Closing byte offset of the open node.
-    pub(crate) end: Offset,
 }
 
 /// Macro expansion call-site origin attached to every element of an embedded segment.
@@ -71,58 +88,6 @@ struct ExpansionOrigin {
     host: Position,
     /// Monotonic expansion identifier for the host call.
     id: ExpansionId,
-}
-
-/// The buffers a worker's walk keeps from file to file: refilled for each file, never reallocated.
-#[derive(Debug, Default)]
-pub(crate) struct RustScratch {
-    /// The elements of the file in hand, hydrated lazily when a semantic filler or note runs.
-    pub(crate) elements: Elements,
-    /// The names of the file in hand, hydrated lazily alongside `elements`.
-    pub(crate) symbols: Symbols,
-    /// What the fillers work out of the file.
-    pub(crate) model: ReadIndexes,
-    /// Parser-owned buffers and token positions for this file.
-    pub(crate) parser: ParserScratch,
-    /// Reusable open-node stack used while lazily hydrating `elements` from `FileColumns`.
-    pub(crate) hydrate_open: Vec<OpenHydrateFrame>,
-}
-
-/// Maximum line-start offset capacity retained in `RustScratch` across files.
-const SOFT_CAP_LINE_STARTS: usize = 8_192;
-
-/// Maximum scratch text byte capacity retained in `RustScratch` across files (`32 KiB`).
-const SOFT_CAP_SCRATCH_TEXT_BYTES: usize = 32 * 1024;
-
-/// Maximum token-bitset word capacity retained in `RustScratch` across files (`1_024` words = `65_536` elements).
-const SOFT_CAP_TOKEN_BITS: usize = 1_024;
-
-/// Maximum hydrate stack capacity retained in `RustScratch` across files.
-const SOFT_CAP_HYDRATE_OPEN: usize = 1_024;
-
-impl WalkScratch for RustScratch {
-    fn reset_after_file(&mut self) {
-        // The walk releases service-owned data before returning the buffers.
-        if self.model.line_starts.capacity() > SOFT_CAP_LINE_STARTS {
-            self.model.line_starts.shrink_to(SOFT_CAP_LINE_STARTS);
-        }
-        self.parser.scratch_text.0.clear();
-        if self.parser.scratch_text.0.capacity() > SOFT_CAP_SCRATCH_TEXT_BYTES {
-            self.parser
-                .scratch_text
-                .0
-                .shrink_to(SOFT_CAP_SCRATCH_TEXT_BYTES);
-        }
-        self.parser.written = Count::default();
-        self.parser.token_bits.clear();
-        if self.parser.token_bits.capacity() > SOFT_CAP_TOKEN_BITS {
-            self.parser.token_bits.shrink_to(SOFT_CAP_TOKEN_BITS);
-        }
-        self.hydrate_open.clear();
-        if self.hydrate_open.capacity() > SOFT_CAP_HYDRATE_OPEN {
-            self.hydrate_open.shrink_to(SOFT_CAP_HYDRATE_OPEN);
-        }
-    }
 }
 
 /// Walked file lent to `Fillers`, pairing the finished `FileColumns` with lazily hydrated `RustFile`
@@ -225,11 +190,11 @@ where
 {
     /// Lazily hydrates `self.view.elements` and `self.view.symbols` from `self.tree` on the first
     /// semantic fill, named relation fill, or note request for the current file.
-    pub(super) fn ensure_elements(&mut self) {
+    fn ensure_elements(&mut self) {
         if self.elements_ready == Flag::Raised {
             return;
         }
-        let mut table_builder = TableBuilderService::new(&self.ports.instruments).table_builder(
+        let mut table_builder = self.ports.builders.table_builder(
             self.view.elements,
             self.view.symbols,
             self.view.source,
@@ -256,7 +221,7 @@ where
             Position::from(0_u32)..own_end,
             None,
         );
-        let marks = ExpansionAdoptionService::new(&self.ports.instruments);
+        let marks = &self.ports.expansion_marks;
         let mut exp_number = 0_u32;
         let mut last_host: Option<Position> = None;
         for seg in EmbeddedSpans::from(self.tree) {
@@ -297,7 +262,7 @@ pub(crate) struct WalkNotes<N, F> {
 
 /// Collaborators injected into the Rust walk use case.
 #[derive(Debug)]
-pub(crate) struct WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>
+pub(super) struct WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>
 where
     I: Instruments,
 {
@@ -331,8 +296,8 @@ where
     pub(crate) instruments: I,
 }
 
-impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>>
+impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y, Reset, Buffers> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>, Reset>
 where
     Q: TreeLookup,
     B: Builders + Send + Sync + 'static,
@@ -347,9 +312,20 @@ where
     M: MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     N: NotesOutboundPort + 'static,
+    Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
+    Buffers: BuffersServicePort,
     I: Instruments,
 {
-    type Scratch = RustScratch;
+    type Scratch = Buffers;
+    fn parser_scratch(&self) -> Self::Scratch {
+        (self.reset)(
+            self.ports.instruments.clone(),
+            RustScratch {
+                parser: self.ports.syntax.scratch(),
+                ..RustScratch::default()
+            },
+        )
+    }
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
@@ -364,90 +340,7 @@ where
     }
 
     fn includes_expansions(&self, relation: Relation) -> Expansions {
-        match relation {
-            Relation::NumericLiteral
-            | Relation::Reference
-            | Relation::SemanticChild
-            | Relation::SemanticSyntax
-            | Relation::SourceLocation
-            | Relation::StringLiteral => Expansions::Included,
-            Relation::AnalyzedSource
-            | Relation::Annotates
-            | Relation::AnnotationEvaluation
-            | Relation::Assigns
-            | Relation::AttributePath
-            | Relation::BindingEvent
-            | Relation::BindingRead
-            | Relation::BindingResolution
-            | Relation::BindingShadow
-            | Relation::BindingUse
-            | Relation::BraceFormatField
-            | Relation::BraceFormatParse
-            | Relation::BytesLiteral
-            | Relation::CallArgument
-            | Relation::Comment
-            | Relation::CompilerFeature
-            | Relation::ConstantKey
-            | Relation::Decorates
-            | Relation::Defines
-            | Relation::Directive
-            | Relation::DocumentLink
-            | Relation::EmbeddedExpression
-            | Relation::Entry
-            | Relation::ExpressionShape
-            | Relation::ExpressionType
-            | Relation::FilePackage
-            | Relation::FilesystemExecutable
-            | Relation::FilesystemFile
-            | Relation::FilesystemLine
-            | Relation::FilesystemLineCount
-            | Relation::FilesystemReadFailure
-            | Relation::FlowBlock
-            | Relation::FlowEdge
-            | Relation::FlowMember
-            | Relation::FlowStep
-            | Relation::FormatField
-            | Relation::FormatParse
-            | Relation::FormatSpecification
-            | Relation::Function
-            | Relation::FunctionTerminal
-            | Relation::Identifier
-            | Relation::ImplBlock
-            | Relation::ImplicitSymbol
-            | Relation::Inherits
-            | Relation::InterpolatedStringLiteral
-            | Relation::LanguageTarget
-            | Relation::LiteralExpressionParse
-            | Relation::LiteralProperties
-            | Relation::LookupScope
-            | Relation::ManifestDiagnostic
-            | Relation::Mapping
-            | Relation::ModuleIdentity
-            | Relation::PackageDependency
-            | Relation::Parameter
-            | Relation::PatternChild
-            | Relation::PatternParse
-            | Relation::PatternSyntax
-            | Relation::ProjectNamespaceMembership
-            | Relation::Prose
-            | Relation::QualifiedName
-            | Relation::RawFormatField
-            | Relation::RawFormatSegment
-            | Relation::Resolves
-            | Relation::Scope
-            | Relation::SequenceElement
-            | Relation::SourceDependency
-            | Relation::StandardLibraryImport
-            | Relation::StaticCall
-            | Relation::StaticImport
-            | Relation::SyntaxChild
-            | Relation::SyntaxError
-            | Relation::SyntaxTree
-            | Relation::TokenLink
-            | Relation::TypeBound
-            | Relation::Visibility
-            | Relation::WorkspaceMember => Expansions::Excluded,
-        }
+        self.ports.fills.includes_expansions(relation)
     }
 
     fn named_declarations(&self) -> &'static [FileRelation] {
@@ -477,7 +370,7 @@ where
 }
 
 /// Walks a file with the provider and the caller's borrowed state.
-pub(crate) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
+pub(super) struct WalkUseCaseImpl<'a, Tree: TreeRead, W: WalkProviderServicePort, V> {
     /// Language services shared across files.
     provider: &'a W,
     /// Destination for the file's syntax tree.
@@ -503,11 +396,11 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y, V, Tree> WalkUseCase
+impl<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y, Reset, Buffers, V, Tree> WalkUseCase
     for WalkUseCaseImpl<
         '_,
         Tree,
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>>,
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>, Reset>,
         V,
     >
 where
@@ -525,15 +418,17 @@ where
     M: MentionServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     N: NotesOutboundPort + 'static,
+    Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
+    Buffers: BuffersServicePort,
     I: Instruments,
     V: ParsedVisitServicePort<
-        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>>,
+        WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, View, D, L, A, Q, Y>, Reset>,
     >,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
         let tree = &mut *self.tree;
-        let scratch = &mut *self.scratch;
+        let scratch = self.scratch.state();
         let outcome = (|| {
             {
                 let start = provider
@@ -618,7 +513,7 @@ where
 }
 
 /// Delegate each supported relation and defer hydration until the service opens its scope.
-macro_rules! written {
+macro_rules! forward {
     ($( $module:ident: $relation:ident; )*) => {
         $(
             fn $module(
@@ -654,8 +549,8 @@ macro_rules! absent {
     };
 }
 
-impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y> Fillers
-    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>>
+impl<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y, Reset, Buffers> FillersServicePort
+    for WalkProviderService<WalkPorts<S, N, I, F, H, M, B, X, V, D, L, A, Q, Y>, Reset>
 where
     Q: TreeLookup,
     B: Builders + Send + Sync + 'static,
@@ -670,6 +565,8 @@ where
     M: MentionServicePort + Send + Sync + 'static,
     S: Send + Sync + 'static,
     N: NotesOutboundPort + 'static,
+    Reset: Fn(I, RustScratch) -> Buffers + Send + Sync + 'static,
+    Buffers: BuffersServicePort,
     I: Instruments,
 {
     type Instruments = I;
@@ -683,7 +580,7 @@ where
 
     type Renderer = NoSyntaxRenderer;
 
-    each_reader!(written);
+    each_reader!(forward);
 
     absent! {
         analyzed_source: AnalyzedSource => NotYetRead;
@@ -745,7 +642,7 @@ where
         workspace_member: WorkspaceMember => NotYetRead;
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         let whole = if usize::from(FileSummary::from(file.tree).errors) == 0 {
             SyntaxCompleteness::Complete
         } else {
@@ -761,42 +658,57 @@ where
         self.ports.fills.coverage(relation)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
-        if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
+        if self.completeness(file).syntax == SyntaxCompleteness::Complete {
             FillCompleteness::Complete
         } else {
             FillCompleteness::Incomplete
         }
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Provider(|worker, file, request, out| {
             let mut sinks = out.iter_mut();
-            request
-                .relations
-                .iter()
-                .map(|relation| {
-                    let Some(sink) = sinks.next() else {
-                        return Err(WalkError::Unsupported);
-                    };
+            let mut replies = Vec::with_capacity(request.relations.len());
+            for relation in request.relations {
+                let Some(sink) = sinks.next() else {
+                    replies.push(Err(WalkError::Unsupported));
+                    continue;
+                };
+                replies.push(
                     if relation.name == MENTION.name && relation.columns == MENTION.columns {
                         file.ensure_elements();
-                        Ok(worker
-                            .ports
-                            .mentions
-                            .fill(&mut file.view, request.words, *sink))
+                        let mut occurrences = sink.take();
+                        let mut owners = sink.take();
+                        let mut targets = sink.take();
+                        let mut files = sink.take();
+                        let mut spans = sink.take();
+                        for row in worker.ports.mentions.fill(&mut file.view, request.words) {
+                            occurrences.push(row.occurrence);
+                            owners.push(row.owner);
+                            targets.push(row.target);
+                            files.push(row.file);
+                            spans.push(row.span);
+                        }
+                        sink.column(occurrences);
+                        sink.column(owners);
+                        sink.column(targets);
+                        sink.column(files);
+                        sink.column(spans);
+                        Ok(FileRows::Complete)
                     } else {
                         Err(WalkError::Unsupported)
-                    }
-                })
-                .collect()
+                    },
+                );
+            }
+            replies
         })
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::FromFile(|file, out| {
             file.ensure_elements();
             let notes = &file.ports.notes;

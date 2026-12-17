@@ -1,27 +1,23 @@
 //! The test support of the `project` cases.
 use super::contract::Collect;
-use crate::cases::{Case, Expect, Word};
 use crate::domain::conditions::types::PlatformCondition;
-use crate::domain::dependencies::interface::ReadDeclarations;
+use crate::domain::dependencies::interface::ReadDeclarationsServicePort as ReadDeclarations;
 use crate::domain::dependencies::types::{DeclaredDependency, Shared};
-use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
-use crate::domain::link_state::interface::LinkState;
-use crate::domain::link_state::service::LinkStateService;
-use crate::domain::links::service::LinksService;
+use crate::domain::fact_notes;
+use crate::domain::fact_notes::interface::FactNotesServicePort as _;
+use crate::domain::link_state;
+use crate::domain::link_state::interface::LinkStateServicePort as LinkState;
 use crate::domain::links::types::Linked;
 use crate::domain::module_tree::types::{
     Body, Cleanliness, Exposure, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     TestGate, WrittenPathRef,
 };
-use crate::domain::paths::interface::{Paths, SelectProject as _};
-use crate::domain::paths::service::PathsService;
+use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{
-    Asked, Entry, EntryName, Height, Lying, Ownership, ProjectSelector, Relative, RepoPath,
-    Section, Settlement,
+    Asked, Entry, EntryName, Height, Lying, ManifestSupply, Ownership, PathLinking, Relative,
+    RepoPath, Section, Settlement,
 };
 use crate::domain::rust_targets::types::{Manifest, Platform};
-use crate::factory::CargoSelection;
 use crate::fixtures::contract;
 use crate::fixtures::contract::{QuietKit, Reading};
 use crate::inbound::use_cases::project;
@@ -32,14 +28,35 @@ use crate::outbound::notes::adapters::postcard;
 use crate::outbound::notes::interface::NotesOutboundPort as _;
 use crate::outbound::pattern_matching::adapters::globset;
 use crate::outbound::repository::fixtures::fake::RepositoryFake;
-use crate::types::RustProjectInputs;
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::{
-    ByteSlice, Bytes, CatalogMembership, FilePath, GivenProjectInventory, Instruments,
-    ManifestFile, ManifestInput, ManifestItem, ManifestSink, ManifestText, NoPerFileProject,
-    ObservedEntries, ProjectError, ProjectInputsServicePort as _, ProjectRequest,
-    ProjectSearchScope, Relation, RelationsItem, Repository, RootPath, Rows, SourcePath, Symbols,
-};
+use crate::types::RustManifests;
+use crate::types::{RustProjectAdapters, RustProjectInputs};
+use ryo_language::CatalogMembership;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::manifest::interface::ManifestServicePort;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestInput;
+use ryo_language::connection::concepts::manifest::types::ManifestSink;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort as ManifestItem;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::types::NoPerFileReader as NoPerFileProject;
+use std::collections::BTreeSet;
 
 /// What the contract wrote for one relation: its rows in full, and the causes for which it read the relation only in part.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,7 +98,7 @@ pub(crate) fn patched() -> Vec<(&'static str, &'static str)> {
 pub(crate) fn encode(facts: &ModuleFacts) -> Bytes {
     let mut out = Bytes::default();
     postcard::factory::new(QuietKit)
-        .write(&FactNotesService::new(QuietKit).note_of(facts), &mut out);
+        .write(&fact_notes::factory::new(QuietKit).note_of(facts), &mut out);
     out
 }
 
@@ -280,7 +297,7 @@ pub(crate) fn with_request<R>(
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();
     let root = RootPath::from(".".to_owned());
-    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(Bytes::as_slice).collect();
+    let note_slices: Vec<ByteSlice<'_>> = notes.iter().map(ByteSlice::from).collect();
     let wanted = [relation];
     let request = ProjectRequest {
         search_scope: &search_scope,
@@ -300,7 +317,7 @@ pub(crate) fn with_request<R>(
 pub(crate) fn use_case(
     held: Vec<(&'static str, &'static str)>,
 ) -> impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject> {
-    use_case_with_listing(held, LinkStateService::new(QuietKit))
+    use_case_with_listing(held, link_state::factory::new(QuietKit))
 }
 
 /// Supply the same repository and selected domain workers to alternative numbering policies.
@@ -318,23 +335,23 @@ pub(crate) fn use_case_with_listing(
     project::factory::new(
         RustProjectInputs {
             indexer: crate::factory::package_index(QuietKit),
-            selector: CargoSelection::new(QuietKit),
-            paths: PathsService,
-            links: LinksService,
+            paths: crate::domain::paths::factory::new(QuietKit),
             platforms: crate::factory::platform_batch(QuietKit),
-            context: ryo_language::factory::new(QuietKit).context(),
+            context: ryo_language::author::concepts::project_context::factory::new(QuietKit),
             package_reader: crate::factory::package_reader(QuietKit),
-            merger: crate::factory::link_merger(QuietKit),
+            links: crate::factory::link_merger(QuietKit),
             manifest_roles: crate::domain::manifests::factory::new(
                 QuietKit,
-                ryo_language::factory::new(QuietKit).files(),
+                ryo_language::author::concepts::files::factory::new(QuietKit),
             ),
+        },
+        RustProjectAdapters {
             manifest: toml::factory::new(QuietKit),
             open_repository: move |_: &RootPath| RepositoryFake {
                 files: files.clone(),
             },
             matching: globset::factory::new(QuietKit),
-            scheduler: JobSchedulingFake,
+            scheduler: JobSchedulingFake(()),
             conditions: cargo_platform::factory::new(QuietKit),
             notes: postcard::factory::new(QuietKit),
             instruments: QuietKit,
@@ -354,69 +371,15 @@ pub(crate) enum RepositoryCase {
     Broken,
 }
 
-/// Prepend an unrelated file at the workspace root to shift every file ID. Both the complete
-/// project and the one with a missing module must still yield the same paths and partial reports.
-/// Require explicit expectations for both so dropping either scenario cannot yield a receipt.
-pub(crate) fn check_links<Item>(subject: &Item, cases: &[Case<RepositoryCase, Wrote, ProjectError>])
-where
-    Item: ManifestItem<QuietKit, Collect, Derived = Linked>,
-    CatalogMembership: From<[Item::Relation; 0]>,
-    Collect: Rows<<Item::Relation as RelationsItem>::Row>,
-{
-    let mut complete = false;
-    let mut missing = false;
-    for case in cases {
-        let input = (case.input)();
-        let Expect::Value(expected) = &case.expect else {
-            continue;
-        };
-        assert_eq!(case.word, Word::Succeeds);
-        let actual = read_inventory::<Item>(input, Inventory::WithUnrelatedFile)
-            .expect("resolve the project for the link reader");
-        assert_eq!(actual.relation, expected.relation, "{:?}", case.name);
-        assert_eq!(
-            actual.reading.causes, expected.reading.causes,
-            "{:?}",
-            case.name
-        );
-        // The extra file belongs to the root package whenever its manifest was accepted.
-        let extra = [
-            contract::want_file("000.txt"),
-            contract::want_file("Cargo.toml"),
-        ];
-        let mut rows = expected.reading.rows.to_vec();
-        if expected.relation == Relation::FilePackage && !matches!(input, RepositoryCase::Broken) {
-            rows.insert(0, &extra);
-        }
-        assert_eq!(actual.reading.rows, rows, "{:?}", case.name);
-        match input {
-            RepositoryCase::Linked => {
-                assert!(
-                    !expected.reading.rows.is_empty(),
-                    "the linked project must exercise the reader"
-                );
-                assert_eq!(actual.reading.causes.len(), 0);
-                complete = true;
-            }
-            RepositoryCase::MissingChild => missing = true,
-            RepositoryCase::Broken => {}
-        }
-    }
-    assert!(
-        complete && missing,
-        "link readers require complete and missing-child cases"
-    );
-    ryo_replay::report::contract_subject(std::any::type_name_of_val(&check_links::<Item>), subject);
-}
-
 /// Resolve the repository, then call the selected item's own typed reader and decode every row.
-pub(crate) fn read_item<Item>(case: RepositoryCase) -> Result<Wrote, ProjectError>
+pub(crate) fn read_item<Item, W>(worker: &W, case: RepositoryCase) -> Result<Wrote, ProjectError>
 where
-    Item: ManifestItem<QuietKit, Collect, Derived = Linked>,
+    W: ManifestServicePort,
+    Item: ManifestItem<W, ProjectFileRows, Derived = Linked>,
     CatalogMembership: From<[Item::Relation; 0]>,
-    Collect: Rows<<Item::Relation as RelationsItem>::Row>,
+    ProjectFileRows: Rows<<Item::Relation as RelationsItem>::Row>,
 {
-    read_inventory::<Item>(case, Inventory::Original)
+    read_inventory::<Item, W>(worker, case, Inventory::Original)
 }
 
 #[derive(Clone, Copy)]
@@ -425,14 +388,16 @@ pub(super) enum Inventory {
     WithUnrelatedFile,
 }
 
-pub(super) fn read_inventory<Item>(
+pub(super) fn read_inventory<Item, W>(
+    worker: &W,
     case: RepositoryCase,
     inventory: Inventory,
 ) -> Result<Wrote, ProjectError>
 where
-    Item: ManifestItem<QuietKit, Collect, Derived = Linked>,
+    W: ManifestServicePort,
+    Item: ManifestItem<W, ProjectFileRows, Derived = Linked>,
     CatalogMembership: From<[Item::Relation; 0]>,
-    Collect: Rows<<Item::Relation as RelationsItem>::Row>,
+    ProjectFileRows: Rows<<Item::Relation as RelationsItem>::Row>,
 {
     let (held, mut notes, mut files) = match case {
         RepositoryCase::Linked | RepositoryCase::MissingChild => {
@@ -462,20 +427,22 @@ where
         .map(|(path, text)| manifest(path, text))
         .collect();
     let project = use_case(held);
-    let relation = Item::Relation::relation();
+    let relation = Item::Relation::RELATION;
     with_request(&manifests, &notes, &files, relation, |request| {
         let resolved = project.resolve(request)?;
         let mut symbols = Symbols::default();
         let mut out = Collect::default();
+        let mut rows = ProjectFileRows::default();
         (Item::READER.read)(
-            &QuietKit,
+            worker,
             &ManifestInput {
                 request,
                 derived: &resolved.derived,
             },
             &mut symbols,
-            ManifestSink::from(&mut out),
+            ManifestSink::from(&mut rows),
         );
+        out.deliver(&mut rows);
         // The aggregate formatter deduplicates causes. Inspect raw reports before formatting.
         if matches!(case, RepositoryCase::Broken) {
             assert_eq!(out.partials_at, []);
@@ -508,10 +475,9 @@ where
 }
 
 /// Retain the repository layout but deny resolution of relative paths and pending answers.
-pub(crate) struct RestrictedPaths(pub(crate) PathsService);
+pub(crate) struct RestrictedPaths<P>(pub(crate) P);
 
-impl Paths for RestrictedPaths {
-    type Selector<I: Instruments> = ProjectSelector<I>;
+impl<P: Paths> Paths for RestrictedPaths<P> {
     fn present<T>(&self, section: Section<T>) -> Option<T> {
         self.0.present(section)
     }
@@ -556,12 +522,12 @@ impl Paths for RestrictedPaths {
         self.0.found_above(directory, height, name)
     }
 
-    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K, pending: impl FnOnce() -> V) -> V
+    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K) -> Option<V>
     where
         K: Ord + Clone,
         V: Clone,
     {
-        self.0.told(asked, key, pending)
+        self.0.told(asked, key)
     }
 
     fn settlement_of<K, V>(&self, asked: &Asked<K, V>) -> Settlement
@@ -580,11 +546,19 @@ impl Paths for RestrictedPaths {
         self.0.entries_among(files, supplied, directory)
     }
 
-    fn fulfil<K, V>(&self, asked: &mut Asked<K, V>, _: impl FnMut(&K) -> V)
+    fn pending<K, V>(&self, asked: &mut Asked<K, V>) -> BTreeSet<K>
     where
         K: Ord,
     {
         asked.wanted.clear();
+        BTreeSet::new()
+    }
+
+    fn supply_of(&self, manifests: &[ManifestFile]) -> ManifestSupply {
+        self.0.supply_of(manifests)
+    }
+    fn linking_of(&self, wanted: &[Relation]) -> PathLinking {
+        self.0.linking_of(wanted)
     }
 }
 
@@ -592,11 +566,6 @@ impl Paths for RestrictedPaths {
 pub(crate) struct NoDeclarations;
 
 impl ReadDeclarations for NoDeclarations {
-    type Paths = ();
-    type Conditions = ();
-    fn new((): (), (): ()) -> Self {
-        Self
-    }
     fn declared_of(
         &self,
         _directory: &RepoPath,
@@ -606,4 +575,25 @@ impl ReadDeclarations for NoDeclarations {
     ) -> Vec<DeclaredDependency> {
         Vec::new()
     }
+}
+
+/// Select the production manifest worker for item tests.
+pub(crate) fn worker() -> impl ManifestServicePort {
+    let table = ryo_language::author::concepts::symbol_table::factory::new(
+        ryo_provider_fixtures::terms(QuietKit),
+        QuietKit,
+    );
+    ryo_language::connection::concepts::manifest::factory::new(QuietKit, table)
+}
+
+/// Attach the catalog of supported manifest operations to the chosen test project.
+pub(crate) fn linked_project(
+    provider: impl ProjectUseCase<Derived = Linked, PerFile = NoPerFileProject>,
+) -> impl LinkedServicePort {
+    ryo_language::project::concepts::linked::factory::new(
+        provider,
+        RustManifests,
+        worker(),
+        ryo_language::project::concepts::project_entry::factory::new(QuietKit),
+    )
 }

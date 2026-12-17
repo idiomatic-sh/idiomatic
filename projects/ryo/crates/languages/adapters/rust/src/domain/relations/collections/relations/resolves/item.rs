@@ -2,7 +2,8 @@
 //! that binds the name where it is written.
 use crate::domain::file_view::types::FileParts;
 use crate::domain::resolutions::interface::ResolutionsServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, Resolves, ResolvesRow, Rows};
+
+use ryo_language::Resolves;
 
 /// The reader implementing the `resolves` relation's rows.
 pub(super) struct ResolvesItem<I, W> {
@@ -22,19 +23,10 @@ impl<I, W> ResolvesItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: ResolutionsServicePort> FillItem for ResolvesItem<I, W> {
-    type Instruments = I;
-    type File<'a> = FileParts<'a>;
-    type Relation = Resolves;
+ryo_language::fills! {
+    ResolvesItem<I, W: ResolutionsServicePort> => Resolves,
+    file<'f>(FileParts<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.writer.resolves_rows(file.into(), words) { rows.write(row); }
 
-    ryo_language::fills! {
-        method ResolvesItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<ResolvesRow>,
-        ) {
-            for row in self.writer.resolves_rows(file.into(), words) { rows.write(row); }
-        }
     }
 }

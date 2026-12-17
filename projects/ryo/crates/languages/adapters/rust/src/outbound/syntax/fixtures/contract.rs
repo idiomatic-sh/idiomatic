@@ -7,12 +7,25 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{
-    ByteSlice, Count, Element, EmbeddedSpans, FieldRequest, FileColumns, FileId, FileSummary,
-    FileTrees, Instruments, Position, PropertyId, PropertyText, SourcePath, TreeRead, WalkError,
-    WalkRequest,
-};
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::EmbeddedSpans;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::Position;
+use ryo_language::PropertyId;
+use ryo_language::PropertyText;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
 
 /// One ordinary Rust source request for the parser.
 fn request(source: &[u8]) -> WalkRequest<'_> {
@@ -34,7 +47,7 @@ where
     I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
 {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(kit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(kit));
     let mut scratch = ParserScratch::default();
     {
         let writer = TreeRead::writer(&mut tree, Count::from(syntax_types::kinds().count()));
@@ -259,7 +272,7 @@ fn check_reuse<S>(adapter: &S)
 where
     S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
 {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let mut scratch = ParserScratch::default();
     for case in CASES.iter().rev() {
         let (text, _) = (case.input)();
@@ -300,5 +313,42 @@ where
 }
 
 #[cfg(test)]
-#[path = "contract_test.rs"]
-mod tests;
+mod tests {
+    //! The `syntax` port's contract holds an adapter to account: one that makes no elements fails it.
+    use crate::domain::syntax::types::ParserScratch;
+    use ryo_language::Instruments;
+    use ryo_language::TreeReadServicePort as TreeRead;
+    use ryo_language::connection::errors::WalkError;
+    use ryo_language::connection::types::WalkRequest;
+    use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as SyntaxReadServicePort;
+    use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+
+    /// An adapter that makes nothing of any source.
+    struct Nothing;
+
+    impl<I: Instruments> SyntaxOutboundPort<I> for Nothing {
+        type Scratch = ParserScratch;
+        fn scratch(&self) -> Self::Scratch {
+            ParserScratch::default()
+        }
+        type Reader<'a, Tree: TreeRead> = Nothing;
+    }
+
+    impl<Tree: TreeRead> From<(&Nothing, &mut Tree, &mut ParserScratch)> for Nothing {
+        fn from(_: (&Nothing, &mut Tree, &mut ParserScratch)) -> Self {
+            Self
+        }
+    }
+
+    impl SyntaxReadServicePort for Nothing {
+        fn read(&mut self, _request: &WalkRequest<'_>) -> Result<(), WalkError> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "a_function_gives_its_elements_in_order")]
+    fn an_adapter_that_makes_nothing_breaks_the_contract() {
+        super::check(|_| Nothing);
+    }
+}

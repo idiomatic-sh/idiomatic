@@ -1,12 +1,17 @@
 //! Contract for the `scopes` domain concept.
 use super::types::Namelessness;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{Dictionary, FunctionRow, NodeId, Position, Rows, ScopeRow, Tree};
+use ryo_language::Dictionary;
+use ryo_language::FunctionRow;
+use ryo_language::NodeId;
+use ryo_language::Position;
+
+use ryo_language::ScopeRow;
+use ryo_language::author::concepts::element_reads::types::Tree;
 
 /// Operations provided by the `scopes` domain concept.
 pub(crate) trait ScopesServicePort {
     /// The nearest function that encloses the element at `at`, itself not counted.
-    #[cfg(test)]
     fn enclosing_function(&self, tree: &Tree<'_>, at: Position) -> Option<Position>;
 
     /// The scope that directly encloses the scope at `at`: the nearest function, `impl`, trait or module that holds it, or the module of the
@@ -18,17 +23,12 @@ pub(crate) trait ScopesServicePort {
 
     /// Whether the element at `at` is a `fn` that writes no name: what the parser makes of a broken one, which declares nothing.
     fn is_nameless_function(&self, tree: &Tree<'_>, at: Position) -> Namelessness;
-}
-
-/// Stream scopes in source order, one relation per request.
-pub(crate) trait WriteScopes {
     /// Edges between a lexical scope and its enclosing scope.
-    fn scope_rows(&self, file: FileParts<'_>, rows: &mut impl Rows<ScopeRow>);
+    fn scope_rows(&self, file: &mut FileParts<'_>) -> impl Iterator<Item = ScopeRow>;
     /// Named functions in source order.
     fn function_rows(
         &self,
-        file: FileParts<'_>,
+        file: &mut FileParts<'_>,
         words: &mut Dictionary,
-        rows: &mut impl Rows<FunctionRow>,
-    );
+    ) -> impl Iterator<Item = FunctionRow>;
 }

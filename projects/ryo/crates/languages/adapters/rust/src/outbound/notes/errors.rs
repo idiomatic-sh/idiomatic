@@ -1,5 +1,6 @@
 //! The `notes` port's failures.
-use ryo_language::{ProjectError, ToolMessage};
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::errors::ProjectError;
 
 /// Why an operation of `notes` failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]

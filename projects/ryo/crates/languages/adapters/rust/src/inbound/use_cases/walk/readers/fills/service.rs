@@ -1,11 +1,19 @@
 //! Dispatch each demand through the typed reader selected for this worker.
 
 use super::interface::{FillsServicePort, RelationReadersServicePort};
-use crate::domain::file_view::interface::RelationScopeServicePort;
-use ryo_language::{
-    AbsenceCause, Coverage, Demand, Dictionary, Fill, FillDispatch as _, Instruments, PointName,
-    Relation, RelationsItem, Rows,
-};
+use crate::domain::file_view::types::FileParts;
+use ryo_language::AbsenceCause;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Expansions;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as _;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::Fill;
 
 /// One provider's relation readers and worker recorder.
 pub(super) struct FillsService<I, R> {
@@ -32,7 +40,7 @@ where
 macro_rules! dispatch {
     ($( $method:ident: $relation:ident; )*) => {
         $(
-            fn $method<S>(
+            fn $method<'a,S>(
                 &self,
                 open: impl FnOnce() -> S,
                 words: &mut Dictionary,
@@ -40,14 +48,15 @@ macro_rules! dispatch {
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill
             where
-                S: RelationScopeServicePort,
+                S: AsMut<FileParts<'a>>,
             {
                 let start = self.instruments.enter(PointName::from(concat!(
                     module_path!(), stringify!(::), stringify!($method)
                 )));
                 let answer = {
                     let mut scope = open();
-                    self.readers.$method().filled(&mut scope.parts(), words, demand, rows)
+                    let mut bound = <R::$relation as ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort>::Reader::from((self.readers.$method(),rows,()));
+bound.filled(scope.as_mut(), words, demand)
                 };
                 self.instruments.leave(start, &[]);
                 answer
@@ -61,6 +70,92 @@ where
     I: Instruments,
     R: RelationReadersServicePort<I>,
 {
+    fn includes_expansions(&self, relation: Relation) -> Expansions {
+        match relation {
+            Relation::NumericLiteral
+            | Relation::Reference
+            | Relation::SemanticChild
+            | Relation::SemanticSyntax
+            | Relation::SourceLocation
+            | Relation::StringLiteral => Expansions::Included,
+            Relation::AnalyzedSource
+            | Relation::Annotates
+            | Relation::AnnotationEvaluation
+            | Relation::Assigns
+            | Relation::AttributePath
+            | Relation::BindingEvent
+            | Relation::BindingRead
+            | Relation::BindingResolution
+            | Relation::BindingShadow
+            | Relation::BindingUse
+            | Relation::BraceFormatField
+            | Relation::BraceFormatParse
+            | Relation::BytesLiteral
+            | Relation::CallArgument
+            | Relation::Comment
+            | Relation::CompilerFeature
+            | Relation::ConstantKey
+            | Relation::Decorates
+            | Relation::Defines
+            | Relation::Directive
+            | Relation::DocumentLink
+            | Relation::EmbeddedExpression
+            | Relation::Entry
+            | Relation::ExpressionShape
+            | Relation::ExpressionType
+            | Relation::FilePackage
+            | Relation::FilesystemExecutable
+            | Relation::FilesystemFile
+            | Relation::FilesystemLine
+            | Relation::FilesystemLineCount
+            | Relation::FilesystemReadFailure
+            | Relation::FlowBlock
+            | Relation::FlowEdge
+            | Relation::FlowMember
+            | Relation::FlowStep
+            | Relation::FormatField
+            | Relation::FormatParse
+            | Relation::FormatSpecification
+            | Relation::Function
+            | Relation::FunctionTerminal
+            | Relation::Identifier
+            | Relation::ImplBlock
+            | Relation::ImplicitSymbol
+            | Relation::Inherits
+            | Relation::InterpolatedStringLiteral
+            | Relation::LanguageTarget
+            | Relation::LiteralExpressionParse
+            | Relation::LiteralProperties
+            | Relation::LookupScope
+            | Relation::ManifestDiagnostic
+            | Relation::Mapping
+            | Relation::ModuleIdentity
+            | Relation::PackageDependency
+            | Relation::Parameter
+            | Relation::PatternChild
+            | Relation::PatternParse
+            | Relation::PatternSyntax
+            | Relation::ProjectNamespaceMembership
+            | Relation::Prose
+            | Relation::QualifiedName
+            | Relation::RawFormatField
+            | Relation::RawFormatSegment
+            | Relation::Resolves
+            | Relation::Scope
+            | Relation::SequenceElement
+            | Relation::SourceDependency
+            | Relation::StandardLibraryImport
+            | Relation::StaticCall
+            | Relation::StaticImport
+            | Relation::SyntaxChild
+            | Relation::SyntaxError
+            | Relation::SyntaxTree
+            | Relation::TokenLink
+            | Relation::TypeBound
+            | Relation::Visibility
+            | Relation::WorkspaceMember => Expansions::Excluded,
+        }
+    }
     fn coverage(&self, relation: Relation) -> Coverage {
         match relation {
             Relation::AnalyzedSource

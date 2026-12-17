@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "511f1dbabfadcf08a3b8ddd0d53eaedba7bd4a65eb30fe0f0fe7428eb5fd9cf6"
 
 [components]
+"navigation.collapse" = "src/domain/navigation/service.rs"
 "rows.visibility" = "src/domain/visibilities/service.rs"
 "fill.visibility" = "src/domain/relations/collections/relations/visibility/item.rs"
 
 [operations]
+"navigation.collapse" = 15
 "rows.visibility" = 1
 "fill.visibility" = 1
 
@@ -27,6 +29,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"navigation.collapse" = ["decoded-rows"]
 "rows.visibility" = ["decoded-rows"]
 "fill.visibility" = ["decoded-rows"]
 
@@ -48,5 +51,22 @@ counts = {}
 [[points]]
 operation = "fill.visibility"
 point = "symbols.intern"
+calls = 15
+counts = {}
+
+[batch_clocks]
+"navigation.collapse" = "ryo_rust::domain::navigation::service::NavigationService.stage_collapsed"
+
+[[points]]
+operation = "navigation.collapse"
+point = "ryo_rust::domain::navigation::service::NavigationService.stage_collapsed"
+# Each of the 15 independently specified visibility rows requires exactly one collapsed spelling.
+calls = 15
+counts = {}
+
+[[points]]
+operation = "fill.visibility"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
 calls = 15
 counts = {}

@@ -1,16 +1,52 @@
 //! Shared integration-test support for `idiomatic-sh-ryo-rust`: typed row expectations,
 //! in-memory `RowWriter` and `TableFill` sinks, decoding helpers, and quiet measuring kit.
-use super::tables_fake::{Collect, ColumnSink};
-use ryo_language::{
-    BuildersService, ByteSlice, ByteSpan, Catalog as _, CatalogService, CellKind, CellWord,
-    Cells as _, CellsService, ColumnNumber, ColumnSet, Demand, Dictionary, Element,
-    ElementReadsService, ExpansionMarksService, ExpansionRoles, FileColumns, FileId, FileSummary,
-    FileTrees, FixedNamesError, Flag, Instruments, Integer, KindBits, LanguageConnection,
-    MeasurementCount, NameText, NamesService, Offset, OrdinaryRegistration, OutcomeName, PointName,
-    Position, ProjectDependencies, ProjectInputsServicePort as _, Relation, ShapesService, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, Terms as _, TermsService, TextBytes,
-    TextCarriage, TextId, TextRoles, UnknownName, Value, WalkSelection,
-};
+use super::tables_fake::ColumnSink;
+use super::wiring;
+use ryo_language::ByteSpan;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::CellKind;
+use ryo_language::CellWord;
+use ryo_language::CellsServicePort;
+use ryo_language::ColumnNumber;
+use ryo_language::ColumnSet;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::Symbol;
+use ryo_language::TermsServicePort as _;
+use ryo_language::TextBytes;
+use ryo_language::TextCarriage;
+use ryo_language::TextId;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::UnknownName;
+use ryo_language::Value;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::ProjectDependencies;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::{FactAnswer, FillExtent};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_language::project::types::TextRoles;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_provider_fixtures::Collect;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -196,8 +232,17 @@ impl From<Stretch> for Cell {
 pub(crate) struct Expected {
     /// Relation folder name.
     pub(crate) relation: &'static str,
-    /// Expected rows in decoded `Cell` form.
+    /// Independently declared rows and coverage.
+    pub(crate) reading: Reading,
+}
+
+/// A complete relation observation on the source fixture.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Reading {
+    /// Decoded cells using the fixture's independent node numbering.
     pub(crate) rows: Vec<Vec<Cell>>,
+    /// Tree projections have no fact fill. Provider fills carry their original answer.
+    pub(crate) answer: Option<FactAnswer>,
 }
 
 /// Trait converting one typed expected row into a `Vec<Cell>`.
@@ -205,21 +250,25 @@ pub(crate) trait ExpectedRow {
     /// Relation folder name.
     const FOLDER: &'static str;
 
+    /// Expected coverage for this relation, independent of the provider's fill result.
+    fn expected_answer() -> Option<FactAnswer>;
+
     /// Converts this expected row into cells.
     fn cells(&self) -> Vec<Cell>;
 }
 
 /// Converts a slice of expected rows into an `Expected` value.
-#[must_use = "converts expected rows into decoded cells"]
+#[must_use = "returns the sorted expected rows bundle"]
 pub(crate) fn expected_rows<Row>(rows: &[Row]) -> Expected
 where
     Row: ExpectedRow,
 {
     let mut out: Vec<Vec<Cell>> = rows.iter().map(ExpectedRow::cells).collect();
     out.sort();
+    let answer = Row::expected_answer();
     Expected {
         relation: Row::FOLDER,
-        rows: out,
+        reading: Reading { rows: out, answer },
     }
 }
 
@@ -271,7 +320,7 @@ macro_rules! expected_cell {
 macro_rules! define_expected_rows {
     (
         $(
-            $name:ident ($folder:literal) {
+            $name:ident ($folder:literal, $relation:ident, $answer:expr) {
                 $( $field:ident : $kind:ident ),+ $(,)?
             }
         )*
@@ -289,44 +338,59 @@ macro_rules! define_expected_rows {
             impl ExpectedRow for $name {
                 const FOLDER: &'static str = $folder;
 
+                fn expected_answer() -> Option<FactAnswer> {
+                    $answer
+                }
+
                 fn cells(&self) -> Vec<Cell> {
                     vec![ $( expected_cell!($kind, self.$field) ),+ ]
                 }
             }
         )*
+
+        /// Check coverage independently even when a replay returns the correct rows.
+        pub(crate) fn matches_answer(relation: Relation, answer: Option<&FactAnswer>) -> bool {
+            match relation {
+                $( Relation::$relation => $name::expected_answer().as_ref() == answer, )*
+                _ => false,
+            }
+        }
     };
 }
 
+/// A complete fill must have answered exactly the requested columns.
+const COMPLETE: Option<FactAnswer> = Some(FactAnswer::Answered(FillExtent::Asked));
+
 define_expected_rows! {
-    AnnotatesExpectedRow("annotates") { occurrence: Node, owner: Node, annotation: Symbol, file: File, span: Span }
-    AssignsExpectedRow("assigns") { occurrence: Node, binding: Node, value: Node, owner: Node, file: File, span: Span }
-    AttributePathExpectedRow("attribute_path") { id: Node, name: Symbol, file: File, span: Span }
-    CallArgumentExpectedRow("call_argument") { call: Node, position: Number, expression: Node, passes: Symbol, file: File, span: Span }
-    CommentExpectedRow("comment") { id: Node, text: Symbol, file: File, span: Span, doc: Flag }
-    DecoratesExpectedRow("decorates") { occurrence: Node, declaration: Node, ordinal: Number, target: Symbol, arguments: Symbol, file: File, span: Span }
-    DefinesExpectedRow("defines") { id: Node, kind: Symbol, refinement: Symbol, name: Symbol, owner: Node, file: File, span: Span }
-    ExpressionShapeExpectedRow("expression_shape") { id: Node, shape: Node, file: File, span: Span }
-    FunctionExpectedRow("function") { id: Node, name: Symbol, file: File, span: Span }
-    InheritsExpectedRow("inherits") { occurrence: Node, declaration: Node, target: Symbol, file: File, span: Span }
-    MentionExpectedRow("mention") { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
-    NumericLiteralExpectedRow("numeric_literal") { id: Node, kind: Symbol, value: Symbol, exact_digits: Flag, file: File, span: Span }
-    ParameterExpectedRow("parameter") { id: Node, kind: Symbol, refinement: Symbol, name: Symbol, ordinal: Number, owner: Node, file: File, span: Span }
-    ReferenceExpectedRow("reference") { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
-    ResolvesExpectedRow("resolves") { occurrence: Node, owner: Node, name: Symbol, definition: Node, file: File, span: Span }
-    ScopeExpectedRow("scope") { parent: Node, child: Node, file: File, span: Span }
-    SemanticChildExpectedRow("semantic_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
-    SemanticSyntaxExpectedRow("semantic_syntax") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-    SourceLocationExpectedRow("source_location") {
+    AnnotatesExpectedRow("annotates", Annotates, COMPLETE) { occurrence: Node, owner: Node, annotation: Symbol, file: File, span: Span }
+    AssignsExpectedRow("assigns", Assigns, COMPLETE) { occurrence: Node, binding: Node, value: Node, owner: Node, file: File, span: Span }
+    AttributePathExpectedRow("attribute_path", AttributePath, COMPLETE) { id: Node, name: Symbol, file: File, span: Span }
+    CallArgumentExpectedRow("call_argument", CallArgument, COMPLETE) { call: Node, position: Number, expression: Node, passes: Symbol, file: File, span: Span }
+    CommentExpectedRow("comment", Comment, COMPLETE) { id: Node, text: Symbol, file: File, span: Span, doc: Flag }
+    DecoratesExpectedRow("decorates", Decorates, COMPLETE) { occurrence: Node, declaration: Node, ordinal: Number, target: Symbol, arguments: Symbol, file: File, span: Span }
+    DefinesExpectedRow("defines", Defines, COMPLETE) { id: Node, kind: Symbol, refinement: Symbol, name: Symbol, owner: Node, file: File, span: Span }
+    ExpressionShapeExpectedRow("expression_shape", ExpressionShape, COMPLETE) { id: Node, shape: Node, file: File, span: Span }
+    FunctionExpectedRow("function", Function, COMPLETE) { id: Node, name: Symbol, file: File, span: Span }
+    InheritsExpectedRow("inherits", Inherits, COMPLETE) { occurrence: Node, declaration: Node, target: Symbol, file: File, span: Span }
+
+    NumericLiteralExpectedRow("numeric_literal", NumericLiteral, COMPLETE) { id: Node, kind: Symbol, value: Symbol, exact_digits: Flag, file: File, span: Span }
+    ParameterExpectedRow("parameter", Parameter, COMPLETE) { id: Node, kind: Symbol, refinement: Symbol, name: Symbol, ordinal: Number, owner: Node, file: File, span: Span }
+    ReferenceExpectedRow("reference", Reference, COMPLETE) { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
+    ResolvesExpectedRow("resolves", Resolves, COMPLETE) { occurrence: Node, owner: Node, name: Symbol, definition: Node, file: File, span: Span }
+    ScopeExpectedRow("scope", Scope, COMPLETE) { parent: Node, child: Node, file: File, span: Span }
+    SemanticChildExpectedRow("semantic_child", SemanticChild, None) { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
+    SemanticSyntaxExpectedRow("semantic_syntax", SemanticSyntax, None) { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
+    SourceLocationExpectedRow("source_location", SourceLocation, COMPLETE) {
         id: Node, file: File, span: Span, start_line: Number, end_line: Number,
         start_byte: Number, end_byte: Number, start_column: Number, end_column: Number
     }
-    StaticCallExpectedRow("static_call") { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
-    StaticImportExpectedRow("static_import") { occurrence: Node, owner: Node, binding: Symbol, target: Symbol, file: File, span: Span }
-    StringLiteralExpectedRow("string_literal") { occurrence: Node, owner: Node, value: Symbol, file: File, span: Span, import: Flag }
-    SyntaxChildExpectedRow("syntax_child") { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
-    SyntaxErrorExpectedRow("syntax_error") { id: Node, message: Symbol, phase: Symbol, impact: Symbol, code: Symbol, file: File, span: Span }
-    SyntaxTreeExpectedRow("syntax_tree") { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
-    VisibilityExpectedRow("visibility") { occurrence: Node, declaration: Node, text: Symbol, file: File, span: Span }
+    StaticCallExpectedRow("static_call", StaticCall, COMPLETE) { occurrence: Node, owner: Node, target: Symbol, file: File, span: Span }
+    StaticImportExpectedRow("static_import", StaticImport, COMPLETE) { occurrence: Node, owner: Node, binding: Symbol, target: Symbol, file: File, span: Span }
+    StringLiteralExpectedRow("string_literal", StringLiteral, COMPLETE) { occurrence: Node, owner: Node, value: Symbol, file: File, span: Span, import: Flag }
+    SyntaxChildExpectedRow("syntax_child", SyntaxChild, None) { parent: Node, child: Node, ordinal: Number, field: Symbol, file: File }
+    SyntaxErrorExpectedRow("syntax_error", SyntaxError, COMPLETE) { id: Node, message: Symbol, phase: Symbol, impact: Symbol, code: Symbol, file: File, span: Span }
+    SyntaxTreeExpectedRow("syntax_tree", SyntaxTree, None) { id: Node, kind: Symbol, text: Symbol, file: File, span: Span }
+    VisibilityExpectedRow("visibility", Visibility, COMPLETE) { occurrence: Node, declaration: Node, text: Symbol, file: File, span: Span }
 }
 
 /// Converts a byte offset into one-based `(line, column)`.
@@ -368,8 +432,10 @@ struct DecodeContext<'a> {
 
 /// Decodes one `CellWord` of `kind` using `context`.
 fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> Cell {
-    match CellsService.decode(kind, word) {
-        Value::Node(node_id) => Cell::Node(u32::from(CellsService.node_position(node_id))),
+    match ryo_provider_fixtures::cells(QuietKit).decode(kind, word) {
+        Value::Node(node_id) => Cell::Node(u32::from(
+            ryo_provider_fixtures::cells(QuietKit).node_position(node_id),
+        )),
         Value::Symbol(symbol) => decode_symbol(symbol, context),
         Value::Name(_) => Cell::Name(String::new()),
         Value::File(file_id) => {
@@ -409,14 +475,14 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
     if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
-    if let Some(term) = TermsService
+    if let Some(term) = ryo_provider_fixtures::terms(QuietKit)
         .declared_terms()
         .find(|each| each.symbol == symbol)
     {
         return Cell::Name(<&str>::from(term.text).to_owned());
     }
     for unknown in context.unknowns {
-        if TermsService.unknown_symbol(unknown.reason) == symbol {
+        if ryo_provider_fixtures::terms(QuietKit).unknown_symbol(unknown.reason) == symbol {
             return Cell::Unknown(<&str>::from(unknown.text).to_owned());
         }
     }
@@ -424,7 +490,7 @@ fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
         let raw = <&[u8]>::from(TextBytes::from(&table[TextId::from(u32::from(symbol))]));
         Cell::Name(String::from_utf8_lossy(raw).into_owned())
     } else if let Some(table) = context.symbols {
-        match SymbolTableService.text_of(table, ByteSlice::from(context.bytes), symbol) {
+        match wiring::table(QuietKit).text_of(table, ByteSlice::from(context.bytes), symbol) {
             SymbolText::Text(text) => Cell::Name(<&str>::from(text).to_owned()),
             SymbolText::NoBytes | SymbolText::NotUtf8 => Cell::Name(String::new()),
         }
@@ -470,21 +536,21 @@ pub(crate) fn decode_columns(
 /// leading `File` column to resolve `Span` coordinates against that file's source bytes.
 #[must_use = "decodes collected manifest rows into sorted cells"]
 pub(crate) fn decoded_collected_with_bytes(
-    collected: &Collect,
+    collected: &Collect<impl CellsServicePort>,
     symbols: &Symbols,
     files: &[&str],
     file_bytes: &[Vec<u8>],
     shown: &str,
     relation: Relation,
 ) -> Vec<Vec<Cell>> {
-    let kinds = CatalogService.kinds(relation);
+    let kinds = ryo_provider_fixtures::catalog(QuietKit).kinds(relation);
     let mut rows = Vec::new();
-    if let Some(raw_rows) = collected.rows.get(&relation) {
+    if let Some(raw_rows) = collected.rows().get(&relation) {
         for raw in raw_rows {
             let row_bytes: &[u8] = if kinds.first() == Some(&CellKind::File)
                 && let Some(&first_word) = raw.first()
-                && let Value::File(file_id) =
-                    CellsService.decode(CellKind::File, CellWord::from(first_word))
+                && let Value::File(file_id) = ryo_provider_fixtures::cells(QuietKit)
+                    .decode(CellKind::File, CellWord::from(first_word))
                 && file_id != FileId::NO_FILE
                 && let Ok(idx) = usize::try_from(u32::from(file_id))
                 && let Some(bytes) = file_bytes.get(idx)
@@ -570,14 +636,14 @@ pub(crate) fn record_spelled_kinds(
     }
 }
 
-/// Verifies that every spelled kind in `linked.walk().vocabulary().kinds` is either seen in
+/// Verifies that every spelled kind in `linked.as_ref().walk.as_ref().vocabulary().kinds` is either seen in
 /// `seen_spelled` or listed in `unreachable`, and that no entry in `unreachable` is stale or non-spelled.
 pub(crate) fn verify_spelled_kind_coverage(
-    linked: &LanguageConnection,
+    linked: &LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>,
     seen_spelled: &BTreeSet<String>,
     unreachable: &BTreeMap<String, String>,
 ) -> Result<(), String> {
-    let walk = linked.walk();
+    let walk = linked.as_ref().walk.as_ref();
     let vocabulary = walk.vocabulary();
     let mut all_spelled = BTreeSet::new();
     for (idx, name) in vocabulary.kinds.0.iter().enumerate() {
@@ -612,47 +678,77 @@ pub(crate) fn verify_spelled_kind_coverage(
 }
 
 /// Build the provider with the same instrumentation for project dependencies and dictionaries.
-pub(crate) fn provider<I>(kit: I) -> Result<LanguageConnection, FixedNamesError>
+pub(crate) fn provider<I>(
+    kit: I,
+) -> Result<
+    LanguageConnection<impl NumberedServicePort + 'static, impl LinkedServicePort + 'static>,
+    FixedNamesError,
+>
 where
     I: Instruments,
 {
     let project_kit = kit.clone();
     let dependencies = move || ProjectDependencies {
-        files: ryo_language::factory::new(project_kit.clone()).files(),
-        context: ryo_language::factory::new(project_kit.clone()).context(),
+        files: ryo_language::author::concepts::files::factory::new(project_kit.clone()),
+        context: ryo_language::author::concepts::project_context::factory::new(project_kit.clone()),
     };
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let trees = ryo_language::testing::trees::factory::new(kit.clone());
+    let dictionaries = ryo_provider_fixtures::dictionaries(kit.clone());
+    let trees = ryo_provider_fixtures::trees(kit.clone());
     let words = dictionaries.clone();
     let lookup = FileTrees::lookup(&trees).clone();
-    let selected = ryo_language::factory::new(WalkSelection {
-        instruments: kit.clone(),
-        project: dependencies,
-        worker: move |observer: I| TextRoles {
+    let selected =
+        ryo_language::factory::new(kit.clone(), dependencies, move |observer: I| TextRoles {
             dictionaries: words.clone(),
             lookup: lookup.clone(),
-            cells: CellsService,
+            cells: ryo_provider_fixtures::cells(observer.clone()),
             source: (),
             diagnostics: (),
-            relations: ExpansionRoles {
-                elements: ElementReadsService,
-                decoded: ryo_language::factory::new(observer.clone()).decoded(),
-                symbols: SymbolTableService,
-                names: NamesService,
-                builders: BuildersService,
-                expansion_marks: ExpansionMarksService,
-                shapes: ShapesService,
-                index: ryo_language::factory::new(observer).shapes(),
-            },
-        },
-    })
-    .registration();
+            relations: wiring::roles(observer),
+        });
     ryo_rust::factory::new(
-        kit,
         selected,
         dictionaries,
-        &mut OrdinaryRegistration(SymbolTableService, trees),
+        ryo_provider_fixtures::cells(kit.clone()),
+        ryo_provider_fixtures::catalog(kit.clone()),
+        ryo_provider_fixtures::description(kit.clone()),
+        &ryo_language::walk::concepts::registrar::factory::new(
+            ryo_language::author::concepts::token_words::factory::new(
+                wiring::table(kit.clone()),
+                kit.clone(),
+            ),
+            trees,
+            kit,
+        ),
     )
 }
-
 ryo_replay::provider_fixture!(provider);
+
+/// Named relations are not catalog variants.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct MentionExpectedRow {
+    /// Mention token.
+    pub(crate) occurrence: Position,
+    /// Scope enclosing the token.
+    pub(crate) owner: Position,
+    /// Referenced name.
+    pub(crate) target: Text,
+    /// Original source.
+    pub(crate) file: FileName,
+    /// Byte interval.
+    pub(crate) span: Stretch,
+}
+impl ExpectedRow for MentionExpectedRow {
+    const FOLDER: &'static str = "mention";
+    fn expected_answer() -> Option<FactAnswer> {
+        None
+    }
+    fn cells(&self) -> Vec<Cell> {
+        vec![
+            expected_cell!(Node, self.occurrence),
+            expected_cell!(Node, self.owner),
+            expected_cell!(Symbol, self.target),
+            expected_cell!(File, self.file),
+            expected_cell!(Span, self.span),
+        ]
+    }
+}

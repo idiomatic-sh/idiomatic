@@ -1,46 +1,35 @@
 //! Contract for the `targets` domain concept.
-use crate::domain::paths::interface::Paths;
 use crate::domain::paths::types::{Asked, Entry, RepoPath};
+use crate::domain::rust_targets::types::Package;
 use crate::domain::rust_targets::types::{Manifest, PackageName, PackageSection, TargetName};
-use ryo_language::Instruments;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Operations provided by the `targets` domain concept.
-pub(crate) trait RustTargets {
-    /// The discovery bound to the collaborators chosen for this provider.
-    type Discovery<P: Paths>: DiscoverTargets;
-    /// The batch operation bound to one worker.
-    type Batch<I: Instruments, P: Paths>: Batch;
+pub(crate) trait RustTargetsServicePort:
+    BatchServicePort + DiscoverTargetsServicePort + CrateNamesServicePort
+{
+}
 
+/// Naming policy used when a dependency is imported under an alias.
+pub(crate) trait CrateNamesServicePort {
     /// The name a crate's code writes for the package `name`, or for a dependency a manifest binds to `name`: its `-` written `_`, as
     /// Cargo passes it to the compiler.
     fn crate_name(&self, name: &PackageName) -> TargetName;
 }
 
 /// Visit target roots across a retained project.
-pub(crate) trait Batch {
-    /// Repository path semantics.
-    type Paths;
-    /// Worker instrumentation.
-    type Instruments;
-    /// Bind the provider's collaborators once for all projects.
-    fn new(paths: Self::Paths, instruments: Self::Instruments) -> Self;
-    /// Visit each manifest directory and its present target roots, including the caller's extent updates.
+pub(crate) trait BatchServicePort {
+    /// Return retained packages with their declared target roots in manifest order.
     fn visit_roots(
         &self,
         files: &BTreeSet<RepoPath>,
         roots: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
-        emit: impl FnMut(RepoPath, Vec<RepoPath>),
-    );
+    ) -> Vec<Package>;
 }
 
 /// Discover Cargo package targets using repository path semantics.
-pub(crate) trait DiscoverTargets {
-    /// Resolves repository-relative files and directories.
-    type Paths;
-    /// Bind target discovery to the repository's path conventions.
-    fn new(paths: Self::Paths) -> Self;
-    /// The root file of the library of a package, when it has one: where `[lib]` puts it, or `src/lib.rs` when Cargo finds it there.
+pub(crate) trait DiscoverTargetsServicePort {
+    /// Select the package's explicit or implicit library root.
     fn library_of(
         &self,
         directory: &RepoPath,

@@ -1,10 +1,16 @@
 //! Typed relation operations and the readers selected by the composition root.
 
-use crate::domain::file_view::interface::RelationScopeServicePort;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{
-    Coverage, Demand, Dictionary, Fill, FillItem, Instruments, Relation, RelationsItem, Rows,
-};
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Expansions;
+use ryo_language::Instruments;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::Fill;
 
 /// Declare each supported reader once for construction, dispatch and forwarding.
 macro_rules! each_reader {
@@ -41,7 +47,7 @@ macro_rules! declare_reader {
     ($( $method:ident: $relation:ident; )*) => {
         $(
             /// The caller's implementation of this catalog relation.
-            type $relation: for<'f> FillItem<
+            type $relation: for<'f> FillBindingServicePort<
                 Instruments = I,
                 Relation = ryo_language::$relation,
                 File<'f> = FileParts<'f>,
@@ -75,7 +81,7 @@ macro_rules! bundle {
         where
             I: Instruments,
             $(
-                $relation: for<'f> FillItem<
+                $relation: for<'f> FillBindingServicePort<
                     Instruments = I,
                     Relation = ryo_language::$relation,
                     File<'f> = FileParts<'f>,
@@ -99,7 +105,7 @@ macro_rules! declare_fill {
     ($( $method:ident: $relation:ident; )*) => {
         $(
             /// Fill the requested rows for one open file.
-            fn $method<S>(
+            fn $method<'a,S>(
                 &self,
                 open: impl FnOnce() -> S,
                 words: &mut Dictionary,
@@ -107,7 +113,7 @@ macro_rules! declare_fill {
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill
             where
-                S: RelationScopeServicePort;
+                S: AsMut<FileParts<'a>>;
         )*
     };
 }
@@ -119,6 +125,8 @@ where
 {
     /// Describe the provider's support for this relation.
     fn coverage(&self, relation: Relation) -> Coverage;
+    /// Whether this reader visits adopted macro arguments as well as source elements.
+    fn includes_expansions(&self, relation: Relation) -> Expansions;
 
     each_reader!(declare_fill);
 }

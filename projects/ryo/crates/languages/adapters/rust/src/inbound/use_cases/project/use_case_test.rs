@@ -4,21 +4,32 @@
 use super::fixtures;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
-use crate::domain::link_state::interface::LinkState;
+use crate::domain::link_state::interface::LinkStateServicePort as LinkState;
 use crate::domain::packages::types::{Located, Packages};
 use crate::domain::paths::types::RepoPath;
-use crate::fixtures::contract::{Collect, QuietKit, Reading};
+use crate::fixtures::contract::{Collect, Reading};
 use crate::fixtures::project::{
     A_ALONE, A_DEPENDS_ON_B, A_DEPENDS_ON_PATCHED_B, REFUSED, TWO_MEMBERS, Wrote,
 };
 use crate::fixtures::reading::SHOWN;
 use crate::fixtures::{contract, project};
-use ryo_language::project::interface::ProjectUseCase as _;
-use ryo_language::{
-    Bytes, FileId, FilePath, GivenProjectInventory, LinkedProject, ManifestFile, NameText,
-    ObservedEntries, ProjectError, ProjectRequest, ProjectSearchScope, Relation, Repository,
-    RootPath, SourcePath, Symbols, ToolMessage,
-};
+use ryo_language::FileId;
+use ryo_language::NameText;
+use ryo_language::Relation;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 use std::collections::BTreeSet;
 
 /// What a row gives the contract: what its port would report, and the manifests of the repository.
@@ -40,6 +51,10 @@ enum Given {
     LinkedButNotAsked,
     /// The same, asked for, with bytes that hold no note in place of the notes of one file.
     LinkedFromAnUnreadableNote,
+    /// Linking cannot assign a source note to a missing file slot.
+    TruncatedNotes,
+    /// Linking uses binary search on file identifiers.
+    UnorderedPaths,
     /// A manifest the run supplies that is not on disk.
     SuppliedNotOnDisk,
     /// A manifest the run supplies whose text differs from the one on disk, which cannot be read.
@@ -126,6 +141,26 @@ const CASES: &[Case<Input, Value, Failure>] = &[
                 },
             },
         ]),
+    },
+    Case {
+        name: CaseName("out_of_order_paths_cannot_silently_drop_a_link"),
+        word: Word::Refuses,
+        input: || Given::UnorderedPaths,
+        expect: Expect::Refusal(|error| {
+            cases::selects(Matched(
+                matches!(error, ProjectError::Context { reason } if reason.as_ref() == "project file paths must be strictly ordered"),
+            ))
+        }),
+    },
+    Case {
+        name: CaseName("a_missing_note_slot_cannot_silently_drop_a_link"),
+        word: Word::Refuses,
+        input: || Given::TruncatedNotes,
+        expect: Expect::Refusal(|error| {
+            cases::selects(Matched(
+                matches!(error, ProjectError::Context { reason } if reason.as_ref() == "linking requires a note slot for each project file"),
+            ))
+        }),
     },
     Case {
         name: CaseName("bytes_that_hold_no_note_refuse_the_links_and_lose_no_file_without_a_word"),
@@ -252,7 +287,7 @@ fn unparsable_cargo_config() -> Result<Value, Failure> {
         root_path.join(".cargo/config.toml"),
         "[build\nbroken",
     ));
-    let contract = LinkedProject::new(crate::fixtures::contracts::project(), QuietKit);
+    let contract = project::linked_project(crate::fixtures::contracts::project());
     let (mut out, mut symbols) = (Collect::default(), Symbols::default());
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
@@ -316,30 +351,49 @@ struct PreparedCase {
     wanted: Vec<Relation>,
 }
 
+/// Change only the selected input of a linked project.
+fn linked_case(given: Given, mut wanted: Vec<Relation>) -> PreparedCase {
+    let (mut notes, mut files) = project::linked();
+    if matches!(given, Given::LinkedFromAnUnreadableNote)
+        && let Some(slot) = notes.get_mut(2)
+    {
+        *slot = Bytes::from(vec![0xFF]);
+    }
+    if matches!(given, Given::TruncatedNotes) {
+        let _removed = notes.remove(2);
+    }
+    if matches!(given, Given::UnorderedPaths) {
+        files.swap(2, 3);
+        notes.swap(2, 3);
+    }
+    if matches!(given, Given::TruncatedNotes | Given::UnorderedPaths) {
+        wanted = vec![Relation::SourceDependency];
+    }
+    if matches!(given, Given::Linked | Given::LinkedFromAnUnreadableNote) {
+        wanted.extend([Relation::SourceDependency, Relation::AnalyzedSource]);
+    }
+    let held = project::workspace();
+    let manifests = vec![project::held_manifest(&held, "a/Cargo.toml")];
+    PreparedCase {
+        held,
+        manifests,
+        notes,
+        files,
+        wanted,
+    }
+}
+
 /// Builds the repository, manifest, note, file, and relation inputs for `given`.
 fn prepare_case(given: Given) -> PreparedCase {
-    let (mut notes, mut files) = (Vec::new(), Vec::new());
+    let (notes, mut files) = (Vec::new(), Vec::new());
     let mut wanted = vec![Relation::PackageDependency, Relation::WorkspaceMember];
     let (held, manifests) = match given {
-        Given::Linked | Given::LinkedButNotAsked | Given::LinkedFromAnUnreadableNote => {
-            let (mut made, listed) = project::linked();
-            if matches!(given, Given::LinkedFromAnUnreadableNote)
-                && let Some(slot) = made.get_mut(2)
-            {
-                *slot = Bytes::from(vec![0xFF]);
-            }
-            notes = made;
-            files = listed;
-            if matches!(given, Given::Linked | Given::LinkedFromAnUnreadableNote) {
-                wanted.extend([Relation::SourceDependency, Relation::AnalyzedSource]);
-            }
-            (
-                project::workspace(),
-                vec![project::held_manifest(
-                    &project::workspace(),
-                    "a/Cargo.toml",
-                )],
-            )
+        Given::Linked
+        | Given::LinkedButNotAsked
+        | Given::LinkedFromAnUnreadableNote
+        | Given::TruncatedNotes
+        | Given::UnorderedPaths => {
+            return linked_case(given, wanted);
         }
         Given::Nothing | Given::TwoRoots | Given::UnparsableCargoConfig => (Vec::new(), Vec::new()),
         Given::ParentTargetDirectory => {
@@ -433,7 +487,7 @@ fn subject(given: Input) -> Result<Value, Failure> {
     if matches!(given, Given::Linked) {
         verify_project_demands(&prepared)?;
     }
-    let contract = LinkedProject::new(project::use_case(prepared.held), QuietKit);
+    let contract = project::linked_project(project::use_case(prepared.held));
     let listed: Vec<String> = prepared
         .files
         .iter()

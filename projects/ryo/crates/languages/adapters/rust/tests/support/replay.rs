@@ -1,70 +1,100 @@
 //! Independent component selections for the provider's existing typed conformance fixtures.
-use super::contract::Cell;
+use super::contract::{self, Cell, Reading};
 use super::{conformance, relations};
 use crate::support::contract::FixtureLanguage;
-use ryo_language::{PrimaryFileRole, Relation, SourcePath};
-use ryo_replay::rows::{CapturedPath, PathQuery, RowProvider};
+use ryo_language::Relation;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_replay::rows::{CapturedPath, PathQuery, RowOracle, RowProvider};
 use ryo_replay::{ComponentKit, Counterexample, OperationId, ReplayError, Suite};
 use std::collections::BTreeSet;
 use std::path::Path;
 
 /// Compose the real provider and use its conformance row decoder for one requested relation.
+#[derive(Default)]
 pub(crate) struct Provider;
-impl RowProvider for Provider {
-    type Selection = Relation;
-    type Port = FixtureLanguage;
-    type Cell = Cell;
-    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
+impl Provider {
+    /// Bind the language to the replay recorder.
+    pub(crate) fn open(
+        _family: Self,
+        kit: ComponentKit,
+    ) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, ReplayError>
+    {
         FixtureLanguage::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
+}
+impl RowOracle for Provider {
+    type Selection = Relation;
+    type Cell = Cell;
     fn expected(selection: Relation, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
         if let Some(shown) = file {
             return match (selection, shown) {
                 (Relation::Defines, "extern_crate/input.rs") => {
-                    Ok(relations::extern_crate_expected().rows)
+                    checked_rows(selection, relations::extern_crate_expected().reading)
                 }
                 _ => Err(ReplayError::new("missing grouped Rust relation oracle")),
             };
         }
-        relations::catalog_fixtures()
+        let fixture = relations::catalog_fixtures()
             .into_iter()
             .find(|fixture| fixture.relation == selection)
-            .map(|fixture| fixture.expected.rows)
-            .ok_or_else(|| ReplayError::new("missing relation oracle"))
+            .ok_or_else(|| ReplayError::new("missing relation oracle"))?;
+        checked_rows(selection, fixture.expected.reading)
     }
+}
+impl<W: WalkEngineServicePort, P: LinkedServicePort> RowProvider<LanguageConnection<W, P>>
+    for Provider
+{
     fn read(
-        port: &FixtureLanguage,
+        port: &LanguageConnection<W, P>,
         selection: Relation,
         shown: &str,
         bytes: &[u8],
     ) -> Result<Vec<Vec<Cell>>, ReplayError> {
-        conformance::read_catalog_fixture(port, selection, shown, bytes, &mut BTreeSet::new())
-            .map_err(ReplayError::new)
+        let reading =
+            conformance::read_catalog_fixture(port, selection, shown, bytes, &mut BTreeSet::new())
+                .map_err(ReplayError::new)?;
+        checked_rows(selection, reading)
     }
 }
 
 /// Provider-owned named relations have a separate dispatch path from the catalog.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 enum Named {
     /// The declared `mention` extension.
+    #[default]
     Mention,
 }
 
-impl RowProvider for Named {
-    type Selection = Self;
-    type Port = FixtureLanguage;
-    type Cell = Cell;
-    fn open(kit: ComponentKit) -> Result<Self::Port, ReplayError> {
-        Provider::open(kit)
+impl Named {
+    /// Bind the language to the replay recorder.
+    fn open(
+        _family: Self,
+        kit: ComponentKit,
+    ) -> Result<LanguageConnection<impl WalkEngineServicePort, impl LinkedServicePort>, ReplayError>
+    {
+        FixtureLanguage::linked(kit).map_err(|error| ReplayError::new(error.to_string()))
     }
+}
+impl RowOracle for Named {
+    type Selection = Self;
+    type Cell = Cell;
+
     fn expected(Self::Mention: Self, file: Option<&str>) -> Result<Vec<Vec<Cell>>, ReplayError> {
         if file.is_some() {
             return Err(ReplayError::new("named rows use a single file"));
         }
-        Ok(relations::mention_expected().rows)
+        Ok(relations::mention_expected().reading.rows)
     }
+}
+impl<W: WalkEngineServicePort, P: LinkedServicePort> RowProvider<LanguageConnection<W, P>>
+    for Named
+{
     fn read(
-        port: &FixtureLanguage,
+        port: &LanguageConnection<W, P>,
         Self::Mention: Self,
         shown: &str,
         bytes: &[u8],
@@ -82,8 +112,14 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
     );
     register_manifests(&mut suite)?;
     let paths = Path::new(manifest_dir).join("tests/fixtures/paths/case.toml");
-    suite.run::<CapturedPath<ManifestRole>>(&paths)?;
-    suite.run::<CapturedPath<ProjectRole>>(paths)?;
+    suite.run_with::<CapturedPath<ManifestRole, _>, _>(
+        &paths,
+        ryo_replay::rows::bind(Provider::open),
+    )?;
+    suite.run_with::<CapturedPath<ProjectRole, _>, _>(
+        paths,
+        ryo_replay::rows::bind(Provider::open),
+    )?;
     register_grammar(&mut suite, manifest_dir)?;
     ryo_replay::note_read_case!(
         suite,
@@ -92,8 +128,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_rust::outbound::notes::adapters::postcard::adapter::NotesPostcardAdapter.note_in",
         "src/lib.rs",
         "truncated.bin",
-        super::tables_fake::Collect,
-        |out| out.rows.is_empty() && out.partials.is_empty(),
+        ryo_provider_fixtures::collect,
+        |out| out.rows().is_empty() && out.partials().is_empty(),
         "Cargo.toml",
     );
     // One incomplete note stops linking after the first batch. Any later spread would be
@@ -106,8 +142,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_rust::outbound::job_scheduling::adapters::rayon::adapter::JobSchedulingRayonAdapter.run",
         "src/lib.rs",
         "truncated.bin",
-        super::tables_fake::Collect,
-        |out| out.rows.is_empty() && out.partials.is_empty(),
+        ryo_provider_fixtures::collect,
+        |out| out.rows().is_empty() && out.partials().is_empty(),
         "Cargo.toml",
     );
     ryo_replay::note_case!(
@@ -126,8 +162,8 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
         "ryo_rust::domain::fact_extraction::service::NoteExtractor.note_of"
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
-        SemanticSyntax at "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::arguments::service::RustPasses.expand_arguments" => ("ra.expand_arguments", "semantic_syntax", "input.rs"),
-        SyntaxTree at "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::writer::service::RustPasses.stream_file" => ("ra.stream_file", "syntax_tree", "input.rs"),
+        SemanticSyntax at "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::passes::arguments::RustPassesReader.expand_arguments" => ("ra.expand_arguments", "semantic_syntax", "input.rs"),
+        SyntaxTree at "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::passes::writer::RustPassesReader.stream_file" => ("ra.stream_file", "syntax_tree", "input.rs"),
         SyntaxChild at "ryo_rust::domain::fields::service::FieldClassifier.classify" => ("fields.classify", "syntax_child", "input.rs"),
     );
     ryo_replay::row_cases!(suite, root, Provider, Relation;
@@ -174,14 +210,21 @@ pub(super) fn run(manifest_dir: &str) -> Result<(), ReplayError> {
 
 /// The project reader decides whether an explicit path is source or configuration.
 struct ProjectRole;
-impl PathQuery for ProjectRole {
+impl<W: WalkEngineServicePort, P: LinkedServicePort> PathQuery<LanguageConnection<W, P>>
+    for ProjectRole
+{
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("project.primary_role");
     const POINT: &'static str =
         "ryo_rust::inbound::use_cases::project::use_case::ProjectContract.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(port: &FixtureLanguage, path: &str) -> &'static str {
-        match port.project().primary_role(SourcePath::from(path)) {
+    fn classify(port: &LanguageConnection<W, P>, path: &str) -> &'static str {
+        match port
+            .as_ref()
+            .project
+            .as_ref()
+            .primary_role(SourcePath::from(path))
+        {
             PrimaryFileRole::Configuration => "configuration",
             PrimaryFileRole::Source => "source",
         }
@@ -200,21 +243,21 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         WorkspaceMember, "workspace_member", "packages",
             "ryo_rust::domain::link_state::service::LinkStateService.located_of" as "link_state.locate";
         PackageDependency, "package_dependency", "packages",
-            "ryo_rust::domain::conditions::service::PlatformBatch.resolve" as "conditions.resolve";
+            "ryo_rust::domain::conditions::service::ConditionsService.pending" as "conditions.pending";
         WorkspaceMember, "workspace_member", "packages",
             "ryo_rust::domain::workspaces::service::WorkspaceInputs.candidates" as "workspaces.candidates";
         AnalyzedSource, "analyzed_source", "packages",
-            "ryo_rust::domain::links::collections::links::analyzed_source::item::AnalyzedSourceItem.read";
+            "ryo_rust::domain::manifests::collections::manifests::analyzed_source::item::AnalyzedSourceItem.read";
         FilePackage, "file_package", "packages",
-            "ryo_rust::domain::links::collections::links::file_package::item::FilePackageItem.read";
+            "ryo_rust::domain::manifests::collections::manifests::file_package::item::FilePackageItem.read";
         SourceDependency, "single-crate-tree", "single-crate",
             "ryo_rust::domain::module_tree::service::TreeBuilder.tree" as "module_tree.draw";
         AnalyzedSource, "missing-module-facts", "missing-module",
             "ryo_rust::domain::fact_notes::service::FactNotesService.facts_of" as "fact_notes.restore";
         SourceDependency, "source_dependency", "packages",
-            "ryo_rust::domain::paths::service::ProjectSelector.supply_of" as "paths.supply";
+            "ryo_rust::domain::paths::service::PathsService.supply_of" as "paths.supply";
         SourceDependency, "source_dependency", "packages",
-            "ryo_rust::domain::paths::service::ProjectSelector.linking_of" as "paths.linking";
+            "ryo_rust::domain::paths::service::PathsService.linking_of" as "paths.linking";
         SourceDependency, "source_dependency", "packages",
             "ryo_rust::domain::package_index::service::PackageIndexBuilder.build" as "package_index.build";
         ManifestDiagnostic, "manifest_diagnostic", "invalid-manifest",
@@ -222,7 +265,7 @@ fn register_manifests(suite: &mut Suite) -> Result<(), ReplayError> {
         SourceDependency, "source_dependency", "packages",
             "ryo_rust::domain::links::service::LinkMerger.merged" as "links.merge";
         SourceDependency, "source_dependency", "packages",
-            "ryo_rust::domain::links::collections::links::source_dependency::item::SourceDependencyItem.read";
+            "ryo_rust::domain::manifests::collections::manifests::source_dependency::item::SourceDependencyItem.read";
         ManifestDiagnostic, "manifest_diagnostic", "invalid-manifest",
             "ryo_rust::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem.read";
         PackageDependency, "package_dependency", "packages",
@@ -273,6 +316,15 @@ fn register_writers(suite: &mut Suite, root: &Path) -> Result<(), ReplayError> {
         Inherits at "ryo_rust::domain::declarations::service::DeclarationWriter.inherits_rows" => ("rows.inherits", "inherits", "input.rs"),
         SourceLocation at "ryo_rust::domain::model::service::RustLineIndex.line_starts" => ("model.line_starts", "source_location", "input.rs"),
     );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        SourceLocation at "ryo_rust::domain::buffers::service::BuffersService.reset_after_file" => ("worker.reset", "source_location", "input.rs"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        Visibility at "ryo_rust::domain::navigation::service::NavigationService.stage_collapsed" => ("navigation.collapse", "visibility", "input.rs"),
+    );
+    ryo_replay::row_cases!(suite, root, Provider, Relation;
+        ExpressionShape at "ryo_rust::domain::structural_keys::service::StructuralKeysService.build" => ("structural_keys.build", "expression_shape", "input.rs"),
+    );
     Ok(())
 }
 
@@ -302,13 +354,15 @@ fn register_grammar(suite: &mut Suite, manifest_dir: &str) -> Result<(), ReplayE
 }
 /// The nested manifest reader runs through the same project request.
 struct ManifestRole;
-impl PathQuery for ManifestRole {
+impl<W: WalkEngineServicePort, P: LinkedServicePort> PathQuery<LanguageConnection<W, P>>
+    for ManifestRole
+{
     type Provider = Provider;
     const OPERATION: OperationId = OperationId::new("manifests.primary_role");
     const POINT: &'static str =
         "ryo_rust::domain::manifests::service::ManifestsService.primary_role";
     const REFERENCE: &'static str = "primary.txt";
-    fn classify(port: &FixtureLanguage, path: &str) -> &'static str {
+    fn classify(port: &LanguageConnection<W, P>, path: &str) -> &'static str {
         ProjectRole::classify(port, path)
     }
 }
@@ -321,5 +375,17 @@ impl<Owner: ?Sized> Counterexample<Owner> for Cell {
             *self = Self::Node(0);
         }
         Ok(())
+    }
+}
+
+/// Keep the fill extent in the contract even when the selected columns yield no rows.
+fn checked_rows(selection: Relation, reading: Reading) -> Result<Vec<Vec<Cell>>, ReplayError> {
+    if contract::matches_answer(selection, reading.answer.as_ref()) {
+        Ok(reading.rows)
+    } else {
+        Err(ReplayError::new(format!(
+            "unexpected fill for {selection:?}: {:?}",
+            reading.answer
+        )))
     }
 }

@@ -1,6 +1,7 @@
 //! Contract for the `refinements` domain concept.
 use crate::domain::refinements::types::Declared;
-use ryo_language::{Instruments as InstrumentsPort, NameText};
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::NameText;
 
 /// Operations provided by the `refinements` domain concept.
 pub(crate) trait RefinementsServicePort {

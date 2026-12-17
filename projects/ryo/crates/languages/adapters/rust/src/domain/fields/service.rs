@@ -7,7 +7,13 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Leaf, TokenBitWord};
 use crate::domain::tokens::types::Token;
-use ryo_language::{Element, FieldCode, FieldNames, FileColumns, Instruments, PointName, Position};
+use ryo_language::Element;
+use ryo_language::FieldCode;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
 /// Bind the grammar and recorder once per worker.
 #[derive(Clone)]

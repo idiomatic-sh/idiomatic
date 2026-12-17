@@ -2,7 +2,7 @@
 //! token tree, as the name it is written as.
 use crate::domain::attribute_paths::interface::AttributePathsServicePort;
 use crate::domain::file_view::types::FileParts;
-use ryo_language::{AttributePath, AttributePathRow, Dictionary, FillItem, Instruments, Rows};
+use ryo_language::AttributePath;
 
 /// The reader implementing the `attribute_path` relation's rows.
 pub(super) struct AttributePathItem<I, W> {
@@ -22,19 +22,10 @@ impl<I, W> AttributePathItem<I, W> {
     }
 }
 
-impl<I: Instruments, W: AttributePathsServicePort> FillItem for AttributePathItem<I, W> {
-    type Instruments = I;
-    type File<'a> = FileParts<'a>;
-    type Relation = AttributePath;
+ryo_language::fills! {
+    AttributePathItem<I, W: AttributePathsServicePort> => AttributePath,
+    file<'f>(FileParts<'f>) |file, words, rows, _kit, owner| {
+        for row in owner.writer.attribute_path_rows(file,words) { rows.write(row); }
 
-    ryo_language::fills! {
-        method AttributePathItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<AttributePathRow>,
-        ) {
-            self.writer.attribute_path_rows(file.into(), words, rows);
-        }
     }
 }

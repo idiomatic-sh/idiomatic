@@ -2,6 +2,7 @@
 
 pub(crate) mod attribute_paths;
 pub(crate) mod bindings;
+pub(crate) mod buffers;
 pub(crate) mod conditions;
 pub(crate) mod declarations;
 pub(crate) mod dependencies;
@@ -20,6 +21,7 @@ pub(crate) mod manifests;
 pub(crate) mod mention;
 pub(crate) mod model;
 pub(crate) mod module_tree;
+pub(crate) mod navigation;
 pub(crate) mod nodes;
 pub(crate) mod numeric_literals;
 pub(crate) mod package_index;
@@ -33,6 +35,7 @@ pub(crate) mod rust_shapes;
 pub(crate) mod rust_targets;
 pub(crate) mod scopes;
 pub(crate) mod string_literals;
+pub(crate) mod structural_keys;
 pub(crate) mod syntax;
 pub(crate) mod syntax_rows;
 pub(crate) mod tokens;

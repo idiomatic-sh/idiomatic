@@ -2,15 +2,18 @@
 use super::types::Namelessness;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
-use crate::domain::syntax::service as syntax;
+
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::syntax::fixtures::{script, trees};
-use ryo_language::{
-    ByteSlice, CellsService, ElementReads, ElementReadsService, FileId, Position, Tree,
-};
+use ryo_language::FileId;
+use ryo_language::Position;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::types::ByteSlice;
 
 /// What a row asks of the first element of a kind.
 #[derive(Clone, Copy)]
@@ -46,11 +49,14 @@ fn subject((source, question): Input) -> Result<Value, Failure> {
         file: FileId::from(0),
     };
     let first = |wanted: Kind| -> Result<Position, Failure> {
-        ElementReads::positions(&ElementReadsService, tree.elements)
-            .find(|at| syntax::kind(&tree, *at) == wanted)
-            .ok_or(())
+        ElementReads::positions(
+            &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            tree.elements,
+        )
+        .find(|at| crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at) == wanted)
+        .ok_or(())
     };
-    let scopes = super::factory::new(QuietKit, CellsService);
+    let scopes = crate::fixtures::contracts::scopes(QuietKit);
     Ok(match question {
         Question::Enclosing(of) => scopes
             .enclosing_function(&tree, first(of)?)
@@ -116,7 +122,7 @@ fn check(service: &impl ScopesServicePort) {
 }
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit, CellsService));
+    check(&crate::fixtures::contracts::scopes(QuietKit));
 
     cases::run(CASES, Word::Succeeds, subject);
 }

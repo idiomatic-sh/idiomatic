@@ -3,10 +3,19 @@
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, ParserScratch, TokenBitWord};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    Builders as _, BuildersService, ByteSlice, Count, Elements, FieldCode, NameText, Offset,
-    PropertyId, ReportText, Symbols, TableBuilder, TreeRead,
-};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PropertyId;
+use ryo_language::ReportText;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::concepts::builders::interface::BuildersServicePort;
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::element_reads::types::TableBuilder;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
 
 /// A piece of a tree written by hand.
 #[derive(Clone, Debug)]
@@ -125,20 +134,20 @@ fn replayed_output(
     }
 }
 
-/// Writes the whole tree `piece` into `builder`, from the start of the file.
-pub(super) fn replay(piece: &Piece, builder: &mut TableBuilder<'_>) {
-    replayed(piece, &mut Offset::from(0_u32), builder);
-}
-
 /// Writes `piece` into `builder` from the byte `at`, and moves `at` on to the byte it ends at.
-fn replayed(piece: &Piece, at: &mut Offset, builder: &mut TableBuilder<'_>) {
+fn replayed(
+    builders: &impl BuildersServicePort,
+    piece: &Piece,
+    at: &mut Offset,
+    builder: &mut TableBuilder<'_>,
+) {
     match piece {
         Piece::Node(kind, children) => {
-            BuildersService.enter_node(builder, syntax_types::kind_bits(*kind), *at);
+            builders.enter_node(builder, syntax_types::kind_bits(*kind), *at);
             for child in children {
-                replayed(child, at, builder);
+                replayed(builders, child, at, builder);
             }
-            BuildersService.leave_node(builder, *at);
+            builders.leave_node(builder, *at);
         }
         Piece::Token(kind, text, value) => {
             let start = *at;
@@ -146,7 +155,7 @@ fn replayed(piece: &Piece, at: &mut Offset, builder: &mut TableBuilder<'_>) {
                 Offset::from(u32::from(start) + u32::try_from(text.len()).unwrap_or(u32::MAX));
             match decoded_string(*kind, text, *value) {
                 Some(value) => {
-                    BuildersService.decoded_token(
+                    builders.decoded_token(
                         builder,
                         syntax_types::kind_bits(*kind),
                         start,
@@ -155,13 +164,13 @@ fn replayed(piece: &Piece, at: &mut Offset, builder: &mut TableBuilder<'_>) {
                     );
                 }
                 None => {
-                    BuildersService.token(builder, syntax_types::kind_bits(*kind), start, end);
+                    builders.token(builder, syntax_types::kind_bits(*kind), start, end);
                 }
             }
             *at = end;
         }
         Piece::Error(message) => {
-            BuildersService.diagnose(builder, ReportText::from(*message), *at, *at);
+            builders.diagnose(builder, ReportText::from(*message), *at, *at);
         }
     }
 }
@@ -196,13 +205,24 @@ macro_rules! scripted_tree {
 pub(crate) fn table_of(piece: &Piece) -> (Elements, Symbols, String) {
     let text = text_of(piece);
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    replay(
+    let builders = crate::lib_test::wiring::roles(QuietKit).builders;
+    replayed(
+        &builders,
         piece,
-        &mut BuildersService.table_builder(
+        &mut Offset::from(0_u32),
+        &mut builders.table_builder(
             &mut elements,
             &mut symbols,
             ByteSlice::from(text.as_bytes()),
         ),
     );
     (elements, symbols, text)
+}
+
+/// A source fixture builds its tree only when selected.
+pub(super) struct Script {
+    /// The complete source, including whitespace.
+    pub(super) source: &'static str,
+    /// Independent expected tree.
+    pub(super) build: fn() -> Piece,
 }

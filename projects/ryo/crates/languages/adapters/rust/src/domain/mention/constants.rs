@@ -1,6 +1,9 @@
 //! Declaration of Rust's language-owned `mention` named relation.
 
-use ryo_language::{CellKind, FileColumn, FileRelation, NameRef};
+use ryo_language::CellKind;
+use ryo_language::NameRef;
+use ryo_language::connection::types::FileColumn;
+use ryo_language::connection::types::FileRelation;
 
 /// Name of the `mention` file-scope relation.
 pub(crate) const RELATION_NAME: NameRef<'static> = NameRef::literal("mention");

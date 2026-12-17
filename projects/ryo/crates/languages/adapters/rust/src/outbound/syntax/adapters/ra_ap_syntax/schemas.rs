@@ -8,7 +8,9 @@ use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use ra_ap_parser::StrStep;
 use ra_ap_syntax::SyntaxKind;
-use ryo_language::{ByteSlice, Count, Offset};
+use ryo_language::Count;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use std::borrow::Cow;
 
 /// One step of the parser's events.

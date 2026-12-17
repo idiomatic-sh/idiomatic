@@ -13,10 +13,12 @@ roles = ["expected"]
 sha256 = "ffb7ca9b0fcaa1a108342496142eb819e57b10e545d152a03d326c41023d94af"
 
 [components]
+"structural_keys.build" = "src/domain/structural_keys/service.rs"
 "shapes.prepare" = "src/domain/rust_shapes/service.rs"
 "fill.expression_shape" = "src/domain/relations/collections/relations/expression_shape/item.rs"
 
 [operations]
+"structural_keys.build" = 35
 "shapes.prepare" = 1
 "fill.expression_shape" = 1
 
@@ -27,6 +29,7 @@ calls = 1
 counts = {}
 
 [expected_outputs]
+"structural_keys.build" = ["decoded-rows"]
 "shapes.prepare" = ["decoded-rows"]
 "fill.expression_shape" = ["decoded-rows"]
 
@@ -51,3 +54,20 @@ point = "language.shapes.index"
 calls = 1
 # One root, 34 classed nodes, and 38 token leaves including trivia.
 counts = { elements = 73 }
+
+[batch_clocks]
+"structural_keys.build" = "ryo_rust::domain::structural_keys::service::StructuralKeysService.build"
+
+[[points]]
+operation = "structural_keys.build"
+point = "ryo_rust::domain::structural_keys::service::StructuralKeysService.build"
+# The root and the 34 syntax nodes specified by expected.rs receive keys. The 38 token leaves are skipped.
+calls = 35
+counts = {}
+
+[[points]]
+operation = "fill.expression_shape"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 34
+counts = {}

@@ -2,31 +2,26 @@
 //! each package, the source file of each target, the dependencies between packages by path, and where the outputs go.
 use super::constants::OUTPUTS;
 use super::errors::PackagesError;
-use super::interface::Packages as PackagesPort;
-use super::interface::ReadPackages;
+use super::interface::PackagesServicePort;
 use super::types::{
-    Analysis, Cause, Diagnosed, PackageReader, PackageRefusal, Packages, Stage,
+    Analysis, Cause, Diagnosed, Diagnoses, PackageRefusal, Packages, Stage,
     WorkspacePackageMembership,
 };
-use crate::domain::dependencies::interface::ReadDeclarations;
+use crate::domain::dependencies::interface::ReadDeclarationsServicePort as ReadDeclarations;
 use crate::domain::dependencies::types::{DeclaredDependency, Dependency, Shared};
 use crate::domain::paths::constants::{MANIFEST, SEPARATOR};
-use crate::domain::paths::interface::Paths;
+use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{Placement, Relative, RepoPath, Section, Settlement};
-use crate::domain::rust_targets::interface::DiscoverTargets;
+use crate::domain::rust_targets::interface::DiscoverTargetsServicePort as DiscoverTargets;
 use crate::domain::rust_targets::types::{Inheritance, Library, Manifest};
-use crate::domain::workspaces::interface::Workspaces;
+use crate::domain::workspaces::interface::WorkspacesServicePort as Workspaces;
 use crate::domain::workspaces::types::{Exclusion, Looking, Reason, WorkspaceConfiguration};
-use ryo_language::{
-    ByteSlice, FileId, FilePath, Instruments, ManifestFile, NameText, PointName, Symbol,
-    SymbolTable, SymbolTableService, Symbols,
-};
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use std::collections::BTreeSet;
-
-/// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
-fn named(symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
-    SymbolTable::intern_derived(&SymbolTableService, symbols, ByteSlice::from(&[][..]), text)
-}
 
 /// Why a manifest Cargo refused leaves the rows of a relation partly read.
 #[must_use = "discarding the returned value drops computed data"]
@@ -93,51 +88,32 @@ fn is_unanalyzed(packages: &Packages, dependency: &Dependency) -> Analysis {
     }
 }
 
-/// Stateless service implementing `Packages`.
-#[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct PackagesService;
-
-impl PackagesPort for PackagesService {
-    type Reader<I: Instruments, P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations> =
-        PackageReader<I, P, W, T, D>;
-    fn named(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol {
-        named(symbols, text)
-    }
-
-    fn refusal_cause(&self, refusal: &PackageRefusal) -> Cause {
-        refusal_cause(refusal)
-    }
-
-    fn refused_membership(&self, refusal: &PackageRefusal) -> Analysis {
-        refused_membership(refusal)
-    }
-
-    fn diagnoses_in(&self, files: &[FilePath], packages: &Packages) -> Vec<Diagnosed> {
-        diagnoses_in(files, packages)
-    }
-
-    fn is_unanalyzed(&self, packages: &Packages, dependency: &Dependency) -> Analysis {
-        is_unanalyzed(packages, dependency)
-    }
-
-    fn unanalyzed_cause(&self, depender: &RepoPath, target: &RepoPath) -> Cause {
-        Cause::Unanalyzed {
-            depender: depender.clone(),
-            target: target.clone(),
-        }
-    }
+/// Resolve Cargo packages with the selected worker policies.
+#[derive(Debug)]
+pub(super) struct PackagesService<P, W, T, D, I> {
+    /// Repository path conventions.
+    paths: P,
+    /// Workspace membership policy.
+    workspaces: W,
+    /// Cargo target naming and discovery.
+    targets: T,
+    /// Dependency declaration reader.
+    dependencies: D,
+    /// Recorder selected for this project worker.
+    instruments: I,
 }
 
-impl<I: Instruments, P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations> ReadPackages
-    for PackageReader<I, P, W, T, D>
+impl<P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations, I: Instruments>
+    PackagesService<P, W, T, D, I>
 {
-    type Instruments = I;
-    type Paths = P;
-    type Workspaces = W;
-    type Targets = T;
-    type Dependencies = D;
-    /// Bind a complete Cargo discovery pass at the provider root.
-    fn new(instruments: I, paths: P, workspaces: W, targets: T, dependencies: D) -> Self {
+    /// Bind the project worker to the selected policies and recorder.
+    pub(super) const fn new(
+        paths: P,
+        workspaces: W,
+        targets: T,
+        dependencies: D,
+        instruments: I,
+    ) -> Self {
         Self {
             paths,
             workspaces,
@@ -146,6 +122,11 @@ impl<I: Instruments, P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclara
             instruments,
         }
     }
+}
+
+impl<P: Paths, W: Workspaces, T: DiscoverTargets, D: ReadDeclarations, I: Instruments>
+    PackagesServicePort for PackagesService<P, W, T, D, I>
+{
     /// The manifest of the workspace the package at `candidate` is in: its own when it is in none or is left out of the one above it.
     ///
     /// # Errors
@@ -371,11 +352,44 @@ fn canonicalize(packages: &mut Packages) {
 }
 
 /// The nearest explicit workspace output placement, if one was configured.
-fn configured_output(configurations: Vec<WorkspaceConfiguration>) -> Option<Placement> {
-    configurations
-        .into_iter()
-        .find_map(|WorkspaceConfiguration { target_dir }| match target_dir {
-            Section::Present(placement) => Some(placement),
-            Section::Absent => None,
-        })
+fn configured_output(
+    mut configurations: impl Iterator<Item = WorkspaceConfiguration>,
+) -> Option<Placement> {
+    configurations.find_map(|WorkspaceConfiguration { target_dir }| match target_dir {
+        Section::Present(placement) => Some(placement),
+        Section::Absent => None,
+    })
+}
+
+impl From<&PackageRefusal> for Cause {
+    fn from(refusal: &PackageRefusal) -> Self {
+        refusal_cause(refusal)
+    }
+}
+
+impl From<&PackageRefusal> for Analysis {
+    fn from(refusal: &PackageRefusal) -> Self {
+        refused_membership(refusal)
+    }
+}
+
+impl From<(&Packages, &Dependency)> for Analysis {
+    fn from((packages, dependency): (&Packages, &Dependency)) -> Self {
+        is_unanalyzed(packages, dependency)
+    }
+}
+
+impl From<(&[FilePath], &Packages)> for Diagnoses {
+    fn from((files, packages): (&[FilePath], &Packages)) -> Self {
+        Self(diagnoses_in(files, packages))
+    }
+}
+
+impl From<(&RepoPath, &RepoPath)> for Cause {
+    fn from((depender, target): (&RepoPath, &RepoPath)) -> Self {
+        Self::Unanalyzed {
+            depender: depender.clone(),
+            target: target.clone(),
+        }
+    }
 }

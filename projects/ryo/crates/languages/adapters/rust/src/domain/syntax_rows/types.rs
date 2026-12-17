@@ -1,5 +1,6 @@
 //! Comment contents without delimiters.
-use ryo_language::{Flag, NameText};
+use ryo_language::Flag;
+use ryo_language::NameText;
 
 /// Source slice and its Rust documentation status.
 pub(super) struct CommentBody<'a> {

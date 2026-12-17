@@ -1,7 +1,9 @@
 //! Contract for classifying Rust syntax kinds into grammar categories and kind-determined roles.
 use super::types::{Category, Field};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{FieldNames, Instruments as InstrumentsPort, NameText};
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::NameText;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
 /// Operations mapping Rust syntax kinds to categories and default field roles.
 pub(crate) trait LabelsServicePort {

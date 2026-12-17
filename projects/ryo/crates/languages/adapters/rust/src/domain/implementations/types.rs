@@ -1,5 +1,6 @@
 //! The types of the `implementations` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-use ryo_language::{Offset, Symbol};
+use ryo_language::Offset;
+use ryo_language::Symbol;
 
 /// The header of an `impl`: its name, and where it is written, from its `impl` keyword to its body.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,11 +22,4 @@ pub(crate) enum Opening {
     Header,
     /// At its body: the header is read.
     Body,
-}
-
-/// A file operation borrowing the requesting worker's kit.
-#[derive(Debug)]
-pub(crate) struct ImplementationNames<'i, I> {
-    /// Instruments selected by the provider.
-    pub(crate) instruments: &'i I,
 }

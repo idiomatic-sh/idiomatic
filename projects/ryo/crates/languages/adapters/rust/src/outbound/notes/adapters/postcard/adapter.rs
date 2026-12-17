@@ -4,7 +4,10 @@ use super::schemas;
 use crate::domain::fact_notes::types::Note;
 use crate::outbound::notes::errors::NotesError;
 use crate::outbound::notes::interface::NotesOutboundPort;
-use ryo_language::{ByteSlice, Bytes, Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// The `postcard` notes adapter.
 #[derive(Debug)]

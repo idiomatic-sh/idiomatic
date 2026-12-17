@@ -2,12 +2,19 @@
 
 use ryo_language::Count;
 
-/// What every `job_scheduling` adapter implements.
-pub(crate) trait JobSchedulingOutboundPort: Send + Sync {
-    /// Applies `each` to every indexed element of `items` on the caller's worker pool, returning
-    /// answers in item order without starting a new pool.
-    fn run<T, R>(&self, items: &[T], each: &(impl Fn(Count, &T) -> R + Sync)) -> Vec<R>
+/// Dispatch indexed work on the selected worker pool.
+pub(crate) trait JobSchedulingOutboundPort: Send + Sync + AsRef<Self::Policy> {
+    /// Policy shared by all scheduling sessions of this worker.
+    type Policy: Send + Sync;
+    /// A single pass bound to a scheduler for the duration of the run.
+    type Job;
+    /// A fresh scheduling session with this batch's work.
+    type Bound<F: Send + Sync>: for<'a> From<(&'a Self::Policy, F)>
+        + JobSchedulingOutboundPort<Job = F>;
+    /// Run all items once and return results in input order.
+    fn run<T, R>(&self, items: &[T]) -> Vec<R>
     where
         T: Sync,
-        R: Send;
+        R: Send,
+        Self::Job: Fn(Count, &T) -> R + Sync;
 }

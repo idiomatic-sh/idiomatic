@@ -1,7 +1,10 @@
 //! Bind a walked file's traversal and recorder.
 use super::interface::FileViewServicePort;
 use super::service::FileViewService;
-use ryo_language::{Dictionaries, ElementReads, Instruments, SymbolTable};
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 
 /// Build the shared file view for this Rust worker.
 pub(crate) fn new<I>(

@@ -8,7 +8,9 @@ use crate::fixtures::decode::RewrittenText;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::script;
 use crate::outbound::syntax::fixtures::script::Piece;
-use ryo_language::{ByteSlice, ElementReadsService, FileId, ProjectInputsServicePort as _, Tree};
+use ryo_language::FileId;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::types::ByteSlice;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Scenarios exercising `FactExtractionService`.
@@ -64,8 +66,8 @@ fn subject(scenario: Scenario) -> &'static str {
             };
             let note = super::factory::new(
                 QuietKit,
-                ElementReadsService,
-                ryo_language::factory::new(QuietKit).decoded(),
+                ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+                crate::lib_test::wiring::roles(QuietKit).decoded,
             )
             .note_of(&tree);
             let cleanliness = if note.clean.0 { "clean" } else { "broken" };
@@ -82,8 +84,8 @@ fn succeeds() {
     };
     check(&super::factory::new(
         kit.clone(),
-        ElementReadsService,
-        ryo_language::factory::new(kit.clone()).decoded(),
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        crate::lib_test::wiring::roles(kit.clone()).decoded,
     ));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
@@ -101,10 +103,10 @@ fn module_path_uses_the_injected_decoder() -> Value {
     let count = AtomicUsize::new(0);
     let swapped = super::factory::new(
         QuietKit,
-        ElementReadsService,
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         RewrittenText {
             count: &count,
-            decoder: ryo_language::factory::new(QuietKit).decoded(),
+            decoder: crate::lib_test::wiring::roles(QuietKit).decoded,
         },
     );
     let note = swapped.note_of(&tree);

@@ -115,17 +115,6 @@ pub(crate) enum Analysis {
     Analyzed,
 }
 
-/// Reads packages once per round of workspace discovery.
+/// Diagnostics for refused manifests present in the selected file list.
 #[derive(Debug)]
-pub(crate) struct PackageReader<I, P, W, T, D> {
-    /// Path operations selected for the project.
-    pub(crate) paths: P,
-    /// Workspace membership resolver.
-    pub(crate) workspaces: W,
-    /// Package target discovery.
-    pub(crate) targets: T,
-    /// Manifest dependency resolver.
-    pub(crate) dependencies: D,
-    /// Kit selected at provider construction.
-    pub(crate) instruments: I,
-}
+pub(crate) struct Diagnoses(pub(crate) Vec<Diagnosed>);

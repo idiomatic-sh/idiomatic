@@ -3,7 +3,8 @@ use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::rust_targets::types::Platform;
 use crate::outbound::conditions::interface::ConditionsOutboundPort;
 use cargo_platform::Platform as CargoPlatformPlatform;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 use std::str::FromStr as _;
 
 /// The `cargo-platform` conditions adapter.

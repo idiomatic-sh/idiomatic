@@ -1,13 +1,12 @@
 //! The `links` index's cases: which package holds a file.
-use super::service::PackageIndexService;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::package_index::interface::PackageIndex as _;
-use crate::domain::paths::service::PathsService;
+use crate::domain::package_index::interface::PackageIndexServicePort;
 use crate::domain::paths::types::RepoPath;
-use crate::domain::rust_targets::interface::Batch;
+use crate::domain::rust_targets::interface::BatchServicePort as Batch;
+use crate::domain::rust_targets::types::Package;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::FilePath;
+use ryo_language::author::types::FilePath;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The file whose package is asked for.
@@ -85,8 +84,16 @@ fn subject(file: Fixture) -> Value {
         .map_or("none", |package| Box::leak(package.0.clone()))
 }
 
+fn check(service: &impl PackageIndexServicePort) {
+    let project = service.build(&[], &[], &BTreeMap::new());
+    assert!(project.kept.is_empty());
+    assert_eq!(project.owners.extents.len(), 0);
+}
+
 #[test]
 fn succeeds() {
+    let service = crate::factory::package_index(QuietKit);
+    check(&service);
     cases::run(CASES, Word::Succeeds, |input| {
         Ok(match input {
             Scenario::Original(fixture) => subject(fixture),
@@ -98,21 +105,15 @@ fn succeeds() {
 /// A target enumerator whose manifest declares an external crate root.
 struct ExternalTarget;
 impl Batch for ExternalTarget {
-    type Instruments = ();
-    type Paths = ();
-    fn new((): (), (): ()) -> Self {
-        Self
-    }
     fn visit_roots(
         &self,
         _: &BTreeSet<RepoPath>,
         _: &BTreeMap<RepoPath, BTreeSet<RepoPath>>,
-        mut emit: impl FnMut(RepoPath, Vec<RepoPath>),
-    ) {
-        emit(
-            RepoPath("app".into()),
-            vec![RepoPath("external/lib.rs".into())],
-        );
+    ) -> Vec<Package> {
+        vec![Package {
+            directory: RepoPath("app".into()),
+            roots: vec![RepoPath("external/lib.rs".into())],
+        }]
     }
 }
 
@@ -122,7 +123,11 @@ fn selected_targets_extend_ownership_to_their_directories() -> Value {
     let baseline = crate::factory::package_index(QuietKit);
     let original = baseline.build(&files, &[], &BTreeMap::new());
     assert_eq!(baseline.package_of(&original.owners, &file), None);
-    let selected = PackageIndexService::new(PathsService, ExternalTarget, QuietKit);
+    let selected = crate::domain::package_index::factory::new(
+        crate::domain::paths::factory::new(QuietKit),
+        ExternalTarget,
+        QuietKit,
+    );
     let changed = selected.build(&files, &[], &BTreeMap::new());
     assert_eq!(
         selected.package_of(&changed.owners, &file),

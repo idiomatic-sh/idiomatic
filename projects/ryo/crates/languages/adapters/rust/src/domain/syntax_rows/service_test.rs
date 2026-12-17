@@ -6,10 +6,15 @@ use crate::domain::file_view::types::FileParts;
 use crate::domain::model::types::ReadIndexes;
 use crate::fixtures::contract::{Collect, QuietKit};
 use crate::outbound::syntax::fixtures::script;
-use ryo_language::{
-    ByteSlice, CellsService, Dictionaries as _, ElementReadsService, FileId, FrozenDictionary,
-    Relation, Rows as _, TextBytes, TextId, Tree,
-};
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::InternServicePort as _;
+use ryo_language::Relation;
+use ryo_language::RowsServicePort as _;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::types::ByteSlice;
 use std::borrow::Cow;
 
 type Input = &'static str;
@@ -45,8 +50,8 @@ fn check(service: &impl SyntaxRowsServicePort) {
         symbols: &mut empty_symbols,
         model: &mut ReadIndexes::default(),
     };
-    let mut empty_words = ryo_language::testing::dictionaries::factory::new(QuietKit)
-        .layer(&FrozenDictionary::default());
+    let mut empty_words =
+        ryo_provider_fixtures::dictionaries(QuietKit).layer(&FrozenDictionary::default());
     assert_eq!(
         service
             .comment_rows((&mut empty_file).into(), &mut empty_words)
@@ -84,8 +89,8 @@ fn check(service: &impl SyntaxRowsServicePort) {
             symbols: &mut symbols,
             model: &mut ReadIndexes::default(),
         };
-        let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
-            .layer(&FrozenDictionary::default());
+        let mut words =
+            ryo_provider_fixtures::dictionaries(QuietKit).layer(&FrozenDictionary::default());
         let mut rows = Collect::default();
         assert_eq!(
             service
@@ -149,18 +154,18 @@ fn subject(raw: Input) -> Value {
         symbols: &mut symbols,
         model: &mut ReadIndexes::default(),
     };
-    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
-        .layer(&FrozenDictionary::default());
+    let mut words =
+        ryo_provider_fixtures::dictionaries(QuietKit).layer(&FrozenDictionary::default());
     let mut rows = Collect::default();
     let service = super::factory::new(
         QuietKit,
         crate::fixtures::contracts::file_view(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ElementReadsService,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         ),
-        ElementReadsService,
-        CellsService,
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
     );
     for row in service.comment_rows(file, &mut words) {
         rows.write(row);
@@ -178,11 +183,11 @@ fn succeeds() {
         QuietKit,
         crate::fixtures::contracts::file_view(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ElementReadsService,
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         ),
-        ElementReadsService,
-        CellsService,
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        ryo_provider_fixtures::cells(QuietKit),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

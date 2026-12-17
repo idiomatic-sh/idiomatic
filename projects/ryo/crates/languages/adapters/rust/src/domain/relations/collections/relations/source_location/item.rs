@@ -3,10 +3,16 @@
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::{FileParts, VisitScope};
 use crate::domain::model::interface::ModelServicePort;
-use ryo_language::{
-    ByteSpan, Cells, Dictionary, ElementReads, FillItem, Instruments, Integer, Offset, Rows,
-    SourceLocation, SourceLocationRow,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CellsServicePort as Cells;
+
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+
+use ryo_language::Integer;
+use ryo_language::Offset;
+
+use ryo_language::SourceLocation;
+use ryo_language::SourceLocationRow;
 
 /// Fills the `source-location` rows of one Rust file from its elements.
 pub(super) struct SourceLocationItem<I, V, L, E, C> {
@@ -60,50 +66,39 @@ fn place(starts: &[Offset], offset: Offset) -> LineColumn {
     }
 }
 
-impl<I: Instruments, V: FileViewServicePort, L: ModelServicePort, E: ElementReads, C: Cells>
-    FillItem for SourceLocationItem<I, V, L, E, C>
-{
-    type Instruments = I;
-    type File<'a> = FileParts<'a>;
-    type Relation = SourceLocation;
-
-    ryo_language::fills! {
-        method SourceLocationItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<SourceLocationRow>,
-        ) {
-            let FileParts {
-                tree: owned, model, ..
-            } = FileParts::from(file);
-            let tree = &owned;
-            let source_bytes: &[u8] = tree.source.into();
-            let starts = self.lines.line_starts(tree.source, model);
-            for position in self.view.visited(tree.elements, VisitScope::WithExpansions) {
-                let start = self.elements.start_at(tree.elements, position);
-                let end = self.elements.end_at(tree.elements, position);
-                let span = ByteSpan { start, end };
-                if span.start > span.end
-                    || usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX)
-                        > source_bytes.len()
-                {
-                    continue;
-                }
-                let begin = place(starts, span.start);
-                let finish = place(starts, span.end);
-                rows.write(SourceLocationRow {
-                    id: self.cells.node_id(tree.file, position),
-                    file: tree.file,
-                    span,
-                    start_line: begin.line,
-                    end_line: finish.line,
-                    start_byte: Integer::from(i64::from(u32::from(span.start))),
-                    end_byte: Integer::from(i64::from(u32::from(span.end))),
-                    start_column: begin.column,
-                    end_column: finish.column,
-                });
+ryo_language::fills! {
+    SourceLocationItem<I, V: FileViewServicePort, L: ModelServicePort, E: ElementReads, C: Cells> => SourceLocation,
+    file<'f>(FileParts<'f>) |file, _words, rows, _kit, owner| {
+        let FileParts {
+            tree: owned, model, ..
+        } = FileParts::from(file);
+        let tree = &owned;
+        let source_bytes: &[u8] = tree.source.into();
+        let starts = owner.lines.line_starts(tree.source, model);
+        for position in owner.view.visited(tree.elements, VisitScope::WithExpansions) {
+            let start = owner.elements.start_at(tree.elements, position);
+            let end = owner.elements.end_at(tree.elements, position);
+            let span = ByteSpan { start, end };
+            if span.start > span.end
+                || usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX)
+                    > source_bytes.len()
+            {
+                continue;
             }
+            let begin = place(starts, span.start);
+            let finish = place(starts, span.end);
+            rows.write(SourceLocationRow {
+                id: owner.cells.node_id(tree.file, position),
+                file: tree.file,
+                span,
+                start_line: begin.line,
+                end_line: finish.line,
+                start_byte: Integer::from(i64::from(u32::from(span.start))),
+                end_byte: Integer::from(i64::from(u32::from(span.end))),
+                start_column: begin.column,
+                end_column: finish.column,
+            });
         }
+
     }
 }

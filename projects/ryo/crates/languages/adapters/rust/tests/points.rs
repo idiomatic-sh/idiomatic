@@ -1,7 +1,16 @@
 //! Instrumentation points integration test: verifies every Rust point is entered and left in pairs.
 
-use ryo_language::{FactAnswer, FillExtent, FixedNamesError, Missing, PartialRows, Relation};
-use ryo_replay::rows::RowProvider as _;
+use ryo_language::Missing;
+use ryo_language::Relation;
+use ryo_language::author::errors::FixedNamesError;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::PartialOrigin;
+use ryo_language::connection::types::PartialRows;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort;
+use ryo_replay::rows::{RowOracle as _, RowProvider as _};
 use ryo_replay::{ComponentKit, RecordingKit, ReplayError};
 use support::contract::{Cell, FixtureLanguage};
 use support::relations::RelationFixture;
@@ -35,14 +44,22 @@ fn relation_item_contracts() -> Result<(), ReplayError> {
 
 /// Project the independent fixture rows for the production item suite.
 fn expected_rows(case: RelationFixture) -> (&'static str, Relation, Vec<Vec<Cell>>) {
-    (case.expected.relation, case.relation, case.expected.rows)
+    (
+        case.expected.relation,
+        case.relation,
+        case.expected.reading.rows,
+    )
 }
 
 /// Run a deliberately altered fixture or link through the production contract.
-fn check_invalid_cases(
+fn check_invalid_cases<W, P>(
     fixtures: Vec<RelationFixture>,
-    link: impl Fn(ComponentKit) -> Result<FixtureLanguage, FixedNamesError>,
-) -> Result<(), String> {
+    link: impl Fn(ComponentKit) -> Result<LanguageConnection<W, P>, FixedNamesError>,
+) -> Result<(), String>
+where
+    W: WalkEngineServicePort,
+    P: LinkedServicePort,
+{
     ryo_replay::rows::check_item_contracts(
         fixtures,
         env!("CARGO_MANIFEST_DIR"),
@@ -75,7 +92,7 @@ fn changed_reference_fails() {
         .iter_mut()
         .find(|case| case.relation == Relation::Function)
         .expect("function fixture");
-    case.expected.rows[0][1] = Cell::Name("wrong reference".to_owned());
+    case.expected.reading.rows[0][1] = Cell::Name("wrong reference".to_owned());
     let failure = check_invalid_cases(cases, FixtureLanguage::linked).expect_err("corrupt oracle");
     assert!(failure.starts_with("function: decoded rows"), "{failure}");
 }
@@ -97,6 +114,7 @@ fn substituted_recorder_fails() {
 #[test]
 fn partial_answer_fails() {
     let answer = FactAnswer::Partial(PartialRows {
+        origin: PartialOrigin::Unspecified,
         cause: "incomplete".to_owned().into(),
         missing: Missing::Any,
     });

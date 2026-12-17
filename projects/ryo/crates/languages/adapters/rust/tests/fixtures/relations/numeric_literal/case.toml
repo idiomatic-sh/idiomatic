@@ -50,3 +50,10 @@ operation = "fill.numeric_literal"
 point = "symbols.intern"
 calls = 18
 counts = {}
+
+[[points]]
+operation = "fill.numeric_literal"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 9
+counts = {}

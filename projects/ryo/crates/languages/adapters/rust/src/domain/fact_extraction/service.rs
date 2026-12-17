@@ -10,9 +10,16 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, Leaf, LexemeText};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Decoded, DecodedText, ElementReads, Instruments, PointName, Position, Tree,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::author::concepts::decoded::types::DecodedText;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use std::borrow::Cow;
 
 impl<'a> From<LexemeText<'a>> for NoteName<'a> {
@@ -322,10 +329,11 @@ impl<I: Instruments, E: ElementReads, D: Decoded> FactExtractionService<I, E, D>
     }
     /// The text of the element at `at`, as the file wrote it.
     fn written_text<'a>(&self, tree: &Tree<'a>, at: Position) -> LexemeText<'a> {
-        LexemeText(<&str>::from(tree.source.row_text(
+        LexemeText(<&str>::from(NameText::from(SymbolText::from((
+            tree.source,
             self.elements.start_at(tree.elements, at),
             self.elements.end_at(tree.elements, at),
-        )))
+        )))))
     }
 
     /// The text of the element at `at` as the file wrote it, its whitespace left out.

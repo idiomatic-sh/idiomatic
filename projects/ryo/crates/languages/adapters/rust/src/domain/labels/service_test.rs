@@ -7,7 +7,8 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{FieldNames, NameText};
+use ryo_language::NameText;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 use strum::EnumCount as _;
 
 /// What a row of the cases asks of the service.

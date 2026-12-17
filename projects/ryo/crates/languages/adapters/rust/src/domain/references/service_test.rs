@@ -5,18 +5,33 @@ use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::file_view::types::FileParts;
 use crate::domain::model::types::ReadIndexes;
+use crate::domain::navigation::interface::NavigationServicePort as _;
 use crate::domain::nodes::types::Node;
-use crate::domain::syntax::service as syntax;
+
 use crate::domain::syntax::types::Kind;
 use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::{script, trees};
-use ryo_language::{
-    ByteSlice, ByteSpan, CallArgumentRow, CellsService, DecoratesRow, Dictionaries, ElementReads,
-    ElementReadsService, FileId, FrozenDictionary, Integer, NameText, NamesService, NodeId, Offset,
-    Position, ReferenceRow, StaticCallRow, Symbol, SymbolTable as _, SymbolTableService,
-    SymbolText, TextBytes, Tree,
-};
+use ryo_language::ByteSpan;
+use ryo_language::CallArgumentRow;
+use ryo_language::DecoratesRow;
+use ryo_language::FileId;
+use ryo_language::FrozenDictionary;
+use ryo_language::Integer;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::ReferenceRow;
+use ryo_language::StaticCallRow;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::author::types::ByteSlice;
 use std::sync::atomic::Ordering;
 
 /// What a row asks of the first path of a source.
@@ -53,9 +68,14 @@ fn subject(
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let path: Position = ElementReads::positions(&ElementReadsService, tree.elements)
-        .find(|at| syntax::kind(&tree, *at) == Kind::Node(Node::Path))
-        .ok_or(())?;
+    let path: Position = ElementReads::positions(
+        &ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        tree.elements,
+    )
+    .find(|at| {
+        crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at) == Kind::Node(Node::Path)
+    })
+    .ok_or(())?;
     Ok(match question {
         Question::Single => Answer::Segments(service.segments(&tree, path).count()),
         Question::Written => Answer::Usage(service.is_written_use(&tree, path)),
@@ -93,18 +113,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 #[test]
 fn succeeds() {
     early_drop();
-    let service = super::factory::new(
-        QuietKit,
-        crate::fixtures::contracts::file_view(
-            QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
-            ElementReadsService,
-        ),
-        ElementReadsService,
-        CellsService,
-        NamesService,
-        crate::domain::scopes::factory::new(QuietKit, CellsService),
-    );
+    let service = crate::fixtures::contracts::references(QuietKit);
     check(&service);
     cases::run(CASES, Word::Succeeds, |input| subject(&service, input));
 }
@@ -119,16 +128,21 @@ fn attribute_spellings(service: &impl ReferencesServicePort) {
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let attributes = ElementReadsService
-        .positions(&elements)
-        .filter(|at| syntax::kind(&tree, *at) == Kind::Node(Node::Attr));
+    let reads = ryo_language::author::concepts::element_reads::factory::new(QuietKit);
+    let attributes = reads.positions(&elements).filter(|at| {
+        crate::fixtures::contracts::navigation(QuietKit).kind(&tree, *at) == Kind::Node(Node::Attr)
+    });
     let arguments = attributes
         .map(|at| service.attribute_arguments(&tree, &mut symbols, at))
         .collect::<Vec<_>>();
     // A path-only attribute uses the canonical empty symbol.
-    let empty = SymbolTableService.intern_derived(&mut symbols, tree.source, NameText::from(""));
+    let empty = crate::lib_test::wiring::table(QuietKit).intern_derived(
+        &mut symbols,
+        tree.source,
+        NameText::from(""),
+    );
     assert_eq!(arguments.first(), Some(&empty));
-    let written = crate::domain::syntax::service::written(
+    let written = crate::fixtures::contracts::navigation(QuietKit).written(
         &tree,
         &mut symbols,
         Offset::from(18),
@@ -139,7 +153,7 @@ fn attribute_spellings(service: &impl ReferencesServicePort) {
         .into_iter()
         .map(|arguments| {
             let SymbolText::Text(text) =
-                SymbolTableService.text_of(&symbols, tree.source, arguments)
+                crate::lib_test::wiring::table(QuietKit).text_of(&symbols, tree.source, arguments)
             else {
                 panic!("expected an argument spelling")
             };
@@ -171,7 +185,11 @@ fn check(service: &impl ReferencesServicePort) {
     };
     let [prefix, suffix, attr_name, argument, qualified, empty] = ["a", "b", "x", "y", "a::b", ""]
         .map(|text| {
-            SymbolTableService.intern_derived(&mut symbols, tree.source, NameText::from(text))
+            crate::lib_test::wiring::table(QuietKit).intern_derived(
+                &mut symbols,
+                tree.source,
+                NameText::from(text),
+            )
         });
     let pos = Position::from;
     assert_eq!(
@@ -197,11 +215,11 @@ fn check(service: &impl ReferencesServicePort) {
     );
     assert_eq!(service.passed(&tree, pos(23)), argument);
     assert_eq!(service.passed(&tree, pos(11)), Symbol::NO_SYMBOL);
-    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
-        .layer(&FrozenDictionary::default());
+    let mut words =
+        ryo_provider_fixtures::dictionaries(QuietKit).layer(&FrozenDictionary::default());
     let [attr, target, arg, blank] = ["x", "a::b", "y", ""].map(|text| {
         Symbol::from(u32::from(Dictionaries::intern(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &mut words,
             TextBytes::from(text.as_bytes()),
         )))
@@ -328,7 +346,11 @@ fn qualified_paths(service: &impl ReferencesServicePort) {
     };
     let [prefix, suffix, full, qualified] =
         ["r#type", "r#match", "r#type::r#match", "x"].map(|text| {
-            SymbolTableService.intern_derived(&mut symbols, tree.source, NameText::from(text))
+            crate::lib_test::wiring::table(QuietKit).intern_derived(
+                &mut symbols,
+                tree.source,
+                NameText::from(text),
+            )
         });
     let first = Position::from(1);
     let second = Position::from(15);
@@ -349,18 +371,7 @@ fn early_drop() {
         point: Some("ryo_rust::domain::references::service::ReferenceWriter.reference_rows".into()),
         ..CountingKit::default()
     };
-    let service = super::factory::new(
-        kit.clone(),
-        crate::fixtures::contracts::file_view(
-            kit.clone(),
-            ryo_language::testing::dictionaries::factory::new(kit.clone()),
-            ElementReadsService,
-        ),
-        ElementReadsService,
-        CellsService,
-        NamesService,
-        crate::domain::scopes::factory::new(QuietKit, CellsService),
-    );
+    let service = crate::fixtures::contracts::references(kit.clone());
     let (elements, mut symbols, source) = script::table_of(&crate::scripted_tree!(SourceFile {
         Path { PathSegment { NameRef { Ident("one") } } }, Path { PathSegment { NameRef { Ident("two") } } }
     }));
@@ -369,8 +380,8 @@ fn early_drop() {
         source: ByteSlice::from(source.as_bytes()),
         file: FileId::from(0),
     };
-    let mut words = ryo_language::testing::dictionaries::factory::new(QuietKit)
-        .layer(&FrozenDictionary::default());
+    let mut words =
+        ryo_provider_fixtures::dictionaries(QuietKit).layer(&FrozenDictionary::default());
     let input = FileParts {
         tree,
         symbols: &mut symbols,

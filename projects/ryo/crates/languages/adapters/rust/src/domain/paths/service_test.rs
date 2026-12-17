@@ -2,10 +2,12 @@
 use super::types::{Lying, Relative};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
+use crate::domain::paths::interface::PathsServicePort;
 use crate::domain::paths::types::{EntryKind, RepoPath};
-use ryo_language::{FilePath, ManifestFile, ManifestText};
+use crate::fixtures::contract::QuietKit;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
 
 /// What a row of the cases does with paths.
 #[derive(Clone, Copy)]
@@ -127,7 +129,7 @@ fn subject(scenario: Input) -> Value {
                 path: FilePath::from((*each).to_owned()),
                 text: ManifestText::from(String::new()),
             });
-            let mut names: Vec<String> = PathsService
+            let mut names: Vec<String> = crate::domain::paths::factory::new(QuietKit)
                 .entries_among(&files, &supplied, &path(directory))
                 .into_iter()
                 .map(|entry| match entry.kind {
@@ -138,21 +140,26 @@ fn subject(scenario: Input) -> Value {
             names.sort();
             Box::leak(names.join(" ").into_boxed_str())
         }
-        Scenario::Join(directory, relative) => PathsService
+        Scenario::Join(directory, relative) => crate::domain::paths::factory::new(QuietKit)
             .join(&path(directory), &Relative(relative.into()))
             .map_or("outside", shown),
-        Scenario::Written(directory, relative) => {
-            shown(PathsService.written(&path(directory), &Relative(relative.into())))
-        }
+        Scenario::Written(directory, relative) => shown(
+            crate::domain::paths::factory::new(QuietKit)
+                .written(&path(directory), &Relative(relative.into())),
+        ),
         Scenario::Directory(file) | Scenario::FileDirectory(file) => {
-            shown(PathsService.directory_of(&path(file)))
+            shown(crate::domain::paths::factory::new(QuietKit).directory_of(&path(file)))
         }
-        Scenario::Manifest(directory) => shown(PathsService.manifest_in(&path(directory))),
-        Scenario::Lexical(directory, relative) => PathsService
+        Scenario::Manifest(directory) => {
+            shown(crate::domain::paths::factory::new(QuietKit).manifest_in(&path(directory)))
+        }
+        Scenario::Lexical(directory, relative) => crate::domain::paths::factory::new(QuietKit)
             .lexical_join(&path(directory), &Relative(relative.into()))
             .map_or("outside", shown),
         Scenario::Within(inside, directory) => {
-            if PathsService.within(&path(inside), &path(directory)) == Lying::Within {
+            if crate::domain::paths::factory::new(QuietKit).within(&path(inside), &path(directory))
+                == Lying::Within
+            {
                 "yes"
             } else {
                 "no"
@@ -161,7 +168,16 @@ fn subject(scenario: Input) -> Value {
     }
 }
 
+fn check(service: &impl PathsServicePort) {
+    assert_eq!(
+        service.directory_of(&RepoPath("lib/mod.rs".into())),
+        RepoPath("lib".into())
+    );
+}
+
 #[test]
 fn succeeds() {
+    let service = super::factory::new(QuietKit);
+    check(&service);
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

@@ -4,7 +4,8 @@ use crate::domain::paths::types::{EntryName, Matching};
 use crate::domain::rust_targets::types::Pattern;
 use crate::outbound::pattern_matching::errors::PatternMatchingError;
 use crate::outbound::pattern_matching::interface::PatternMatchingOutboundPort;
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 
 /// The `globset` matching adapter.
 #[derive(Debug)]
@@ -26,13 +27,22 @@ impl<I: Instruments> PatternMatchingOutboundPort for PatternMatchingGlobsetAdapt
         pattern: &Pattern,
         text: &EntryName,
     ) -> Result<Matching, PatternMatchingError> {
-        Matcher::try_from(&*pattern.0).map(|matcher| {
-            if matcher.compiled.is_match(&*text.0) {
-                Matching::Matches
-            } else {
-                Matching::Differs
-            }
-        })
+        self.kit.measure(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(PatternMatchingGlobsetAdapter.matches)
+            )),
+            || {
+                Matcher::try_from(&*pattern.0).map(|matcher| {
+                    if matcher.compiled.is_match(&*text.0) {
+                        Matching::Matches
+                    } else {
+                        Matching::Differs
+                    }
+                })
+            },
+        )
     }
 
     fn match_batch(

@@ -2,9 +2,12 @@
 
 use super::interface::ManifestsServicePort;
 use crate::domain::package_index::constants::MANIFESTS;
-use ryo_language::{
-    FilesServicePort, Instruments, ManifestName, PointName, PrimaryFileRole, SourcePath,
-};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::concepts::files::interface::FilesServicePort;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::SourcePath;
 
 /// Project manifest recognition bound to the selected worker.
 #[derive(Debug)]

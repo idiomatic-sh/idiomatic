@@ -2,15 +2,14 @@
 //! cases specific to it.
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::paths::interface::Paths as _;
-use crate::domain::paths::service::PathsService;
+use crate::domain::paths::interface::PathsServicePort as _;
 use crate::domain::paths::types::{Height, Placement, RepoPath};
 use crate::domain::rust_targets::types::WrittenPath;
 use crate::fixtures::contract::QuietKit;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::fixtures::contract::FILES;
 use crate::outbound::repository::interface::RepositoryOutboundPort as _;
-use ryo_language::RootPath;
+use ryo_language::author::types::RootPath;
 use ryo_replay::PointProbe;
 use tempfile::TempDir;
 
@@ -64,12 +63,12 @@ fn subject(scenario: Input) -> Value {
     );
     match scenario {
         Scenario::Binary => Answer::Text(
-            PathsService
+            crate::domain::paths::factory::new(QuietKit)
                 .present(adapter.text(&RepoPath("binary".into())))
                 .map(|text| &*Box::leak(text.0)),
         ),
         Scenario::Missing => Answer::Text(
-            PathsService
+            crate::domain::paths::factory::new(QuietKit)
                 .present(adapter.text(&RepoPath("missing".into())))
                 .map(|text| &*Box::leak(text.0)),
         ),
@@ -166,7 +165,7 @@ fn factory_uses_the_callers_recorder(point: &PointProbe) -> Box<str> {
     let answer = point
         .verify_once(|| adapter.text(&RepoPath("marker".into())))
         .expect("one measured text");
-    PathsService
+    crate::domain::paths::factory::new(QuietKit)
         .present(answer)
         .expect("marker in selected root")
         .0

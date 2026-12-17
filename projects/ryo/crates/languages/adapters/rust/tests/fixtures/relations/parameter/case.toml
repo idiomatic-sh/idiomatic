@@ -50,3 +50,10 @@ operation = "fill.parameter"
 point = "symbols.intern"
 calls = 14
 counts = {}
+
+[[points]]
+operation = "fill.parameter"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 8
+counts = {}

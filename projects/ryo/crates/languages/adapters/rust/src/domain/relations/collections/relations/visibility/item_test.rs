@@ -4,7 +4,8 @@ use super::super::fixtures::contract::Source;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::inbound::use_cases::walk::fixtures::FillProbe;
-use ryo_language::{FileTrees, Visibility};
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::Visibility;
 use ryo_replay::PointProbe;
 
 type Input = Source;
@@ -42,7 +43,7 @@ fn subject(source: Input) -> Value {
     let reader = FillProbe::new(
         &worker,
         (point.storage()).clone(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage())),
+        FileTrees::empty(&ryo_provider_fixtures::trees(point.storage())),
     );
     contract::check(source, |path, text| {
         point

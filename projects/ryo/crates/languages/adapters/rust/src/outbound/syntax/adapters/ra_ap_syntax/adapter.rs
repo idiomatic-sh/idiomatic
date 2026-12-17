@@ -1,44 +1,59 @@
 //! Stream rust-analyzer events directly into the file writer bound for this visit.
-use super::arguments::service::{ArgumentExpansion as _, Output};
 use super::constants::RUST_SOURCE_WORD_COLUMNS;
+use super::constants::{CRLF, LF};
+use super::passes::RustPassesReader;
+use super::passes::arguments::ArgumentExpansionServicePort;
+use super::passes::arguments::OutputServicePort;
+use super::passes::writer::SourceStreamServicePort;
 use super::schemas;
-use super::types::{ArgumentList, Cursor, RustPasses, RustText, StringLiteral, Walker};
-use super::writer::service as writer;
-use super::writer::service::SourceStream as _;
+use super::types::ArgumentList;
+use super::types::Cursor;
+use super::types::RustText;
+use super::types::StringLiteral;
+use super::types::Walker;
 use crate::domain::language::constants::EMPTY_TEXT;
-use crate::domain::numeric_literals::constants::{FLOAT_NUMBER, INTEGER_NUMBER};
-use crate::domain::numeric_literals::types::{DecodedNumber, NumberValue};
-use crate::domain::syntax::constants::{NUMERIC_KIND, NUMERIC_SUFFIX, NUMERIC_VALUE};
-use crate::domain::syntax::types::{Leaf, OpaqueMacros, ParserScratch, TokenBitWord};
+use crate::domain::numeric_literals::constants::FLOAT_NUMBER;
+use crate::domain::numeric_literals::constants::INTEGER_NUMBER;
+use crate::domain::numeric_literals::types::DecodedNumber;
+use crate::domain::numeric_literals::types::NumberValue;
+use crate::domain::syntax::constants::NUMERIC_KIND;
+use crate::domain::syntax::constants::NUMERIC_SUFFIX;
+use crate::domain::syntax::constants::NUMERIC_VALUE;
+use crate::domain::syntax::types::Leaf;
+use crate::domain::syntax::types::OpaqueMacros;
+use crate::domain::syntax::types::ParserScratch;
+use crate::domain::syntax::types::TokenBitWord;
 use ra_ap_syntax::Edition;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    Count, Decoded, EmbeddedMapping, EmbeddedText, FieldCode, Flag, FloatBuffer, IdentifierTest,
-    Instruments, KindBits, NameText, Offset, PointName, Position, PropertyId, ReportText,
-    SourceWords, TreeRead, WalkError, WalkRequest, WordForm,
-};
+use ryo_language::Count;
+use ryo_language::EmbeddedMapping;
+use ryo_language::EmbeddedText;
+use ryo_language::FieldCode;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::KindBits;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::PropertyId;
+use ryo_language::ReportText;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::author::concepts::decoded::types::FloatBuffer;
+
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use std::fmt::Write as _;
-
-/// Unit classifier implementing `ryo_language::IdentifierTest` over `ra_ap_syntax`.
-struct RustIdentifierTest;
-
-impl IdentifierTest for RustIdentifierTest {
-    fn classify(&self, texts: &[NameText<'_>], out: &mut [WordForm]) {
-        for (text, slot) in texts.iter().zip(out.iter_mut()) {
-            *slot = if ra_ap_syntax::utils::is_identifier(<&str>::from(*text), Edition::CURRENT) {
-                WordForm::Identifier
-            } else {
-                WordForm::NotIdentifier
-            };
-        }
-    }
-}
 
 /// The `ra_ap_syntax` syntax adapter.
 #[derive(Debug)]
 pub(super) struct SyntaxRaApSyntaxAdapter<I, D> {
     /// The instrument kit supplied by the language composition root.
-    passes: RustPasses<I>,
+    instruments: I,
     /// The built-in macros whose arguments are never read again.
     opaque: OpaqueMacros<'static>,
     /// Canonical binary64 formatter selected for this worker.
@@ -49,26 +64,40 @@ impl<I: Instruments, D: Decoded> SyntaxRaApSyntaxAdapter<I, D> {
     /// The adapter, reading again the arguments of every macro call but those of the macros `opaque` names.
     pub(super) const fn new(opaque: OpaqueMacros<'static>, instruments: I, decoded: D) -> Self {
         Self {
-            passes: RustPasses { instruments },
+            instruments,
             opaque,
             decoded,
         }
     }
 }
 
-/// Native screening declarations for this adapter.
-pub(super) fn source_words() -> SourceWords {
-    const IDENTIFIER: RustIdentifierTest = RustIdentifierTest;
-    SourceWords::Declared {
-        identifier: |texts, out| IDENTIFIER.classify(texts, out),
-        columns: RUST_SOURCE_WORD_COLUMNS,
+impl<I, D> AsRef<SourceWords> for SyntaxRaApSyntaxAdapter<I, D> {
+    fn as_ref(&self) -> &SourceWords {
+        const COLUMNS: SourceWords = SourceWords::Declared {
+            identifier: |texts, out| {
+                for (text, slot) in texts.iter().zip(out.iter_mut()) {
+                    *slot = if ra_ap_syntax::utils::is_identifier(
+                        <&str>::from(*text),
+                        Edition::CURRENT,
+                    ) {
+                        WordForm::Identifier
+                    } else {
+                        WordForm::NotIdentifier
+                    };
+                }
+            },
+            columns: RUST_SOURCE_WORD_COLUMNS,
+        };
+        &COLUMNS
     }
 }
-
-impl<I: Instruments, D: Decoded + Send + Sync + 'static> SyntaxOutboundPort<I>
+impl<I: Instruments, D: Decoded + Send + Sync + 'static> SyntaxReadServicePort<I>
     for SyntaxRaApSyntaxAdapter<I, D>
 {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> ParserScratch {
+        ParserScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxRaApSyntaxReader<'a, Tree, I, D>;
 }
 
@@ -99,13 +128,13 @@ impl<'a, Tree, I, D>
     }
 }
 
-impl<Tree: TreeRead, I: Instruments, D: Decoded> SyntaxReadServicePort
+impl<Tree: TreeRead, I: Instruments, D: Decoded> BoundSyntaxServicePort
     for SyntaxRaApSyntaxReader<'_, Tree, I, D>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         // A second file needs a fresh writer. Reusing this binding would append a second root.
         let worker = self.worker.take().ok_or(WalkError::Library)?;
-        let mark = worker.passes.instruments.enter(PointName::from(concat!(
+        let mark = worker.instruments.enter(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(SyntaxRaApSyntaxAdapter.read)
@@ -114,12 +143,12 @@ impl<Tree: TreeRead, I: Instruments, D: Decoded> SyntaxReadServicePort
         {
             let repaired = schemas::repaired(request.source);
             let whole = RustText(&repaired.0);
-            let mut cursor = Cursor {
+            let cursor = Cursor {
                 position: Offset::from(0_u32),
                 next: Position::from(0_u32),
                 literal: Flag::Lowered,
             };
-            let mut walker = Walker {
+            let walker = Walker {
                 opaque: worker.opaque,
                 name_from: Offset::from(0_u32),
                 name_to: Offset::from(0_u32),
@@ -129,16 +158,16 @@ impl<Tree: TreeRead, I: Instruments, D: Decoded> SyntaxReadServicePort
                 found: Vec::new(),
                 buffer: ArgumentList::default(),
             };
-            worker
-                .passes
-                .stream_file(whole, self, &mut walker, &mut cursor);
-            if !walker.found.is_empty() {
-                worker
-                    .passes
-                    .expand_arguments(whole, self, &mut walker, &mut cursor);
-            }
+            let mut passes = <Self as ParserSession<I>>::Pass::from((
+                &worker.instruments,
+                &mut *self,
+                walker,
+                cursor,
+            ));
+            passes.stream_file(whole);
+            passes.expand_arguments(whole);
         }
-        worker.passes.instruments.leave(mark, &[]);
+        worker.instruments.leave(mark, &[]);
         self.scratch.written =
             Count::from(usize::try_from(u32::from(self.place)).unwrap_or(usize::MAX));
         Ok(())
@@ -196,7 +225,9 @@ impl<Tree: TreeRead, I: Instruments, D: Decoded> SyntaxRaApSyntaxReader<'_, Tree
     }
 }
 
-impl<Tree: TreeRead, I: Instruments, D: Decoded> Output for SyntaxRaApSyntaxReader<'_, Tree, I, D> {
+impl<Tree: TreeRead, I: Instruments, D: Decoded> OutputServicePort
+    for SyntaxRaApSyntaxReader<'_, Tree, I, D>
+{
     fn enter(&mut self, kind: KindBits, start: Offset) {
         self.open(kind, start, Leaf::Node);
         self.depth = Count::from(usize::from(self.depth).saturating_add(1_usize));
@@ -215,9 +246,40 @@ impl<Tree: TreeRead, I: Instruments, D: Decoded> Output for SyntaxRaApSyntaxRead
         literal: Option<StringLiteral<'_>>,
     ) {
         self.open(kind, start, Leaf::Token);
-        if let Some(written) = literal
-            && let Some(value) = writer::decoded_string(written, &mut self.scratch.scratch_text)
-        {
+        let scratch = &mut self.scratch.scratch_text;
+        // Borrow a plain literal or decode escapes and CRLF into the parser's reusable buffer.
+        if let Some(value) = literal.and_then(move |literal| {
+            let raw_literal = literal.0;
+            if let Some(raw) = raw_literal.strip_prefix('r') {
+                let hashes = raw.len() - raw.trim_start_matches('#').len();
+                let inner = raw.get(hashes + 1..raw.len().checked_sub(hashes + 1)?)?;
+                if !inner.contains(CRLF) {
+                    return Some(NameText::from(inner));
+                }
+                scratch.0.clear();
+                let mut rest = inner;
+                while let Some(idx) = rest.find(CRLF) {
+                    if let Some(before) = rest.get(..idx) {
+                        scratch.0.push_str(before);
+                    }
+                    scratch.0.push_str(LF);
+                    rest = rest.get(idx + CRLF.len()..).unwrap_or_default();
+                }
+                scratch.0.push_str(rest);
+                return Some(NameText::from(scratch.0.as_str()));
+            }
+            let inner = raw_literal.strip_prefix('"')?.strip_suffix('"')?;
+            if !inner.bytes().any(|byte| byte == b'\\' || byte == b'\r') {
+                return Some(NameText::from(inner));
+            }
+            scratch.0.clear();
+            let mut wrong = false;
+            rustc_literal_escaper::unescape_str(inner, |_, character| match character {
+                Ok(each) => scratch.0.push(each),
+                Err(_) => wrong = true,
+            });
+            (!wrong).then_some(NameText::from(scratch.0.as_str()))
+        }) {
             self.writer.node_property(PropertyId::from(0_u16), value);
         }
         self.writer.leave_node(end);
@@ -260,4 +322,27 @@ impl<Tree: TreeRead, I: Instruments, D: Decoded> Output for SyntaxRaApSyntaxRead
     fn release(&mut self) {
         self.host = None;
     }
+}
+
+/// Bind the two parser passes to this file's emitter and cursor.
+impl<'a, I, B> From<(&'a I, &'a mut B, Walker, Cursor)> for RustPassesReader<'a, I, B> {
+    fn from((instruments, builder, walker, cursor): (&'a I, &'a mut B, Walker, Cursor)) -> Self {
+        Self {
+            instruments,
+            builder,
+            walker,
+            cursor,
+        }
+    }
+}
+
+/// The parser borrows one pass session for each syntax tree.
+pub(super) trait ParserSession<I>: Sized {
+    /// File-scoped pass selection.
+    type Pass<'a>: From<(&'a I, &'a mut Self, Walker, Cursor)>
+        + SourceStreamServicePort
+        + ArgumentExpansionServicePort
+    where
+        Self: 'a,
+        I: 'a;
 }

@@ -2,14 +2,15 @@
 use super::constants::{
     CRATE, DIRECTORY_OWNER, GLOB, MACRO_CRATE, MODULE_SEPARATOR, SELF, SELF_TYPE, SOURCE, SUPER,
 };
-use super::interface::ModuleTree as ModuleTreePort;
+use super::interface::ModuleTreeServicePort;
 use super::types::{
-    Body, Exposure, ModDeclaration, ModuleFacts, ModuleLocation, ModulePath, ModuleSegment,
+    Body, Exposure, ModDeclaration, ModuleLocation, ModulePath, ModuleSegment, ModuleSources,
     ModuleText, ModuleTree, Placing, SourceCount, TestGate, Unfollowed,
 };
-use crate::domain::paths::interface::Paths;
+use crate::domain::paths::interface::PathsServicePort as Paths;
 use crate::domain::paths::types::{Ownership, Relative, RepoPath, Section};
-use ryo_language::{Instruments, PointName};
+use ryo_language::Instruments;
+use ryo_language::PointName;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The files declaring `module` in the tree.
@@ -98,14 +99,14 @@ fn module_text(module: &ModulePath) -> ModuleText {
 
 /// Build and resolve all crate trees with one path policy.
 #[derive(Debug)]
-pub(crate) struct ModuleTreeService<I, P> {
+pub(super) struct ModuleTreeService<I, P> {
     /// Path semantics selected for Cargo and Rust module resolution.
     paths: P,
     /// Kit selected by the composition root.
     instruments: I,
 }
 
-impl<I: Instruments, P: Paths> ModuleTreePort for ModuleTreeService<I, P> {
+impl<I: Instruments, P: Paths> ModuleTreeServicePort for ModuleTreeService<I, P> {
     fn resolve<'a>(
         &self,
         tree: &'a ModuleTree,
@@ -118,12 +119,12 @@ impl<I: Instruments, P: Paths> ModuleTreePort for ModuleTreeService<I, P> {
     fn exported<'w>(&self, tree: &ModuleTree, written: &'w [ModuleSegment]) -> &'w [ModuleSegment] {
         exported(tree, written)
     }
-    fn tree<'f>(
+    fn tree(
         &self,
         files: &BTreeSet<RepoPath>,
         package: &RepoPath,
         root: &RepoPath,
-        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
+        sources: ModuleSources<'_>,
     ) -> ModuleTree {
         let mark = self.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -150,7 +151,7 @@ impl<I: Instruments, P: Paths> ModuleTreePort for ModuleTreeService<I, P> {
                 module: &[],
                 base: &self.paths.directory_of(root),
             },
-            facts_of,
+            sources,
         );
         self.instruments.leave(mark, &[]);
         drawn
@@ -159,7 +160,7 @@ impl<I: Instruments, P: Paths> ModuleTreePort for ModuleTreeService<I, P> {
 
 impl<I: Instruments, P: Paths> ModuleTreeService<I, P> {
     /// Bind the project worker's path conventions and instrumentation.
-    pub(crate) const fn new(paths: P, instruments: I) -> Self {
+    pub(super) const fn new(paths: P, instruments: I) -> Self {
         Self { paths, instruments }
     }
 
@@ -197,16 +198,24 @@ impl<I: Instruments, P: Paths> ModuleTreeService<I, P> {
 
     /// Follows every module `file` declares as module `module`, its children resolving under `base`. `active` is the chain of files
     /// being visited: a file declaring itself, directly or through `#[path]`, is a cycle; a file placed twice under different modules is not.
-    fn visit<'f>(
+    fn visit(
         &self,
         files: &BTreeSet<RepoPath>,
         tree: &mut ModuleTree,
         active: &mut Vec<RepoPath>,
         file: &RepoPath,
         ModuleLocation { module, base }: ModuleLocation<'_>,
-        facts_of: &(impl Fn(&RepoPath) -> Option<&'f ModuleFacts> + Sync),
+        sources: ModuleSources<'_>,
     ) {
-        let Some(facts) = facts_of(file) else { return };
+        let Ok(index) = sources
+            .files
+            .binary_search_by(|entry| entry.as_ref().cmp(&*file.0))
+        else {
+            return;
+        };
+        let Some(Some(facts)) = sources.facts.get(index) else {
+            return;
+        };
         for declared in &facts.declared {
             let Placing {
                 module: child,
@@ -295,7 +304,7 @@ impl<I: Instruments, P: Paths> ModuleTreeService<I, P> {
                     module: &child,
                     base: &next_base,
                 },
-                facts_of,
+                sources,
             );
             active.truncate(depth);
         }

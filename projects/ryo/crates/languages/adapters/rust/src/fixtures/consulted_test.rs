@@ -3,13 +3,21 @@ use super::contract::{Collect, Reading};
 use super::{contract, contracts, project as super_project};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::fixtures::contract::QuietKit;
 use crate::fixtures::reading::SHOWN;
-use ryo_language::{
-    FilePath, GivenProjectInventory, LinkedProject, ObservedEntries, ProjectDependencyState,
-    ProjectEngine, ProjectError, ProjectRequest, ProjectSearchScope, Relation, Repository,
-    RootPath, SourcePath, Symbols, ToolMessage,
-};
+use ryo_language::Relation;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::GivenProjectInventory;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectDependencyState;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::Repository;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::ToolMessage;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
 use std::path::Path;
 use tempfile::TempDir;
 
@@ -136,7 +144,7 @@ fn consulted(around: Around) -> Result<&'static [&'static str], Failure> {
             "[build]\ntarget-dir = \"modern_out\"\n",
         );
     }
-    let contract = LinkedProject::new(contracts::project(), QuietKit);
+    let contract = crate::fixtures::project::linked_project(contracts::project());
     let search_scope = ProjectSearchScope::default();
     let given_inventory = GivenProjectInventory::default();
     let observed_entries = ObservedEntries::default();

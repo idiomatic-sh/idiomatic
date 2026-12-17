@@ -50,3 +50,17 @@ operation = "fill.resolves"
 point = "symbols.intern"
 calls = 4
 counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "relations.cells.encode-row"
+# One encoding per independently authored row in expected.rs.
+calls = 4
+counts = {}
+
+[[points]]
+operation = "fill.resolves"
+point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
+# Record, Vec, Record, T and Local are single segments. std::string stops the single-segment check.
+calls = 7
+counts = {}

@@ -3,15 +3,27 @@ use super::interface::RustShapesServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::model::types::ReadIndexes;
+use crate::domain::structural_keys::interface::StructuralKeysServicePort as _;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::decode::RewrittenText;
 use crate::inbound::use_cases::walk::fixtures::CountingKit;
 use crate::outbound::syntax::fixtures::{script, trees};
-use ryo_language::{
-    ByteSlice, ElementReadsService, FileId, NameText, Position, PreparedShapes,
-    ProjectInputsServicePort as _, ShapeClass, Shapes as _, ShapesService, Symbol,
-    SymbolTable as _, SymbolTableService, Symbols, Tree,
-};
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort;
+use ryo_language::author::concepts::element_reads::types::Tree;
+use ryo_language::author::concepts::shape_classes::interface::ShapeClassesServicePort as _;
+use ryo_language::author::concepts::shapes::interface::ShapesServicePort;
+use ryo_language::author::concepts::shapes::types::PreparedShapes;
+use ryo_language::author::concepts::shapes::types::ShapeClass;
+use ryo_language::author::concepts::shapes::types::ShapeExtent;
+use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Scenarios exercising `RustShapesService`.
@@ -60,12 +72,12 @@ fn subject(scenario: Scenario) -> &'static str {
                 file: FileId::from(0_u32),
             };
             let model = ReadIndexes::default();
-            let reader = super::factory::new(
+            let reader = shapes(
                 QuietKit,
-                ElementReadsService,
-                ryo_language::factory::new(QuietKit).decoded(),
+                ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+                crate::lib_test::wiring::roles(QuietKit).decoded,
                 intern,
-                ryo_language::factory::new(QuietKit).shapes(),
+                crate::lib_test::wiring::roles(QuietKit).shapes,
             );
             let prepared = matches!(
                 reader.prepare(&tree, &model, &mut symbols),
@@ -82,22 +94,22 @@ fn succeeds() {
         point: Some("language.shapes.index".into()),
         ..CountingKit::default()
     };
-    check(&super::factory::new(
-        QuietKit,
-        ElementReadsService,
-        ryo_language::factory::new(QuietKit).decoded(),
+    check(&shapes(
+        kit.clone(),
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        crate::lib_test::wiring::roles(QuietKit).decoded,
         intern,
-        ryo_language::factory::new(kit.clone()).shapes(),
+        crate::lib_test::wiring::roles(kit.clone()).shapes,
     ));
     assert_eq!(kit.enters.load(Ordering::Relaxed), 1);
     assert_eq!(kit.leaves.load(Ordering::Relaxed), 1);
     assert_eq!(kit.elements.load(Ordering::Relaxed), 5);
-    check(&super::factory::new(
+    check(&shapes(
         QuietKit,
-        ElementReadsService,
-        ryo_language::factory::new(QuietKit).decoded(),
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+        crate::lib_test::wiring::roles(QuietKit).decoded,
         intern,
-        ryo_language::factory::new(QuietKit).shapes(),
+        crate::lib_test::wiring::roles(QuietKit).shapes,
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
@@ -111,15 +123,15 @@ fn shape_keys_consult_the_selected_decoder() -> Value {
         file: FileId::from(0_u32),
     };
     let count = AtomicUsize::new(0);
-    let swapped = super::factory::new(
+    let swapped = shapes(
         QuietKit,
-        ElementReadsService,
+        ryo_language::author::concepts::element_reads::factory::new(QuietKit),
         RewrittenText {
             count: &count,
-            decoder: ryo_language::factory::new(QuietKit).decoded(),
+            decoder: crate::lib_test::wiring::roles(QuietKit).decoded,
         },
         intern,
-        ryo_language::factory::new(QuietKit).shapes(),
+        crate::lib_test::wiring::roles(QuietKit).shapes,
     );
     assert!(matches!(
         swapped.prepare(&tree, &ReadIndexes::default(), &mut symbols),
@@ -138,9 +150,12 @@ impl PartialEq<Representatives> for PreparedShapes<'_> {
         let Self::Ready(classes) = self else {
             return false;
         };
-        (0_u32..5)
-            .zip(other.0)
-            .all(|(at, class)| ShapesService.shape_class_at(classes, Position::from(at)) == class)
+        (0_u32..5).zip(other.0).all(|(at, class)| {
+            crate::lib_test::wiring::roles(QuietKit)
+                .shapes
+                .shape_class_at(classes, Position::from(at))
+                == class
+        })
     }
 }
 
@@ -169,5 +184,31 @@ fn check(service: &impl RustShapesServicePort) {
 }
 
 fn intern(symbols: &mut Symbols, source: ByteSlice<'_>, text: NameText<'_>) -> Symbol {
-    SymbolTableService.intern_derived(symbols, source, text)
+    crate::lib_test::wiring::table(QuietKit).intern_derived(symbols, source, text)
+}
+
+fn shapes(
+    kit: impl Instruments,
+    reads: impl ElementReadsServicePort + Clone + Send + Sync,
+    decoded: impl DecodedServicePort + Send + Sync,
+    spell: impl Fn(&mut Symbols, ByteSlice<'_>, NameText<'_>) -> Symbol + Send + Sync,
+    index: impl ShapesServicePort + Clone + Send + Sync,
+) -> impl RustShapesServicePort {
+    let rules = crate::domain::structural_keys::factory::new(
+        kit.clone(),
+        reads.clone(),
+        decoded,
+        spell,
+        index.clone(),
+    );
+    let keys = crate::lib_test::wiring::roles(kit.clone()).index;
+    super::factory::new(kit.clone(), index, move |tree, indexes, symbols| {
+        let mut session = ryo_language::author::concepts::shape_classes::factory::new(
+            kit.clone(),
+            keys.clone(),
+            reads.clone(),
+            |at, key| rules.build(tree, symbols, at, key),
+        );
+        session.prepare_shapes(&indexes.shapes, tree.elements, ShapeExtent::OwnTree)
+    })
 }

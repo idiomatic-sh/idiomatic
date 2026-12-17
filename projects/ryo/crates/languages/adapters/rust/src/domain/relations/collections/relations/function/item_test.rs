@@ -6,7 +6,8 @@ use crate::fixtures::contract;
 use crate::fixtures::contract::FunctionExpectedRow;
 use crate::fixtures::reading::SHOWN;
 use crate::inbound::use_cases::walk::fixtures::FillProbe;
-use ryo_language::{FileTrees, Function};
+use ryo_language::Function;
+use ryo_language::TreesServicePort as FileTrees;
 use ryo_replay::PointProbe;
 
 type Input = Source;
@@ -61,7 +62,7 @@ fn subject(source: Input) -> Value {
     let reader = FillProbe::new(
         &worker,
         (point.storage()).clone(),
-        FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage())),
+        FileTrees::empty(&ryo_provider_fixtures::trees(point.storage())),
     );
     super::super::fixtures::contract::check(source, |path, text| {
         point

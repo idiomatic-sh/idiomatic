@@ -5,7 +5,8 @@ use crate::fixtures::contract::OracleRows;
 use crate::fixtures::decode::{Cell, Point};
 use ra_ap_syntax::ast::{Fn, HasName as _, Path, Use, UseTree};
 use ra_ap_syntax::{AstNode as _, Edition, SourceFile};
-use ryo_language::{Offset, Relation};
+use ryo_language::Offset;
+use ryo_language::Relation;
 use std::fmt::Debug;
 
 /// The leaves of a `use` tree as the library reads them: the name each binds and the path each imports.

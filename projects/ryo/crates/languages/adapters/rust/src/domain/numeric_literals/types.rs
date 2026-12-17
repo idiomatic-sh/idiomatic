@@ -1,6 +1,7 @@
 //! The types of the `numeric_literals` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
-use ryo_language::{FloatBits, NameText};
+use ryo_language::NameText;
+use ryo_language::author::concepts::decoded::types::FloatBits;
 
 /// The value of an integer literal: every Rust integer literal a compiler accepts fits 128 bits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -1,19 +1,19 @@
 //! The `module_tree` service's cases, on values alone.
+use super::types::ModuleSources;
 use super::types::{
     Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     WrittenPathRef,
 };
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::module_tree::interface::ModuleTree as _;
-use crate::domain::module_tree::service::ModuleTreeService;
+use crate::domain::module_tree::interface::ModuleTreeServicePort;
 use crate::domain::module_tree::types::{Exposure, TestGate};
-use crate::domain::paths::service::PathsService;
 use crate::domain::paths::types::{RepoPath, Section};
 use crate::domain::rust_targets::types::WrittenPath;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::project::RestrictedPaths;
 use ryo_language::Offset;
+use ryo_language::author::types::FilePath;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A scenario: a repository of files with their facts, and the crate to draw the tree of.
@@ -246,11 +246,23 @@ fn subject(made: Fixture) -> Value {
         .into_iter()
         .map(|(path, each)| (RepoPath(path.into()), each))
         .collect();
-    let drawn = ModuleTreeService::new(PathsService, QuietKit).tree(
+    let listed: Vec<_> = facts
+        .keys()
+        .map(|file| FilePath::from(file.0.to_string()))
+        .collect();
+    let indexed: Vec<_> = facts.into_values().map(Some).collect();
+    let drawn = crate::domain::module_tree::factory::new(
+        crate::domain::paths::factory::new(QuietKit),
+        QuietKit,
+    )
+    .tree(
         &files,
         &RepoPath("p".into()),
         &RepoPath("p/src/lib.rs".into()),
-        &|path| facts.get(path),
+        ModuleSources {
+            files: &listed,
+            facts: &indexed,
+        },
     );
     let modules: Vec<String> = drawn
         .modules
@@ -279,8 +291,26 @@ fn subject(made: Fixture) -> Value {
     Box::leak(shown.into_boxed_str())
 }
 
+fn check(service: &impl ModuleTreeServicePort) {
+    let file = RepoPath("src/lib.rs".into());
+    let owner = RepoPath("crate".into());
+    let tree = service.tree(
+        &BTreeSet::from([file.clone()]),
+        &owner,
+        &file,
+        ModuleSources {
+            files: &[],
+            facts: &[],
+        },
+    );
+    assert_eq!(tree.package, owner);
+    assert_eq!(tree.files.len(), 1);
+}
+
 #[test]
 fn succeeds() {
+    let service = super::factory::new(crate::domain::paths::factory::new(QuietKit), QuietKit);
+    check(&service);
     cases::run(CASES, Word::Succeeds, |input| {
         Ok(match input {
             Scenario::Original(fixture) => subject(fixture),
@@ -290,17 +320,20 @@ fn succeeds() {
 }
 
 fn directory_lookup_uses_the_module_workers_paths() -> Value {
-    let ordinary = PathsService;
+    let ordinary = crate::domain::paths::factory::new(QuietKit);
     let root = RepoPath("p/src/lib.rs".into());
     let child = RepoPath("p/src/leaf.rs".into());
     let files = BTreeSet::from([root.clone(), child.clone()]);
     let package = RepoPath("p".into());
     let known = facts(declares(&["leaf"]), Vec::new());
-    let lookup = |file: &RepoPath| (file == &root).then_some(&known);
-    let complete =
-        ModuleTreeService::new(ordinary, QuietKit).tree(&files, &package, &root, &lookup);
-    let missing = ModuleTreeService::new(RestrictedPaths(ordinary), QuietKit)
-        .tree(&files, &package, &root, &lookup);
+    let lookup = ModuleSources {
+        files: &[FilePath::from(root.0.to_string())],
+        facts: &[Some(known)],
+    };
+    let complete = crate::domain::module_tree::factory::new(ordinary.clone(), QuietKit)
+        .tree(&files, &package, &root, lookup);
+    let missing = crate::domain::module_tree::factory::new(RestrictedPaths(ordinary), QuietKit)
+        .tree(&files, &package, &root, lookup);
     assert!(complete.files.contains_key(&child));
     assert!(!missing.files.contains_key(&child));
     assert_eq!(missing.gaps.len(), 1);

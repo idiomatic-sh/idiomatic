@@ -5,7 +5,8 @@ use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::Reading;
 use crate::fixtures::project;
 use crate::fixtures::project::{RepositoryCase, TWO_MEMBERS, Wrote};
-use ryo_language::{ProjectError, Relation};
+use ryo_language::Relation;
+use ryo_language::connection::errors::ProjectError;
 
 type Input = RepositoryCase;
 type Value = Wrote;
@@ -34,11 +35,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(input: Input) -> Result<Value, Failure> {
-    project::read_item::<WorkspaceMemberItem>(input)
+    project::read_item::<WorkspaceMemberItem, _>(&project::worker(), input)
 }
 
 #[test]
 fn succeeds() {
     cases::run(CASES, Word::Succeeds, subject);
-    crate::fixtures::manifest::check(&WorkspaceMemberItem, Relation::WorkspaceMember, CASES);
+    crate::fixtures::manifest::check(
+        &project::worker(),
+        &WorkspaceMemberItem,
+        Relation::WorkspaceMember,
+        CASES,
+    );
 }

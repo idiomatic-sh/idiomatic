@@ -1,15 +1,24 @@
 //! Implementation of the `mention` named relation filler.
 use super::interface::MentionServicePort;
+use super::types::Mention;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{FileParts, RustFile, VisitScope};
+use crate::domain::file_view::types::FileParts;
+use crate::domain::file_view::types::RustFile;
+use crate::domain::file_view::types::VisitScope;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::interface::ScopesServicePort;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    ByteSpan, Cells, Dictionary, ElementReads, FileRows, Instruments, PointName, TableFill, Value,
-};
+use ryo_language::ByteSpan;
+
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Dictionary;
+use ryo_language::Instruments;
+use ryo_language::PointName;
+
+use ryo_language::Value;
+use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 
 /// Fills the named mention relation for one walked Rust file.
 #[derive(Debug)]
@@ -47,57 +56,47 @@ impl<I: Instruments, V: FileViewServicePort, E: ElementReads, C: Cells, S: Scope
         &self,
         file: &mut RustFile<'_>,
         words: &mut Dictionary,
-        sink: &mut (impl TableFill + ?Sized),
-    ) -> FileRows {
-        let start = self.instruments.enter(PointName::from(concat!(
+    ) -> impl Iterator<Item = Mention> {
+        let span_guard = self.instruments.span(PointName::from(concat!(
             module_path!(),
             stringify!(::),
             stringify!(MentionService.fill)
         )));
-        let mut occurrence_col = sink.take();
-        let mut owner_col = sink.take();
-        let mut target_col = sink.take();
-        let mut file_col = sink.take();
-        let mut span_col = sink.take();
-
         let FileParts {
             tree: owned,
             symbols,
             ..
         } = self.view.split(file);
-        let tree = &owned;
+        let tree = owned;
         let ident_kind = syntax_types::kind_bits(Kind::Token(Token::Ident));
-        for at in self.view.visited(tree.elements, VisitScope::OwnOnly) {
-            if self.elements.kind_at(tree.elements, at) != ident_kind {
-                continue;
-            }
-            let parent = self.elements.parent_at(tree.elements, at);
-            if syntax_types::kind_of(self.elements.kind_at(tree.elements, parent))
-                != Kind::Node(Node::TokenTree)
-            {
-                continue;
-            }
-            let occurrence = self.cells.node_id(tree.file, at);
-            let enclosing = self.scopes.owner(tree, at);
-            let raw_target = self.elements.text_at(tree.elements, at);
-            let target = self.view.cell(raw_target, symbols, tree.source, words);
-            let span = ByteSpan {
-                start: self.elements.start_at(tree.elements, at),
-                end: self.elements.end_at(tree.elements, at),
-            };
-            occurrence_col.push(self.cells.to_bits(Value::Node(occurrence)));
-            owner_col.push(self.cells.to_bits(Value::Node(enclosing)));
-            target_col.push(self.cells.to_bits(Value::Symbol(target)));
-            file_col.push(self.cells.to_bits(Value::File(tree.file)));
-            span_col.push(self.cells.to_bits(Value::Span(span)));
-        }
-
-        sink.column(occurrence_col);
-        sink.column(owner_col);
-        sink.column(target_col);
-        sink.column(file_col);
-        sink.column(span_col);
-        self.instruments.leave(start, &[]);
-        FileRows::Complete
+        self.view
+            .visited(tree.elements, VisitScope::OwnOnly)
+            .filter_map(move |at| {
+                let _span = &span_guard;
+                if self.elements.kind_at(tree.elements, at) != ident_kind {
+                    return None;
+                }
+                let parent = self.elements.parent_at(tree.elements, at);
+                if syntax_types::kind_of(self.elements.kind_at(tree.elements, parent))
+                    != Kind::Node(Node::TokenTree)
+                {
+                    return None;
+                }
+                let occurrence = self.cells.node_id(tree.file, at);
+                let enclosing = self.scopes.owner(&tree, at);
+                let raw_target = self.elements.text_at(tree.elements, at);
+                let target = self.view.cell(raw_target, symbols, tree.source, words);
+                let span = ByteSpan {
+                    start: self.elements.start_at(tree.elements, at),
+                    end: self.elements.end_at(tree.elements, at),
+                };
+                Some(Mention {
+                    occurrence: self.cells.to_bits(Value::Node(occurrence)),
+                    owner: self.cells.to_bits(Value::Node(enclosing)),
+                    target: self.cells.to_bits(Value::Symbol(target)),
+                    file: self.cells.to_bits(Value::File(tree.file)),
+                    span: self.cells.to_bits(Value::Span(span)),
+                })
+            })
     }
 }

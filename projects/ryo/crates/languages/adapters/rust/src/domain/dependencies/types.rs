@@ -1,7 +1,11 @@
 //! The types of the `dependencies` concept: plain data, public fields and derives, with no constructor and no inherent impl.
 
+use crate::domain::module_tree::types::ModuleSegment;
 use crate::domain::rust_targets::types::Replacement;
-use ryo_language::{DependencyKind, DependencyOrigin, Optionality};
+use ryo_language::DependencyKind;
+use ryo_language::DependencyOrigin;
+use ryo_language::Optionality;
+use std::collections::BTreeMap;
 
 use crate::domain::conditions::types::PlatformCondition;
 use crate::domain::paths::types::RepoPath;
@@ -86,20 +90,22 @@ pub(crate) struct Dependency {
     pub replacement: Section<Replacement>,
 }
 
-/// A project operation bound to the requesting worker's kit and crate naming rules.
-#[derive(Debug)]
-pub(crate) struct DependencyBatch<I, T> {
-    /// Resolves the crate name of a renamed dependency.
-    pub(crate) targets: T,
-    /// Instruments selected by the provider.
-    pub(crate) instruments: I,
+/// The library of another package of the repository that a package depends on: the directory of that package and the library's root
+/// file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExternCrate {
+    /// The directory of the package depended on.
+    pub directory: RepoPath,
+    /// The root file of its library.
+    pub root: RepoPath,
+    /// How it is depended on: which of the package's targets may name it.
+    pub kind: DependencyKind,
 }
 
-/// Dependency discovery bound to the repository's paths and platform conventions.
-#[derive(Debug)]
-pub(crate) struct DeclarationReader<P, C> {
-    /// Resolve relative manifest locations.
-    pub(crate) paths: P,
-    /// Classify unconditional dependencies.
-    pub(crate) conditions: C,
+/// The libraries of the repository each package's code can name, by the directory of the package, then by the name its code writes
+/// for each.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Externs {
+    /// The libraries, by the depending package's directory, then by name: one entry per kind the name is depended on as.
+    pub by_package: BTreeMap<RepoPath, BTreeMap<ModuleSegment, Vec<ExternCrate>>>,
 }

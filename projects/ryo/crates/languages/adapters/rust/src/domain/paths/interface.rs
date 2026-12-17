@@ -3,12 +3,13 @@ use super::types::{
     Asked, Entry, EntryName, Height, Lying, ManifestSupply, Ownership, PathLinking, Relative,
     RepoPath, Section, Settlement,
 };
-use ryo_language::{FilePath, Instruments, ManifestFile, Relation};
+use ryo_language::Relation;
+use ryo_language::author::types::FilePath;
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
+use std::collections::BTreeSet;
 
 /// Operations provided by the `paths` domain concept.
-pub(crate) trait Paths {
-    /// Project selection following these repository conventions.
-    type Selector<I: Instruments>: SelectProject;
+pub(crate) trait PathsServicePort {
     /// What a section holds, none when it is absent.
     fn present<T>(&self, section: Section<T>) -> Option<T>;
 
@@ -43,8 +44,8 @@ pub(crate) trait Paths {
     /// root it lies in.
     fn found_above(&self, directory: &RepoPath, height: Height, name: &EntryName) -> RepoPath;
 
-    /// What `asked` was told of `key`; `pending` when nothing yet, and `key` is wanted.
-    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K, pending: impl FnOnce() -> V) -> V
+    /// Return a known answer or record the key for the next project pass.
+    fn told<K, V>(&self, asked: &mut Asked<K, V>, key: &K) -> Option<V>
     where
         K: Ord + Clone,
         V: Clone;
@@ -63,18 +64,10 @@ pub(crate) trait Paths {
         directory: &RepoPath,
     ) -> Vec<Entry>;
 
-    /// Tells `asked` what it wanted: `answer` gives the value of each key the pass met unseen, and the pass is run again.
-    fn fulfil<K, V>(&self, asked: &mut Asked<K, V>, answer: impl FnMut(&K) -> V)
+    /// Drain only the unseen keys requested by the last pass.
+    fn pending<K, V>(&self, asked: &mut Asked<K, V>) -> BTreeSet<K>
     where
         K: Ord;
-}
-
-/// Decide which project phases the supplied manifests and requested relations require.
-pub(crate) trait SelectProject {
-    /// The provider's worker.
-    type Instruments;
-    /// Measure project selection with the chosen worker.
-    fn new(instruments: Self::Instruments) -> Self;
     /// Whether the manifests a run supplies include a manifest of the language.
     fn supply_of(&self, manifests: &[ManifestFile]) -> ManifestSupply;
 

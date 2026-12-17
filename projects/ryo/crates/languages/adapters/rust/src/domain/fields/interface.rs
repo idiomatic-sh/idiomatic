@@ -1,7 +1,11 @@
 //! Contract for assigning Rust grammar field roles to elements under their parents.
 use crate::domain::labels::types::Field;
 use crate::domain::syntax::types::{Leaf, TokenBitWord};
-use ryo_language::{FieldCode, FieldNames, FileColumns, Instruments as InstrumentsPort, Position};
+use ryo_language::FieldCode;
+use ryo_language::FileColumns;
+use ryo_language::Instruments as InstrumentsPort;
+use ryo_language::Position;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
 
 /// Assign roles to the completed syntax tree of one file.
 pub(crate) trait FieldsServicePort {

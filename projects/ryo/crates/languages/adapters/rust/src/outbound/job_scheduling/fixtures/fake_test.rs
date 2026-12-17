@@ -20,7 +20,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Calls the fake on one input: the turn each job ran at, in the order of the jobs.
 fn subject(count: Input) -> Value {
     let leaked: &'static [u32] = Box::leak(
-        crate::outbound::job_scheduling::fixtures::contract::turns(&JobSchedulingFake, count)
+        crate::outbound::job_scheduling::fixtures::contract::turns(&JobSchedulingFake(()), count)
             .into_boxed_slice(),
     );
     leaked
@@ -28,6 +28,6 @@ fn subject(count: Input) -> Value {
 
 #[test]
 fn succeeds() {
-    crate::outbound::job_scheduling::fixtures::contract::check(&JobSchedulingFake);
+    crate::outbound::job_scheduling::fixtures::contract::check(&JobSchedulingFake(()));
     cases::run(CASES, Word::Succeeds, |count| Ok(subject(count)));
 }

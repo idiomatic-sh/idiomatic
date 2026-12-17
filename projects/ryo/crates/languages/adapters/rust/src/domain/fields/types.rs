@@ -1,6 +1,7 @@
 //! Data for assigning grammar roles across a written file.
 use crate::domain::syntax::types::TokenBitWord;
-use ryo_language::{FileColumns, Position};
+use ryo_language::FileColumns;
+use ryo_language::Position;
 
 /// Borrowed input to the grammar rules for one element. No worker state is copied.
 pub(crate) struct WrittenFieldTree<'a> {

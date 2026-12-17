@@ -1,5 +1,5 @@
 //! The names of the `language` concept: the file names the language reads, text that came from disk.
-use ryo_language::SkippedDirectory;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
 
 /// The ending of the paths of Rust source files.
 pub(crate) const EXTENSION: &str = ".rs";
@@ -30,3 +30,9 @@ pub(crate) const COUNT_ELEMENTS: &str = "elements";
 
 /// Empty text passed when opening an embedded macro expansion in the file tree.
 pub(crate) const EMPTY_TEXT: &str = "";
+
+/// File numbers double as positions in the sorted project inventory.
+pub(crate) const UNORDERED_PROJECT: &str = "project file paths must be strictly ordered";
+
+/// Linking requires a slot even for files without Rust notes.
+pub(crate) const UNPAIRED_NOTES: &str = "linking requires a note slot for each project file";

@@ -10,11 +10,18 @@ use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::{Kind, OpaqueMacros, ParserScratch};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::decode::RewrittenNumber;
-use crate::types::RustParser;
-use ryo_language::{
-    Decoded, Element, FileSummary, Instruments, MeasurementCount, OutcomeName, PointName, Position,
-    ProjectInputsServicePort as _, PropertyText, TreeRead, TreeText as _,
-};
+
+use ryo_language::Element;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::PropertyText;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreeReportsServicePort as _;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
 use std::fmt::Write;
 use std::io::Result as IoResult;
 use std::path::{Path, PathBuf};
@@ -44,9 +51,9 @@ impl RustPassLog {
     }
 }
 
-/// Scenarios exercised by the `ra_ap_syntax` adapter tests.
+/// Inputs exercised by the `ra_ap_syntax` adapter tests.
 #[derive(Clone, Copy)]
-enum Scenario {
+enum Input {
     /// Only nonopaque macro calls start the expansion pass, once per file.
     StreamPasses,
     /// Compares every pinned `.rast` tree under `tests/fixtures/standard/` against our walk.
@@ -59,7 +66,7 @@ enum Scenario {
 
 /// Adapter test cases following the crate's `CASES` table shape.
 /// Case input type.
-type Input = Scenario;
+const STANDARD: &str = "tests/fixtures/standard";
 /// Case value type.
 type Value = &'static str;
 /// Case failure type.
@@ -69,25 +76,25 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("stream_once_and_expand_nested_macro_arguments_as_a_single_batch"),
         word: Word::Succeeds,
-        input: || Scenario::StreamPasses,
+        input: || Input::StreamPasses,
         expect: Expect::Value("ok"),
     },
     Case {
         name: CaseName("every_pinned_standard_tree_matches_our_walk"),
         word: Word::Succeeds,
-        input: || Scenario::Pinned,
+        input: || Input::Pinned,
         expect: Expect::Value(""),
     },
     Case {
         name: CaseName("a_different_tree_is_a_difference"),
         word: Word::Succeeds,
-        input: || Scenario::NegativeControl("fn alpha() {}", "SOURCE_FILE\n  FN\n"),
+        input: || Input::NegativeControl("fn alpha() {}", "SOURCE_FILE\n  FN\n"),
         expect: Expect::Value("difference"),
     },
     Case {
         name: CaseName("utf8_bom_parses_cleanly_as_leading_trivia"),
         word: Word::Succeeds,
-        input: || Scenario::Utf8BomClean,
+        input: || Input::Utf8BomClean,
         expect: Expect::Value("clean_bom"),
     },
 ];
@@ -97,12 +104,10 @@ fn recorded_tree<I>(source: &str, kit: I) -> (impl TreeRead, ParserScratch)
 where
     I: Instruments + Default,
 {
-    let RustParser {
-        syntax: adapter, ..
-    } = super::factory::new(
+    let adapter = super::factory::new(
         OpaqueMacros(&OPAQUE_MACROS),
         kit.clone(),
-        ryo_language::factory::new(kit).decoded(),
+        crate::lib_test::wiring::roles(kit).decoded,
     );
     // Record tree publication separately from parser passes.
     crate::outbound::syntax::fixtures::contract::parsed(&adapter, I::default(), source.as_bytes())
@@ -212,7 +217,7 @@ fn source_for_rast(fixtures_root: &Path, standard_root: &Path, rast: &Path) -> O
 /// Runs all pinned `.rast` comparisons under `tests/fixtures/standard/`.
 fn check_pinned_standard() -> String {
     let fixtures_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    let standard_root = fixtures_root.join("standard");
+    let standard_root = Path::new(env!("CARGO_MANIFEST_DIR")).join(STANDARD);
     let mut rasts = Vec::new();
     if let Err(error) = collect_rasts(&standard_root, &mut rasts) {
         return format!(
@@ -246,15 +251,15 @@ fn check_pinned_standard() -> String {
 }
 
 /// Executes one adapter test scenario.
-fn subject(scenario: Scenario) -> &'static str {
+fn subject(scenario: Input) -> &'static str {
     match scenario {
-        Scenario::StreamPasses => {
+        Input::StreamPasses => {
             let log = RustPassLog::default();
             let stream = PointName::from(
-                "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::writer::service::RustPasses.stream_file",
+                "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::passes::writer::RustPassesReader.stream_file",
             );
             let expand = PointName::from(
-                "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::arguments::service::RustPasses.expand_arguments",
+                "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::passes::arguments::RustPassesReader.expand_arguments",
             );
             let read = PointName::from(
                 "ryo_rust::outbound::syntax::adapters::ra_ap_syntax::adapter::SyntaxRaApSyntaxAdapter.read",
@@ -279,18 +284,18 @@ fn subject(scenario: Scenario) -> &'static str {
             assert_eq!(log.completed(), [stream, expand, read]);
             "ok"
         }
-        Scenario::Pinned => {
+        Input::Pinned => {
             let diff = check_pinned_standard();
             Box::leak(diff.into_boxed_str())
         }
-        Scenario::NegativeControl(source, pinned) => {
+        Input::NegativeControl(source, pinned) => {
             if difference(source, pinned).is_some() {
                 "difference"
             } else {
                 "same"
             }
         }
-        Scenario::Utf8BomClean => {
+        Input::Utf8BomClean => {
             let source = "\u{feff}fn main() {}";
             let (elements, _) = recorded_tree(source, QuietKit);
             let diags = usize::from(FileSummary::from(elements.as_ref()).errors);
@@ -318,9 +323,7 @@ fn subject(scenario: Scenario) -> &'static str {
 
 /// Check both lexical suffixes and the selected binary64 spelling through parser output.
 fn check_numbers(decoded: impl Decoded + Send + Sync + 'static, float: &str) {
-    let RustParser {
-        syntax: adapter, ..
-    } = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), QuietKit, decoded);
+    let adapter = super::factory::new(OpaqueMacros(&OPAQUE_MACROS), QuietKit, decoded);
     let (tree, _) = crate::outbound::syntax::fixtures::contract::parsed(
         &adapter,
         QuietKit,
@@ -385,10 +388,11 @@ fn check_invalid_numbers() {
 #[test]
 fn succeeds() {
     check_invalid_numbers();
-    check_numbers(ryo_language::factory::new(QuietKit).decoded(), "10.5");
+    check_numbers(crate::lib_test::wiring::roles(QuietKit).decoded, "10.5");
     check_numbers(
         RewrittenNumber {
-            decoder: ryo_language::factory::new(QuietKit).decoded(),
+            reads: ryo_language::author::concepts::element_reads::factory::new(QuietKit),
+            decoder: crate::lib_test::wiring::roles(QuietKit).decoded,
             writes: Arc::default(),
             checks: Arc::default(),
         },
@@ -398,9 +402,8 @@ fn succeeds() {
         super::factory::new(
             opaque,
             QuietKit,
-            ryo_language::factory::new(QuietKit).decoded(),
+            crate::lib_test::wiring::roles(QuietKit).decoded,
         )
-        .syntax
     });
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

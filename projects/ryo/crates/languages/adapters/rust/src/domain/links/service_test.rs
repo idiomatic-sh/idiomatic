@@ -1,18 +1,20 @@
 //! The `links` service's cases, on values alone: facts of files go in, and the links between the files come out.
-use super::types::{ExternCrate, Externs, LinkMerger, LinkRun, Linked, SourceDependencyLink};
+use super::types::{LinkRun, Linked, SourceDependencyLink};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::links::interface::{Links as _, MergeLinks as _};
-use crate::domain::links::service::LinksService;
+use crate::domain::dependencies::types::{ExternCrate, Externs};
+use crate::domain::links::interface::LinksServicePort;
 use crate::domain::module_tree::types::{
     Body, Cleanliness, Exposure, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     TestGate, WrittenPathRef,
 };
-use crate::domain::package_index::interface::PackageIndex;
+use crate::domain::package_index::interface::PackageIndexServicePort as PackageIndex;
 use crate::domain::package_index::types::{Index, IndexedProject, ListIndex};
 use crate::domain::paths::types::{RepoPath, Section};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{DependencyKind, FilePath, Offset};
+use ryo_language::DependencyKind;
+use ryo_language::Offset;
+use ryo_language::author::types::FilePath;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A scenario: a repository of files with their facts, and what to link.
@@ -318,8 +320,14 @@ pub(super) fn subject(made: Fixture) -> Value {
     Box::leak(format!("{} | {}{gaps}", links.join(", "), analyzed.join(" ")).into_boxed_str())
 }
 
+fn check(service: &impl LinksServicePort) {
+    assert_eq!(service.gaps_in(&BTreeMap::new()).len(), 0);
+}
+
 #[test]
 fn succeeds() {
+    let service = crate::factory::link_merger(QuietKit);
+    check(&service);
     cases::run(CASES, Word::Succeeds, |input| {
         Ok(match input {
             Scenario::Original(fixture) => subject(fixture),
@@ -361,7 +369,7 @@ fn link(
             merger.examine(run, &packages, &trees, externs, ListIndex(place), file)
         })
         .collect();
-    merger.merged(run, LinksService.gaps_in(&trees), examined)
+    merger.merged(run, merger.gaps_in(&trees), examined)
 }
 
 #[cfg(test)]
@@ -392,13 +400,16 @@ fn file_placement_uses_the_selected_ownership_index() -> Value {
     let worker = crate::factory::link_merger(QuietKit);
     let baseline = worker.packaged_in(&files, indexed());
     assert_eq!(baseline.len(), 2);
-    let swapped = LinkMerger::new(
-        worker.paths,
-        worker.dependencies,
+    let swapped = super::factory::new(
+        crate::domain::paths::factory::new(QuietKit),
+        crate::factory::dependency_batch(QuietKit),
         NoOwner,
-        worker.modules,
-        worker.notes,
-        worker.instruments,
+        crate::domain::module_tree::factory::new(
+            crate::domain::paths::factory::new(QuietKit),
+            QuietKit,
+        ),
+        crate::domain::fact_notes::factory::new(QuietKit),
+        QuietKit,
     );
     let changed = swapped.packaged_in(&files, indexed());
     assert_eq!(changed.len(), 0);

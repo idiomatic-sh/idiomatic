@@ -1,6 +1,8 @@
 //! Contract for the `manifests` domain concept.
 
-use ryo_language::{ManifestName, PrimaryFileRole, SourcePath};
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::SourcePath;
 
 /// Operations exposing the manifest names recognized by Rust.
 pub(crate) trait ManifestsServicePort {

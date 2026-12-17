@@ -71,5 +71,12 @@ pub(crate) fn check(adapter: &impl PatternMatchingOutboundPort) {
         matches!(invalid_batch, Err(PatternMatchingError::Invalid { .. })),
         "match_batch must refuse invalid patterns"
     );
+    assert!(
+        matches!(
+            adapter.match_batch(&Pattern("crates/[".into()), &[]),
+            Err(PatternMatchingError::Invalid { .. })
+        ),
+        "invalid patterns must fail even without entries"
+    );
     ryo_replay::report::contract_subject(module_path!(), adapter);
 }

@@ -1,67 +1,14 @@
-//! Contract for the `packages` domain concept.
+//! Read Cargo package ownership and workspace membership.
 use super::errors::PackagesError;
-use super::types::{Analysis, Cause, Diagnosed, PackageRefusal, Packages as PackagesData};
-use crate::domain::dependencies::interface::ReadDeclarations;
-use crate::domain::dependencies::types::Dependency;
-use crate::domain::paths::interface::Paths;
+use super::types::Packages as PackagesData;
 use crate::domain::paths::types::{RepoPath, Settlement};
-use crate::domain::rust_targets::interface::DiscoverTargets;
 use crate::domain::rust_targets::types::Manifest;
-use crate::domain::workspaces::interface::Workspaces;
 use crate::domain::workspaces::types::Looking;
-use ryo_language::{FilePath, Instruments, ManifestFile, NameText, Symbol, Symbols};
+use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use std::collections::BTreeSet;
 
-/// Operations provided by the `packages` domain concept.
-pub(crate) trait Packages {
-    /// The reader bound to the collaborators chosen for this provider.
-    type Reader<
-        I: Instruments,
-        P: Paths,
-        W: Workspaces,
-        T: DiscoverTargets,
-        D: ReadDeclarations,
-    >: ReadPackages;
-
-    /// The name `text` as a name made after the files were read: the manifests' texts are in no file's bytes.
-    fn named(&self, symbols: &mut Symbols, text: NameText<'_>) -> Symbol;
-
-    /// Why a manifest Cargo refused leaves the rows of a relation partly read.
-    fn refusal_cause(&self, refusal: &PackageRefusal) -> Cause;
-
-    /// Whether a refused manifest leaves which workspace holds it unread.
-    fn refused_membership(&self, refusal: &PackageRefusal) -> Analysis;
-
-    /// The manifests refused that are among the `files` the run lists.
-    fn diagnoses_in(&self, files: &[FilePath], packages: &PackagesData) -> Vec<Diagnosed>;
-
-    /// Whether the package a dependency is on is held by no workspace that was read.
-    fn is_unanalyzed(&self, packages: &PackagesData, dependency: &Dependency) -> Analysis;
-
-    /// Why a dependency on a package that no workspace holds leaves the rows partly read.
-    fn unanalyzed_cause(&self, depender: &RepoPath, target: &RepoPath) -> Cause;
-}
-
-/// Perform one pass over the supplied paths and the repository answers available so far.
-pub(crate) trait ReadPackages {
-    /// Measures work on the current project worker.
-    type Instruments;
-    /// Resolves repository-relative files and directories.
-    type Paths;
-    /// Resolves workspace membership and inherited settings.
-    type Workspaces;
-    /// Discovers Cargo target roots.
-    type Targets;
-    /// Resolves dependency declarations for this pass.
-    type Dependencies;
-    /// Bind a complete Cargo discovery pass at the provider root.
-    fn new(
-        instruments: Self::Instruments,
-        paths: Self::Paths,
-        workspaces: Self::Workspaces,
-        targets: Self::Targets,
-        dependencies: Self::Dependencies,
-    ) -> Self;
+/// Read Cargo packages with the selected project policies.
+pub(crate) trait PackagesServicePort {
     /// The manifest of the workspace the package at `candidate` is in: its own when it is in none or is left out of the one above it.
     ///
     /// # Errors

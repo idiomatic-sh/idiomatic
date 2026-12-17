@@ -4,7 +4,8 @@ use super::types::ReadIndexes;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{ByteSlice, Offset, ShapesService};
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 
 /// A UTF-8 source with all three newline spellings.
 type Input = &'static [u8];
@@ -23,7 +24,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 /// Read the index, clear it, and reuse its storage for an empty file.
 fn subject(source: Input) -> Result<Value, Failure> {
     let mut indexes = ReadIndexes::default();
-    let reader = super::factory::new(QuietKit, ShapesService);
+    let reader = super::factory::new(QuietKit, crate::lib_test::wiring::roles(QuietKit).shapes);
     let starts = reader.line_starts(ByteSlice::from(source), &mut indexes);
     let &[initial, after_pair, after_cr, after_lf] = starts else {
         return Err(starts.len());
@@ -51,7 +52,10 @@ fn check(service: &impl ModelServicePort) {
 }
 #[test]
 fn succeeds() {
-    check(&super::factory::new(QuietKit, ShapesService));
+    check(&super::factory::new(
+        QuietKit,
+        crate::lib_test::wiring::roles(QuietKit).shapes,
+    ));
 
     cases::run(CASES, Word::Succeeds, subject);
 }

@@ -1,9 +1,7 @@
 //! The `fact_notes` service's cases, on values alone: the bytes the notes are written as are the port's.
-use super::types::Naming;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::fact_notes::interface::FactNotes as _;
-use crate::domain::fact_notes::service::FactNotesService;
+use crate::domain::fact_notes::interface::FactNotesServicePort;
 use crate::domain::module_tree::types::{
     Body, Cleanliness, EnclosingBlock, ModDeclaration, ModuleFacts, ModuleSegment, ModuleSpelling,
     WrittenPathRef,
@@ -12,6 +10,8 @@ use crate::domain::paths::types::Section;
 use crate::domain::rust_targets::types::WrittenPath;
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Offset;
+use ryo_replay::PointProbe;
+use std::collections::BTreeSet;
 
 /// A scenario: what is asked of the notes of the facts, shown.
 type Input = fn() -> String;
@@ -70,19 +70,20 @@ fn written(segments: &[&str], enclosing: &[&str], place: (u32, u32)) -> WrittenP
 }
 
 fn read_back() -> String {
-    let notes = FactNotesService::new(QuietKit);
-    (notes.facts_of(&notes.note_of(&facts()), &|_| Naming::Known) == facts()).to_string()
+    let notes = crate::domain::fact_notes::factory::new(QuietKit);
+    (notes.facts_of(
+        &notes.note_of(&facts()),
+        &BTreeSet::from([ModuleSegment("serde".into()), ModuleSegment("leaf".into())]),
+    ) == facts())
+    .to_string()
 }
 
 fn unnamed_paths() -> String {
-    let notes = FactNotesService::new(QuietKit);
-    let kept = notes.facts_of(&notes.note_of(&facts()), &|first| {
-        if &**first == "leaf" {
-            Naming::Known
-        } else {
-            Naming::Unknown
-        }
-    });
+    let notes = crate::domain::fact_notes::factory::new(QuietKit);
+    let kept = notes.facts_of(
+        &notes.note_of(&facts()),
+        &BTreeSet::from([ModuleSegment("leaf".into())]),
+    );
     let first: Vec<&str> = kept.written.iter().map(|each| &*each.segments[0]).collect();
     format!("{} {}", first.join(" "), kept.declared == facts().declared)
 }
@@ -108,7 +109,21 @@ fn subject(scenario: Input) -> Value {
     Box::leak(scenario().into_boxed_str())
 }
 
+/// Check a single measured call with no matching project names.
+fn check(service: &impl FactNotesServicePort) {
+    let original = facts();
+    let note = service.note_of(&original);
+    let result = service.facts_of(&note, &BTreeSet::new());
+    assert_eq!(result.declared, original.declared);
+    assert_eq!(result.written, original.written[..1]);
+}
 #[test]
 fn succeeds() {
+    let name = "ryo_rust::domain::fact_notes::service::FactNotesService.facts_of";
+    let probe = PointProbe::new(name);
+    let service = super::factory::new(probe.worker().at_point(name));
+    probe
+        .verify_once(|| check(&service))
+        .expect("one measured project read");
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }

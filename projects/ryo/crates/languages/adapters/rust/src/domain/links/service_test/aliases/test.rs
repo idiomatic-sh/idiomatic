@@ -5,7 +5,8 @@ use super::super::{Fixture, Repository, declares, facts};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::module_tree::types::{ModuleSegment, ModuleSpelling, WrittenPathRef};
-use ryo_language::{ByteSpan, Offset};
+use ryo_language::ByteSpan;
+use ryo_language::Offset;
 
 /// `engine::query::f`, written at `place` inside the inline modules `enclosing`.
 fn engine_path(enclosing: &[&str], place: (u32, u32)) -> WrittenPathRef {

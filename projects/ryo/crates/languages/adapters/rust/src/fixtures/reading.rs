@@ -1,9 +1,17 @@
 //! Reading a source with the language's own walk, for tests of relation items.
 use super::decode::Cell;
+use crate::fixtures::contract::QuietKit;
 use crate::inbound::use_cases::walk::fixtures;
 use crate::inbound::use_cases::walk::fixtures::{FillProbe, FillSummary};
-use ryo_language::walk::interface::WalkProviderServicePort;
-use ryo_language::{ByteSlice, CatalogMembership, Count, RelationsItem, SourcePath, TreeRead};
+use ryo_language::CatalogMembership;
+use ryo_language::CatalogServicePort as _;
+use ryo_language::Count;
+use ryo_language::RelationsItem;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::{FactAnswer, FillExtent};
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 
 /// The path every source is read as, which a file cell of a row shows.
 pub(crate) const SHOWN: &str = "item.rs";
@@ -20,7 +28,7 @@ impl<W: WalkProviderServicePort, T: TreeRead> FillProbe<'_, W, T> {
             .fill(
                 SourcePath::from(shown),
                 ByteSlice::from(source.as_bytes()),
-                Item::relation(),
+                Item::RELATION,
                 fixtures::all_columns(count),
             )
             .expect("relation fixture walk");
@@ -34,17 +42,14 @@ where
     Item: RelationsItem,
     CatalogMembership: From<[Item; 0]>,
 {
-    assert_eq!(
-        result.answer,
-        ryo_language::FactAnswer::Answered(ryo_language::FillExtent::Asked)
-    );
+    assert_eq!(result.answer, FactAnswer::Answered(FillExtent::Asked));
     assert_eq!(usize::from(result.columns), Item::TYPED_COLUMNS.len());
     for column in &result.sink.columns {
         assert_eq!(column.len(), usize::from(result.rows));
     }
     super::contract::decode_columns(
         &result.sink,
-        Item::kinds(),
+        ryo_provider_fixtures::catalog(QuietKit).kinds(Item::RELATION),
         &result.lookup,
         source.as_bytes(),
         shown,

@@ -4,7 +4,8 @@ use super::super::interface::NotesOutboundPort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Matched, Word};
 use crate::domain::fact_notes::types::{Note, NoteFlag};
-use ryo_language::{ByteSlice, Bytes};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::Bytes;
 
 /// What a row of the contract asks of an adapter.
 #[derive(Clone, Copy, Debug)]
@@ -79,7 +80,7 @@ fn answer(adapter: &impl NotesOutboundPort, probe: Probe) -> Result<Value, Notes
                 },
                 &mut room,
             );
-            let raw: &[u8] = room.as_slice().into();
+            let raw: &[u8] = room.as_ref();
             shown(!raw.is_empty() && raw != [9, 9, 9, 9, 9, 9, 9, 9])
         }
     }
