@@ -1,6 +1,8 @@
 ## 0.5.71
 
 Model private passes of external parsers as a flat collection with a local contract and implementation in each file.
+Bind every traversal to its adapter’s own borrowed reader and require a top-level module for each pass. Pin keyed lookup inputs independently of expected results.
+
 Keep syntax and manifest oracles in typed fixture collections. Pin malformed input and manifest text independently of the expected note bytes and analyzed answers.
 
 ## 0.5.70
