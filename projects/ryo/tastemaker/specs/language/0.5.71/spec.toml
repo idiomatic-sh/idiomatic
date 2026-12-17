@@ -14,6 +14,8 @@ specs = [
   { alias = "project-contract", spec = "idiomatic.ryo/contract@0.8.32", include = ["src/inbound/use_cases/project"], params = { lang = { param = "lang" }, trait = "ryo_language::project::concepts::provider::interface::ProviderServicePort" }, description = "The provider implements `ProviderServicePort` for manifest resolution and project relations." },
 ]
 templates = [
+  { template = "parser-pass-module", file = "src/outbound/syntax/adapters/{library}/passes.rs", count = { min = 0 }, description = "Group the private traversals of a multi-pass parser." },
+  { template = "parser-pass", file = "src/outbound/syntax/adapters/{library}/passes/{pass}.rs", count = { min = 0 }, description = "Each traversal supplies its own trait and implementation in one module." },
   { template = "additional-port-module", file = "src/outbound/{port:dir}.rs", exclude = ["src/outbound/syntax.rs"], count = { min = 0 }, description = "Declare every additional port beside its directory. A syntax-only provider omits these modules." },
   { template = "provider-points", file = "src/types.rs", description = "Keep private measurement point types at the provider boundary." },
   { template = "provider-proof", file = "src/lib_test.rs", description = "Run the linked provider through its public factory and verify its instrumentation." },
@@ -135,6 +137,7 @@ templates = [
   { template = "language-relation-input", file = "tests/fixtures/relations/{relation}/input.*", description = "`tests/fixtures/relations/{relation}/input.*` of a language: `input.<extension>`, or `input.<file name>` for a file the language reads only by its whole name (`input.go.mod`)." },
 ]
 rules = [
+  { rule = "parser-pass-contract", include = ["src/outbound/syntax/adapters/*/passes/*.rs"], description = "Reject arbitrary helpers and unrelated implementations in the parser pass collection." },
   { rule = "provider-syntax-kinds", include = ["src/domain/syntax.rs", "src/domain/syntax/types.rs", "src/domain/syntax/service.rs"], description = "Declare provider-specific kind conversions beside Kind and collect names under the syntax service point." },
   { rule = "external-oracles", include = [{ placed-by = "language-relations" }], description = "Require the unit registry to use the external fixture modules." },
   { rule = "idiomatic.ryo/provider-fixture-owners@0.1.0", include = ["src/fixtures/relations/*.rs", "tests/fixtures/relations/*/expected.rs"], description = "Require each unit relation module to have its own local expected rows." },
