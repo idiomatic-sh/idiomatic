@@ -38,7 +38,7 @@ use ryo_relations::catalog::types::Column;
 use ryo_replay::ComponentKit;
 use ryo_table::table::types::Count;
 
-use author_replay::{DiagnosticsReplay, KeyReplay};
+use author_replay::{AuthorReplay, DiagnosticsReplay, KeyReplay};
 use connection_requests::{
     ColumnReplay, FillReplay, FixedReplay, LinkedVocabularyReplay, RegistrationReplay,
 };
@@ -62,7 +62,7 @@ use std::io::{BufRead, Error as IoError, ErrorKind, Result as IoResult, Write as
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{hint, io};
-use suites::author::{AuthorReplay, PrefixReplay, ShapeReplay};
+use suites::author::{PrefixReplay, ShapeReplay};
 use suites::connection::ConnectionReplay;
 use suites::project::{
     AppendReplay, CandidateReplay, DeliveryReplay, EntriesReplay, FileRowsReplay, ProjectReplay,

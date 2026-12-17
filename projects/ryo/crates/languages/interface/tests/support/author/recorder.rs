@@ -1,8 +1,10 @@
-//! Reverse structural key classification.
+//! Replay preparation and checks for authoring contracts.
 
 use crate::author_fixture;
 use crate::connection_fake::DiagnosticBatch;
-use crate::language_capture;
+use crate::language_capture::{self, AuthorObserved, AuthorPrepared};
+
+use instrumentation::Instruments;
 
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
 use ryo_language::author::concepts::element_reads::types::Elements;
@@ -14,8 +16,8 @@ use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_relations::cells::types::FileId;
 
 use ryo_replay::{
-    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
-    ReplayError,
+    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
+    ReplayCase, ReplayError,
 };
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
@@ -148,5 +150,65 @@ impl<D: Dictionaries, T: FileTrees> ReplayCase<RecordingKit, (ComponentKit, D, T
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("unexpected partial report")),
         );
+    }
+}
+
+/// Replay language author across all files in each of the four standard corpora.
+pub(crate) struct AuthorReplay;
+
+impl<I> ReplayCase<I> for AuthorReplay
+where
+    I: Instruments,
+{
+    const OPERATION: OperationId = OperationId::new("language.author.build_and_index");
+    type Prepared = AuthorPrepared;
+    type Expected = AuthorObserved;
+    type Output<'a> = AuthorObserved;
+
+    fn prepare(
+        capture: &Capture,
+        _kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let fixture = language_capture::decode_capture(capture)?;
+        language_capture::check_operation_count(
+            capture,
+            <Self as ReplayCase<I>>::OPERATION,
+            fixture.files.len(),
+        )?;
+        // These controls exercise contract cases outside the timed capture.
+        if let Some(first_file) = fixture.files.first() {
+            Self::verify_controls(first_file)?;
+        }
+        let expected = AuthorObserved::expected(&fixture);
+        Ok(Preparation {
+            prepared: AuthorPrepared::from(fixture),
+            expected,
+        })
+    }
+
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        Self::measure(state)
+    }
+
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
+    where
+        Self::Prepared: 'a,
+    {
+        for (name, wanted, observed) in expected.comparisons(actual) {
+            checks.check(
+                name,
+                (wanted == observed).then_some(()).ok_or_else(|| {
+                    ReplayError::new(format!(
+                        "author {name} mismatch: expected {wanted}, observed {observed}"
+                    ))
+                }),
+            );
+        }
+    }
+}
+
+impl Counterexample<AuthorReplay> for AuthorObserved {
+    fn change(&mut self) -> Result<(), ReplayError> {
+        Counterexample::<AuthorReplay>::change(&mut self.elements)
     }
 }

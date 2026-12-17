@@ -1,15 +1,15 @@
 //! Replay and synthetic growth workloads for `author`.
 
 use crate::author_fixture;
-use crate::author_replay::{DiagnosticsReplay, KeyReplay};
+use crate::author_replay::{AuthorReplay, DiagnosticsReplay, KeyReplay};
 use crate::connection_fake::DiagnosticBatch;
 use crate::language_capture;
 use crate::language_capture::{AuthorObserved, AuthorPrepared, FixtureEvent, FixtureFile};
-use instrumentation::{Instruments, Off};
+use instrumentation::Off;
 use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
 use ryo_language::author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
-use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort as _;
 use ryo_language::author::concepts::element_reads::interface::ElementReadsServicePort as _;
 use ryo_language::author::concepts::element_reads::types::{Elements, TableBuilder};
 use ryo_language::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as _;
@@ -48,8 +48,8 @@ use ryo_relations::row_writer::types::ReportText;
 use ryo_relations::rows::interface::RowsServicePort;
 use ryo_relations::terms::types::Symbol;
 use ryo_replay::{
-    Capture, ComponentKit, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit,
-    ReplayCase, ReplayError,
+    Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
+    ReplayError,
 };
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
@@ -352,7 +352,6 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     let reads = author_fixture::reads();
     let files_svc = crate::fixture_inputs::files(Off);
     let name_svc = author_fixture::names();
-    let project_ctx = crate::fixture_inputs::context(Off);
     let sym_svc = author_fixture::table();
     let trees_svc = ryo_language::author::concepts::trees::factory::new(
         Off,
@@ -379,13 +378,6 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
         role, expected_role,
         "primary_role_from_manifests classifies manifest vs source role"
     );
-    let observed_entries = ObservedEntries::default();
-    let receipt = project_ctx.receipt(&observed_entries);
-    assert_eq!(receipt, [], "empty receipt");
-    let unobserved = FilePath::default();
-    let state = project_ctx.state(&observed_entries, &unobserved);
-    assert_eq!(state, ObservedEntryState::Unknown, "absent path");
-
     let mut scratch_elements = Elements::default();
     let mut scratch_symbols = Symbols::default();
     sym_svc.clear_symbols(&mut scratch_symbols);
@@ -454,56 +446,18 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     );
 }
 
-/// Replay language author across all files in each of the four standard corpora.
-pub(crate) struct AuthorReplay;
-
-impl<I: Instruments> ReplayCase<I> for AuthorReplay {
-    const OPERATION: OperationId = OperationId::new("language.author.build_and_index");
-    type Prepared = AuthorPrepared;
-    type Expected = AuthorObserved;
-    type Output<'a> = AuthorObserved;
-
-    fn prepare(
-        capture: &Capture,
-        _kit: I,
-    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let fixture = language_capture::decode_capture(capture)?;
-        language_capture::check_operation_count(
-            capture,
-            <Self as ReplayCase<I>>::OPERATION,
-            fixture.files.len(),
-        )?;
-        let expected = AuthorObserved::expected(&fixture);
-        Ok(Preparation {
-            prepared: AuthorPrepared::from(fixture),
-            expected,
-        })
+impl AuthorReplay {
+    /// Check independent controls outside the measured file loop.
+    pub(crate) fn verify_controls(file: &FixtureFile) -> Result<(), ReplayError> {
+        exercise_author_contract_coverage(file);
+        verify_vocabulary()
     }
 
-    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+    /// Measure only captured file work.
+    pub(crate) fn measure(state: &mut AuthorPrepared) -> AuthorObserved {
         let reads = author_fixture::reads();
         let name_svc = author_fixture::names();
 
-        let kinds = kind_index::factory::new(Off)
-            .collect_names(["root", "leaf"].into_iter().map(NameText::from));
-        assert_eq!(kinds.0, ["root", "leaf"].map(NameText::from));
-        let mut vocabulary = Symbols::default();
-        let source = ByteSlice::from(&b"root"[..]);
-        let root = author_fixture::table().intern_source(
-            &mut vocabulary,
-            source,
-            Offset::from(0),
-            Offset::from(4),
-        );
-        assert_eq!(root, Symbol::from(0_u32));
-        let mut buffer = Vec::new();
-        let batch = token_words::factory::new(author_fixture::table(), Off).collect_words(
-            &mut vocabulary,
-            source,
-            kinds.0.iter().copied().map(TokenSpelling::Text),
-            &mut buffer,
-        );
-        assert_eq!(batch, [Symbol::from(0_u32), Symbol::from(1_u32)]);
         let mut observed = AuthorObserved::default();
         for file in &state.fixture.files {
             file.populate_file(&mut state.elements, &mut state.symbols);
@@ -528,26 +482,7 @@ impl<I: Instruments> ReplayCase<I> for AuthorReplay {
                 u64::try_from(usize::from(name_svc.name_count(&state.symbols))).unwrap_or(u64::MAX);
             observed.symbols = observed.symbols.saturating_add(file_symbols);
         }
-        if let Some(first_file) = state.fixture.files.first() {
-            exercise_author_contract_coverage(first_file);
-        }
         observed
-    }
-
-    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
-    where
-        Self::Prepared: 'a,
-    {
-        for (name, wanted, observed) in expected.comparisons(actual) {
-            checks.check(
-                name,
-                (wanted == observed).then_some(()).ok_or_else(|| {
-                    ReplayError::new(format!(
-                        "author {name} mismatch: expected {wanted}, observed {observed}"
-                    ))
-                }),
-            );
-        }
     }
 }
 
@@ -583,13 +518,26 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
         };
         let index = ShapeIndex::default();
         if CLEAR {
-            let _empty = ryo_language::author::concepts::shape_classes::factory::new(
+            // Populate a real index with one shared key. A no-op clear would keep
+            // these stale representatives when the captured tree is reclassified.
+            let shapes = crate::fixture_inputs::shapes(Off);
+            let stale = ryo_language::author::concepts::shape_classes::factory::new(
                 Off,
                 ryo_language::author::concepts::keys::factory::new(Off),
                 author_fixture::reads(),
-                |_, _| ShapeStep::Unbuilt,
+                |_, key| {
+                    shapes.push_shape_word(key, ShapeWord::Kind(KindBits::from(0_u16)));
+                    ShapeStep::Built
+                },
             )
-            .prepare_shapes(&index, &Elements::default(), ShapeExtent::Table);
+            .prepare_shapes(&index, &elements, ShapeExtent::OwnTree);
+            if !matches!(stale, PreparedShapes::Ready(_))
+                || language_capture::verify_shapes(&elements, stale, &expected).is_ok()
+            {
+                return Err(ReplayError::new(
+                    "shape fixture cannot detect a skipped clear",
+                ));
+            }
         }
         Ok(Preparation {
             prepared: (elements, index, kit.at_point(point)),
@@ -604,7 +552,7 @@ impl<const SELECT: bool, const CLEAR: bool> ReplayCase<RecordingKit>
         }
         let classes = ryo_language::author::concepts::shape_classes::factory::new(
             kit.clone(),
-            ryo_language::author::concepts::keys::factory::new(Off),
+            ryo_language::author::concepts::keys::factory::new(kit.clone()),
             author_fixture::reads(),
             |at, key| {
                 shapes.push_shape_word(key, ShapeWord::Kind(reads.kind_at(elements, at)));
@@ -687,13 +635,8 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
     }
 }
 
-impl Counterexample<AuthorReplay> for AuthorObserved {
-    fn change(&mut self) -> Result<(), ReplayError> {
-        Counterexample::<AuthorReplay>::change(&mut self.elements)
-    }
-}
-
 impl<const CLEAR: bool> KeyReplay<CLEAR> {
+    /// Classify the captured keys using the selected worker recorder.
     pub(crate) fn measure(
         (elements, index, classes, count, kit): &mut <Self as ReplayCase<RecordingKit>>::Prepared,
     ) -> <Self as ReplayCase<RecordingKit>>::Output<'_> {
@@ -713,18 +656,23 @@ impl<const CLEAR: bool> KeyReplay<CLEAR> {
 }
 
 impl DiagnosticsReplay {
-    pub(crate) fn measure<'a, D: Dictionaries, T: FileTrees>(
+    /// Record projection and cell encoding for the same diagnostic batch.
+    pub(crate) fn measure<'a, D, T>(
         tree: &mut T::File,
         file: &mut FileId,
         words: &'a mut Dictionary,
         rows: &'a mut DiagnosticBatch,
         kit: &mut ComponentKit,
         dictionaries: &mut D,
-    ) -> (&'a DiagnosticBatch, &'a Dictionary) {
+    ) -> (&'a DiagnosticBatch, &'a Dictionary)
+    where
+        D: Dictionaries,
+        T: FileTrees,
+    {
         let service = ryo_language::author::concepts::diagnostics::factory::new(
             kit.clone(),
             dictionaries.clone(),
-            ryo_relations::cells::factory::new(Off),
+            ryo_relations::cells::factory::new(kit.clone()),
         );
         for row in service.write_diagnostics(FileDiagnostics::from(tree.as_ref()), *file, words) {
             RowsServicePort::write(rows, row);
@@ -793,4 +741,49 @@ impl FixtureFile {
             }
         }
     }
+}
+
+/// Check empty project state outside the file-processing measurement.
+fn verify_empty_context() {
+    let project_ctx = crate::fixture_inputs::context(Off);
+    let observed_entries = ObservedEntries::default();
+    let receipt = project_ctx.receipt(&observed_entries);
+    assert_eq!(receipt, [], "empty receipt");
+    let unobserved = FilePath::default();
+    let state = project_ctx.state(&observed_entries, &unobserved);
+    assert_eq!(state, ObservedEntryState::Unknown, "absent path");
+}
+
+/// Validate the vocabulary controls before timing any captured file.
+fn verify_vocabulary() -> Result<(), ReplayError> {
+    verify_empty_context();
+    let kinds = kind_index::factory::new(Off)
+        .collect_names(["root", "leaf"].into_iter().map(NameText::from));
+    if kinds.0 != ["root", "leaf"].map(NameText::from) {
+        return Err(ReplayError::new("kind names changed order"));
+    }
+    let mut vocabulary = Symbols::default();
+    let source = ByteSlice::from(&b"root"[..]);
+    let root = author_fixture::table().intern_source(
+        &mut vocabulary,
+        source,
+        Offset::from(0),
+        Offset::from(4),
+    );
+    if root != Symbol::from(0_u32) {
+        return Err(ReplayError::new(
+            "first spelling was not assigned the first symbol",
+        ));
+    }
+    let mut buffer = Vec::new();
+    let batch = token_words::factory::new(author_fixture::table(), Off).collect_words(
+        &mut vocabulary,
+        source,
+        kinds.0.iter().copied().map(TokenSpelling::Text),
+        &mut buffer,
+    );
+    if batch != [Symbol::from(0_u32), Symbol::from(1_u32)] {
+        return Err(ReplayError::new("token batch lost its spelling order"));
+    }
+    Ok(())
 }
