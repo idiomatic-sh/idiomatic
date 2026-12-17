@@ -1,3 +1,9 @@
+## 0.5.72
+
+Adopt relation-member 0.1.10 for keyed reader bindings.
+
+Require a private table of independent typed syntax expectations and a lookup operation in each scripted tree fixture.
+
 ## 0.5.71
 
 Keep parser-specific extensions on the same private syntax port, and require active module-level imports of borrowed readers.

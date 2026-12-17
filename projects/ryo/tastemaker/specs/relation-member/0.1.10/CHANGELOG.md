@@ -1,3 +1,7 @@
+## 0.1.10
+
+Recognize the keyed binding contract at the same relation factory boundary.
+
 ## 0.1.9
 
 Recognize reader bindings on the current typed fill contract.

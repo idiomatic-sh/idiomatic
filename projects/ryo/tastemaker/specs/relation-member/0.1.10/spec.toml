@@ -9,7 +9,7 @@ templates = [
 rules = [
   { rule = "reader-declaration", include = ["item.rs"], description = "Each local item declares a typed binding through the SDK." },
   { rule = "measured-reader", include = ["item.rs", "factory.rs", "item_test.rs"], description = "Whole and declared keyed reads run once on the worker and never on storage." },
-  { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = ["FillBindingServicePort"] }, description = "Expose a single crate-visible constructor returning the relation contract." },
+  { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["factory.rs"], params = { contracts = ["FillBindingServicePort", "KeyedFillBindingServicePort"] }, description = "Expose a single crate-visible constructor returning the relation contract." },
   { rule = "idiomatic.arch/unfilled-scaffold@0.1.1", include = ["factory.rs", "item.rs", "item_test.rs"], description = "Fill the constructor, implementation and proof before the item can pass." },
 ]
 
@@ -67,4 +67,10 @@ then.findings = [{ rule = "idiomatic.arch/unfilled-scaffold", path = "names/fact
 id = "keyed-item"
 scenario = "A keyed reader preserves the extended contract at its single constructor."
 given.files.'names/factory.rs' = 'pub(crate) fn new(kit: Kit) -> impl FillBindingServicePort + KeyedFillItemServicePort { super::item::NamesItem::new(kit) }'
+then.only = ["idiomatic.arch/component-factory-shape"]
+
+[[scenarios]]
+id = "keyed-binding"
+scenario = "A keyed reader can return the host binding with a borrowed file."
+given.files.'names/factory.rs' = "pub(crate) fn new<I: Instruments>(kit: I) -> impl for<'a> KeyedFillBindingServicePort<Instruments = I, File<'a> = Input<'a>> + Send + Sync { super::item::NamesItem::new(kit) }"
 then.only = ["idiomatic.arch/component-factory-shape"]

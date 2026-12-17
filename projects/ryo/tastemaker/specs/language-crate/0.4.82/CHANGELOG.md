@@ -1,3 +1,7 @@
+## 0.4.82
+
+Adopt the typed syntax expectation table from language 0.5.72.
+
 ## 0.4.81
 
 Adopt the closed parser pass collection from language 0.5.71.
