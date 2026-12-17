@@ -1,56 +1,77 @@
 //! Primary per-file scanning contract and its directly named handle traits.
-use super::concepts::crossing_origins::interface::ProjectTables;
-use super::concepts::crossing_origins::types::{CarrySource, CarryTable, CutFrontier};
-use super::concepts::file_relations::interface::HostTables;
-use super::concepts::outcomes::types::{BindingPlace, FileAnswers, OpenCounters, ScanResult};
+use super::types::FileAnswers;
+use super::types::OpenCounters;
+use super::types::ScanResult;
 use super::types::{JobRules, RequestPlace, ScanFile, ScanInputs};
-#[cfg(test)]
-use crate::FileLanguage;
-use instrumentation::Instruments;
-use ryo_language::{Bytes, FileProject, LanguageNumber, ManifestText};
-use ryo_operators::FileBuffers;
-use ryo_relations::cells::types::FileId;
+use crate::scan::types::{CarrySource,CarryTable};
 use ryo_table::table::errors::TableError;
+use crate::host_tables::interface::HostTablesServicePort;
+use crate::project_tables::interface::ProjectTablesServicePort;
+use crate::scan::types::BindingPlace;
+use crate::scan::types::CutFrontier;
+#[cfg(test)]
+use crate::scan::types::FileLanguage;
+use instrumentation::Instruments;
+use ryo_language::author::types::Bytes;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_relations::cells::types::FileId;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Scans one file version so a request's rules run over each file once and hand answers up once.
-pub trait ScanServicePort: ScanWorkers + Send + Sync {
-    /// Scans one file, appending outcomes in enabled-binding order and sending cut frontiers.
-    fn scan<'s, X, O>(
-        &'s self,
-        file: ScanFile<'_, Self::Project, O>,
-        scratch: &mut Self::Scratch<'s>,
-        findings: &mut FileAnswers<Self::Store>,
-        cross_file: &mut X,
-    ) -> ScanResult
+pub trait ScanServicePort: ScanWorkersServicePort + Send + Sync {
+    /// Bind the per-job policies and worker state before accepting a file.
+    type Session<'a, 's, O, X>: From<(
+            &'a Self,
+            &'a [Self::Project],
+            &'a O,
+            &'a mut X,
+            &'a mut Self::Scratch<'s>,
+        )> + ScanSessionServicePort<Self::Store>
     where
-        X: CrossFileSink<Self::Store, Self::Instruments>,
-        O: FileProject;
+        Self: 's,
+        's: 'a,
+        O: FileProject + 'a,
+        X: CrossFileSinkServicePort<Self::Store, Self::Instruments> + 'a,
+        Self::Project: 'a;
+    /// Measurement policy selected when composing the scan.
+    fn instruments(&self) -> &Self::Instruments;
+}
+
+/// A single scan with its previously bound worker state and sinks.
+pub trait ScanSessionServicePort<S: Tables> {
+    /// Scan one file and append outcomes in enabled-binding order.
+    fn scan(self, file: ScanFile<'_>, findings: &mut FileAnswers<S>) -> ScanResult;
 }
 
 /// Worker setup handle of the scan: owner preparation once per call, worker open once per worker.
-pub trait ScanWorkers {
+pub trait ScanWorkersServicePort {
     /// Instruments retained on dictionaries and trees throughout the scan.
     type Instruments: Instruments;
     /// Worker table store fixed by the injected factory.
     type Store: Tables;
     /// Host table provider fixed by the composing edge.
-    type Host: HostTables;
+    type Host: HostTablesServicePort;
     /// Project table provider fixed by the composing edge.
-    type Project: ProjectTables<Self::Instruments>;
+    type Project: ProjectTablesServicePort<Self::Instruments>;
     /// Shared immutable call preparation read by every worker.
     type Shared<'p>: Sync
     where
         Self::Host: 'p;
     /// Per-worker scratch state retained across file visits.
-    type Scratch<'s>: WorkerState
+    type Scratch<'s>: WorkerStateServicePort
     where
         Self: 's;
 
     /// Binds admitted rules and prepares shared screens once per compatible load and target.
-    fn share<'p>(&self, inputs: ScanInputs<'p, Self::Host>) -> Self::Shared<'p>
+    type Preparation<'a, 'p>: From<(&'a Self, &'p [Self::Host])>
+        + ScanPreparationServicePort<'p, Shared = Self::Shared<'p>>
     where
+        Self: 'p,
+        'p: 'a,
         Self::Host: 'p;
 
     /// Opens one worker's scratch from shared preparation, taking its pool share and job rules.
@@ -65,7 +86,7 @@ pub trait ScanWorkers {
 }
 
 /// Lifecycle handle for a worker's scan scratch state.
-pub trait WorkerState {
+pub trait WorkerStateServicePort {
     /// Inspect the open groups only in unit tests, failing if the core is still on loan.
     #[cfg(test)]
     fn opened_languages(&self) -> Vec<FileLanguage>;
@@ -78,21 +99,12 @@ pub trait WorkerState {
 }
 
 /// Receives packed cross-file contributions, cut frontiers, project notes, and manifests.
-pub trait CrossFileSink<S: Tables, I: Instruments> {
-    /// Consumes one source's lazy crossing tables in order, packing each completed block.
-    ///
-    /// # Errors
-    ///
-    /// Returns a [`TableError`] if packing or transferring a block fails.
-    fn carry<'t>(
-        &mut self,
-        source: CarrySource<'_>,
-        buffers: &mut FileBuffers<S>,
-        file: FileId,
-        tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>,
-    ) -> Result<(), TableError>
+pub trait CrossFileSinkServicePort<S: Tables, I: Instruments> {
+    /// Binds the file worker's write capability for the duration of the transfer.
+    type Writer<'a, W>: From<(&'a mut Self, W)> + CarryWriterServicePort<S>
     where
-        S::Table: 't;
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = S> + 'a;
 
     /// Records one cut rule's frontier for this file and request.
     fn frontier(
@@ -108,4 +120,27 @@ pub trait CrossFileSink<S: Tables, I: Instruments> {
 
     /// Records a manifest file's text when requested.
     fn manifest(&mut self, file: FileId, text: ManifestText);
+}
+
+/// Owners supply host tables only when binding a fresh preparation.
+pub trait ScanPreparationServicePort<'p> {
+    /// Work shared by every worker in this request.
+    type Shared;
+    /// Bind admitted programs and prepare the shared screens.
+    fn share(self, inputs: ScanInputs<'p>) -> Self::Shared;
+}
+
+/// Consume the current file's packing loan exactly once.
+pub trait CarryWriterServicePort<S: Tables> {
+    /// Publish blocks in order until the first error.
+    /// # Errors
+    /// Returns the first numbering or packing failure.
+    fn carry<'t>(
+        self,
+        source: CarrySource<'_>,
+        file: FileId,
+        tables: impl IntoIterator<Item = CarryTable<'t, S::Table>>,
+    ) -> Result<(), TableError>
+    where
+        S::Table: 't;
 }

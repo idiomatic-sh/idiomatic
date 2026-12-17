@@ -1,32 +1,33 @@
 //! Pure in-memory request, input, target, rule selection, file-read, and closed-vocabulary
 //! instrumentation types for per-file scanning.
-use super::concepts::answers::types::RowKeeping;
-use super::concepts::outcomes::types::BindingPlace;
-use super::constants::{
-    COUNT_ROWS_IN, COUNT_ROWS_OUT, POINT_EXECUTE_CARRY_GATHER, POINT_EXECUTE_CLOSE,
-    POINT_EXECUTE_FACTS_FILL, POINT_EXECUTE_OPEN, POINT_EXECUTE_OPEN_HOST_TABLES,
-    POINT_EXECUTE_OPEN_SEEDED, POINT_EXECUTE_OPEN_TREE, POINT_EXECUTE_RULE_CARRY,
-    POINT_EXECUTE_RULE_COVERAGE, POINT_EXECUTE_RULE_EVALUATE, POINT_EXECUTE_RULE_FRAME,
-    POINT_EXECUTE_RULE_FRONTIER, POINT_EXECUTE_RULE_LOCATE, POINT_EXECUTE_SCAN,
-    POINT_EXECUTE_SCAN_BIND, POINT_EXECUTE_SCAN_CHECKS, POINT_EXECUTE_SCAN_CLEAR,
-    POINT_EXECUTE_SCAN_CONTENTS, POINT_EXECUTE_SCAN_DEMAND, POINT_EXECUTE_SCAN_EVALUATION,
-    POINT_EXECUTE_SCAN_FILL, POINT_EXECUTE_SCAN_GROUP_ENTRIES, POINT_EXECUTE_SCAN_NAMED,
-    POINT_EXECUTE_SCAN_NEXT_FILE, POINT_EXECUTE_SCAN_PROJECT_TABLES, POINT_EXECUTE_SCAN_PUBLISH,
-    POINT_EXECUTE_SCAN_READ_PARSE, POINT_EXECUTE_SCAN_RESET_FACTS, POINT_EXECUTE_SHARE,
-    POINT_EXECUTE_SHARE_CATALOG, POINT_EXECUTE_SHARE_CROSSINGS, POINT_EXECUTE_SHARE_UPFRONT,
-    WIRE_OUTCOME_CERTIFIED, WIRE_OUTCOME_COMPLETE, WIRE_OUTCOME_COMPUTED, WIRE_OUTCOME_EMPTY,
-    WIRE_OUTCOME_NO_TABLE, WIRE_OUTCOME_PARTIAL, WIRE_OUTCOME_PRODUCTIVE, WIRE_OUTCOME_REFUSED,
-    WIRE_OUTCOME_REUSED, WIRE_OUTCOME_SKIPPED,
-};
+use super::concepts::file_relations::types::LanguageWalkSnapshot;
+use super::errors::{FileRefusal, PartialCause, ScanError};
+use crate::answers::types::AnswerWords;
 use crate::screen::types::{ScreenLanguage, ScreenRequirements};
-use core::fmt::{Debug, Display, Formatter, Result as FmtResult};
-use instrumentation::{CountName, OutcomeName, PointName};
-use ryo_language::{LanguageConnection, LanguageNaming, LanguageNumber, RootPath, SourcePath};
-use ryo_operators::{HostedNumber, RuleOrdinal};
+use ryo_operators::run::types::StepCount;
+use ryo_symbols::intern::types::Dictionary;
+use ryo_table::table::schema::ColumnNumber;
+
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::run::types::TextCarriage;
 use ryo_plan::lower::types::{BindingSlice, GivenBase};
-use ryo_programs::{LinkedLanguage, Programs};
+use ryo_programs::load::types::LinkedLanguage;
+use ryo_programs::load::types::Programs;
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::description::types::RelationName;
+use ryo_relations::row_writer::types::Missing;
+use ryo_relations::terms::types::UnknownName;
+use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::Count;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Closed vocabulary of per-file scanning measuring points mapped to `instrumentation::PointName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -97,101 +98,6 @@ pub(crate) enum ScanPoint {
     Close,
 }
 
-impl From<ScanPoint> for PointName {
-    fn from(value: ScanPoint) -> Self {
-        match value {
-            ScanPoint::Open => const { instrumentation::point_literal(POINT_EXECUTE_OPEN) },
-            ScanPoint::OpenHostTables => {
-                const { instrumentation::point_literal(POINT_EXECUTE_OPEN_HOST_TABLES) }
-            }
-            ScanPoint::OpenSeeded => {
-                const { instrumentation::point_literal(POINT_EXECUTE_OPEN_SEEDED) }
-            }
-            ScanPoint::OpenTree => {
-                const { instrumentation::point_literal(POINT_EXECUTE_OPEN_TREE) }
-            }
-            ScanPoint::ShareCatalog => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SHARE_CATALOG) }
-            }
-            ScanPoint::ShareUpfront => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SHARE_UPFRONT) }
-            }
-            ScanPoint::ShareCrossings => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SHARE_CROSSINGS) }
-            }
-            ScanPoint::ScanGroupEntries => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_GROUP_ENTRIES) }
-            }
-            ScanPoint::ScanResetFacts => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_RESET_FACTS) }
-            }
-            ScanPoint::RuleFrontier => {
-                const { instrumentation::point_literal(POINT_EXECUTE_RULE_FRONTIER) }
-            }
-            ScanPoint::FactFill => {
-                const { instrumentation::point_literal(POINT_EXECUTE_FACTS_FILL) }
-            }
-            ScanPoint::Share => const { instrumentation::point_literal(POINT_EXECUTE_SHARE) },
-            ScanPoint::Scan => const { instrumentation::point_literal(POINT_EXECUTE_SCAN) },
-            ScanPoint::ScanBind => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_BIND) }
-            }
-            ScanPoint::ScanDemand => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_DEMAND) }
-            }
-            ScanPoint::ScanReadParse => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_READ_PARSE) }
-            }
-            ScanPoint::ScanContents => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_CONTENTS) }
-            }
-            ScanPoint::ScanFill => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_FILL) }
-            }
-            ScanPoint::ScanChecks => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_CHECKS) }
-            }
-            ScanPoint::ScanPublish => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_PUBLISH) }
-            }
-            ScanPoint::ScanNamed => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_NAMED) }
-            }
-            ScanPoint::ScanEvaluation => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_EVALUATION) }
-            }
-            ScanPoint::ScanProjectTables => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_PROJECT_TABLES) }
-            }
-            ScanPoint::ScanClear => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_CLEAR) }
-            }
-            ScanPoint::ScanNextFile => {
-                const { instrumentation::point_literal(POINT_EXECUTE_SCAN_NEXT_FILE) }
-            }
-            ScanPoint::RuleFrame => {
-                const { instrumentation::point_literal(POINT_EXECUTE_RULE_FRAME) }
-            }
-            ScanPoint::RuleCoverage => {
-                const { instrumentation::point_literal(POINT_EXECUTE_RULE_COVERAGE) }
-            }
-            ScanPoint::RuleEvaluate => {
-                const { instrumentation::point_literal(POINT_EXECUTE_RULE_EVALUATE) }
-            }
-            ScanPoint::RuleCarry => {
-                const { instrumentation::point_literal(POINT_EXECUTE_RULE_CARRY) }
-            }
-            ScanPoint::CarryGather => {
-                const { instrumentation::point_literal(POINT_EXECUTE_CARRY_GATHER) }
-            }
-            ScanPoint::RuleLocate => {
-                const { instrumentation::point_literal(POINT_EXECUTE_RULE_LOCATE) }
-            }
-            ScanPoint::Close => const { instrumentation::point_literal(POINT_EXECUTE_CLOSE) },
-        }
-    }
-}
-
 /// Closed vocabulary of per-file scanning measurement count names mapped to `CountName`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum ScanCount {
@@ -199,15 +105,6 @@ pub(crate) enum ScanCount {
     RowsIn,
     /// Output rules or items.
     RowsOut,
-}
-
-impl From<ScanCount> for CountName {
-    fn from(value: ScanCount) -> Self {
-        match value {
-            ScanCount::RowsIn => const { instrumentation::count_literal(COUNT_ROWS_IN) },
-            ScanCount::RowsOut => const { instrumentation::count_literal(COUNT_ROWS_OUT) },
-        }
-    }
 }
 
 /// Closed vocabulary of per-file scanning rule outcome labels mapped to `OutcomeName`.
@@ -233,39 +130,6 @@ pub(crate) enum ScanOutcome {
     Partial,
     /// Rule ended in refusal.
     Refused,
-}
-
-impl From<ScanOutcome> for OutcomeName {
-    fn from(value: ScanOutcome) -> Self {
-        match value {
-            ScanOutcome::Skipped => {
-                const { instrumentation::outcome_literal(WIRE_OUTCOME_SKIPPED) }
-            }
-            ScanOutcome::Certified => {
-                const { instrumentation::outcome_literal(WIRE_OUTCOME_CERTIFIED) }
-            }
-            ScanOutcome::Productive => {
-                const { instrumentation::outcome_literal(WIRE_OUTCOME_PRODUCTIVE) }
-            }
-            ScanOutcome::Empty => const { instrumentation::outcome_literal(WIRE_OUTCOME_EMPTY) },
-            ScanOutcome::Computed => {
-                const { instrumentation::outcome_literal(WIRE_OUTCOME_COMPUTED) }
-            }
-            ScanOutcome::Reused => const { instrumentation::outcome_literal(WIRE_OUTCOME_REUSED) },
-            ScanOutcome::NoTable => {
-                const { instrumentation::outcome_literal(WIRE_OUTCOME_NO_TABLE) }
-            }
-            ScanOutcome::Complete => {
-                const { instrumentation::outcome_literal(WIRE_OUTCOME_COMPLETE) }
-            }
-            ScanOutcome::Partial => {
-                const { instrumentation::outcome_literal(WIRE_OUTCOME_PARTIAL) }
-            }
-            ScanOutcome::Refused => {
-                const { instrumentation::outcome_literal(WIRE_OUTCOME_REFUSED) }
-            }
-        }
-    }
 }
 
 /// Borrowed immutable bytes of an in-memory file provided by the caller.
@@ -316,13 +180,7 @@ impl From<InputReadFailure> for String {
 impl AsRef<str> for InputReadFailure {
     #[inline]
     fn as_ref(&self) -> &str {
-        self.0.as_str()
-    }
-}
-
-impl Display for InputReadFailure {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.write_str(self.0.as_str())
+        &self.0
     }
 }
 
@@ -342,8 +200,9 @@ pub enum FileRead<'f> {
     Unreadable(&'f InputReadFailure),
 }
 
-/// All call-wide immutable inputs passed once to `ScanWorkers::share`.
-pub struct ScanInputs<'p, H> {
+/// All call-wide immutable inputs passed once to `ScanPreparationServicePort::share`.
+#[derive(Clone, Copy)]
+pub struct ScanInputs<'p> {
     /// Each declaration set and its own requirement cache.
     pub loads: &'p [ScanLoad<'p>],
     /// Canonical qualified bindings indexed by [`BindingPlace`].
@@ -354,29 +213,6 @@ pub struct ScanInputs<'p, H> {
     pub targets: &'p [ScanTarget<'p>],
     /// Run-wide repository paths indexed by [`FileId`].
     pub paths: &'p [SourcePath<'p>],
-    /// Request-scoped host table providers indexed by `HostSource::supplier`.
-    pub hosted: &'p [H],
-}
-
-impl<H> Clone for ScanInputs<'_, H> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<H> Copy for ScanInputs<'_, H> {}
-
-impl<H> Debug for ScanInputs<'_, H> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(ScanInputs))
-            .field(stringify!(loads), &self.loads.len())
-            .field(stringify!(bindings), &self.bindings.len())
-            .field(stringify!(languages), &self.languages.len())
-            .field(stringify!(targets), &self.targets.len())
-            .field(stringify!(paths), &self.paths.len())
-            .field(stringify!(hosted), &self.hosted.len())
-            .finish()
-    }
 }
 
 /// One compatible rule load and its requirement screen cache.
@@ -405,10 +241,10 @@ pub struct ScanBinding {
     pub given: Box<[GivenBase]>,
 }
 
-/// Identifies one host table by supplier ordinal in `ScanInputs.hosted` and table number.
+/// Identifies one host table by supplier ordinal in the bound host table slice and table number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct HostSource {
-    /// Supplier index in `ScanInputs.hosted`.
+    /// Supplier index in the bound host table slice.
     pub supplier: Count,
     /// Table number within that supplier.
     pub table: HostedNumber,
@@ -419,7 +255,7 @@ pub struct HostSource {
 pub enum BindingLayout {
     /// No project tables are read by this binding.
     NoneNeeded,
-    /// Project layout ordinal in `ScanFile.project_tables`.
+    /// Project layout ordinal among the bound project tables.
     Selected(Count),
 }
 
@@ -432,25 +268,31 @@ pub struct ScanTarget<'p> {
     pub bindings: &'p [BindingPlace],
 }
 
+/// Immutable metadata shared by all groups using one language. The provider
+/// itself stays at the edge and its reader is opened only for a claimed file.
+#[derive(Clone, Debug)]
+pub struct ScanVocabulary {
+    /// Registered language name.
+    pub(crate) name: LanguageName,
+    /// Named declarations in provider order.
+    pub(crate) declarations: &'static [FileRelation],
+    /// Reserved unknown names in grammar order.
+    pub(crate) unknowns: &'static [UnknownName],
+    /// Text-carriage policy indexed by syntax kind.
+    pub(crate) text_kinds: Vec<TextCarriage>,
+    /// Stable provider facts before binding-specific additions.
+    pub(crate) walk: LanguageWalkSnapshot,
+}
+
 /// Language metadata pair supplied at its linked ordinal in `ScanInputs.languages`.
 #[derive(Clone, Copy)]
 pub struct ScanLanguage<'p> {
-    /// Connection providing walk engine, naming, and declared schemas.
-    pub connection: &'p LanguageConnection,
+    /// Metadata captured once from the registered language.
+    pub vocabulary: &'p ScanVocabulary,
     /// Programs' linked language metadata for binding.
     pub linked: &'p LinkedLanguage,
     /// Screen metadata (kinds, fields, extensions).
     pub screen: &'p ScreenLanguage<'p>,
-}
-
-impl Debug for ScanLanguage<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(ScanLanguage))
-            .field(stringify!(connection), &self.connection)
-            .field(stringify!(linked), &self.linked)
-            .field(stringify!(screen), &self.screen)
-            .finish()
-    }
 }
 
 /// Which language claims a file.
@@ -462,7 +304,7 @@ pub enum FileLanguage {
     Unclaimed,
 }
 
-/// Whether a file's project notes and manifest are sent to `CrossFileSink`.
+/// Whether a file's project notes and manifest are sent to `CrossFileSinkServicePort`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ProjectNotes {
     /// Ask the language for notes and send them, plus manifest text when indicated.
@@ -477,14 +319,15 @@ pub enum ProjectNotes {
 /// Whether a file is a manifest read by the project phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ManifestRole {
-    /// Forward its text to `CrossFileSink::manifest`.
+    /// Forward its text to `CrossFileSinkServicePort::manifest`.
     Manifest,
     /// Ordinary source file (notes only when requested).
     NotManifest,
 }
 
 /// One file version and its per-file enabled rules handed to `ScanServicePort::scan`.
-pub struct ScanFile<'f, P, O> {
+#[derive(Clone, Copy)]
+pub struct ScanFile<'f> {
     /// Run-wide file identifier.
     pub file: FileId,
     /// Repository-relative path.
@@ -497,37 +340,12 @@ pub struct ScanFile<'f, P, O> {
     pub rules: EnabledRules<'f>,
     /// Whether the language was explicitly named or detected.
     pub naming: LanguageNaming,
-    /// Read-only project observation view for this file.
-    pub observe: &'f O,
-    /// Project table providers indexed by `BindingLayout::Selected`.
-    pub project_tables: &'f [P],
     /// Whether project notes and/or manifest text are requested for this file.
     pub project: ProjectNotes,
     /// Independent executable-permission check result for `filesystem.executable`.
     pub executable: Result<ExecutablePermission, &'f InputReadFailure>,
     /// Repository root path.
     pub root: &'f RootPath,
-}
-
-impl<P, O> Clone for ScanFile<'_, P, O> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<P, O> Copy for ScanFile<'_, P, O> {}
-
-impl<P, O> Debug for ScanFile<'_, P, O> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(ScanFile))
-            .field(stringify!(file), &self.file)
-            .field(stringify!(path), &self.path)
-            .field(stringify!(language), &self.language)
-            .field(stringify!(read), &self.read)
-            .field(stringify!(rules), &self.rules)
-            .field(stringify!(project), &self.project)
-            .finish_non_exhaustive()
-    }
 }
 
 /// One enabled rule binding for a file visit.
@@ -570,7 +388,7 @@ impl From<SelectionNumber> for u32 {
     }
 }
 
-/// Subset of canonical bindings active for a worker job, passed to `ScanWorkers::open`.
+/// Subset of canonical bindings active for a worker job, passed to `ScanWorkersServicePort::open`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct JobRules<'j>(pub &'j [BindingPlace]);
 
@@ -583,7 +401,7 @@ pub enum SyntaxGate {
     AnySyntax,
 }
 
-/// Request ordinal carried alongside `BindingPlace` in `CrossFileSink::frontier`.
+/// Request ordinal carried alongside `BindingPlace` in `CrossFileSinkServicePort::frontier`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RequestPlace(u32);
 
@@ -599,4 +417,232 @@ impl From<RequestPlace> for u32 {
     fn from(value: RequestPlace) -> Self {
         value.0
     }
+}
+
+/// Whether finding publication keeps every row or deduplicates per subject and key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum RowKeeping {
+    /// Retain every admitted candidate row including duplicates.
+    EveryRow,
+    /// Retain only the lexicographically first typed payload per `(subject, key...)`.
+    OnePerKey,
+}
+
+/// Identifies whether a source dictionary has a reserved absent word representing SQL-like NULL.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AbsentWord {
+    /// No absent word is reserved in the source dictionary.
+    Missing,
+    /// The reserved absent word identifier in the source dictionary.
+    Known(TextId),
+}
+
+/// Canonical binding ordinal in `ScanInputs.bindings`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct BindingPlace(pub Count);
+
+/// Relation identity carried by a [`PartialRead`].
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum PartialRelation {
+    /// A catalog relation.
+    Catalog(Relation),
+    /// A language-declared named relation.
+    Named(RelationName),
+}
+
+/// Evidence that a relation was only partially filled for the visited file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct PartialRead {
+    /// Which relation was partial.
+    pub relation: PartialRelation,
+    /// First reported explanation sentence.
+    pub cause: PartialCause,
+    /// Scope of rows that may be missing.
+    pub lacking: Missing,
+}
+
+/// Outcome of one enabled binding on one file.
+pub enum RuleAnswer<S>
+where
+    S: Tables,
+{
+    /// No rows found, with partial reads that emptiness depends on.
+    Empty {
+        /// Partial reads affecting this empty answer.
+        partial: Vec<PartialRead>,
+    },
+    /// Rule could not be answered on this file.
+    Refused(FileRefusal),
+    /// Published finding rows plus the worker's word table for decoding.
+    Rows {
+        /// Published store-backed answer rows.
+        rows: S::Answers,
+        /// Shared word dictionary for decoding `Symbol` and `File` cells in `rows`.
+        words: AnswerWords,
+        /// Partial reads observed while producing these rows.
+        partial: Vec<PartialRead>,
+    },
+    /// File syntax was rejected and the rule's `SyntaxGate` requires accepted syntax.
+    SyntaxRejected,
+}
+
+/// Source identities borrowed for the duration of one `CrossFileSinkServicePort::carry` call.
+#[derive(Clone, Copy)]
+pub struct CarrySource<'a> {
+    /// Run-wide paths for decoding source file numbers.
+    pub paths: &'a [SourcePath<'a>],
+    /// Dictionary that produced the carried blocks.
+    pub symbols: &'a Dictionary,
+    /// Reserved reason word IDs in canonical order for the source language.
+    pub reserved: &'a [TextId],
+    /// Source absent word identity before spelling lookup.
+    pub absent: AbsentWord,
+    /// Source language selecting destination reason vocabulary.
+    pub language: FileLanguage,
+}
+
+/// One distinct carried crossing table and its retained column ordinals.
+#[derive(Debug)]
+pub struct CarryTable<'t, T> {
+    /// Block number assigned within this file's handover.
+    pub block: CarriedBlock,
+    /// Borrowed materialized table for this crossing.
+    pub table: &'t T,
+    /// Retained column ordinals read by cross-file consumers.
+    pub retained: &'t [ColumnNumber],
+}
+
+/// A carried block's dense number within one file's handover.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct CarriedBlock(u32);
+
+impl From<u32> for CarriedBlock {
+    #[inline]
+    fn from(value: u32) -> Self {
+        Self(value)
+    }
+}
+
+impl From<CarriedBlock> for u32 {
+    #[inline]
+    fn from(value: CarriedBlock) -> Self {
+        value.0
+    }
+}
+
+/// What one crossing input of a cut rule carries from one file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum CarriedInput {
+    /// Packed block sent with this handover number.
+    Block(CarriedBlock),
+    /// No rows carried for this crossing in this file.
+    Empty,
+}
+
+/// One cut rule's complete frontier contribution for one file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CutFrontier<'a> {
+    /// Rule ran: one input per crossing in cut order, plus dependent partial reads.
+    Rows {
+        /// Ordered crossing inputs matching the cut's crossings.
+        inputs: &'a [CarriedInput],
+        /// Partial reads affecting this rule's contribution.
+        partial: &'a [PartialRead],
+    },
+    /// Proved empty in this file, carrying any dependent partial reads.
+    Empty {
+        /// Partial reads affecting this empty contribution.
+        partial: &'a [PartialRead],
+    },
+    /// Rule required accepted syntax and the file's syntax was rejected.
+    SyntaxRejected,
+    /// Rule could not run in this file.
+    Refused(&'a FileRefusal),
+}
+
+/// Count of rules passing through one scan stage or outcome bucket.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RuleCount(u64);
+
+impl From<u64> for RuleCount {
+    #[inline]
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+
+impl From<RuleCount> for u64 {
+    #[inline]
+    fn from(value: RuleCount) -> Self {
+        value.0
+    }
+}
+
+/// Reusable per-file container into which `ScanServicePort::scan` appends one [`RuleOutcome`] per enabled rule.
+pub struct FileAnswers<S>
+where
+    S: Tables,
+{
+    /// One outcome per enabled rule in enabled-binding order.
+    pub rules: Vec<RuleOutcome<S>>,
+}
+
+/// One enabled binding's outcome for a visited file.
+pub struct RuleOutcome<S>
+where
+    S: Tables,
+{
+    /// Canonical binding answered.
+    pub binding: BindingPlace,
+    /// Answer produced for this binding.
+    pub answer: RuleAnswer<S>,
+}
+
+/// Setup counters reported once per worker after `open`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OpenCounters {
+    /// Requirement bindings prepared across active targets.
+    pub requirement_bindings: Count,
+    /// Requirement programs inserted on cache misses.
+    pub requirement_programs: Count,
+    /// Certified exact witness roots proved during screen preparation.
+    pub bound_proofs: Count,
+}
+
+/// Accumulated per-file counters returned by `ScanServicePort::scan` on both `Ok` and `Err` statuses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScanCounters {
+    /// Number of files lent from a language reader (0 or 1 per scan call).
+    pub files_lent: Count,
+    /// Rules skipped by screening or syntax gate.
+    pub skipped: RuleCount,
+    /// Rules certified directly from screen candidates without running operators.
+    pub certified: RuleCount,
+    /// Rules evaluated through the operator graph.
+    pub evaluated: RuleCount,
+    /// Rules that produced at least one finding row or carried block.
+    pub productive: RuleCount,
+    /// Rules that produced zero rows after evaluation.
+    pub empty: RuleCount,
+    /// Rules that ended in `RuleAnswer::Refused`.
+    pub refused: RuleCount,
+    /// Operator step runs executed during this file scan.
+    pub step_runs: StepCount,
+    /// Operator nodes materialized during this file scan.
+    pub nodes_made: StepCount,
+    /// Distinct literal pairs scanned during contents screening.
+    pub distinct_pairs: Count,
+    /// Literal positions inspected during contents screening.
+    pub literal_positions: Count,
+    /// In-visit project layout reads counted for this file.
+    pub visit_projects: Count,
+}
+
+/// Result returned by `ScanServicePort::scan`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScanResult {
+    /// Counters accumulated before return (merged by caller on both `Ok` and `Err`).
+    pub counters: ScanCounters,
+    /// File-level status (`Err` only for reader non-delivery, walk failure, or project-table fault).
+    pub status: Result<(), ScanError>,
 }

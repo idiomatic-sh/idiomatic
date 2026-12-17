@@ -10,6 +10,15 @@ mod completeness_builder;
 
 #[path = "support/tables/fake.rs"]
 mod fake_store;
+#[path = "support/graph/builder.rs"]
+mod graph;
+#[path = "support/prepare/builder.rs"]
+mod prepare;
+#[path = "support/scan_worker/builder.rs"]
+mod scan_worker;
+#[path = "support/worker/builder.rs"]
+mod workers;
+
 #[path = "support/programs/builder.rs"]
 mod program_builder;
 #[path = "support/project/fake.rs"]

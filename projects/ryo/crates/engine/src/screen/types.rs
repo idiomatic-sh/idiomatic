@@ -309,7 +309,7 @@ pub struct Screens {
 /// Whether the current file carries a bare non-ASCII identifier-like token whose Unicode
 /// normalization could produce an identifier spelling absent from raw source tokens.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum NonAsciiBareWord {
+pub enum NonAsciiBareWord {
     /// No bare non-ASCII identifier-like token was seen in this file.
     #[default]
     Absent,

@@ -4,7 +4,7 @@ use crate::corpus::FixtureFile;
 use crate::fake_store::{Store, TestTable};
 use crate::graph;
 use instrumentation::{Instruments, Off};
-use ryo_engine::cross_file::concepts::carry_writer::interface::CarryWriterServicePort;
+use ryo_engine::scan::interface::CarryWriterServicePort;
 use ryo_engine::host_tables::interface::HostTablesServicePort;
 use ryo_engine::host_tables::types::HostValue;
 use ryo_engine::project_tables::interface::{
@@ -13,12 +13,12 @@ use ryo_engine::project_tables::interface::{
 use ryo_engine::project_tables::types::FileTablesRequest;
 use ryo_engine::project_tables::types::ProjectFileRead;
 use ryo_engine::project_tables::types::WitnessAvailability;
-use ryo_engine::scan::concepts::crossing_origins::types::CarrySource;
-use ryo_engine::scan::concepts::crossing_origins::types::CarryTable;
-use ryo_engine::scan::concepts::crossing_origins::types::CutFrontier;
 use ryo_engine::scan::errors::FileRefusal;
 use ryo_engine::scan::interface::CrossFileSinkServicePort;
 use ryo_engine::scan::types::BindingPlace;
+use ryo_engine::scan::types::CarrySource;
+use ryo_engine::scan::types::CarryTable;
+use ryo_engine::scan::types::CutFrontier;
 use ryo_engine::scan::types::EnabledRule;
 use ryo_engine::scan::types::EnabledRules;
 use ryo_engine::scan::types::ExecutablePermission;
@@ -577,9 +577,8 @@ pub(crate) fn mk_scan_file<'a>(
     path: &'a str,
     bytes: &'a [u8],
     enabled: &'a [EnabledRule],
-    obs: &'a EmptyHost,
     root: &'a RootPath,
-) -> ScanFile<'a, EmptyHost, EmptyHost> {
+) -> ScanFile<'a> {
     let perm = ExecutablePermission::NotExecutable;
     ScanFile {
         file: FileId::from(u32::try_from(idx).unwrap_or(u32::MAX)),
@@ -594,8 +593,6 @@ pub(crate) fn mk_scan_file<'a>(
             rules: enabled,
         },
         naming: LanguageNaming::Detected,
-        observe: obs,
-        project_tables: &[],
         project: ProjectNotes::Unwanted,
         executable: Ok(perm),
         root,

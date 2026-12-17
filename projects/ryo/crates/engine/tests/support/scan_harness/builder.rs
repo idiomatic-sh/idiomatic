@@ -1,46 +1,40 @@
 //! Contract-only `ScanService` session runner eliminating repetitive share/open boilerplate.
 use crate::fake_store::Store;
+use crate::graph;
 use crate::recorder::PointLog;
 use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
-use crate::subject::completeness::types::CompletenessInputs;
-use crate::subject::selection::interface::SelectionServicePort as _;
-use crate::subject::{
-    BindingLayout, BindingPlace, CompletenessParts, EnabledRule, EnabledRules,
-    ExecutablePermission, FileAnswers, FileBytes, FileLanguage, FileRead, FileRefusal, HostSource,
-    HostTables, InputReadFailure, JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanBinding,
-    ScanEnv, ScanInputs, ScanLanguage, ScanLoad, ScanParts, ScanResult, ScanServicePort,
-    ScanTarget, ScreenRequirements, ScreenServicePort, ScreeningPassInputs, SelectionNumber,
-    SyntaxGate, WholeFileOpeners, WorkerState as _,
+use crate::subject::host_tables::interface::HostTablesServicePort;
+use crate::subject::scan::errors::FileRefusal;
+use crate::subject::scan::interface::{
+    ScanPreparationServicePort as _, ScanServicePort, ScanSessionServicePort as _,
+    WorkerStateServicePort as _,
 };
-use crate::walk_fixture::{DemoFileProject, DemoWalkFactory};
+use crate::subject::scan::types::{
+    BindingLayout, BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers,
+    FileBytes, FileLanguage, FileRead, HostSource, InputReadFailure, JobRules, ProjectNotes,
+    RequestPlace, RowKeeping, ScanBinding, ScanInputs, ScanLanguage, ScanLoad, ScanResult,
+    ScanTarget, SelectionNumber, SyntaxGate,
+};
+use crate::subject::screen::types::ScreenRequirements;
+use crate::walk_fixture::DemoFileProject;
 use crate::{program_builder, scan_builder, screen_fixture, walk_fixture};
 use instrumentation::Off;
-use ryo_engine::HostValue;
-use ryo_language::{
-    LanguageNumber, NumberedWalk, ProjectSearchScope, RootPath, SourcePath, SymbolTableService,
-    TypedWalkReader,
-};
-use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_operators::{
-    CompareService, FunctionItems, HostedNumber, KernelsService, OperatorCatalogService,
-    OperatorFault, OperatorItems, RuleOrdinal, RunService, StopsService,
-};
+use ryo_engine::host_tables::types::HostValue;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingSlice;
-use ryo_programs::Programs;
-use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::{CatalogService, TermsService};
-use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::TextBytes;
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use ryo_table::tables::types::WorkerShare;
-use ryo_tree::trees::interface::TreesServicePort;
-use std::marker::PhantomData;
-use std::sync::Arc;
 
 type HarnessStore = Store;
 
@@ -102,46 +96,48 @@ impl<
                 bytes: FileBytes::from(bytes),
                 executable,
             },
-            selection,
-            rules,
+            EnabledRules {
+                selection: selection,
+                rules: rules,
+            },
             notes,
             Ok(executable),
         )
     }
 
     /// Scans a file with an explicit `FileLanguage`, `FileRead`, and executable result.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "test helper mirrors ScanFile fields"
-    )]
     pub(crate) fn scan_with_read(
         &mut self,
         file_idx: u32,
         language: FileLanguage,
         read: FileRead<'_>,
-        selection: SelectionNumber,
-        rules: &[EnabledRule],
+        rules: EnabledRules<'_>,
         notes: ProjectNotes,
         executable: Result<ExecutablePermission, &InputReadFailure>,
     ) -> (ScanResult, FileAnswers<HarnessStore>) {
         let projects: [DemoProjectTables; 0] = [];
         let mut answers = FileAnswers::default();
-        let outcome = self.service.scan(
+        let outcome = scan_builder::bind(
+            self.service,
+            &projects,
+            &self.observe,
+            self.sink,
+            &mut self.scratch,
+        )
+        .scan(
             scan_builder::make_scan_file(
-                FileId::from(file_idx),
-                self.paths[usize::try_from(file_idx).unwrap_or(0_usize)],
+                (
+                    FileId::from(file_idx),
+                    self.paths[usize::try_from(file_idx).unwrap_or(0_usize)],
+                ),
                 language,
                 read,
-                EnabledRules { selection, rules },
-                &self.observe,
-                &projects,
+                rules,
                 notes,
                 executable,
                 &self.root,
             ),
-            &mut self.scratch,
             &mut answers,
-            self.sink,
         );
         (outcome, answers)
     }
@@ -190,7 +186,7 @@ pub(crate) fn with_scan_worker<F, S>(
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let languages = [ScanLanguage {
-        connection: &conn,
+        vocabulary: &graph::vocabulary(&conn, Off),
         linked: &linked,
         screen: &screen_lang,
     }];
@@ -217,13 +213,12 @@ pub(crate) fn with_scan_worker<F, S>(
         bindings: &places,
     });
     let hosts: [DemoHost; 0] = [];
-    let shared = service.share(ScanInputs {
+    let shared = scan_builder::prepare(service, &hosts).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &languages,
         targets: &targets,
         paths: spec.paths,
-        hosted: &hosts,
     });
     let scratch = service.open(
         &shared,
@@ -250,7 +245,7 @@ pub(crate) struct LargeTextHost {
     entries: Vec<String>,
 }
 
-impl HostTables for LargeTextHost {
+impl HostTablesServicePort for LargeTextHost {
     fn shapes(&self) -> &[Shape] {
         &self.shapes
     }
@@ -266,55 +261,6 @@ impl HostTables for LargeTextHost {
             HostValue::Text(TextBytes::from(entry.as_bytes()))
         })))
     }
-}
-
-/// Numbered language reader used by the large-host fixture.
-type HostWalk<D, T> = NumberedWalk<DemoWalkFactory<Off, D>, Off, D, SymbolTableService, T>;
-
-/// Opener for large text scans.
-pub(crate) struct HostOpeners<T: TreesServicePort, D: InternServicePort<Instruments = Off>> {
-    walk: Arc<HostWalk<D, T>>,
-}
-
-impl<T: TreesServicePort, D: InternServicePort<Instruments = Off>> WholeFileOpeners
-    for HostOpeners<T, D>
-{
-    type Instruments = Off;
-    type Reader<'s> = TypedWalkReader<'s, DemoWalkFactory<Off, D>, Off, D, SymbolTableService, T>;
-
-    fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
-        self.walk.open_typed()
-    }
-}
-
-/// `ScanEnv` wired to [`LargeTextHost`].
-struct HostScanEnv<S, Prefix, D, T, A, B>(PhantomData<(S, Prefix, D, T, A, B)>);
-impl<
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    D: InternServicePort<Instruments = Off>,
-    Prefix: PrefixServicePort,
-    B: BindServicePort,
-    S: ScreenServicePort + 'static,
-> ScanEnv for HostScanEnv<S, Prefix, D, T, A, B>
-{
-    type Host = LargeTextHost;
-    type Project = DemoProjectTables;
-    type Stores = Store;
-    type Locate = T::Locate;
-    type Openers = HostOpeners<T, D>;
-    type Run =
-        RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off, Prefix>, Off>;
-    type Bind = B;
-    type PrepareScreens = S;
-    type Catalog = CatalogService;
-    type Terms = TermsService;
-    type Operators = OperatorCatalogService<Off>;
-    type Symbols = SymbolTableService;
-    type Instruments = Off;
-    type Trees = T;
-    type Table = A;
-    type Dictionaries = D;
 }
 
 /// Builds a 320-entry `LargeTextHost` and its 1-column `Symbol` shape.
@@ -340,66 +286,7 @@ pub(crate) fn build_host_scan_service() -> impl ScanServicePort<
     Project = DemoProjectTables,
     Store = Store,
 > {
-    let table = crate::fake_store::table(Off);
-    let trees = ryo_tree::factory::new(Off, table.clone().row_lookup());
-    crate::subject::factory::new(ScanParts::<HostScanEnv<_, _, _, _, _, _>, _, _> {
-        trees: trees.clone(),
-        table: table.clone(),
-        dictionaries: ryo_symbols::factory::new(Off),
-        pass: crate::subject::factory::new(ScreeningPassInputs {
-            screen: screen_fixture::screen_with(Off, ryo_symbols::factory::new(Off)),
-            symbols: SymbolTableService,
-            dictionaries: ryo_symbols::factory::new(Off),
-            table,
-            lookup: trees.lookup().clone(),
-            instruments: Off,
-        })
-        .screening_pass(),
-        completeness: CompletenessParts {
-            runner: RunService::new(
-                KernelsService::new(
-                    &OperatorCatalogService::new(OperatorItems::all(), Off),
-                    CompareService::new(FunctionItems::all(), Off),
-                    ryo_symbols::factory::new(Off),
-                    Off,
-                ),
-                StopsService::new(
-                    FunctionItems::all(),
-                    ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                    Off,
-                ),
-                Off,
-            ),
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-            classifier: crate::subject::factory::new(CompletenessInputs { instruments: Off })
-                .completeness(),
-        },
-        stores: Store::default(),
-        bind: program_builder::bind_with(
-            Off,
-            ryo_symbols::factory::new(Off),
-            ryo_symbols::factory::new(Off),
-        ),
-        prepare_screens: screen_fixture::screen_with(Off, ryo_symbols::factory::new(Off)),
-        locate: trees.locate(),
-        catalog: CatalogService,
-        terms: TermsService,
-        symbols: SymbolTableService,
-        openers: HostOpeners {
-            walk: Arc::new(
-                NumberedWalk::try_from((
-                    DemoWalkFactory(Off, ryo_symbols::factory::new(Off)),
-                    ryo_symbols::factory::new(Off),
-                    || SymbolTableService,
-                    Off,
-                    trees,
-                ))
-                .expect("demo walk links"),
-            ),
-        },
-        instruments: Off,
-    })
-    .scan()
+    scan_builder::for_host::<LargeTextHost, _, _>(Off, Store::default())
 }
 
 /// Builds a `ScanBinding` referencing hosted supplier 0, table 0.

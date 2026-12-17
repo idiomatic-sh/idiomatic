@@ -1,20 +1,25 @@
 //! Unit tests for `scan` data transfer types and newtype conversions.
-use super::concepts::answers::types::RowKeeping;
-use super::concepts::crossing_origins::types::CarrySource;
-use super::concepts::outcomes::types::{
-    BindingPlace, FileAnswers, OpenCounters, PartialRead, PartialRelation, RuleAnswer, RuleCount,
-    RuleOutcome, ScanCounters,
-};
 use super::errors::PartialCause;
+use super::types::FileAnswers;
+use super::types::OpenCounters;
+use super::types::RuleCount;
+use super::types::RuleOutcome;
+use super::types::ScanCounters;
 use super::types::{
     BindingLayout, ExecutablePermission, FileBytes, FileLanguage, FileRead, HostSource,
     InputReadFailure, ManifestRole, ProjectNotes, RequestPlace, ScanCount, ScanLanguage,
     ScanOutcome, ScanPoint, SelectionNumber, SyntaxGate,
 };
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::types::BindingPlace;
+use crate::scan::types::CarrySource;
+use crate::scan::types::PartialRead;
+use crate::scan::types::PartialRelation;
+use crate::scan::types::RowKeeping;
+use crate::scan::types::RuleAnswer;
 use core::fmt::Debug;
 use instrumentation::{CountName, OutcomeName, PointName};
-use ryo_operators::HostedNumber;
+use ryo_operators::prepare::types::HostedNumber;
 use ryo_relations::description::types::RelationName;
 use ryo_relations::row_writer::types::Missing;
 use ryo_table::table::types::Count;
@@ -186,4 +191,42 @@ fn borrowed_scan_handles_are_copyable_and_debuggable_without_a_recorder() {
     }
     require_traits::<ScanLanguage<'_>>();
     require_traits::<CarrySource<'_>>();
+}
+
+#[test]
+fn partial_read_constructors_and_accessors() {
+    let rel = ryo_relations::catalog::types::Relation::FilesystemLine;
+    let cat = PartialRead::catalog(rel, PartialCause::from("part".to_owned()), Missing::Any);
+    assert_eq!(cat.catalog_relation(), Some(rel));
+
+    let named = PartialRead::named(
+        RelationName::from("ext".to_owned()),
+        PartialCause::from("missing".to_owned()),
+        Missing::Any,
+    );
+    assert_eq!(named.catalog_relation(), None);
+}
+
+#[test]
+fn file_answers_and_counters_behave_as_expected() {
+    type TestStore = Store;
+    let mut answers = FileAnswers::<TestStore>::default();
+    answers.rules.push(RuleOutcome {
+        binding: BindingPlace(Count::from(0_usize)),
+        answer: RuleAnswer::Empty {
+            partial: Vec::new(),
+        },
+    });
+    assert_ne!(format!("{answers:?}"), "");
+    assert_eq!(answers.rules.len(), 1_usize);
+    answers.clear();
+    assert!(answers.rules.is_empty());
+
+    let rc = RuleCount::from(5_u64);
+    assert_eq!(u64::from(rc), 5_u64);
+
+    let sc = ScanCounters::default();
+    assert_eq!(usize::from(sc.files_lent), 0_usize);
+    let oc = OpenCounters::default();
+    assert_eq!(usize::from(oc.requirement_bindings), 0_usize);
 }

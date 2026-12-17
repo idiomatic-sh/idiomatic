@@ -1,164 +1,13 @@
 //! Types for cross-file carry streams, cut frontiers, project table reads, and crossing numbering.
-use crate::scan::concepts::answers::types::AbsentWord;
-use crate::scan::concepts::outcomes::types::PartialRead;
-use crate::scan::errors::FileRefusal;
-use crate::scan::types::FileLanguage;
-use core::fmt::{Debug, Formatter, Result as FmtResult};
+use crate::scan::types::{CarriedBlock, CarriedInput};
 use rustc_hash::FxHashMap;
-use ryo_language::{Bytes, SourcePath};
-use ryo_operators::PlanNodeId;
+use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_plan::partition::types::KeyBytes;
-use ryo_relations::catalog::types::{NodeExtent, Relation};
-use ryo_relations::cells::types::FileId;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::TextId;
+use ryo_relations::catalog::types::NodeExtent;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellWord, Count, Position, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
-
-/// Whether a stored project part can decide a pre-screen witness.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum WitnessAvailability {
-    /// All rows are available, including a known empty part.
-    Known,
-    /// Part needs the later visit; discard any tentative rows.
-    Unavailable,
-}
-
-/// Outcome of consulting one selected project layout during a file visit.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct ProjectFileRead {
-    /// Partial reads attributed to this layout.
-    pub partial: Vec<PartialRead>,
-    /// One for an actual successful in-visit layout read; zero for a slice-only read.
-    pub visit_projects: Count,
-}
-
-/// Borrowed per-file inputs and output fills passed to [`super::interface::ProjectTables::file_tables`].
-pub struct FileTablesRequest<'a, O, W> {
-    /// File identifier within the current run.
-    pub file: FileId,
-    /// Relative source path for the file.
-    pub path: SourcePath<'a>,
-    /// Live project entry observer.
-    pub observe: &'a O,
-    /// Per-file project notes extracted during the walk (or empty).
-    pub notes: &'a Bytes,
-    /// Claimed or unclaimed language status for this file.
-    pub language: FileLanguage,
-    /// Ordered list of layout relations to fill.
-    pub wanted: &'a [Relation],
-    /// Worker symbol dictionary for interning filled text cells.
-    pub words: &'a mut Dictionary,
-    /// Output table fills matching `wanted` in length and order.
-    pub fills: &'a mut [W],
-}
-
-impl<O, W> Debug for FileTablesRequest<'_, O, W> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(FileTablesRequest))
-            .field(stringify!(file), &self.file)
-            .field(stringify!(path), &self.path)
-            .field(stringify!(language), &self.language)
-            .field(stringify!(wanted), &self.wanted.len())
-            .field(stringify!(fills), &self.fills.len())
-            .finish_non_exhaustive()
-    }
-}
-
-/// Source identities borrowed for the duration of one `CrossFileSink::carry` call.
-#[derive(Clone, Copy)]
-pub struct CarrySource<'a> {
-    /// Run-wide paths for decoding source file numbers.
-    pub paths: &'a [SourcePath<'a>],
-    /// Dictionary that produced the carried blocks.
-    pub symbols: &'a Dictionary,
-    /// Reserved reason word IDs in canonical order for the source language.
-    pub reserved: &'a [TextId],
-    /// Source absent word identity before spelling lookup.
-    pub absent: AbsentWord,
-    /// Source language selecting destination reason vocabulary.
-    pub language: FileLanguage,
-}
-
-impl Debug for CarrySource<'_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(CarrySource))
-            .field(stringify!(paths), &self.paths)
-            .field(stringify!(reserved), &self.reserved)
-            .field(stringify!(absent), &self.absent)
-            .field(stringify!(language), &self.language)
-            .finish_non_exhaustive()
-    }
-}
-
-/// One distinct carried crossing table and its retained column ordinals.
-#[derive(Debug)]
-pub struct CarryTable<'t, T> {
-    /// Block number assigned within this file's handover.
-    pub block: CarriedBlock,
-    /// Borrowed materialized table for this crossing.
-    pub table: &'t T,
-    /// Retained column ordinals read by cross-file consumers.
-    pub retained: &'t [ColumnNumber],
-}
-
-impl<T> Clone for CarryTable<'_, T> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<T> Copy for CarryTable<'_, T> {}
-
-/// A carried block's dense number within one file's handover.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct CarriedBlock(u32);
-
-impl From<u32> for CarriedBlock {
-    #[inline]
-    fn from(value: u32) -> Self {
-        Self(value)
-    }
-}
-
-impl From<CarriedBlock> for u32 {
-    #[inline]
-    fn from(value: CarriedBlock) -> Self {
-        value.0
-    }
-}
-
-/// What one crossing input of a cut rule carries from one file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum CarriedInput {
-    /// Packed block sent with this handover number.
-    Block(CarriedBlock),
-    /// No rows carried for this crossing in this file.
-    Empty,
-}
-
-/// One cut rule's complete frontier contribution for one file.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CutFrontier<'a> {
-    /// Rule ran: one input per crossing in cut order, plus dependent partial reads.
-    Rows {
-        /// Ordered crossing inputs matching the cut's crossings.
-        inputs: &'a [CarriedInput],
-        /// Partial reads affecting this rule's contribution.
-        partial: &'a [PartialRead],
-    },
-    /// Proved empty in this file, carrying any dependent partial reads.
-    Empty {
-        /// Partial reads affecting this empty contribution.
-        partial: &'a [PartialRead],
-    },
-    /// Rule required accepted syntax and the file's syntax was rejected.
-    SyntaxRejected,
-    /// Rule could not run in this file.
-    Refused(&'a FileRefusal),
-}
 
 /// Deduplicated crossing projection number assigned within one worker and target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -178,7 +27,7 @@ pub(crate) enum CarryRestriction {
 pub(crate) enum BatchPopulation {
     /// No non-empty carried blocks staged.
     Empty,
-    /// At least one carried block awaits `CrossFileSink::carry`.
+    /// At least one carried block awaits `CrossFileSinkServicePort::carry`.
     NonEmpty,
 }
 
@@ -307,14 +156,14 @@ pub(crate) struct StageCarry<'a, T> {
 
 /// Assigns deduplicated [`CrossingOutput`] numbers to unrestricted crossings within one prepared target.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct CrossingRegistry {
+pub struct CrossingRegistry {
     /// Map from structural projection key to canonical output number.
     pub(super) outputs: FxHashMap<CrossingKeySignature, CrossingOutput>,
     /// Per crossing slot registered output when eligible for sharing.
     pub(super) by_crossing: FxHashMap<CrossingSlot, CrossingOutput>,
 }
 
-/// One queued crossing table awaiting single-call handover through `CrossFileSink::carry`.
+/// One queued crossing table awaiting single-call handover through `CrossFileSinkServicePort::carry`.
 pub(crate) struct StagedCarry<T> {
     /// Dense block number assigned for this file.
     pub block: CarriedBlock,
@@ -326,12 +175,12 @@ pub(crate) struct StagedCarry<T> {
     pub ownership: CarryTableOwnership,
 }
 
-/// Accumulates distinct carried blocks for one visited file before calling `CrossFileSink::carry`.
+/// Accumulates distinct carried blocks for one visited file before calling `CrossFileSinkServicePort::carry`.
 pub(crate) struct CarryBatch<S>
 where
     S: Tables,
 {
-    /// Ordered blocks to stream to `CrossFileSink::carry`.
+    /// Ordered blocks to stream to `CrossFileSinkServicePort::carry`.
     pub(super) staged: Vec<StagedCarry<S::Table>>,
     /// Already-assigned block numbers for shared unrestricted [`CrossingOutput`]s.
     pub(super) shared: FxHashMap<CrossingOutput, CarriedInput>,

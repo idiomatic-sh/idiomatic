@@ -1,18 +1,26 @@
 //! Public contract tests for `ScanService`: local answers, exact fast path, syntax gate, host tables, faults, carry, and partials.
 use crate::fake_store::Store;
+use crate::graph;
 use crate::program_builder::{base, col_glob_any, select_where};
 use crate::recorder::PointLog;
 use crate::rule_builder::{antijoin_on, col_eq_text, col_ne_text, expr_and, project_cols};
 use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
 use crate::scan_harness::{LargeTextHost, ScanHarnessSpec};
 use crate::store_recorder::{CrossingSnapshot, Crossings};
-use crate::subject::{
-    BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
-    FileLanguage, FileRead, FileRefusal, InputReadFailure, JobRules, ManifestRole, ProjectNotes,
-    ProviderFault, RowKeeping, RuleAnswer, RuleCount, ScanInputs, ScanLanguage, ScanLoad,
-    ScanServicePort, ScanTarget, ScanWorkers as _, ScreenRequirements, SelectionNumber, SyntaxGate,
-    WorkerState as _,
+use crate::subject::answers::interface::AnswersServicePort as _;
+use crate::subject::answers::types::{AnswerText, AnswerWord};
+use crate::subject::scan::errors::{FileRefusal, ProviderFault};
+use crate::subject::scan::interface::{
+    ScanPreparationServicePort as _, ScanServicePort, ScanSessionServicePort as _,
+    ScanWorkersServicePort as _, WorkerStateServicePort as _,
 };
+use crate::subject::scan::types::{
+    BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
+    FileLanguage, FileRead, InputReadFailure, JobRules, ManifestRole, ProjectNotes, RowKeeping,
+    RuleAnswer, RuleCount, ScanInputs, ScanLanguage, ScanLoad, ScanTarget, SelectionNumber,
+    SyntaxGate,
+};
+use crate::subject::screen::types::ScreenRequirements;
 use crate::walk_fixture::DemoFileProject;
 use crate::{
     program_builder as plan, rule_builder as rule, scan_builder as file, scan_harness as scan,
@@ -20,9 +28,12 @@ use crate::{
 };
 use core::fmt::Debug;
 use instrumentation::Off;
-use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
-use ryo_operators::OperatorFault;
-use ryo_programs::Programs;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_operators::operator_catalog::errors::OperatorFault;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -475,8 +486,10 @@ fn scan_host_tables_and_cross_file_carry_streaming() {
             1_u32,
             FileLanguage::Unclaimed,
             FileRead::Missing(&missing_err),
-            SelectionNumber::from(0_u32),
-            &enabled_all[0..4],
+            EnabledRules {
+                selection: SelectionNumber::from(0_u32),
+                rules: &enabled_all[0..4],
+            },
             ProjectNotes::Unwanted,
             Err(&missing_err),
         );
@@ -596,10 +609,9 @@ where
         .join(" ");
     let mut answers = FileAnswers::default();
     crossings.reset();
-    let outcome = service.scan(
+    let outcome = file::bind(service, &projects, &observe, &mut sink, scratch).scan(
         file::make_scan_file(
-            FileId::from(file_idx),
-            path,
+            (FileId::from(file_idx), path),
             FileLanguage::Claimed(LanguageNumber::from(0_u32)),
             FileRead::Available {
                 bytes: FileBytes::from(src.as_bytes()),
@@ -609,15 +621,11 @@ where
                 selection: SelectionNumber::from(0_u32),
                 rules: enabled,
             },
-            &observe,
-            &projects,
             ProjectNotes::Unwanted,
             Ok(ExecutablePermission::NotExecutable),
             &root,
         ),
-        scratch,
         &mut answers,
-        &mut sink,
     );
     outcome.status.expect("crossing scan ok");
     let snap = crossings.snapshot();
@@ -647,7 +655,7 @@ fn scan_crossings_equal_the_cells_read() {
     let (kinds, fields) = (screen::demo_kinds(), screen::demo_fields());
     let screen_lang = screen::screen_language(0_u32, &kinds, &fields, &offers);
     let languages = [ScanLanguage {
-        connection: &conn,
+        vocabulary: &graph::vocabulary(&conn, Off),
         linked: &linked,
         screen: &screen_lang,
     }];
@@ -674,13 +682,12 @@ fn scan_crossings_equal_the_cells_read() {
         SourcePath::from("src/cross_4n.ext"),
     ];
     let hosts: [DemoHost; 0] = [];
-    let shared = service.share(ScanInputs {
+    let shared = file::prepare(&service, &hosts).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &languages,
         targets: &targets,
         paths: &paths,
-        hosted: &hosts,
     });
     let mut scratch = service.open(
         &shared,
@@ -792,8 +799,10 @@ fn scan_filesystem_line_on_demand_end_to_end() {
                 bytes: FileBytes::from(&content[..]),
                 executable: perm,
             },
-            SelectionNumber::from(0_u32),
-            &enabled,
+            EnabledRules {
+                selection: SelectionNumber::from(0_u32),
+                rules: &enabled,
+            },
             ProjectNotes::Unwanted,
             Ok(perm),
         );
@@ -804,17 +813,16 @@ fn scan_filesystem_line_on_demand_end_to_end() {
         let RuleAnswer::Rows { rows, words, .. } = &ans.rules[1].answer else {
             panic!("expected Rows for rule 1");
         };
-        let dict = words.read();
+        let reader = crate::subject::answers::factory::new(Off);
+        let dict = reader.read(words);
         let rn = RowNumber::from(0_u32);
         assert_eq!(u64::from(rows.cell(rn, ColumnNumber::from(1_u32))), 2_u64);
         let span = u64::from(rows.cell(rn, ColumnNumber::from(2_u32)));
         assert_eq!(span >> 32_u32, 11_u64);
         assert_eq!(span & u64::from(u32::MAX), 29_u64);
         assert_eq!(
-            dict.text(rows.cell(rn, ColumnNumber::from(3_u32))),
-            crate::subject::AnswerWord::Known(crate::subject::AnswerText::from(
-                "second needle line".to_owned()
-            ))
+            reader.text(&dict, rows.cell(rn, ColumnNumber::from(3_u32))),
+            AnswerWord::Known(AnswerText::from("second needle line".to_owned()))
         );
 
         // Empty file yields 0 rows for both rules.
@@ -825,8 +833,10 @@ fn scan_filesystem_line_on_demand_end_to_end() {
                 bytes: FileBytes::from(&b""[..]),
                 executable: perm,
             },
-            SelectionNumber::from(0_u32),
-            &enabled,
+            EnabledRules {
+                selection: SelectionNumber::from(0_u32),
+                rules: &enabled,
+            },
             ProjectNotes::Unwanted,
             Ok(perm),
         );
@@ -902,8 +912,10 @@ fn scan_unclaimed_file_with_language_filled_and_antijoin_rules_has_zero_missing_
                 bytes: FileBytes::from(b"alpha line\nbeta line\n".as_slice()),
                 executable: perm,
             },
-            SelectionNumber::from(0_u32),
-            &enabled,
+            EnabledRules {
+                selection: SelectionNumber::from(0_u32),
+                rules: &enabled,
+            },
             ProjectNotes::Unwanted,
             Ok(perm),
         );
@@ -984,8 +996,10 @@ fn scan_project_only_rule_never_returns_missing_input() {
                 bytes: FileBytes::from(b"readme\n".as_slice()),
                 executable: perm,
             },
-            SelectionNumber::from(0_u32),
-            &enabled,
+            EnabledRules {
+                selection: SelectionNumber::from(0_u32),
+                rules: &enabled,
+            },
             ProjectNotes::Unwanted,
             Ok(perm),
         );
@@ -1058,10 +1072,9 @@ fn assert_host_join_case<'a, S>(
     )];
     let perm = ExecutablePermission::NotExecutable;
     let mut ans = FileAnswers::default();
-    let scan_out = service.scan(
+    let scan_out = file::bind(service, &projects, &observe, sink, scratch).scan(
         file::make_scan_file(
-            case.file_id,
-            case.path,
+            (case.file_id, case.path),
             FileLanguage::Claimed(LanguageNumber::from(0_u32)),
             FileRead::Available {
                 bytes: FileBytes::from(case.bytes),
@@ -1071,15 +1084,11 @@ fn assert_host_join_case<'a, S>(
                 selection: SelectionNumber::from(0_u32),
                 rules: &enabled,
             },
-            &observe,
-            &projects,
             ProjectNotes::Unwanted,
             Ok(perm),
             &root,
         ),
-        scratch,
         &mut ans,
-        sink,
     );
     scan_out.status.expect("host join scan ok");
     if case.expected_rows == 0_usize {
@@ -1106,7 +1115,7 @@ fn host_table_text_interning_matches_low_and_high_text_ids_with_zero_false_colli
     let (kinds, fields) = (screen::demo_kinds(), screen::demo_fields());
     let screen_lang = screen::screen_language(0_u32, &kinds, &fields, &offers);
     let languages = [ScanLanguage {
-        connection: &conn,
+        vocabulary: &graph::vocabulary(&conn, Off),
         linked: &linked,
         screen: &screen_lang,
     }];
@@ -1127,13 +1136,12 @@ fn host_table_text_interning_matches_low_and_high_text_ids_with_zero_false_colli
         SourcePath::from("src/collision_check.ext"),
     ];
     let hosts = [host];
-    let shared = service.share(ScanInputs {
+    let shared = file::prepare(&service, &hosts).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &languages,
         targets: &targets,
         paths: &paths,
-        hosted: &hosts,
     });
     let mut scratch = service.open(
         &shared,

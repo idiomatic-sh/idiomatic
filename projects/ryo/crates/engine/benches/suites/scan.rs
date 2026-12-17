@@ -1,35 +1,73 @@
-//! Replay and synthetic growth workloads for [`ryo_engine::ScanServicePort`].
+//! Replay and synthetic growth workloads for [`ryo_engine::scan::interface::ScanServicePort`].
+use crate::fake_store::TestTable;
+use ryo_engine::scan::interface::CarryWriterServicePort;
+use ryo_engine::scan::types::{CarrySource, CarryTable, CutFrontier, ManifestRole, ProjectNotes};
+use ryo_language::author::types::{Bytes, SyntaxCompleteness};
+use ryo_language::connection::concepts::facts::interface::FileFactsServicePort;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
+use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_relations::cells::types::FileId;
+use ryo_table::table::errors::TableError;
+
 use crate::corpus::{Branch, FixtureFile, ProjectionAnswers, PublishedRows};
 use crate::fake_store::Store;
-use crate::walk::{CountingSink, EmptyHost, ScanWalk};
+use crate::scan_worker::Resources;
+use crate::walk::{CountingSink, EmptyHost};
 use crate::workers::Workers;
 use crate::{corpus, programs, screening, walk};
+use crate::{graph, scan_worker, worker};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use ryo_engine::completeness::types::CompletenessInputs;
-use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_engine::{
-    AbsentWord, BindingLayout, BindingPlace, CompletenessParts, CrossFileServicePort, EnabledRule,
-    FileAnswers, FileLanguage, Handover, JobRules, RequestPlace, RowKeeping, RuleAnswer,
-    ScanBinding, ScanEnv, ScanInputs, ScanLanguage, ScanLoad, ScanParts, ScanServicePort,
-    ScanTarget, ScreenRequirements, ScreenServicePort, ScreeningPassInputs, SyntaxGate,
-    WholeFileOpeners, WorkerState as _,
-};
-use ryo_language::{
-    LanguageBuild, LanguageConnection, LanguageNumber, NumberedConsumer, NumberedWalk, RootPath,
-    SourcePath, SymbolTableService, Symbols, TypedReader, VisitRequest, WalkError,
-    WalkFactoryServicePort,
-};
+use ryo_engine::answers::interface::AnswersServicePort as _;
+use ryo_engine::answers::types::AnswerWord;
+use ryo_engine::cross_file::interface::CrossFileServicePort;
+use ryo_engine::cross_file::types::Handover;
+use ryo_engine::scan::interface::CrossFileSinkServicePort;
+use ryo_engine::scan::interface::ScanServicePort;
+use ryo_engine::scan::interface::WorkerStateServicePort as _;
+use ryo_engine::scan::interface::{ScanPreparationServicePort as _, ScanSessionServicePort as _};
+use ryo_engine::scan::types::AbsentWord;
+use ryo_engine::scan::types::BindingLayout;
+use ryo_engine::scan::types::BindingPlace;
+use ryo_engine::scan::types::EnabledRule;
+use ryo_engine::scan::types::FileAnswers;
+use ryo_engine::scan::types::FileLanguage;
+use ryo_engine::scan::types::JobRules;
+use ryo_engine::scan::types::RequestPlace;
+use ryo_engine::scan::types::RowKeeping;
+use ryo_engine::scan::types::RuleAnswer;
+use ryo_engine::scan::types::ScanBinding;
+use ryo_engine::scan::types::ScanInputs;
+use ryo_engine::scan::types::ScanLanguage;
+use ryo_engine::scan::types::ScanLoad;
+use ryo_engine::scan::types::ScanTarget;
+use ryo_engine::scan::types::ScanVocabulary;
+use ryo_engine::scan::types::SyntaxGate;
+use ryo_engine::screen::interface::ScreenServicePort;
+use ryo_engine::screen::types::ScreenRequirements;
+use ryo_engine::whole_file_openers::interface::WholeFileOpenersServicePort;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
+use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort as TypedReader;
+use ryo_language::connection::concepts::typed_reader::interface::VisitServicePort;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::LanguageBuild;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_programs::load::types::ProgramSymbolsView;
+
 use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::{
-    CompareService, KernelsService, OperatorCatalogService, OperatorItems, RuleOrdinal, RunService,
-    StopsService,
-};
+use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_plan::lower::types::BindingSlice;
-use ryo_programs::Programs;
 use ryo_programs::bind::interface::BindServicePort;
+use ryo_programs::load::types::Programs;
 use ryo_relations::description::types::LanguageName;
-use ryo_relations::{CatalogService, TermsService};
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError,
 };
@@ -47,93 +85,72 @@ use std::sync::Arc;
 
 /// Worker store type used by scan benchmarks.
 type BenchStore = Store;
-/// Operator runner alias for `ScanEnv`.
-type BenchRunner<O, Prefix> =
-    RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off, Prefix>, Off>;
-
-/// Shares the immutable corpus across replay workers.
-struct ScanWalkFactory<I, D>(Arc<HashMap<u32, FixtureFile>>, I, D);
-
-impl<I: Instruments, D: Words<Instruments = I>> WalkFactoryServicePort for ScanWalkFactory<I, D> {
-    type Worker = ScanWalk<I, D>;
-
-    fn worker(&self) -> Self::Worker {
-        ScanWalk(Arc::clone(&self.0), self.1.clone(), self.2.clone())
+/// Reject a recovered walk in the complete-file corpus before accepting certified rows.
+struct CompleteFile<'a, C>(&'a mut C);
+struct CompleteDelivery<'a, C, F>(&'a mut C, &'a mut F);
+impl<'a, C, F> From<(&'a mut C, &'a mut F)> for CompleteDelivery<'a, C, F> {
+    fn from((receiver, facts): (&'a mut C, &'a mut F)) -> Self {
+        Self(receiver, facts)
     }
 }
-
-/// Numbered walk over the immutable corpus.
-type CorpusWalk<I, D, T> = NumberedWalk<ScanWalkFactory<I, D>, I, D, SymbolTableService, T>;
-
-/// The replay fixtures include the cost of opening a fresh typed walk per captured file.
-struct FreshReaderPerFile<'s, I: Instruments, D: Words<Instruments = I>, T: TreesServicePort>(
-    &'s CorpusWalk<I, D, T>,
-);
-impl<I: Instruments, D: Words<Instruments = I>, T: TreesServicePort> TypedReader
-    for FreshReaderPerFile<'_, I, D, T>
-{
-    fn visit(
-        &mut self,
-        visit: VisitRequest<'_>,
-        symbols: &mut Symbols,
-        consume: &mut impl NumberedConsumer,
-    ) -> Result<(), WalkError> {
-        TypedReader::visit(&mut self.0.open_typed(), visit, symbols, consume)
-    }
-}
-/// Opener creating a [`FreshReaderPerFile`] backed by [`NumberedWalk`].
-struct ScanOpeners<I: Instruments, D: Words<Instruments = I>, T: TreesServicePort>(
-    Arc<CorpusWalk<I, D, T>>,
-);
-impl<I: Instruments, D: Words<Instruments = I>, T: TreesServicePort> WholeFileOpeners
-    for ScanOpeners<I, D, T>
-{
-    type Instruments = I;
-    type Reader<'s>
-        = FreshReaderPerFile<'s, I, D, T>
+impl<C: NumberedConsumer> NumberedConsumer for CompleteFile<'_, C> {
+    type Session<'a, F>
+        = CompleteDelivery<'a, Self, F>
     where
-        Self: 's;
+        Self: 'a,
+        F: FileFactsServicePort + 'a;
+}
+impl<C: NumberedConsumer, F: FileFactsServicePort> ConsumeServicePort
+    for CompleteDelivery<'_, CompleteFile<'_, C>, F>
+{
+    fn consume(self, file: NumberedFile<'_>, symbols: &mut Symbols) {
+        let Self(delivery, facts) = self;
+        debug_assert_eq!(file.completeness.syntax, SyntaxCompleteness::Complete);
+        debug_assert_eq!(file.completeness.lexical, SyntaxCompleteness::Complete);
+        C::Session::from((&mut *delivery.0, facts)).consume(file, symbols);
+    }
+}
+
+/// Keep the corpus grammar but open a fresh typed reader for each captured file.
+struct FreshReaderPerFile<'s, N>(&'s N);
+/// One downstream consumer retained across this batch.
+struct FreshVisit<'a, N, C>(&'a N, &'a mut C);
+impl<'a, N, C> From<(&'a mut FreshReaderPerFile<'_, N>, &'a mut C)> for FreshVisit<'a, N, C> {
+    fn from((reader, consumer): (&'a mut FreshReaderPerFile<'_, N>, &'a mut C)) -> Self {
+        Self(reader.0, consumer)
+    }
+}
+impl<N: NumberedServicePort, C: NumberedConsumer> VisitServicePort for FreshVisit<'_, N, C> {
+    fn visit(&mut self, request: VisitRequest<'_>, symbols: &mut Symbols) -> Result<(), WalkError> {
+        let mut reader = self.0.open_typed();
+        let mut complete = CompleteFile(&mut *self.1);
+        let mut visit = <<N::Typed<'_> as TypedReader>::Session<'_, CompleteFile<'_, C>>>::from((
+            &mut reader,
+            &mut complete,
+        ));
+        visit.visit(request, symbols)
+    }
+}
+impl<N: NumberedServicePort> TypedReader for FreshReaderPerFile<'_, N> {
+    fn release_tree(&mut self) {}
+    type Session<'a, C>
+        = FreshVisit<'a, N, C>
+    where
+        Self: 'a,
+        C: NumberedConsumer + 'a;
+}
+/// Openers retaining the selected grammar for the batch.
+struct ScanOpeners<I, N>(Arc<N>, PhantomData<I>);
+impl<I: Instruments, N: NumberedServicePort> WholeFileOpenersServicePort for ScanOpeners<I, N> {
+    type Instruments = I;
+    type Reader<'a>
+        = FreshReaderPerFile<'a, N>
+    where
+        Self: 'a;
     fn open(&self, _: LanguageNumber) -> Self::Reader<'_> {
         FreshReaderPerFile(&self.0)
     }
 }
-
-/// Production [`ScanEnv`] wired over measuring adapter `I`.
-struct BenchScanEnv<I, D, O, T, A, Prefix, B, S>(
-    PhantomData<(I, D, O, T, A, Prefix)>,
-    PhantomData<(B, S)>,
-);
-impl<
-    I,
-    D: Words<Instruments = I>,
-    O: Words<Instruments = Off>,
-    T: TreesServicePort,
-    A: TableServicePort + 'static,
-    Prefix: PrefixServicePort + 'static,
-    B: BindServicePort + 'static,
-    S: ScreenServicePort + 'static,
-> ScanEnv for BenchScanEnv<I, D, O, T, A, Prefix, B, S>
-where
-    I: Instruments,
-{
-    type Host = EmptyHost;
-    type Project = EmptyHost;
-    type Stores = Store;
-    type Locate = T::Locate;
-    type Openers = ScanOpeners<I, D, T>;
-    type Trees = T;
-    type Dictionaries = D;
-    type Table = A;
-    type Run = BenchRunner<O, Prefix>;
-    type Bind = B;
-    type PrepareScreens = S;
-    type Catalog = CatalogService;
-    type Terms = TermsService;
-    type Operators = OperatorCatalogService<Off>;
-    type Symbols = SymbolTableService;
-    type Instruments = I;
-}
-
 /// Keep published answers for verification outside the measured scan.
 pub(crate) struct ScanObserved([u64; 7], Vec<FileAnswers<BenchStore>>);
 
@@ -164,13 +181,14 @@ fn verify_rows<const N: usize>(
                     partial,
                     words,
                 } => {
-                    let dictionary = words.read();
+                    let reader = ryo_engine::answers::factory::new(Off);
+                    let dictionary = reader.read(words);
                     partial.is_empty()
                             && !rows_expected.is_empty()
                             && usize::from(rows.width()) == 5
                             && usize::from(rows.rows()) == rows_expected.len()
                             && rows_expected.iter().zip(0_u32..).all(|(wanted, index)| {
-                                matches!(dictionary.path(rows.cell(RowNumber::from(index), ColumnNumber::from(1))),ryo_engine::AnswerWord::Known(text) if text.as_ref()==path) && *wanted
+                                matches!(reader.path(&dictionary,rows.cell(RowNumber::from(index), ColumnNumber::from(1))),AnswerWord::Known(text) if text.as_ref()==path) && *wanted
                                     == [0_u32, 1, 2, 3, 4].map(|column| {
                                         u64::from(rows.cell(
                                             RowNumber::from(index),
@@ -191,8 +209,8 @@ fn verify_rows<const N: usize>(
     Ok(())
 }
 
-/// Prepared state `(service, programs, connection, files)` for one [`ScanReplay`] iteration.
-pub(crate) struct ScanPrepared<S>(S, Programs, LanguageConnection, Vec<(String, Vec<u8>)>);
+/// Prepared state `(service, programs, vocabulary, files)` for one [`ScanReplay`] iteration.
+pub(crate) struct ScanPrepared<S>(S, Programs, ScanVocabulary, Vec<(String, Vec<u8>)>);
 
 /// Install the decoded corpus in this replay's selected language openers before measurement.
 pub(crate) trait ScanSetup<I> {
@@ -293,66 +311,33 @@ where
         let _old = map.insert(u32::try_from(idx).unwrap_or(u32::MAX), file);
     }
     let shared_map = Arc::new(map);
-    let walk_arc = Arc::new(
-        NumberedWalk::try_from((
-            ScanWalkFactory(Arc::clone(&shared_map), kit.clone(), dictionaries.clone()),
-            dictionaries.clone(),
-            || SymbolTableService,
-            kit.clone(),
-            trees.clone(),
-        ))
-        .map_err(|err| ReplayError::new(err.to_string()))?,
-    );
-    let conn_walk = NumberedWalk::try_from((
-        ScanWalkFactory(shared_map, kit.clone(), dictionaries.clone()),
-        dictionaries.clone(),
-        || SymbolTableService,
+    let walk_arc = Arc::new(walk::corpus_numbered(
+        Arc::clone(&shared_map),
         kit.clone(),
+        dictionaries.clone(),
         trees.clone(),
-    ))
-    .map_err(|err| ReplayError::new(err.to_string()))?;
-    let conn = LanguageConnection::new(
+    )?);
+    let conn_walk =
+        walk::corpus_numbered(shared_map, kit.clone(), dictionaries.clone(), trees.clone())?;
+    let conn = ryo_language::connection::factory::new(conn_walk, EmptyHost, kit.clone()).connect(
         LanguageName::from("corpus".to_owned()),
         LanguageBuild::from("1".to_owned()),
-        conn_walk,
-        EmptyHost,
     );
-    let svc =
-        ryo_engine::factory::new(
-            ScanParts::<BenchScanEnv<I, D, O, T, A, Prefix, B, S>, _, _> {
-                pass: ryo_engine::factory::new(ScreeningPassInputs {
-                    screen,
-                    symbols: SymbolTableService,
-                    dictionaries: dictionaries.clone(),
-                    table: table.clone(),
-                    lookup: trees.lookup().clone(),
-                    instruments: kit.clone(),
-                })
-                .screening_pass(),
-                completeness: CompletenessParts {
-                    runner: screening::build_run_service(unmeasured.clone(), prefix),
-                    operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-                    classifier: ryo_engine::factory::new(CompletenessInputs {
-                        instruments: kit.clone(),
-                    })
-                    .completeness(),
-                },
-                stores: Store::default(),
-                bind: binder,
-                prepare_screens: preparation,
-                locate: trees.locate(),
-                catalog: CatalogService,
-                terms: TermsService,
-                symbols: SymbolTableService,
-                openers: ScanOpeners(walk_arc),
-                trees,
-                table,
-                dictionaries: dictionaries.clone(),
-                instruments: kit,
-            },
-        )
-        .scan();
-    Ok(ScanPrepared(svc, programs, conn, files))
+    let vocabulary = graph::vocabulary(&conn, Off);
+    let svc = scan_worker::assemble(
+        kit,
+        Store::default(),
+        ScanOpeners::<I, _>(walk_arc, PhantomData),
+        binder,
+        (screen, preparation),
+        Resources {
+            dictionaries,
+            table,
+            trees,
+        },
+        move |store| worker::runner_with(store, Off, prefix.clone(), unmeasured.clone()),
+    );
+    Ok(ScanPrepared(svc, programs, vocabulary, files))
 }
 
 /// Opens a shared scan session and executes `body` with `(service, scratch)`.
@@ -390,7 +375,7 @@ where
         screening::bench_screen_language(&kinds, &fields),
     );
     let langs = [ScanLanguage {
-        connection: &state.2,
+        vocabulary: &state.2,
         linked: &linked,
         screen: &screen_lang,
     }];
@@ -403,13 +388,12 @@ where
         .iter()
         .map(|(path, _)| SourcePath::from(path.as_str()))
         .collect();
-    let shared = state.0.share(ScanInputs {
+    let shared = S::Preparation::from((&state.0, &[][..])).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &langs,
         targets: &targets,
         paths: &paths,
-        hosted: &[],
     });
     let mut scratch = state
         .0
@@ -418,6 +402,88 @@ where
     let out = body(&state.0, &mut scratch);
     scratch.close();
     out
+}
+
+/// Check routing to both consumers while preparing the real split-rule handover.
+struct CheckedSink<X, I> {
+    sink: X,
+    file: FileId,
+    frontiers: [usize; 2],
+    notes: usize,
+    manifests: Vec<ManifestText>,
+    kit: PhantomData<I>,
+}
+impl<X, I> CheckedSink<X, I> {
+    fn new(sink: X, file: FileId) -> Self {
+        Self {
+            sink,
+            file,
+            frontiers: [0; 2],
+            notes: 0,
+            manifests: Vec::new(),
+            kit: PhantomData,
+        }
+    }
+}
+impl<X: CrossFileSinkServicePort<BenchStore, I>, I: Instruments>
+    CrossFileSinkServicePort<BenchStore, I> for CheckedSink<X, I>
+{
+    type Writer<'a, W>
+        = CheckedBlocks<X::Writer<'a, W>>
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = BenchStore> + 'a;
+    fn frontier(
+        &mut self,
+        file: FileId,
+        binding: BindingPlace,
+        request: RequestPlace,
+        part: CutFrontier<'_>,
+    ) {
+        assert_eq!(file, self.file);
+        let index = usize::try_from(u32::from(request)).expect("dense request index");
+        self.frontiers[index] += 1;
+        CrossFileSinkServicePort::frontier(&mut self.sink, file, binding, request, part);
+    }
+    fn notes(&mut self, file: FileId, language: LanguageNumber, notes: Bytes) {
+        assert_eq!(file, self.file);
+        assert_eq!(language, LanguageNumber::from(0));
+        self.notes += 1;
+        CrossFileSinkServicePort::notes(&mut self.sink, file, language, notes);
+    }
+    fn manifest(&mut self, file: FileId, text: ManifestText) {
+        assert_eq!(file, self.file);
+        self.manifests.push(text.clone());
+        CrossFileSinkServicePort::manifest(&mut self.sink, file, text);
+    }
+}
+struct CheckedBlocks<W>(FileId, W);
+impl<
+    'a,
+    I: Instruments,
+    X: CrossFileSinkServicePort<BenchStore, I>,
+    W: WorkerWriteServicePort<Store = BenchStore> + 'a,
+> From<(&'a mut CheckedSink<X, I>, W)> for CheckedBlocks<X::Writer<'a, W>>
+{
+    fn from((target, worker): (&'a mut CheckedSink<X, I>, W)) -> Self {
+        Self(target.file, X::Writer::from((&mut target.sink, worker)))
+    }
+}
+impl<W: CarryWriterServicePort<BenchStore>> CarryWriterServicePort<BenchStore>
+    for CheckedBlocks<W>
+{
+    fn carry<'t>(
+        self,
+        source: CarrySource<'_>,
+        file: FileId,
+        tables: impl IntoIterator<Item = CarryTable<'t, TestTable>>,
+    ) -> Result<(), TableError>
+    where
+        TestTable: 't,
+    {
+        assert_eq!(file, self.0);
+        self.1.carry(source, file, tables)
+    }
 }
 
 /// Runs `ScanService` over two worker shards for split Rule 2 into two authentic [`Handover`]s.
@@ -449,9 +515,31 @@ where
         RootPath::from("/repo".to_owned()),
         FileAnswers::default(),
     );
-    let (dict, mid) = (ryo_programs::symbols(programs), state.3.len().div_ceil(2));
+    let (dict, mid) = (
+        ProgramSymbolsView::from(programs).0,
+        state.3.len().div_ceil(2),
+    );
     let (left, right) = state.3.split_at_checked(mid).unwrap_or((&state.3, &[]));
-    Ok(with_session(&state, programs, &[2], |svc, scratch| {
+    with_session(&state, programs, &[2], |svc, scratch| {
+        if let Some((path, bytes)) = state.3.first() {
+            let mut file = walk::mk_scan_file(0, path, bytes, &enabled, &root);
+            file.project = ProjectNotes::Wanted {
+                manifest: ManifestRole::Manifest,
+            };
+            let mut probe = CheckedSink::new(CountingSink::default(), file.file);
+            session(svc, &obs, &mut probe, scratch)
+                .scan(file, &mut findings)
+                .status
+                .map_err(|error| ReplayError::new(format!("manifest control failed: {error:?}")))?;
+            if probe.notes != 1
+                || probe.manifests.len() != 1
+                || probe.manifests[0].as_ref().as_bytes() != bytes
+            {
+                return Err(ReplayError::new(
+                    "wrong notes or manifest for first captured source",
+                ));
+            }
+        }
         [(0_usize, left), (mid, right)]
             .into_iter()
             .map(|(start_idx, slice)| {
@@ -463,20 +551,37 @@ where
                         path,
                         bytes,
                         &enabled,
-                        &obs,
                         &root,
                     );
-                    let _scanned = svc.scan(
-                        file,
-                        scratch,
-                        &mut findings,
-                        &mut cross_file.file(&mut handover),
-                    );
+                    let mut sink = CheckedSink::new(cross_file.file(&mut handover), file.file);
+                    session(svc, &obs, &mut sink, scratch)
+                        .scan(file, &mut findings)
+                        .status
+                        .map_err(|error| {
+                            ReplayError::new(format!("failed to scan carry input: {error:?}"))
+                        })?;
+                    if sink.frontiers != [1, 1] || sink.notes != 0 || !sink.manifests.is_empty() {
+                        return Err(ReplayError::new("unexpected split-rule delivery"));
+                    }
                 }
-                handover
+                Ok(handover)
             })
             .collect()
-    }))
+    })
+}
+
+fn session<'a, 's, S, X>(
+    worker: &'a S,
+    observer: &'a EmptyHost,
+    sink: &'a mut X,
+    scratch: &'a mut S::Scratch<'s>,
+) -> S::Session<'a, 's, EmptyHost, X>
+where
+    S: ScanServicePort<Store = BenchStore, Host = EmptyHost, Project = EmptyHost> + 's,
+    's: 'a,
+    X: CrossFileSinkServicePort<BenchStore, S::Instruments>,
+{
+    S::Session::from((worker, &[][..], observer, sink, scratch))
 }
 
 /// Runs one `share` + `open` + `scan` batch over all 3 rules, optionally inside `bencher`.
@@ -506,8 +611,9 @@ where
             let (mut sink, mut obs) = (CountingSink::default(), [0_u64; 7]);
             for (idx, (path, bytes)) in state.3.iter().enumerate() {
                 findings.rules.clear();
-                let file = walk::mk_scan_file(idx, path, bytes, &enabled, &obs_host, &root);
-                let scanned = svc.scan(file, scratch, &mut findings, &mut sink);
+                let file = walk::mk_scan_file(idx, path, bytes, &enabled, &root);
+                let scanned = session(svc, &obs_host, &mut sink, scratch).scan(file, &mut findings);
+                scanned.status.expect("scan fixture delivered successfully");
                 obs[0] = obs[0].saturating_add(1);
                 obs[2] = obs[2].saturating_add(u64::from(scanned.counters.certified));
                 obs[3] = obs[3].saturating_add(u64::from(scanned.counters.productive));

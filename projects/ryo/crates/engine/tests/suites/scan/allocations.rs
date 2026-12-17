@@ -1,23 +1,38 @@
 //! DHAT heap allocation suite proving `ScanServicePort::scan` has O(1) steady-state per-cell allocations when scaling row/cell count N=64 vs 4N=256 within a file.
 use crate::fake_store::Store;
+use crate::graph;
 use crate::program_builder::{base, col_glob_any, select_where};
 use crate::scan_builder::{DemoHost, DemoProjectTables, RecordingSink};
-use crate::subject::{
+use crate::subject::scan::interface::{
+    ScanPreparationServicePort as _, ScanServicePort, ScanSessionServicePort as _,
+    ScanWorkersServicePort as _, WorkerStateServicePort as _,
+};
+use crate::subject::scan::types::{
     BindingPlace, EnabledRule, EnabledRules, ExecutablePermission, FileAnswers, FileBytes,
     FileLanguage, FileRead, JobRules, ProjectNotes, RequestPlace, RowKeeping, ScanInputs,
-    ScanLanguage, ScanLoad, ScanServicePort, ScanTarget, ScanWorkers as _, ScreenRequirements,
-    SelectionNumber, SyntaxGate, WorkerState as _,
+    ScanLanguage, ScanLoad, ScanTarget, SelectionNumber, SyntaxGate,
 };
+use crate::subject::screen::types::ScreenRequirements;
 use crate::walk_fixture::DemoFileProject;
 use crate::{program_builder, scan_builder, screen_fixture, walk_fixture};
 use dhat::HeapStats;
 use instrumentation::Off;
-use ryo_language::{LanguageNumber, ProjectSearchScope, RootPath, SourcePath};
-use ryo_operators::{
-    Comparator, ExpressionColumn, OperatorCall, PlanConstant, PlanExpression, PlanNumber,
-    ProjectArguments, RowComparison, SourceAlias, StepNumber, WholeNumber,
-};
-use ryo_programs::Programs;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::PlanNumber;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::compare::types::WholeNumber;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::steps::types::StepNumber;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_table::table::types::{ColumnName, Count};
@@ -84,11 +99,10 @@ where
     let mut answers = FileAnswers::default();
     answers.rules.reserve(4_usize);
     let before = crate::blocks();
-    service
+    scan_builder::bind(service, &projects, &observe, &mut sink, scratch)
         .scan(
             scan_builder::make_scan_file(
-                FileId::from(file_id),
-                path,
+                (FileId::from(file_id), path),
                 claimed,
                 FileRead::Available {
                     bytes: FileBytes::from(source),
@@ -98,15 +112,11 @@ where
                     selection: SelectionNumber::from(0_u32),
                     rules: &enabled,
                 },
-                &observe,
-                &projects,
                 ProjectNotes::Unwanted,
                 Ok(ExecutablePermission::NotExecutable),
                 &root,
             ),
-            scratch,
             &mut answers,
-            &mut sink,
         )
         .status
         .expect("scan ok");
@@ -154,7 +164,7 @@ fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
     let (kinds, fields) = (screen_fixture::demo_kinds(), screen_fixture::demo_fields());
     let screen_lang = screen_fixture::screen_language(0_u32, &kinds, &fields, &offers);
     let languages = [ScanLanguage {
-        connection: &conn,
+        vocabulary: &graph::vocabulary(&conn, Off),
         linked: &linked,
         screen: &screen_lang,
     }];
@@ -174,13 +184,12 @@ fn scan_allocations_do_not_scale_with_row_and_cell_count_across_n_and_4n() {
         SourcePath::from("src/rows_4n.ext"),
     ];
     let hosts: [DemoHost; 0] = [];
-    let shared = service.share(ScanInputs {
+    let shared = scan_builder::prepare(&service, &hosts).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &languages,
         targets: &targets,
         paths: &paths,
-        hosted: &hosts,
     });
     let mut scratch = service.open(
         &shared,
@@ -298,13 +307,12 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
         .map(|path| SourcePath::from(path.as_str()))
         .collect();
     let hosts: [DemoHost; 0] = [];
-    let shared = service.share(ScanInputs {
+    let shared = scan_builder::prepare(&service, &hosts).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &[],
         targets: &targets,
         paths: &paths,
-        hosted: &hosts,
     });
     let (observe, root, projects) = (
         DemoFileProject(ProjectSearchScope::Undeclared),
@@ -335,18 +343,20 @@ fn filesystem_line_does_not_accumulate_retained_memory_across_n_and_4n_files() {
             rules: &enabled,
         };
         let file = scan_builder::make_scan_file(
-            FileId::from(u32::try_from(idx).expect("idx fits u32")),
-            paths[idx],
+            (
+                FileId::from(u32::try_from(idx).expect("idx fits u32")),
+                paths[idx],
+            ),
             FileLanguage::Unclaimed,
             read,
             rules,
-            &observe,
-            &projects,
             ProjectNotes::Unwanted,
             Ok(ExecutablePermission::NotExecutable),
             &root,
         );
-        let scan_outcome = service.scan(file, worker_scratch, &mut answers, &mut sink);
+        let scan_outcome =
+            scan_builder::bind(&service, &projects, &observe, &mut sink, worker_scratch)
+                .scan(file, &mut answers);
         assert!(scan_outcome.status.is_ok(), "filesystem.line scan ok");
         scan_builder::assert_rows(&answers.rules[0].answer, 1_usize, "1 sentinel_hit line");
     };
