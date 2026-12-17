@@ -1,0 +1,23 @@
+description = "The module declarations for every concrete renderer."
+why = "The renderer factory selects from this collection through one declared module per format."
+content = '''
+//! Implementations of the private render contract.
+{% for name in captures.renderer | default([]) %}
+pub(crate) mod {{ name }};
+{% else %}
+compile_error!("TM: declare at least one render adapter");
+{% endfor %}
+'''
+
+[given]
+file = "src/output/render/adapters.rs"
+
+[[scenarios]]
+id = "declares-format"
+scenario = "A format is declared by the renderer collection."
+given.files."src/output/render/adapters.rs" = "pub(crate) mod text;"
+
+[[scenarios]]
+id = "missing"
+scenario = "The renderer collection module is missing."
+then.findings = [{ rule = "render-adapters#count", path = "." }]

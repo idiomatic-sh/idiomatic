@@ -1,0 +1,591 @@
+description = "The binary hands off to the CLI and its dispatcher passes the constructed edge to a resource."
+why = "Declaration matching alone accepts empty functions. Require startup and dispatch calls inside the owning functions. The binary uses the library factory to bind startup inputs before running the command tree."
+query = '''
+param library: string;
+let tree-nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let tree-tokens = select id, kind, file, span, text from "syntax-tree" where text != "";
+let functions = select id, file, span, name, kind from "defines" where glob_any(kind, "{function,method}");
+let mains = select id, file, span from functions where name = "main" and glob_any(file, "**/main.rs");
+let roots = select id, file, span from functions where name = "run_from" and glob_any(file, "**/resources.rs");
+let calls = select owner, occurrence, target from "static-call";
+let args = select call, position, expression from "call-argument";
+let factory-calls = select occurrence as id, file, span, target from "static-call" where glob_any(file, "**/main.rs") and glob_any(target, "{factory::*,*::factory::*}");
+let other-factories = select id, file, span from factory-calls where target != concat($library, "::factory::new");
+let extra = extend(from=other-factories, values={action: "Use only the library factory in main."});
+let starts = select owner from calls where glob_any(target, "*::current_dir");
+let constructors = select c.owner as id from calls as c join args as a on c.occurrence = a.call where c.target = concat($library, "::factory::new") and a.position = 0;
+let names = select id from tree-tokens where text = "run";
+let refs = select e.parent as id from names as n join "syntax-child" as e on n.id = e.child;
+let members = select e.parent as id from refs as r join "syntax-child" as e on r.id = e.child where e.field = "name-ref";
+let methods = select m.id as id from members as m join tree-nodes as t on m.id = t.id where t.kind = "method-call-expr";
+let runs = axis(from=methods, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let named-runners = select c.id as id from constructors as c join runs as r on c.id = r.related;
+let invoked = select e.child as id from "syntax-child" as e join tree-nodes as p on e.parent = p.id where p.kind = "call-expr" and e.field = "expr";
+let returned = select e.child as id from "syntax-child" as e join invoked as i on e.parent = i.id where e.field = "expr";
+let calls-on-factory = select c.owner as id from calls as c join returned as i on c.occurrence = i.id where c.target = concat($library, "::factory::new");
+let closures = select c.id as id from constructors as c join calls-on-factory as f on c.id = f.id;
+let entries = union(left=named-runners, right=closures);
+let active = select e.id as id from entries as e join starts as s on e.id = s.owner;
+let missing = antijoin(left=mains, right=active, left-on=["id"], right-on=["id"]);
+let records = select id from tree-nodes where kind = "record-expr";
+let edge-names = select id from tree-tokens where text = "Edge";
+let literals = axis(from=edge-names, relation="syntax-child", direction=nearest-ancestor, domain=records);
+let edges = select related as id from literals;
+let built = select occurrence as id from calls where glob_any(target, "{Edge::new,*::Edge::new}");
+let constructed = union(left=edges, right=built);
+let lets = select id from tree-nodes where kind = "let-stmt";
+let assigned = axis(from=constructed, relation="syntax-child", direction=nearest-ancestor, domain=lets);
+let patterns = select id from tree-nodes where kind = "ident-pat";
+let bindings = select e.child as id from assigned as a join "syntax-child" as e on a.related = e.parent;
+let names-bound = select p.id as id from patterns as p join bindings as b on p.id = b.id;
+let ids = select id, text from tree-tokens where kind = "ident";
+let tokens = axis(from=ids, relation="syntax-child", direction=nearest-ancestor, domain=names-bound);
+let locals = select t.id as id, i.text as text from tokens as t join ids as i on t.id = i.id;
+let owners = axis(from=locals, relation="syntax-child", direction=nearest-ancestor, domain=functions);
+let variables = select o.related as owner, l.text as text from owners as o join locals as l on o.id = l.id;
+let arguments = select c.owner as owner, c.target as target, a.expression as id from calls as c join args as a on c.occurrence = a.call where (glob_any(c.target, "*::run") and a.position = 1) or (glob_any(c.target, "*Dispatcher::new") and a.position = 0);
+let passed = axis(from=ids, relation="syntax-child", direction=nearest-ancestor, domain=arguments);
+let supplied = select p.related as id, i.text as text from passed as p join ids as i on p.id = i.id;
+let actual = select a.owner as owner, a.target as target, a.id as id, s.text as text from arguments as a join supplied as s on a.id = s.id;
+let used = select a.owner as owner, a.target as target, a.id as id from actual as a join variables as v on a.owner = v.owner and a.text = v.text;
+let direct = select owner as id from used where glob_any(target, "*::run");
+let dispatched = select u.owner as id from used as u join runs as r on u.owner = r.related where glob_any(u.target, "*Dispatcher::new");
+let complete = union(left=direct, right=dispatched);
+let missed = antijoin(left=roots, right=complete, left-on=["id"], right-on=["id"]);
+
+let resources-structs = select id, file, span, name from "defines" where kind = "struct" and glob_any(file, "**/resources.rs");
+let resources-impls = select id, file from tree-nodes where kind = "impl" and glob_any(file, "**/resources.rs");
+let run-methods = select id, file from functions where kind = "method" and name = "run" and glob_any(file, "**/resources.rs");
+let run-impl-edges = axis(from=run-methods, relation="syntax-child", direction=nearest-ancestor, domain=resources-impls);
+let run-impls = select r.id as id, r.file as file from run-impl-edges as l join resources-impls as r on l.related = r.id;
+let for-kws = select id from tree-tokens where kind = "for-kw";
+let run-impl-kids = select l.id as impl, l.file as file, r.child as child, r.ordinal as ordinal from run-impls as l join "syntax-child" as r on l.id = r.parent;
+let run-impl-fors = select l.impl as impl, l.ordinal as sep from run-impl-kids as l join for-kws as r on l.child = r.id;
+let path-types = select id from tree-nodes where kind = "path-type";
+let run-impl-pts = select l.impl as impl, l.file as file, l.ordinal as ordinal, r.id as pt from run-impl-kids as l join path-types as r on l.child = r.id;
+let trait-run-pts = select l.impl as impl, l.file as file, l.pt as pt from run-impl-pts as l join run-impl-fors as r on l.impl = r.impl where l.ordinal > r.sep;
+let inherent-run-cands = antijoin(left=run-impl-pts, right=run-impl-fors, left-on=["impl"], right-on=["impl"]);
+let inherent-run-pts = project(from=inherent-run-cands, columns=["impl", "file", "pt"]);
+let run-self-pts = union(left=trait-run-pts, right=inherent-run-pts);
+let path-nodes = select id from tree-nodes where kind = "path";
+let run-pt-kids = select l.file as file, r.child as child from run-self-pts as l join "syntax-child" as r on l.pt = r.parent;
+let run-paths = select l.file as file, r.id as path from run-pt-kids as l join path-nodes as r on l.child = r.id;
+let seg-nodes = select id from tree-nodes where kind = "path-segment";
+let run-path-kids = select l.file as file, r.child as child from run-paths as l join "syntax-child" as r on l.path = r.parent;
+let run-segs = select l.file as file, r.id as seg from run-path-kids as l join seg-nodes as r on l.child = r.id;
+let nr-nodes = select id from tree-nodes where kind = "name-ref";
+let run-seg-kids = select l.file as file, r.child as child from run-segs as l join "syntax-child" as r on l.seg = r.parent;
+let run-nrs = select l.file as file, r.id as nr from run-seg-kids as l join nr-nodes as r on l.child = r.id;
+let run-nr-kids = select l.file as file, r.child as token from run-nrs as l join "syntax-child" as r on l.nr = r.parent;
+let run-self-names = select l.file as file, r.text as name from run-nr-kids as l join tree-tokens as r on l.token = r.id;
+let runners = select l.id as id, l.file as file, l.span as span from resources-structs as l join run-self-names as r on l.file = r.file and l.name = r.name;
+
+let services = select id, file, span, name from "defines" where kind = "struct" and glob_any(file, "**/resources/service.rs");
+let call-exprs = select id from tree-nodes where kind = "method-call-expr";
+let method-names = select m.id as id, e.child as token from call-exprs as m join "syntax-child" as e on m.id=e.parent where e.field="name-ref";
+let method-ids = select n.id as id, e.child as token from method-names as n join "syntax-child" as e on n.token=e.parent;
+let all-methods-called = select n.id as id, t.text as name from method-ids as n join tree-tokens as t on n.token=t.id;
+let service-fns = select id, file, name, kind from functions where kind = "method" and glob_any(file, "**/resources/service.rs");
+let containing = axis(from=all-methods-called, relation="syntax-child", direction=nearest-ancestor, domain=service-fns);
+let enclosing = select c.id as id, c.related as owner, m.name as name from containing as c join all-methods-called as m on c.id=m.id;
+let self-tokens = select id from tree-tokens where text="self";
+let call-receivables = select c.id as call, e.child as id from enclosing as c join "syntax-child" as e on c.id=e.parent where e.ordinal=0;
+let plain-receivers = select r.call as call, r.id as id from call-receivables as r join tree-nodes as t on r.id=t.id where t.kind="path-expr";
+let receiver-tokens = axis(from=self-tokens, relation="syntax-child", direction=nearest-ancestor, domain=plain-receivers);
+let self-method-calls = select p.call as id from receiver-tokens as t join plain-receivers as p on t.related=p.id;
+let self-routes = select e.owner as owner, e.name as callee from enclosing as e join self-method-calls as s on e.id=s.id;
+let caller-routes = select f.file as file, f.name as caller, r.callee as callee from service-fns as f join self-routes as r on f.id=r.owner;
+let console = select file, callee from caller-routes where caller="run";
+let capture = select file, callee from caller-routes where caller="run_captured";
+let paired = select l.file as file, l.callee as helper from console as l join capture as r on l.file=r.file and l.callee=r.callee;
+let service-impls = select id, file from tree-nodes where kind = "impl" and glob_any(file, "**/resources/service.rs");
+let service-impl-kids = select l.id as impl, l.file as file, r.child as child, r.ordinal as ordinal from service-impls as l join "syntax-child" as r on l.id = r.parent;
+let service-impl-fors = select l.impl as impl, l.ordinal as sep from service-impl-kids as l join for-kws as r on l.child = r.id;
+let service-impl-pts = select l.impl as impl, l.file as file, l.ordinal as ordinal, r.id as pt from service-impl-kids as l join path-types as r on l.child = r.id;
+let trait-svc-pts = select l.impl as impl, l.file as file, l.pt as pt from service-impl-pts as l join service-impl-fors as r on l.impl = r.impl where l.ordinal > r.sep;
+let inh-svc-cands = antijoin(left=service-impl-pts, right=service-impl-fors, left-on=["impl"], right-on=["impl"]);
+let inh-svc-pts = project(from=inh-svc-cands, columns=["impl", "file", "pt"]);
+let svc-self-pts = union(left=trait-svc-pts, right=inh-svc-pts);
+let svc-pt-kids = select l.impl as impl, r.child as child from svc-self-pts as l join "syntax-child" as r on l.pt = r.parent;
+let svc-paths = select l.impl as impl, r.id as path from svc-pt-kids as l join path-nodes as r on l.child = r.id;
+let svc-path-kids = select l.impl as impl, r.child as child from svc-paths as l join "syntax-child" as r on l.path = r.parent;
+let svc-segs = select l.impl as impl, r.id as seg from svc-path-kids as l join seg-nodes as r on l.child = r.id;
+let svc-seg-kids = select l.impl as impl, r.child as child from svc-segs as l join "syntax-child" as r on l.seg = r.parent;
+let svc-nrs = select l.impl as impl, r.id as nr from svc-seg-kids as l join nr-nodes as r on l.child = r.id;
+let svc-nr-kids = select l.impl as impl, r.child as token from svc-nrs as l join "syntax-child" as r on l.nr = r.parent;
+let svc-impl-names = select l.impl as impl, r.text as struct_name from svc-nr-kids as l join tree-tokens as r on l.token = r.id;
+
+let paired-helpers = select f.id as id, f.file as file from service-fns as f join paired as p on f.file=p.file and f.name=p.helper;
+let paired-helper-impls = axis(from=paired-helpers, relation="syntax-child", direction=nearest-ancestor, domain=service-impls);
+let paired-helper-structs = select l.id as owner, r.struct_name as struct_name from paired-helper-impls as l join svc-impl-names as r on l.related = r.impl;
+let measuring-raw = select c.id as call, f.id as owner, f.file as file from paired-helpers as f join enclosing as c on f.id=c.owner where c.name="measure";
+let measuring = select l.call as call, l.owner as owner, l.file as file, r.struct_name as struct_name from measuring-raw as l join paired-helper-structs as r on l.owner = r.owner;
+let children = select e.parent as parent, e.child as id, e.ordinal as ordinal, n.kind as kind from "syntax-child" as e join tree-nodes as n on e.child=n.id;
+let fields = select m.call as call, m.file as file, m.struct_name as struct_name, e.id as id from measuring as m join children as e on m.call=e.parent where e.ordinal=0 and e.kind="field-expr";
+let labels = select f.call as call, f.file as file, f.struct_name as struct_name, e.id as id from fields as f join children as e on f.id=e.parent where e.kind="name-ref";
+let names-of-fields = select l.call as call, l.file as file, l.struct_name as struct_name, e.child as id from labels as l join "syntax-child" as e on l.id=e.parent;
+let named-fields = select n.call as call, n.file as file, n.struct_name as struct_name, t.text as field from names-of-fields as n join tree-tokens as t on n.id=t.id;
+let bases = select f.call as call, e.id as id from fields as f join children as e on f.id=e.parent where e.ordinal=0 and e.kind="path-expr";
+let field-tokens = axis(from=self-tokens, relation="syntax-child", direction=nearest-ancestor, domain=bases);
+let on-self = select b.call as call from bases as b join field-tokens as t on b.id=t.related;
+let self-field-calls = select n.call as call, n.file as file, n.struct_name as struct_name, n.field as field from named-fields as n join on-self as s on n.call=s.call;
+
+let rec-lists = select id from tree-nodes where kind = "record-field-list";
+let rec-fields = select id from tree-nodes where kind = "record-field";
+let name-nodes = select id from tree-nodes where kind = "name";
+let service-list-edges = select l.id as service, l.file as file, l.name as struct_name, r.child as list from services as l join "syntax-child" as r on l.id = r.parent;
+let service-rec-lists = select l.service as service, l.file as file, l.struct_name as struct_name, r.id as list from service-list-edges as l join rec-lists as r on l.list = r.id;
+let service-field-edges = select l.service as service, l.file as file, l.struct_name as struct_name, r.child as field from service-rec-lists as l join "syntax-child" as r on l.list = r.parent;
+let service-fields = select l.service as service, l.file as file, l.struct_name as struct_name, r.id as field from service-field-edges as l join rec-fields as r on l.field = r.id;
+let field-name-edges = select l.service as service, l.file as file, l.struct_name as struct_name, r.child as name from service-fields as l join "syntax-child" as r on l.field = r.parent;
+let field-names = select l.service as service, l.file as file, l.struct_name as struct_name, r.id as name from field-name-edges as l join name-nodes as r on l.name = r.id;
+let declared-field-tokens = select l.service as service, l.file as file, l.struct_name as struct_name, r.child as token from field-names as l join "syntax-child" as r on l.name = r.parent;
+let declared-fields = select l.service as service, l.file as file, l.struct_name as struct_name, r.text as field from declared-field-tokens as l join tree-tokens as r on l.token = r.id;
+let unit-services = antijoin(left=services, right=service-rec-lists, left-on=["id"], right-on=["service"]);
+let matched-field-calls = select l.call as call from self-field-calls as l join declared-fields as r on l.file = r.file and l.struct_name = r.struct_name and l.field = r.field;
+let unit-field-calls = select l.call as call from self-field-calls as l join unit-services as r on l.file = r.file and l.struct_name = r.name;
+let own-recorder = union(left=matched-field-calls, right=unit-field-calls);
+
+let measure-args = select k.call as call, e.id as id from own-recorder as k join children as e on k.call=e.parent where e.kind="arg-list";
+let bodies = select a.call as call, e.id as id from measure-args as a join children as e on a.id=e.parent where e.kind="closure-expr";
+let taken = select id from used where glob_any(target,"*::run");
+let dispatcher-args = select id from used where glob_any(target,"*Dispatcher::new");
+let static-uses = select id from tree-nodes where kind="call-expr";
+let built-dispatchers = axis(from=dispatcher-args, relation="syntax-child", direction=nearest-ancestor, domain=static-uses);
+let receiver-dispatch = select e.parent as id from built-dispatchers as d join children as e on d.related=e.id where e.ordinal=0;
+let invoked-dispatch = select d.id as id from receiver-dispatch as d join methods as m on d.id=m.id;
+let submissions = union(left=taken,right=invoked-dispatch);
+let inside = axis(from=submissions, relation="syntax-child", direction=nearest-ancestor, domain=bodies);
+let observed = select b.call as call from bodies as b join inside as i on b.id=i.related;
+let measured = select m.file as file from measuring as m join observed as o on m.call=o.call;
+let paired-files = project(from=paired, columns=["file"]);
+let connected = select p.file as file from paired-files as p join measured as m on p.file=m.file;
+let bypass-raw = antijoin(left=services, right=connected, left-on=["file"], right-on=["file"]);
+let bypass = project(from=bypass-raw, columns=["id", "file", "span"]);
+let handlers = select f.file as file from functions as f join complete as c on f.id = c.id where f.kind = "method";
+let entrypoints = select file from functions where kind = "method" and name = "run";
+let routed = select h.file as file from handlers as h join entrypoints as e on h.file = e.file;
+let unbound = antijoin(left=runners, right=routed, left-on=["file"], right-on=["file"]);
+let skipped = union(left=missed, right=unbound);
+let front = select id, file, span from functions where name = "run" and kind = "function" and glob_any(file, "**/resources.rs");
+let forwards = select c.owner as id from calls as c join args as a on c.occurrence = a.call where c.target = "run_from" and a.position = 2;
+let disconnected = antijoin(left=front, right=forwards, left-on=["id"], right-on=["id"]);
+let invoke = extend(from=disconnected, values={action: "Forward process arguments, startup directory and build from run to run_from."});
+let startup = extend(from=missing, values={action: "Read the process directory and call the library factory::new and run the resulting CLI runner."});
+let dispatch = extend(from=skipped, values={action: "Construct the command Edge and pass it to the selected resource runner or dispatcher."});
+let destination = extend(from=bypass, values={action: "Route run and run_captured through a shared self method and submit the command Edge inside a measured field call."});
+let outer = union(left=startup, right=invoke);
+let outside = union(left=outer, right=destination);
+let found = union(left=outside, right=dispatch);
+let violations = union(left=found, right=extra);
+emit violations subject file key(span);
+'''
+[diagnostic]
+primary = "span"
+message = "{action}"
+help = "Keep startup in main and command dispatch in the resource tree."
+[params]
+library = { type = "identifier", description = "Library exposing this binary’s resource tree." }
+[given]
+params = { library = "beacon" }
+include = ["src/main.rs", "src/resources.rs", "src/resources/service.rs"]
+
+[[scenarios]]
+id = "startup-and-dispatch"
+scenario = "A binary passes startup state and the selected resource receives its edge."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; beacon::factory::new(&start, build).run(arguments) }'
+given.files.'src/resources.rs' = 'fn run() { run_from(args, start, build) } fn run_from() { let context = crate::edge::Edge { start }; lamp::run(command, &context) }'
+
+[[scenarios]]
+id = "constructed-runner"
+scenario = "A caller constructs a runner and the resource dispatcher borrows the edge."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; let runner = beacon::factory::new(start, kit); runner.run(arguments) }'
+given.files.'src/resources.rs' = 'struct CliRunner; impl CliRunner { fn run(self) { let edge = Edge::new(self.start); lamp::LampDispatcher::new(&edge).run(command) } }'
+
+[[scenarios]]
+id = "unrelated-functions"
+scenario = "Calls in other functions do not complete startup or dispatch."
+given.files.'src/main.rs' = '''
+fn main() {}
+fn helper() { let start = std::env::current_dir()?; beacon::factory::new(&start, build).run(arguments) }
+'''
+given.files.'src/resources.rs' = '''
+fn run_from() { let context = Edge::new(start); lamp::run(command, &edge) }
+fn helper() { lamp::run(command, &edge) }
+'''
+then.findings = [{ path = "src/main.rs", line = 1 }, { path = "src/resources.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-library-and-disconnected-entry"
+scenario = "Another library cannot receive startup and run must reach the dispatcher."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; other::resources::run(&start, build) }'
+given.files.'src/resources.rs' = 'pub fn run() {}'
+then.findings = [{ path = "src/main.rs", line = 1 }, { path = "src/resources.rs", line = 1 }]
+
+[[scenarios]]
+id = "injected-runner-cannot-drop-dispatch"
+scenario = "A runner declaration and a run method alone do not reach the resource."
+given.files.'src/resources.rs' = '''
+pub struct CliRunner<I> { kit: I }
+impl<I> CliRunner<I> { pub fn run(&self) {} }
+'''
+then.findings = [{ path = "src/resources.rs", line = 1 }]
+
+[[scenarios]]
+id = "bypassed-factory"
+scenario = "A process may not dispatch through the old entry point."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; beacon::resources::run(&start, build) }'
+then.findings = [{ path = "src/main.rs", line = 1 }]
+
+[[scenarios]]
+id = "other-factory"
+scenario = "A valid startup does not permit constructing another library in main."
+given.files.'src/main.rs' = '''
+fn main() {
+    let start = std::env::current_dir()?;
+    let other = storage::factory::new(config);
+    beacon::factory::new(start, kit).run(arguments)
+}
+'''
+then.findings = [{ path = "src/main.rs", line = 3 }]
+
+[[scenarios]]
+id = "direct-static-runner"
+scenario = "The startup factory returns a statically dispatched closure that consumes process arguments."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; beacon::factory::new(start, build, workflows)(arguments) }'
+
+[[scenarios]]
+id = "unused-static-runner"
+scenario = "Constructing a runner does not execute the returned closure."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; let unused = beacon::factory::new(start, build, workflows); }'
+then.findings = [{ path = "src/main.rs", line = 1 }]
+
+[[scenarios]]
+id = "discarded-static-runner"
+scenario = "A factory call passed to another function does not invoke its returned runner."
+given.files.'src/main.rs' = 'fn main() { let start = std::env::current_dir()?; drop(beacon::factory::new(start, build, workflows)) }'
+then.findings = [{ path = "src/main.rs", line = 1 }]
+
+[[scenarios]]
+id = "component-runner"
+scenario = "Both destinations reach the measured command dispatcher."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+
+[[scenarios]]
+id = "unused-runner-edge"
+scenario = "A service must dispatch the edge it constructs."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&other).run(command)
+        });
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "console-bypass"
+scenario = "Console output cannot bypass shared dispatch."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { drop(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "captured-bypass"
+scenario = "Captured output cannot skip the dispatcher."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { drop(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "captured-other"
+scenario = "A dispatch on another runner does not prove the shared path."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { other.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "unmeasured"
+scenario = "Both destinations need the measured runner boundary."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.skip(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "direct-run"
+scenario = "A direct resource invocation can also dispatch the measured edge."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::run(command, &edge)
+        });
+    }
+}
+'''
+
+[[scenarios]]
+id = "sibling-measurement"
+scenario = "Measuring a sibling closure leaves the command unmeasured."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        self.kit.measure(point, || ());
+        {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        }
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "other-recorder"
+scenario = "A different service cannot supply the runner recorder."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        other.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "unbound-recorder"
+scenario = "A local recorder is not evidence of the injected kit."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrong-field"
+scenario = "The measurement must use a declared field on the runner service."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService<I> { kit: I }
+impl<I> CliRunnerServicePort for CliRunnerService<I> {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl<I> CliRunnerService<I> {
+    fn dispatch(&self, destination: Destination) {
+        self.other.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "split-dispatch"
+scenario = "Constructing the dispatcher under the clock leaves its later run unmeasured."
+given.files.'src/resources/service.rs' = '''
+struct CliRunnerService;
+impl CliRunnerServicePort for CliRunnerService {
+    fn run(&self) { self.dispatch(console) }
+    fn run_captured(&self) { self.dispatch(captured) }
+}
+impl CliRunnerService {
+    fn dispatch(&self, destination: Destination) {
+        let dispatcher = self.kit.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge)
+        });
+        dispatcher.run(command);
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "renamed-service-runner"
+scenario = "A renamed service struct, shared helper method, and recorder field pass."
+given.files.'src/resources/service.rs' = '''
+pub(super) struct AppShellService<R> { recorder: R, start: Start }
+impl<R> AppShellPort for AppShellService<R> {
+    fn run(&self) { self.execute(console) }
+    fn run_captured(&self) { self.execute(captured) }
+}
+impl<R> AppShellService<R> {
+    fn execute(&self, destination: Destination) {
+        self.recorder.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+
+[[scenarios]]
+id = "renamed-service-with-helper-struct"
+scenario = "A renamed service struct alongside an unrelated unit helper struct passes when it uses its own declared recorder field."
+given.files.'src/resources/service.rs' = '''
+struct Marker;
+pub(super) struct AppShellService<R> { recorder: R, start: Start }
+impl<R> AppShellPort for AppShellService<R> {
+    fn run(&self) { self.execute(console) }
+    fn run_captured(&self) { self.execute(captured) }
+}
+impl<R> AppShellService<R> {
+    fn execute(&self, destination: Destination) {
+        self.recorder.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+
+[[scenarios]]
+id = "renamed-service-wrong-field"
+scenario = "A renamed service struct using an undeclared field for measurement is rejected even alongside an unrelated helper unit struct."
+given.files.'src/resources/service.rs' = '''
+struct Marker;
+pub(super) struct AppShellService<R> { recorder: R, start: Start }
+impl<R> AppShellPort for AppShellService<R> {
+    fn run(&self) { self.execute(console) }
+    fn run_captured(&self) { self.execute(captured) }
+}
+impl<R> AppShellService<R> {
+    fn execute(&self, destination: Destination) {
+        self.missing.measure(point, || {
+            let edge = Edge::new(self.start);
+            lamp::LampDispatcher::new(&edge).run(command)
+        });
+    }
+}
+'''
+then.findings = [{ path = "src/resources/service.rs", line = 1 }, { path = "src/resources/service.rs", line = 2 }]
+
+[[scenarios]]
+id = "renamed-resources-runner"
+scenario = "A renamed runner struct in resources.rs with a run method is checked and passes when it dispatches the edge."
+given.files.'src/resources.rs' = '''
+pub struct CommandLine(pub Vec<std::ffi::OsString>);
+struct AppShell;
+impl AppShell {
+    fn run(self) {
+        let edge = Edge::new(self.start);
+        lamp::LampDispatcher::new(&edge).run(command)
+    }
+}
+'''
+
+[[scenarios]]
+id = "renamed-resources-runner-missing-dispatch"
+scenario = "A renamed runner struct in resources.rs with a run method that drops dispatch is rejected."
+given.files.'src/resources.rs' = '''
+pub struct CommandLine(pub Vec<std::ffi::OsString>);
+pub struct AppShell<R> { recorder: R }
+impl<R> AppShell<R> { pub fn run(&self) {} }
+'''
+then.findings = [{ path = "src/resources.rs", line = 2 }]

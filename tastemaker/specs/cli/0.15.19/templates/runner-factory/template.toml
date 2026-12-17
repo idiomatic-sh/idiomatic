@@ -1,0 +1,44 @@
+description = "Bind the CLI runner through the private component factory."
+why = "The runner binds the caller's choices once and sends both output destinations through the same command tree."
+content = '''
+compile_error!("TM: import the instruments contract as Instruments");
+
+pub(crate) fn new<I>(
+    start: super::StartDirectory,
+    build: super::BuildIdentity,
+    kit: I,
+{%- for part in instances.command | default([]) %}
+    {{ part.resource }}_{{ part.name }}: compile_error!("TM: name the selected {{ part.resource }} {{ part.name }} collaborators"),
+{%- endfor %}
+) -> impl super::CliRunnerServicePort
+where
+    I: Instruments,
+{
+    super::service::CliRunnerService::new(
+        kit,
+        start,
+        build,
+{%- for part in instances.command | default([]) %}
+        {{ part.resource }}_{{ part.name }},
+{%- endfor %}
+    )
+}
+'''
+
+[given]
+file = "src/resources/factory.rs"
+
+[[scenarios]]
+id = "placed"
+scenario = "The component owns the required declaration."
+given.files.'src/resources/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl super::CliRunnerServicePort { super::service::CliRunnerService::new(kit) }
+'''
+
+[[scenarios]]
+id = "wrong-name"
+scenario = "A renamed declaration cannot replace the required one."
+given.files.'src/resources/factory.rs' = '''
+pub(crate) fn build(kit: Kit) -> impl super::CliRunnerServicePort { super::service::CliRunnerService::new(kit) }
+'''
+then.findings = [{ rule = "runner-factory#template", path = "src/resources/factory.rs" }]
