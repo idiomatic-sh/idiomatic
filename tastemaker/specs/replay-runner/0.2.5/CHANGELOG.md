@@ -1,3 +1,7 @@
+## 0.2.5
+
+Require the typed path replay manifest, input and independent classification answer. Reject extra files in that fixture directory.
+
 ## 0.2.4
 
 Require the allocation dispatcher and its subprocess regression test.

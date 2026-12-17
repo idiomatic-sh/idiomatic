@@ -52,6 +52,9 @@ templates = [
   { alias = "django-span", template = "fixture", file = "tests/fixtures/instruments/django-index-build/span.toml", description = "The captured calls and named amounts." },
   { alias = "fixture-manifest", template = "fixture", file = "tests/fixtures/typed-point/case.toml", description = "Independently recorded point expectations for the adapter regression." },
   { alias = "fixture-payload", template = "fixture", file = "tests/fixtures/typed-point/point.txt", description = "Payload hash-checked before the adapter regression." },
+  { alias = "typed-path-manifest", template = "fixture", file = "tests/fixtures/typed-path/case.toml", description = "Pin the input, expected classification and measured reader for the path replay." },
+  { alias = "typed-path-input", template = "fixture", file = "tests/fixtures/typed-path/input.txt", description = "The path supplied to the classification reader." },
+  { alias = "typed-path-expected", template = "fixture", file = "tests/fixtures/typed-path/expected.txt", description = "The expected classification recorded independently of the reader." },
 ]
 [given]
 at = "runner"
@@ -109,6 +112,25 @@ given.files."runner/tests/fixtures/instruments/django-index-build/case.toml" = "
 given.files."runner/tests/fixtures/instruments/django-index-build/span.toml" = "reference"
 given.files."runner/tests/fixtures/typed-point/case.toml" = "reference"
 given.files."runner/tests/fixtures/typed-point/point.txt" = "reference"
+given.files."runner/tests/fixtures/typed-path/case.toml" = "reference"
+given.files."runner/tests/fixtures/typed-path/input.txt" = "main.go"
+given.files."runner/tests/fixtures/typed-path/expected.txt" = "source"
+
+[[scenarios]]
+id = "typed-path-needs-expected"
+scenario = "A replay with a manifest and an input still needs an independent answer."
+given.files."runner/tests/fixtures/typed-path/case.toml" = "reference"
+given.files."runner/tests/fixtures/typed-path/input.txt" = "main.go"
+then.only = ["idiomatic.arch/replay-runner/fixture(typed-path-expected)#count"]
+then.findings = [{ rule = "idiomatic.arch/replay-runner/fixture(typed-path-expected)#count", path = "runner" }]
+
+[[scenarios]]
+id = "unowned-typed-path-artifact"
+scenario = "An extra answer file in the typed path fixture remains unplaced."
+given.files."runner/tests/fixtures/typed-path/actual.txt" = "source"
+then.only = ["idiomatic.arch/replay-runner#closed"]
+then.findings = [{ rule = "replay-runner#closed", path = "runner/tests/fixtures/typed-path/actual.txt" }]
+
 [[scenarios]]
 id = "unowned-module"
 scenario = "A new source role requires an updated inventory."
