@@ -1,36 +1,62 @@
 //! Instrumentation point coverage, multi-language linking, shared skips, and fixed-word stability (`tests.tsv:94`).
-use crate::connection_builder::{cells, paired};
+use crate::connection_builder;
 use crate::project_fixture::{FIXTURE_MANIFEST, FixtureProject, ProjectMode, ProjectRowSink};
 use crate::recorder::PointLog;
 use crate::second_fixture::SecondWalk;
-use crate::subject::Dictionaries;
+use crate::subject::author::concepts::symbol_table::types::Symbols;
 use crate::subject::author::concepts::token_words;
+use crate::subject::author::types::{
+    ByteSlice, Bytes, FilePath, FixedWord, GivenProjectInventory, ObservedEntries, ProjectEntries,
+    ProjectSearchScope, Repository, RootPath, SourcePath,
+};
+use crate::subject::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
 use crate::subject::connection::concepts::facts::interface::{
     CatalogFillServicePort, NamedFillServicePort,
 };
+use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::subject::connection::concepts::fixed::interface::FixedServicePort;
+use crate::subject::connection::concepts::language_connection::interface::{
+    NumberedReaderServicePort as NumberedReader, WalkEngineServicePort as WalkEngine,
+};
+use crate::subject::connection::concepts::language_connection::types::LanguageConnection;
+use crate::subject::connection::concepts::language_port::interface::LanguagePortServicePort as _;
+use crate::subject::connection::concepts::language_port::types::{
+    FileNote, LanguageNumber, ManifestReading, ProjectToRead,
+};
 use crate::subject::connection::concepts::languages::interface::LanguagesServicePort;
+use crate::subject::connection::concepts::languages::types::Languages;
+use crate::subject::connection::concepts::manifest::types::{
+    ManifestFile, ManifestText, ProjectRequest,
+};
+use crate::subject::connection::concepts::project_engine::interface::ProjectEngineServicePort as ProjectEngine;
 use crate::subject::connection::concepts::project_rows::types::Delivery;
+use crate::subject::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::subject::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, VisitServicePort,
 };
+use crate::subject::connection::concepts::typed_reader::interface::{
+    NumberedConsumerServicePort as NumberedConsumer, TypedReaderServicePort as TypedReader,
+};
+use crate::subject::connection::concepts::typed_reader::types::NumberedFile;
 use crate::subject::connection::concepts::{
     fixed, language_port, languages, project_rows, vocabulary,
 };
-use crate::subject::{
-    AbsenceCause, ByteSlice, Bytes, Demand, FactAnswer, FactSource, FieldRequest, FileId, FileNote,
-    FilePath, FileRows, FillExtent, Fillers, FixedWord, GivenProjectInventory, LanguageConnection,
-    LanguageName, LanguageNaming, LanguageNumber, LanguagePort as _, Languages, ManifestFile,
-    ManifestReading, ManifestText, NamedRequest, NoteRequest, NumberedConsumer, NumberedFile,
-    NumberedWalk, ObservedEntries, PointName, ProjectEntries, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectToRead, ReasonName, Recognition, Relation, Repository, RootPath,
-    SourcePath, Symbols, TextBytes, TextId, TypedReader, UnknownName, UnknownReason, VisitRequest,
-    WalkRequest, WordRequest,
+use crate::subject::connection::types::{
+    FactAnswer, FieldRequest, FileRows, FillExtent, LanguageNaming, NamedRequest, NoteRequest,
+    Recognition, VisitRequest, WalkRequest, WordRequest,
 };
-use crate::subject::{NumberedReader, ProjectEngine, WalkEngine};
+use crate::subject::walk::concepts::numbered::schema::NumberedWalk;
 use crate::walk_fixture::{FIXTURE_SKIP, FixtureWalk, NoProject, SECOND_SKIP, SHARED_SKIP};
 use crate::{store_table, walk_fixture};
+use instrumentation::PointName;
 use instrumentation::{Off, outcome_literal};
+use ryo_operators::prepare::types::Demand;
+use ryo_relations::catalog::types::Relation;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::description::types::LanguageName;
+use ryo_relations::terms::types::{AbsenceCause, ReasonName, UnknownName, UnknownReason};
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
 use ryo_table::fill_writer::interface::FillWriterServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
@@ -170,7 +196,7 @@ fn exercise_walk_points<W: WalkEngine, P>(
         )
         .expect("walk visit succeeds");
     let notes = on_file.0;
-    let got_notes = <&[u8]>::from(notes.as_slice());
+    let got_notes = <&[u8]>::from(ByteSlice::from(&notes));
     assert_eq!(got_notes, b"fixture:src/main.fx", "notes written");
     notes
 }
@@ -188,7 +214,7 @@ fn exercise_project_points<W: WalkEngine, P: ProjectEngine>(
     let given_inventory = GivenProjectInventory::default();
     let obs = ObservedEntries::default();
     let files = [main_fx];
-    let raw_notes = [notes_bytes.as_slice()];
+    let raw_notes = [ByteSlice::from(&notes_bytes)];
     let wanted = [Relation::WorkspaceMember];
     let raw = ProjectRequest {
         root: &root,
@@ -256,9 +282,9 @@ fn language_enters_every_point() {
         walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
-        cells: cells(),
+        cells: connection_builder::cells(),
         instruments: kit.clone(),
-        register: &mut crate::subject::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
+        register: &mut crate::subject::walk::concepts::numbered::types::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
     )
     .expect("fixture language links");
 
@@ -295,9 +321,9 @@ fn multi_language_linking_and_shared_skips() {
         walk: FixtureWalk::factory(kit.clone(),ryo_symbols::factory::new(kit.clone())),
         project: FixtureProject::primary(ProjectMode::Normal),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
-        cells: cells(),
+        cells: connection_builder::cells(),
         instruments: kit.clone(),
-        register: &mut crate::subject::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
+        register: &mut crate::subject::walk::concepts::numbered::types::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
     )
     .expect("alpha links");
     let second = crate::subject::link!(
@@ -305,14 +331,14 @@ fn multi_language_linking_and_shared_skips() {
         walk: SecondWalk::factory(kit.clone()),
         project: FixtureProject::secondary(ProjectMode::Normal),
         dictionaries: ryo_symbols::factory::new(kit.clone()),
-        cells: cells(),
+        cells: connection_builder::cells(),
         instruments: kit.clone(),
-        register: &mut crate::subject::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
+        register: &mut crate::subject::walk::concepts::numbered::types::OrdinaryRegistration(token_words::factory::new(crate::author_fixture::table(),kit.clone()),crate::fixture_trees::new(Off)),
     )
     .expect("beta links");
 
     let languages = languages::factory::new(
-        paired(first, second),
+        connection_builder::paired(first, second),
         vocabulary::factory::new(kit.clone()),
         kit.clone(),
     );
@@ -437,7 +463,7 @@ fn fixed_words_remain_stable_across_files_and_languages() {
         || token_words::factory::new(crate::author_fixture::table(), kit.clone()),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
-        cells(),
+        connection_builder::cells(),
     ))
     .expect("first");
     let second = NumberedWalk::try_from((
@@ -446,7 +472,7 @@ fn fixed_words_remain_stable_across_files_and_languages() {
         || token_words::factory::new(crate::author_fixture::table(), kit.clone()),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
-        cells(),
+        connection_builder::cells(),
     ))
     .expect("second");
 

@@ -1,25 +1,35 @@
 //! Check the typed visitor and its spelling policy on a real file tree.
 use super::interface::FileVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
+use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::concepts::token_words::types::TokenSpelling;
 use crate::author::concepts::{symbol_table, token_words};
+use crate::author::types::{ByteSlice, Bytes, SourcePath, SyntaxCompleteness};
+use crate::author::types_test::fixture_terms as terms;
 use crate::connection::concepts::facts;
+use crate::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
 use crate::connection::concepts::typed_reader::interface::ConsumeServicePort;
-use crate::fixture_terms as terms;
-use crate::walk::concepts::numbered::service_test::SpelledWalk;
-use crate::{
-    ByteSlice, Bytes, Dictionaries as _, FactSource, FieldCode, FieldNames, FieldRequest,
-    FileColumns, FileCompleteness, FileId, FileTrees as _, FrozenDictionary, NoteRequest,
-    NumberedConsumer, NumberedFile, SourcePath, SymbolTable as _, SymbolText, Symbols,
-    SyntaxCompleteness, TreeRead as _, WalkRequest, WordRequest,
+use crate::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
+use crate::connection::concepts::typed_reader::types::NumberedFile;
+use crate::connection::concepts::vocabulary::types::FieldNames;
+use crate::connection::types::{
+    FieldRequest, FileCompleteness, NoteRequest, WalkRequest, WordRequest,
 };
+use crate::walk::concepts::numbered::service_test::SpelledWalk;
 use instrumentation::{CountAmount, Off};
 use ryo_relations::cells;
+use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::Symbol;
+use ryo_symbols::intern::interface::InternServicePort as _;
+use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::{Count, NameText, Offset};
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
 use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::tree_read::types::{FieldCode, FileColumns};
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::cell::Cell;
 
 struct Sink<'a>(&'a Cell<usize>, &'a [Option<&'a str>]);
@@ -55,7 +65,7 @@ impl<F: FactSource> ConsumeServicePort for (&mut Sink<'_>, &mut F) {
         };
         assert_eq!(file.completeness, expected);
         assert_eq!(facts.completeness(), expected);
-        assert_eq!(file.notes.as_slice(), ByteSlice::from(&b""[..]));
+        assert_eq!(ByteSlice::from(file.notes), ByteSlice::from(&b""[..]));
         sink.0.set(sink.0.get() + 1);
     }
 }
@@ -119,7 +129,7 @@ fn publishes_only_the_first_model_and_counts_both_deliveries() {
 }
 
 fn first_delivery(collector: &impl TokenWordsServicePort) {
-    let mut tree = crate::testing::trees::factory::new(Off).empty();
+    let mut tree = crate::author::types_test::fixture_trees::new(Off).empty();
     let writer = tree.writer(Count::from(4_usize));
     writer.enter_node(
         KindBits::from(1_u16),
@@ -154,7 +164,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[None, Some("one")]),
-            crate::testing::trees::factory::new(Off).lookup(),
+            crate::author::types_test::fixture_trees::new(Off).lookup(),
             collector,
             &Off,
         ),
@@ -173,7 +183,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
             &FieldNames(vec![NameText::from("child")]),
             &mut state,
             &mut Sink(&probe, &[]),
-            crate::testing::trees::factory::new(Off).lookup(),
+            crate::author::types_test::fixture_trees::new(Off).lookup(),
             collector,
             &Off,
         ),
@@ -188,7 +198,7 @@ fn first_delivery(collector: &impl TokenWordsServicePort) {
 
 #[test]
 fn only_text_bearing_leaves_publish_spellings() {
-    let mut tree = crate::testing::trees::factory::new(Off).empty();
+    let mut tree = crate::author::types_test::fixture_trees::new(Off).empty();
     let writer = tree.writer(Count::from(4_usize));
     writer.enter_node(
         KindBits::from(1_u16),
@@ -244,7 +254,7 @@ fn only_text_bearing_leaves_publish_spellings() {
             &mut state,
             // Nodes precede tokens. The empty group carries text, the omitted token does not.
             &mut Sink(&probe, &[None, None, Some("one"), None, Some("one")]),
-            crate::testing::trees::factory::new(Off).lookup(),
+            crate::author::types_test::fixture_trees::new(Off).lookup(),
             &collector(),
             &Off,
         ),

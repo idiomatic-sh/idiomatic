@@ -13,7 +13,7 @@ pub fn new<'a, R: RelationsItem, const WIDTH: usize>(
     cells: &'a impl CellsServicePort,
     producer: impl ProducerServicePort<R> + 'a,
     instruments: &'a impl Instruments,
-) -> impl FillerWriterServicePort + 'a
+) -> impl FillerWriterServicePort<R> + 'a
 where
     CatalogMembership: From<[R; 0]>,
     R: 'a,

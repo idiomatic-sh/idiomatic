@@ -4,12 +4,16 @@ use super::interface::{
     CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
 };
 use crate::author::concepts::diagnostics;
+use crate::author::concepts::diagnostics::interface::DiagnosticsServicePort as _;
 use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, Bytes, FixedNames, FixedWord, ToolMessage};
+use crate::author::types_test::fixture_terms as terms;
 use crate::connection::concepts::facts;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::connection::concepts::fillers::interface::{NamedFills, SyntaxWriter};
 use crate::connection::concepts::fillers::types::{NoSyntaxRenderer, SyntaxRenderer};
 use crate::connection::concepts::fixed;
+use crate::connection::concepts::fixed::interface::FixedServicePort;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
 use crate::connection::constants::UNRENDERED_LANGUAGE_REASON;
 use crate::connection::errors::WalkError;
@@ -18,11 +22,6 @@ use crate::connection::types::{
     FillCompleteness, FillExtent, NamedRequest,
 };
 use crate::connection::types_test::test_tables;
-use crate::fixture_terms as terms;
-use crate::{
-    DiagnosticRows as _, Dictionaries, FieldCode, FileTrees as _, NamedFills, SyntaxWriter,
-    TableFill, TreeRead as _,
-};
 use instrumentation::{Instruments, MeasurementCount, Off, OutcomeName, PointName, point_literal};
 use ryo_operators::operator_catalog::errors::{RenderContext, RenderReason};
 use ryo_operators::prepare::types::{ColumnSet, Demand};
@@ -39,6 +38,7 @@ use ryo_relations::row_writer::types::{Missing, ReportText};
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::{AbsenceCause, Symbol};
 use ryo_relations::{description, form, row_writer};
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::interface::LookupServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId};
@@ -50,11 +50,15 @@ use ryo_table::table::types::{
     ByteSpan, CellKind, CellWord, Count, NameText, Offset, Position, RowNumber, ShapeColumn,
 };
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
+use ryo_tree::tree_read::interface::TreeReadServicePort as _;
+use ryo_tree::tree_read::types::FieldCode;
 use ryo_tree::tree_read::types::{
     DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, KindBits, TreeImpact,
 };
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -185,7 +189,7 @@ compact_methods! {
     }
     fn verify_syntax_error_rows() {
         let dictionaries=ryo_symbols::factory::new(Off);
-        let mut tree = crate::testing::trees::factory::new(Off).empty();
+        let mut tree = crate::author::types_test::fixture_trees::new(Off).empty();
         let writer = tree.writer(Count::from(2_usize));
         writer.enter_node(KindBits::from(1_u16), FieldCode::NO_FIELD, Offset::from(0_u32));
         let meta = DiagnosticMetadata { phase: DiagnosticPhase::Validation, impact: TreeImpact::Preserved, code: DiagnosticCode::from("E001") };
@@ -194,7 +198,7 @@ compact_methods! {
         writer.leave_node(end);
         let finished = writer.finished().as_ref();
         let (mut words, mut kept) = (dictionaries.layer(&FrozenDictionary::default()), KeptDiagnostics::default());
-        kept.0.extend(diagnostics::factory::new(Off,dictionaries.clone(),cells::factory::new(Off)).syntax_error_rows(crate::FileDiagnostics::from(finished), FileId::from(3_u32), &mut words));
+        kept.0.extend(diagnostics::factory::new(Off,dictionaries.clone(),cells::factory::new(Off)).syntax_error_rows(ryo_tree::tree_read::types::DiagnosticRows::from(finished), FileId::from(3_u32), &mut words));
         assert_eq!(kept.0.len(), 1_usize, "emits one row per tree diagnostic");
         if let Some(row) = kept.0.first() {
             assert_eq!(row.file, FileId::from(3_u32), "preserves file id");
@@ -437,7 +441,7 @@ impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
 
     compact_methods! {
         fn token_link(&self,file: &mut Self::File<'_>, words: &mut Dictionary, demand: &Demand, rows: &mut impl Rows<TokenLinkRow>) -> Fill {
-            crate::KeyedFillDispatch::filled_keyed(&mut crate::fills!(@bind &TokenLinkFill { instruments: &self.0 }, rows), &mut file.file, words, demand)
+            crate::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort::filled_keyed(&mut crate::fills!(@bind &TokenLinkFill { instruments: &self.0 }, rows), &mut file.file, words, demand)
         }
         fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
             FileCompleteness { syntax: SyntaxCompleteness::Complete, lexical: SyntaxCompleteness::Complete }
@@ -446,11 +450,11 @@ impl<I: Instruments, D: Dictionaries> Fillers for MockWalk<I, D> {
             if relation == Relation::TokenLink { Coverage::Answers } else { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         }
         fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes(&self) -> crate::FileNotes<Self> {
-            crate::FileNotes::FromSource(|file, tree, bytes, out| {
+        fn notes(&self) -> crate::connection::concepts::fillers::interface::FileNotes<Self> {
+            crate::connection::concepts::fillers::interface::FileNotes::FromSource(|file, tree, bytes, out| {
 
                 assert_eq!(file.file, FileId::from(7_u32));
-                assert_eq!(crate::FileSummary::from(tree).elements, Count::from(1_usize));
+                assert_eq!(ryo_tree::tree_read::types::FileSummary::from(tree).elements, Count::from(1_usize));
                 let mut buffer = Vec::from(core::mem::take(out));
                 buffer.extend_from_slice(<&[u8]>::from(bytes));
                 *out = Bytes::from(buffer);
@@ -534,8 +538,8 @@ impl<I: Instruments> Fillers for UnrenderedWalk<I> {
         }
         fn coverage(&self, _: Relation) -> Coverage { Coverage::Absent(AbsenceCause::NoSuchConstruct) }
         fn fills_are_complete(&self, (): &()) -> FillCompleteness { FillCompleteness::Complete }
-        fn notes(&self) -> crate::FileNotes<Self> {
-            crate::FileNotes::Absent
+        fn notes(&self) -> crate::connection::concepts::fillers::interface::FileNotes<Self> {
+            crate::connection::concepts::fillers::interface::FileNotes::Absent
         }
         fn spells(&self, _: KindBits) -> TextCarriage { TextCarriage::Omitted }
         fn vocabulary(&self) -> WalkVocabulary { WalkVocabulary::default() }
@@ -573,7 +577,7 @@ fn a_named_relation_writes_its_declared_columns_in_order() {
 
 #[test]
 fn note_dispatch_preserves_an_existing_prefix_and_forwards_the_source_once() {
-    let mut tree = crate::testing::trees::factory::new(Off).empty();
+    let mut tree = crate::author::types_test::fixture_trees::new(Off).empty();
     let writer = tree.writer(Count::from(1_usize));
     writer.enter_node(
         KindBits::from(1_u16),

@@ -1,4 +1,5 @@
 //! Register language interface replays across the four-corpus matrix and Divan growth workloads.
+
 use author_requests::{
     AdoptionReplay, Binary64Replay, CompleteNameReplay, FlowEdgeReplay, FlowStepReplay, NoteReplay,
     ReopenReplay, TargetReplay, TokenReplay,
@@ -8,22 +9,36 @@ use file_roles::{BindingReplay, FileRoleReplay};
 use instrumentation::{Instruments, Off};
 use kind_requests::KindReplay;
 use project_requests::{ReceiptReplay, StateReplay};
-use ryo_language::{
-    Builders as _, BuildersService, ByteSlice, Decoded as _, Dictionaries, Elements, FileTrees,
-    FloatBits, FloatBuffer, KindBits, NameText, Offset, OrdinaryRegistration, Position,
-    ProjectInputsServicePort as _, RetainedKeyIndex, ShapeIndex, SourcePath, Symbols, Targets as _,
-    WrittenTarget,
+use ryo_language::author::concepts::{diagnostics, token_words};
+use ryo_language::connection::concepts::fixed;
+
+use author_replay::{DiagnosticsReplay, KeyReplay};
+use connection_requests::{
+    ColumnReplay, FillReplay, FixedReplay, LinkedVocabularyReplay, RegistrationReplay,
 };
+use ryo_language::author::concepts::builders::interface::BuildersServicePort as _;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as _;
+use ryo_language::author::concepts::decoded::types::{FloatBits, FloatBuffer};
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::concepts::keys::types::RetainedKeyIndex;
+use ryo_language::author::concepts::shapes::types::ShapeIndex;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
+use ryo_language::author::concepts::targets::types::WrittenTarget;
+use ryo_language::author::types::{ByteSlice, SourcePath};
+use ryo_language::project::concepts::inputs::interface::ProjectInputsServicePort as _;
+use ryo_language::walk::concepts::numbered::types::OrdinaryRegistration;
 use ryo_replay::{ReplayError, Suite};
+use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
+use ryo_table::table::types::{NameText, Offset, Position};
+use ryo_tree::tree_read::types::KindBits;
+use ryo_tree::trees::interface::TreesServicePort as FileTrees;
 use std::io::{BufRead, Error as IoError, ErrorKind, Result as IoResult, Write as _};
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::{hint, io};
-use suites::author::keys::KeyReplay;
-use suites::author::{AuthorReplay, DiagnosticsReplay, PrefixReplay, ShapeReplay};
-use suites::connection::{
-    ColumnReplay, ConnectionReplay, FillReplay, LinkedVocabularyReplay, RegistrationReplay,
-};
+use suites::author::{AuthorReplay, PrefixReplay, ShapeReplay};
+use suites::connection::ConnectionReplay;
 use suites::project::{
     AppendReplay, CandidateReplay, DeliveryReplay, EntriesReplay, FileRowsReplay, ProjectReplay,
 };
@@ -37,6 +52,8 @@ mod author_requests;
 /// Adapter for captured connection and language-port requests.
 #[path = "../tests/support/connection/fake.rs"]
 mod connection_fake;
+#[path = "../tests/support/connection/recorder.rs"]
+mod connection_requests;
 /// Captured paths for project file classification.
 #[path = "../tests/support/linked/builder.rs"]
 mod file_roles;
@@ -191,17 +208,47 @@ fn replay() -> Result<(), ReplayError> {
 
 /// Exercise linked workers, demand dispatch and single-file visits with their own recording kits.
 fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError> {
+    let linked = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked");
+    suite.run_with::<FixedReplay, _>(linked.join("fixed/case.toml"), |kit| {
+        fixed::factory::new(
+            kit.at_point("ryo_language::connection::concepts::fixed::service::FixedService.fixed"),
+        )
+    })?;
+    let registration = |kit| {
+        let (kit, dictionaries, trees) = bindings(kit);
+        (
+            kit,
+            dictionaries,
+            trees,
+            token_words::factory::new(author_fixture::table(), Off),
+            connection_builder::cells(),
+        )
+    };
     suite.run_with::<RegistrationReplay, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/registration/case.toml"),
-        |kit| bindings(kit.at_point("language.connection.register")),
+        |kit| registration(kit.at_point("language.connection.register")),
     )?;
-    suite.run::<LinkedVocabularyReplay<true>>(
+    suite.run_with::<LinkedVocabularyReplay<true>, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/projection/case.toml"),
+        |kit| {
+            registration(kit.at_point(
+                "ryo_language::connection::concepts::vocabulary::service::VocabularyExport.project",
+            ))
+        },
     )?;
-    suite.run::<LinkedVocabularyReplay<false>>(
+    suite.run_with::<LinkedVocabularyReplay<false>, _>(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/linked/vocabularies/case.toml"),
+        |kit| registration(kit.at_point("language.linked_vocabularies")),
     )?;
-    suite.run_corpus_matrix_with::<ConnectionReplay, _>(subject_dir, bindings)?;
+    suite.run_corpus_matrix_with::<ConnectionReplay, _>(subject_dir, |kit| {
+        let (kit, dictionaries, trees) = bindings(kit);
+        let diagnostics = diagnostics::factory::new(
+            kit.clone(),
+            dictionaries.clone(),
+            connection_builder::cells(),
+        );
+        (kit, dictionaries, trees, diagnostics)
+    })?;
     suite.run_corpus_matrix_with::<FillReplay, _>(subject_dir, |kit| {
         symbols(kit.at_point("language.fill.token_link"))
     })?;
@@ -215,10 +262,7 @@ fn replay_walks(suite: &mut Suite, subject_dir: &Path) -> Result<(), ReplayError
             words,
             OrdinaryRegistration(
                 ryo_language::author::concepts::token_words::factory::new(
-                    ryo_language::author::concepts::symbol_table::factory::new(
-                        crate::fixture_terms::new(Off),
-                        Off,
-                    ),
+                    author_fixture::table(),
                     Off,
                 ),
                 trees,
@@ -260,7 +304,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
     let mut keys: RetainedKeyIndex<Position, u32> = RetainedKeyIndex::default();
 
     bencher.bench_local(|| {
-        let builders = BuildersService;
+        let builders = author_fixture::writer(Off);
         let source = ByteSlice::from(source_buf.as_slice());
         {
             let mut table = builders.table_builder(&mut elements, &mut symbols, source);
@@ -546,3 +590,12 @@ where
 
 #[path = "../tests/support/terms/builder.rs"]
 mod fixture_terms;
+
+#[path = "../tests/support/author/fake.rs"]
+mod author_fixture;
+
+#[path = "../tests/support/connection/builder.rs"]
+mod connection_builder;
+
+#[path = "../tests/support/author/recorder.rs"]
+mod author_replay;

@@ -1,6 +1,5 @@
 //! Unit tests for connection value types (`FillerSentence`, `NamedRequest`, `ProjectUse`, `FillCompleteness`).
 use super::concepts::file_project::interface::FileProjectServicePort as FileProject;
-use crate::Dictionaries as _;
 use crate::author::types::{
     ByteSlice, FilePath, ObservedEntries, ObservedEntryState, ProjectSearchScope, SourcePath,
 };
@@ -10,6 +9,7 @@ use crate::connection::types::{
 };
 use instrumentation::Off;
 use ryo_relations::cells::types::FileId;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use std::path::Path;
 

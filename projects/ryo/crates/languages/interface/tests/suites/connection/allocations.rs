@@ -1,8 +1,11 @@
 //! Regression check for the ownership transfer of a validated batch.
-use crate::subject::{FileId, ProjectFileRows, Rows, WorkspaceMemberRow};
+use crate::subject::connection::concepts::project_rows::factory;
+use crate::subject::connection::concepts::project_rows::types::ProjectFileRows;
 use dhat::Profiler;
 use instrumentation::Off;
-use ryo_language::connection::concepts::project_rows::factory;
+use ryo_relations::catalog::schema::WorkspaceMemberRow;
+use ryo_relations::cells::types::FileId;
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 
 ryo_replay::allocation_cases! {
     fn validated_rows_move_without_a_second_allocation() {

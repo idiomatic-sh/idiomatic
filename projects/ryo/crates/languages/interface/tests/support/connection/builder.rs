@@ -1,16 +1,29 @@
 //! Two concrete walk providers used by the mixed registration fixtures.
+use instrumentation::Off;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_connection::interface::{
     NumberedReaderServicePort, WalkEngineServicePort,
 };
+use ryo_language::connection::concepts::language_connection::types::LanguageConnection;
+use ryo_language::connection::concepts::languages::types::Languages;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::typed_reader::interface::{
     NumberedConsumerServicePort, VisitServicePort,
 };
-use ryo_language::{
-    Count, Coverage, Expansions, FileRelation, KindBits, LanguageConnection, Languages,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    RenderSupport, SkippedDirectory, SourcePath, SourceWords, Symbols, TextCarriage, UnknownName,
-    VisitRequest, WalkError, WalkVocabulary,
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary,
 };
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::{
+    Coverage, FileRelation, ProjectUse, Recognition, RenderSupport, VisitRequest,
+};
+use ryo_operators::run::types::TextCarriage;
+use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
+use ryo_relations::cells::interface::CellsServicePort as Cells;
+use ryo_relations::terms::types::UnknownName;
+use ryo_table::table::types::Count;
+use ryo_tree::tree_read::types::KindBits;
 use std::sync::Arc;
 
 pub(crate) enum Choice<A, B> {
@@ -111,6 +124,6 @@ impl<A: VisitServicePort, B: VisitServicePort> VisitServicePort for Choice<A, B>
     }
 }
 
-pub(crate) fn cells() -> impl ryo_language::Cells + Send + Sync + Clone + 'static {
-    ryo_relations::cells::factory::new(instrumentation::Off)
+pub(crate) fn cells() -> impl Cells + Send + Sync + Clone + 'static {
+    ryo_relations::cells::factory::new(Off)
 }

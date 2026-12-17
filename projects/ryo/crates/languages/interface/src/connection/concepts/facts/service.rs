@@ -127,13 +127,13 @@ macro_rules! fill_arm {
         columns { $( $( #[$col_doc:meta] )* $field:ident $col_variant:ident : $ty:ty => $kind:ident $(($convert:path))? ; )* }
     ) => {
         if $relation == Relation::$item {
-            type Item = crate::$item;
+            type Item = ::ryo_relations::catalog::schema::$item;
             const WIDTH: usize = [ $( ::core::stringify!($field) ),* ].len();
             struct Provider<'a,'f,W:Fillers>(&'a W,&'a mut W::File<'f>,&'a mut Dictionary,&'a Demand);
             impl<W:Fillers> filler_writer::interface::ProducerServicePort<Item> for Provider<'_,'_,W>{
-                type Session<'a,T>=(Self,&'a mut T) where T:crate::Rows<<Item as RelationsItem>::Row>+'a;
+                type Session<'a,T>=(Self,&'a mut T) where T:ryo_relations::rows::interface::RowsServicePort<<Item as RelationsItem>::Row>+'a;
             }
-            impl<W:Fillers,T:crate::Rows<<Item as RelationsItem>::Row>> filler_writer::interface::EmitServicePort for (Provider<'_,'_,W>,&mut T){
+            impl<W:Fillers,T:ryo_relations::rows::interface::RowsServicePort<<Item as RelationsItem>::Row>> filler_writer::interface::EmitServicePort for (Provider<'_,'_,W>,&mut T){
                 fn emit(self)->Fill{
                     let (Provider(worker,file,words,demand),rows)=self;
                     worker.$module(file,words,demand,rows)
@@ -278,12 +278,12 @@ impl<W: Fillers<Instruments = I>, E: CellsServicePort, I: Instruments, T: TableF
 }
 /// Checks the worker vocabulary before linking the walk and project engines.
 ///
-/// Empty or duplicate fixed names return a [`FixedNamesError`](crate::FixedNamesError)
+/// Empty or duplicate fixed names return a [`FixedNamesError`](crate::author::errors::FixedNamesError)
 /// before the registrar selects a symbol table or receives the project.
 #[macro_export]
 macro_rules! link {
-    (@project $project:expr, $instruments:expr) => { $crate::LinkedProject::new($project, $instruments) };
-    (@project $project:expr, $instruments:expr, $plan:ty) => { $crate::LinkedProject::<_, _, $plan>::with_manifests($project, $instruments) };
+    (@project $project:expr, $instruments:expr) => { $crate::project::concepts::linked::types::LinkedProject::new($project, $instruments) };
+    (@project $project:expr, $instruments:expr, $plan:ty) => { $crate::project::concepts::linked::types::LinkedProject::<_, _, $plan>::with_manifests($project, $instruments) };
     ($name:expr, walk: $walk:expr, project: $project:expr, $(manifests: $plan:ty,)? dictionaries: $dictionaries:expr, cells: $cells:expr, instruments: $instruments:expr, register: $registrar:expr $(,)?) => {
         {
             // Infer the caller's registrar from its borrow before selecting its pending type.
@@ -291,18 +291,18 @@ macro_rules! link {
             let prepare = {
                 fn prepare<I, R, W, P, D,E>(
                     registrar: &mut R,
-                    name: $crate::LanguageName,
-                    build: $crate::LanguageBuild,
-                    walk: $crate::NumberedWalk<W, I, D, <R as $crate::LanguageRegistration<I>>::Table, <R as $crate::LanguageRegistration<I>>::Trees,E>,
+                    name: ::ryo_relations::description::types::LanguageName,
+                    build: $crate::connection::concepts::vocabulary::types::LanguageBuild,
+                    walk: $crate::walk::concepts::numbered::schema::NumberedWalk<W, I, D, <R as $crate::walk::concepts::numbered::interface::LanguageRegistration<I>>::Table, <R as $crate::walk::concepts::numbered::interface::LanguageRegistration<I>>::Trees,E>,
                     project: P,
-                ) -> <R as $crate::LanguageRegistration<I>>::Pending<'_, W, P, D,E>
+                ) -> <R as $crate::walk::concepts::numbered::interface::LanguageRegistration<I>>::Pending<'_, W, P, D,E>
                 where
-                    I: $crate::Instruments,
-                    R: $crate::LanguageRegistration<I>,
-                    E: $crate::Cells + Send + Sync + 'static,
-                    W: $crate::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments=I>>,
-                    D: $crate::Dictionaries<Instruments = I>,
-                    P: $crate::ProjectEngine + 'static,
+                    I: ::instrumentation::Instruments,
+                    R: $crate::walk::concepts::numbered::interface::LanguageRegistration<I>,
+                    E: ::ryo_relations::cells::interface::CellsServicePort + Send + Sync + 'static,
+                    W: $crate::walk::interface::WalkFactoryServicePort<Worker: $crate::walk::interface::WalkProviderServicePort<Instruments=I>>,
+                    D: ::ryo_symbols::intern::interface::InternServicePort<Instruments = I>,
+                    P: $crate::connection::concepts::project_engine::interface::ProjectEngineServicePort + 'static,
                 {
                     ::core::convert::From::from((registrar, name, build, walk, project))
                 }
@@ -311,37 +311,37 @@ macro_rules! link {
             let dictionaries = $dictionaries;
             let instruments = $instruments;
             let registrar = &mut *$registrar;
-            <$crate::NumberedWalk<_, _, _, _, _,_> as ::core::convert::TryFrom<_>>::try_from((
+            <$crate::walk::concepts::numbered::schema::NumberedWalk<_, _, _, _, _,_> as ::core::convert::TryFrom<_>>::try_from((
                 $walk,
                 dictionaries,
                 || {
-                    fn select_table<I, R>(registrar: &R, _: &I) -> <R as $crate::LanguageRegistration<I>>::Table
+                    fn select_table<I, R>(registrar: &R, _: &I) -> <R as $crate::walk::concepts::numbered::interface::LanguageRegistration<I>>::Table
                     where
-                        I: $crate::Instruments,
-                        R: $crate::LanguageRegistration<I>,
+                        I: ::instrumentation::Instruments,
+                        R: $crate::walk::concepts::numbered::interface::LanguageRegistration<I>,
                     {
-                        $crate::LanguageRegistration::<I>::symbol_table(registrar)
+                        $crate::walk::concepts::numbered::interface::LanguageRegistration::<I>::symbol_table(registrar)
                     }
                     select_table(&*registrar, &instruments)
                 },
                 ::core::clone::Clone::clone(&instruments),
                 {
-                    fn select_trees<I, R>(registrar: &R, _: &I) -> <R as $crate::LanguageRegistration<I>>::Trees
+                    fn select_trees<I, R>(registrar: &R, _: &I) -> <R as $crate::walk::concepts::numbered::interface::LanguageRegistration<I>>::Trees
                     where
-                        I: $crate::Instruments,
-                        R: $crate::LanguageRegistration<I>,
+                        I: ::instrumentation::Instruments,
+                        R: $crate::walk::concepts::numbered::interface::LanguageRegistration<I>,
                     {
-                        ::core::clone::Clone::clone($crate::LanguageRegistration::<I>::trees(registrar))
+                        ::core::clone::Clone::clone($crate::walk::concepts::numbered::interface::LanguageRegistration::<I>::trees(registrar))
                     }
                     select_trees(&*registrar, &instruments)
                 },
                 $cells,
             )).map(
                 |walk| {
-                    $crate::RegistrationServicePort::register(prepare(
+                    $crate::walk::concepts::numbered::interface::RegistrationServicePort::register(prepare(
                         registrar,
-                        $crate::LanguageName::from(::std::string::ToString::to_string(&$name)),
-                        $crate::LanguageBuild::from(::std::string::ToString::to_string(
+                        ::ryo_relations::description::types::LanguageName::from(::std::string::ToString::to_string(&$name)),
+                        $crate::connection::concepts::vocabulary::types::LanguageBuild::from(::std::string::ToString::to_string(
                             $crate::language_crate_version!(),
                         )),
                         walk,

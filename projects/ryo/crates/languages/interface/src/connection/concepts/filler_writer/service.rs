@@ -61,10 +61,15 @@ impl<
     I: Instruments,
     P: ProducerServicePort<R>,
     const WIDTH: usize,
-> FillerWriterServicePort for FillerWriterService<'_, R, F, E, I, P, WIDTH>
+> FillerWriterServicePort<R> for FillerWriterService<'_, R, F, E, I, P, WIDTH>
 where
     CatalogMembership: From<[R; 0]>,
 {
+    type Producer = P;
+    type Writer<'a, Push>
+        = RowWriter<'a, R, Push>
+    where
+        Push: FnMut(R::Row);
     fn run(self) -> FillResult {
         let Self {
             out,
@@ -76,7 +81,8 @@ where
         let mut taken = None;
         let mut partial = None;
         let outcome = {
-            let push = |words: &[CellWord]| {
+            let push = |row: R::Row| {
+                let words = cells.encode_row::<R>(row);
                 if taken.is_none() {
                     let mut spares = [const { Vec::new() }; WIDTH];
                     for column in &mut spares {
@@ -86,17 +92,12 @@ where
                     taken = Some(spares);
                 }
                 if let Some(columns) = taken.as_mut() {
-                    for (column, &word) in columns.iter_mut().zip(words) {
+                    for (column, &word) in columns.iter_mut().zip(words.as_ref()) {
                         column.push(word);
                     }
                 }
             };
-            let mut writer = RowWriter::<R, _, _> {
-                cells,
-                push,
-                partial: &mut partial,
-                relation: PhantomData,
-            };
+            let mut writer = Self::Writer::from((push, &mut partial));
             P::Session::from((producer, &mut writer)).emit()
         };
         match outcome {
@@ -153,19 +154,17 @@ where
 }
 
 /// Only the anonymous closure borrows the spares during a batch.
-struct RowWriter<'a, R, E, P> {
-    cells: &'a E,
+pub(super) struct RowWriter<'a, R, P> {
     push: P,
     partial: &'a mut Option<PartialRows>,
     relation: PhantomData<fn() -> R>,
 }
-impl<R: RelationsItem, E: CellsServicePort, P: FnMut(&[CellWord])> Rows<R::Row>
-    for RowWriter<'_, R, E, P>
+impl<R: RelationsItem, P: FnMut(R::Row)> Rows<R::Row> for RowWriter<'_, R, P>
 where
     CatalogMembership: From<[R; 0]>,
 {
     fn write(&mut self, row: R::Row) {
-        (self.push)(self.cells.encode_row::<R>(row).as_ref());
+        (self.push)(row);
     }
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
         if self.partial.is_none() {
@@ -182,6 +181,16 @@ where
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,
             });
+        }
+    }
+}
+
+impl<'a, R, P> From<(P, &'a mut Option<PartialRows>)> for RowWriter<'a, R, P> {
+    fn from((push, partial): (P, &'a mut Option<PartialRows>)) -> Self {
+        Self {
+            push,
+            partial,
+            relation: PhantomData,
         }
     }
 }

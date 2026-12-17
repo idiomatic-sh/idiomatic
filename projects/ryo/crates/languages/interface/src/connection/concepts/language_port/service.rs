@@ -96,7 +96,7 @@ fn fill_language_notes<'a>(
             FileNote::Written {
                 language,
                 notes: written,
-            } if *language == number => written.as_slice(),
+            } if *language == number => ByteSlice::from(written),
             FileNote::Written { .. } | FileNote::Unwritten => ByteSlice::from(&[][..]),
         };
         out.push(slice);

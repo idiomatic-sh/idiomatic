@@ -119,11 +119,11 @@ where
             self.state.words.clear();
             &[]
         };
-        self.state.notes.as_mut_vec().clear();
+        self.state.notes.as_mut().clear();
         if self.state.notes_request == NoteRequest::Wanted {
             let notes_start = instruments.enter(PointName::from(LanguagePoint::Notes));
             facts.notes(tree, source, self.state.notes);
-            let bytes = <&[u8]>::from(self.state.notes.as_slice()).len();
+            let bytes = <&[u8]>::from(ByteSlice::from(&*self.state.notes)).len();
             let value = CountAmount::from(u64::try_from(bytes).unwrap_or(u64::MAX));
             instruments.leave(
                 notes_start,
