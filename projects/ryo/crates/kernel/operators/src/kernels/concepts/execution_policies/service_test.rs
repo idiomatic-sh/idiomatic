@@ -9,8 +9,14 @@ use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_binding::schema::AxisRows;
 use crate::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
+use crate::kernels::concepts::execute::interface::{
+    ExecuteServicePort, ExecuteSessionServicePort as _,
+};
+use crate::kernels::concepts::execute::schema::PullRequest;
+use crate::kernels::concepts::execution_policies::interface::DispatchPolicies;
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort;
 use crate::kernels::concepts::scan_bindings::interface::{ProbePolicies, TraversalPolicies};
 use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
@@ -497,20 +503,34 @@ pub(crate) fn run_configured(
             writers.clone(),
         ),
         native,
-        crate::kernels::concepts::select_order::factory::new(Off),
+        DispatchPolicies {
+            execution: crate::kernels::concepts::kernel_execution::factory::new(Off),
+            restricted: crate::kernels::concepts::restricted::factory::new(Off),
+            paths: crate::kernels::concepts::selection_paths::factory::new(Off),
+            seeded: crate::kernels::concepts::seeded_projection::factory::new(Off),
+            activation: crate::active_kernel::factory::new(Off),
+            order: crate::kernels::concepts::select_order::factory::new(Off),
+            standard: crate::kernels::concepts::execute::factory::new(
+                Off,
+                crate::kernels::concepts::traversal::factory::new(Off),
+            ),
+        },
         scans,
         writers.clone(),
     );
     let kernels = crate::kernels::factory::new(
-        &builder::operator_catalog(Off),
-        crate::compare::factory::new(builder::native_evaluation(&Off), Off),
-        crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
         Off,
-        SelectionPolicies {
-            planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
-            access: crate::kernels::concepts::selection_access::factory::new(Off),
-        },
-        crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        crate::kernels::concepts::recipe_binding::factory::new(
+            &builder::operator_catalog(Off),
+            crate::compare::factory::new(builder::native_evaluation(&Off), Off),
+            crate::compare::concepts::binding::factory::new(Off, ryo_symbols::factory::new(Off)),
+            Off,
+            SelectionPolicies {
+                planner: crate::operator_catalog::concepts::select_execution::factory::new(Off),
+                access: crate::kernels::concepts::selection_access::factory::new(Off),
+            },
+            crate::kernels::concepts::select_uniqueness::factory::new(Off),
+        ),
         policies,
     );
     let functions = kernels.selected_functions().clone();
@@ -577,7 +597,18 @@ fn policies(
             crate::run::concepts::writers::factory::new(Off),
         ),
         native,
-        crate::kernels::concepts::select_order::factory::new(Off),
+        DispatchPolicies {
+            execution: crate::kernels::concepts::kernel_execution::factory::new(Off),
+            restricted: crate::kernels::concepts::restricted::factory::new(Off),
+            paths: crate::kernels::concepts::selection_paths::factory::new(Off),
+            seeded: crate::kernels::concepts::seeded_projection::factory::new(Off),
+            activation: crate::active_kernel::factory::new(Off),
+            order: crate::kernels::concepts::select_order::factory::new(Off),
+            standard: crate::kernels::concepts::execute::factory::new(
+                Off,
+                crate::kernels::concepts::traversal::factory::new(Off),
+            ),
+        },
         crate::kernels::concepts::scan_bindings::factory::new(
             Off,
             TraversalPolicies {
@@ -628,6 +659,21 @@ struct CountingOutputs<W> {
     sessions: Arc<AtomicUsize>,
     inner: W,
     calls: Arc<AtomicUsize>,
+}
+
+impl<W> Debug for CountingOutputs<W> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FormatResult {
+        f.debug_struct("CountingOutputs")
+            .field("sessions", &self.sessions)
+            .field("calls", &self.calls)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<W> PartialEq<Loans> for CountingOutputs<W> {
+    fn eq(&self, other: &Loans) -> bool {
+        self.calls.load(Ordering::Relaxed) == other.0
+    }
 }
 
 impl<W: WritersServicePort> WritersServicePort for CountingOutputs<W> {
@@ -815,9 +861,12 @@ fn counted_outputs_preserve_the_writer_contract_and_count_every_loan() {
         calls: Arc::new(AtomicUsize::new(0)),
     };
     crate::run::concepts::writers::service_test::check(&writers);
-    // Empty, row, gather, append, projection, partial failure, unopened failure.
-    assert_eq!(writers.calls.load(Ordering::Relaxed), 7);
-    assert_eq!(writers.sessions.load(Ordering::Relaxed), 0);
+    // Seven lazy probes and two sets of empty, populated and refused outputs.
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 13);
+    crate::run::concepts::writers::service_test::physical::test::check(&writers);
+    // The physical publications add an empty control, four writes, four refusals and a retry.
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 23);
+    assert_eq!(writers.sessions.load(Ordering::Relaxed), 2);
     let mut frame = FileBuffers::from(Store::<false>::default());
     let shape = crate::test_dispatch::numeric_shape(1);
     let node = PlanNodeId::from(2);
@@ -826,8 +875,16 @@ fn counted_outputs_preserve_the_writer_contract_and_count_every_loan() {
     let slot = session.ensure_output_slot(WriterSlot::Output(node), &shape);
     assert_eq!(slot, PreparedShapeId(0));
     assert_eq!(session.prepared_shape(node), Ok(PreparedShapeId(0)));
-    assert_eq!(writers.sessions.load(Ordering::Relaxed), 1);
-    assert_eq!(writers.calls.load(Ordering::Relaxed), 7);
+    assert_eq!(writers.sessions.load(Ordering::Relaxed), 3);
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 23);
+
+    crate::run::concepts::writers::service_test::check_prepared(&writers);
+    // Each of the two stores takes four preparation, four gather and eight publication loans.
+    assert_eq!(
+        writers.sessions.load(Ordering::Relaxed),
+        3 + 2 * (4 + 4 + 8)
+    );
+    assert_eq!(writers.calls.load(Ordering::Relaxed), 23);
 }
 
 /// Prefer probing the left input when the caller gives no preference.
@@ -918,11 +975,30 @@ fn selected_order_changes_the_default_and_respects_explicit_probe_sides() {
                 crate::run::concepts::writers::factory::new(Off),
             ),
         ),
-        LeftDefault {
-            inner,
-            calls: Arc::clone(&calls),
+        DispatchPolicies {
+            execution: crate::kernels::concepts::kernel_execution::factory::new(Off),
+            restricted: crate::kernels::concepts::restricted::factory::new(Off),
+            paths: crate::kernels::concepts::selection_paths::factory::new(Off),
+            seeded: crate::kernels::concepts::seeded_projection::factory::new(Off),
+            activation: crate::active_kernel::factory::new(Off),
+            order: LeftDefault {
+                inner,
+                calls: Arc::clone(&calls),
+            },
+            standard: TracePolicy {
+                inner: crate::kernels::concepts::execute::factory::new(
+                    Off,
+                    crate::kernels::concepts::traversal::factory::new(Off),
+                ),
+                calls: Arc::default(),
+                limit: 1,
+            },
         },
-        scans.scans().clone(),
+        TracePolicy {
+            inner: scans.scans().clone(),
+            calls: Arc::default(),
+            limit: 2,
+        },
         CountingOutputs {
             sessions: Arc::default(),
             inner: crate::run::concepts::writers::factory::new(writing.clone()),
@@ -965,13 +1041,66 @@ where
     B::Probe::from((binding, buffers)).slots(&[node])
 }
 
+fn check_first_pull<S, D, P, R>(service: &S, run: &mut Evaluation<'_, D, Store, P, R>)
+where
+    S: ExecutionPoliciesServicePort,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    let node = &run.program.as_ref().nodes[NodeAddress::from(run.node).0];
+    let mut step = <S::Standard as ExecuteServicePort>::Session::from((
+        service.standard_dispatch().step_policy(),
+        service,
+        run,
+        None,
+        [None; 3],
+    ));
+    assert_eq!(
+        step.next_pull(AxisPlan::Empty, node),
+        Ok(PullRequest::Primary(0.into()))
+    );
+}
+
+fn write_pair<W>(writers: &W, store: &mut Store, shape: &Shape) -> TestTable
+where
+    W: WritersServicePort,
+{
+    let mut writer = W::Writer::from((writers, store, shape, 2.into()));
+    writer.row(&[13.into(), 17.into()]);
+    writer.row(&[23.into(), 29.into()]);
+    writer.finish_lazy_table(Ok(())).unwrap()
+}
+
+fn check_writers<S>(service: &S, store: &mut Store, finish: &'static str) -> TestTable
+where
+    S: ExecutionPoliciesServicePort,
+    S::Writers: WritersServicePort<Kit = Recorder> + PartialEq<Loans> + Debug,
+{
+    let shape = crate::test_dispatch::numeric_shape(2);
+    assert_eq!(service.writers(), &Loans(0));
+    let empty = <S::Writers as WritersServicePort>::Writer::from((
+        service.writers(),
+        &mut *store,
+        &shape,
+        2.into(),
+    ));
+    assert!(matches!(empty.finish_lazy(Ok(())), Ok(WrittenTable::Empty)));
+    assert_eq!(service.writers().observer(), &Calls(finish, 1));
+    let table = write_pair(service.writers(), store, &shape);
+    assert_eq!(table.rows_as_words(), [[13, 17], [23, 29]]);
+    assert_eq!(service.writers(), &Loans(2));
+    table
+}
+
 fn check<S>(service: &S)
 where
     S: ExecutionPoliciesServicePort,
     S::Evaluator: ObservationServicePort<Kit = Recorder>,
     S::Resolver: InputsServicePort<Kit = Recorder>,
     S::Native: NativeKeyedServicePort<Kit = Recorder>,
-    S::Writers: WritersServicePort<Kit = Recorder>,
+    S::Standard: PartialEq<Loans> + Debug,
+    S::Scans: PartialEq<Loans> + Debug,
+    S::Writers: WritersServicePort<Kit = Recorder> + PartialEq<Loans> + Debug,
 {
     let install = "ryo_operators::run::service::install";
     let resolve = "ryo_operators::run::concepts::inputs::service::resolve_input";
@@ -997,6 +1126,9 @@ where
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
+    assert_eq!(service.standard_dispatch(), &Loans(0));
+    check_first_pull(service, &mut run);
+    assert_eq!(service.standard_dispatch(), &Loans(1));
     let slot = OnceCell::new();
     assert!(matches!(
         <S::Resolver as InputsServicePort>::Reader::from((service.resolver(), &mut run))
@@ -1018,25 +1150,8 @@ where
     ));
 
     assert_eq!(service.native().observer(), &Calls(probe, 1));
-    let shape = crate::test_dispatch::numeric_shape(2);
-    let empty = <S::Writers as WritersServicePort>::Writer::from((
-        service.writers(),
-        &mut run.buffers.store,
-        &shape,
-        2.into(),
-    ));
-    assert!(matches!(empty.finish_lazy(Ok(())), Ok(WrittenTable::Empty)));
-    assert_eq!(service.writers().observer(), &Calls(finish, 1));
-    let mut writer = <S::Writers as WritersServicePort>::Writer::from((
-        service.writers(),
-        &mut run.buffers.store,
-        &shape,
-        2.into(),
-    ));
-    writer.row(&[13.into(), 17.into()]);
-    writer.row(&[23.into(), 29.into()]);
-    let table = writer.finish_lazy_table(Ok(())).unwrap();
-    assert_eq!(table.rows_as_words(), [[13, 17], [23, 29]]);
+    let table = check_writers(service, &mut run.buffers.store, finish);
+    assert_eq!(service.scans(), &Loans(0));
     let publication = Publication(NodeTable::Materialized(TableHandle::Owned(table)));
     assert_eq!(
         availability(service.scans().partitions(), run.buffers, work.node),
@@ -1052,6 +1167,7 @@ where
         availability(service.scans().partitions(), run.buffers, work.node),
         SlotAvailability::Occupied
     );
+    assert_eq!(service.scans(), &Loans(2));
     assert_eq!(service.evaluator().operation_observer(), &Calls(install, 1));
     let NodeTable::Materialized(result) = work.worker.table(work.node) else {
         panic!("expected the installed rows")
@@ -1117,6 +1233,69 @@ impl<B> Debug for TracePolicy<B> {
 impl<B> PartialEq<Loans> for TracePolicy<B> {
     fn eq(&self, other: &Loans) -> bool {
         self.calls.load(Ordering::Relaxed) == other.0
+    }
+}
+
+impl<B: ExecuteServicePort> ExecuteServicePort for TracePolicy<B> {
+    type Policy<'a>
+        = B::Policy<'a>
+    where
+        Self: 'a;
+    fn step_policy(&self) -> Self::Policy<'_> {
+        assert!(self.calls.fetch_add(1, Ordering::Relaxed) < self.limit);
+        self.inner.step_policy()
+    }
+    type Session<'a, 'p, 'r, 'frame, T, D, S, P, R>
+        = B::Session<'a, 'p, 'r, 'frame, T, D, S, P, R>
+    where
+        Self: 'a,
+        'frame: 'a,
+        T: PhysicalBindingsServicePort + 'a,
+        D: 'frame,
+        S: Tables + 'frame + 'p + 'r,
+        'p: 'a,
+        'r: 'a,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+}
+
+impl<B: ScanBindingsServicePort> ScanBindingsServicePort for TracePolicy<B> {
+    type Axis = B::Axis;
+    fn hierarchy(&self) -> &Self::Axis {
+        self.inner.hierarchy()
+    }
+    type Unary = B::Unary;
+    fn single_source(&self) -> &Self::Unary {
+        self.inner.single_source()
+    }
+    type Paired = B::Paired;
+    fn paired_columns(&self) -> &Self::Paired {
+        self.inner.paired_columns()
+    }
+    type Sets = B::Sets;
+    fn sets(&self) -> &Self::Sets {
+        self.inner.sets()
+    }
+    type Selection = B::Selection;
+    fn selection(&self) -> &Self::Selection {
+        self.inner.selection()
+    }
+    type Keyed = B::Keyed;
+    fn keyed(&self) -> &Self::Keyed {
+        self.inner.keyed()
+    }
+    type Partitions = B::Partitions;
+    fn partitions(&self) -> &Self::Partitions {
+        assert!(self.calls.fetch_add(1, Ordering::Relaxed) < self.limit);
+        self.inner.partitions()
+    }
+    type Ordered = B::Ordered;
+    fn ordered(&self) -> &Self::Ordered {
+        self.inner.ordered()
+    }
+    type Worklist = B::Worklist;
+    fn worklist(&self) -> &Self::Worklist {
+        self.inner.worklist()
     }
 }
 

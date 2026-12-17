@@ -123,7 +123,7 @@ message = "{problem}"
 help = "Keep data passive, declare traits in `interface.rs` (only associated-type-only `*Env` traits in `service.rs`), and depend on collaborator traits. Inject the selected implementations at construction and store them privately."
 
 [given]
-include = ["src/*/interface.rs", "src/*/service.rs", "src/*/service/**/*.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs", "src/*/concepts/*/interface.rs", "src/*/concepts/*/service.rs", "src/*/concepts/*/types.rs", "src/*/concepts/*/schema.rs", "src/*/concepts/*/errors.rs", "src/*/concepts/*/constants.rs", "src/*/collections/*/*/item.rs"]
+include = ["src/*/interface.rs", "src/*/service.rs", "src/*/service/**/*.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs", "src/*/concepts/*/interface.rs", "src/*/concepts/*/service.rs", "src/*/concepts/*/service/*.rs", "src/*/concepts/*/types.rs", "src/*/concepts/*/schema.rs", "src/*/concepts/*/errors.rs", "src/*/concepts/*/constants.rs", "src/*/collections/*/*/item.rs"]
 
 [[scenarios]]
 id = "injected-generic-and-env-services-pass"

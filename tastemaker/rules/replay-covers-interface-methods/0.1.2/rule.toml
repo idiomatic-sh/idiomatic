@@ -32,7 +32,7 @@ let public-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."
 let iface-traits-raw = antijoin(left=public-traits, right=test-only, left-on=["tid"], right-on=["id"]);
 let iface-traits-pkg = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", r."pkg" as "pkg" from iface-traits-raw as l join src-files as r on l."file" = r."file";
 let benched-iface-traits = select l."tid" as "tid", l."trait_name" as "trait_name", l."file" as "file", l."pkg" as "pkg" from iface-traits-pkg as l join benched-pkgs as r on l."pkg" = r."pkg";
-let svc-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/src/**/service.rs,src/**/service.rs,**/src/service.rs,src/service.rs,**/src/**/use_case.rs,src/**/use_case.rs,**/src/use_case.rs,src/use_case.rs,**/src/**/collections/*/*/item.rs,src/**/collections/*/*/item.rs,**/src/collections/*/*/item.rs,src/collections/*/*/item.rs}");
+let svc-impls = select * from tree-nodes where kind = "impl" and glob_any(file, "{**/src/**/service.rs,src/**/service.rs,**/src/**/service/**/*.rs,src/**/service/**/*.rs,**/src/service.rs,src/service.rs,**/src/**/use_case.rs,src/**/use_case.rs,**/src/use_case.rs,src/use_case.rs,**/src/**/collections/*/*/item.rs,src/**/collections/*/*/item.rs,**/src/collections/*/*/item.rs,src/collections/*/*/item.rs}");
 let for-kws = select * from tree-tokens where kind = "for-kw";
 let impl-for = select l."parent" as "id", l."ordinal" as "for_ord" from "syntax-child" as l join for-kws as r on l."child" = r."id";
 let svc-trait-impls = select l."id" as "impl_id", l."file" as "file", r."for_ord" as "for_ord" from svc-impls as l join impl-for as r on l."id" = r."id";
@@ -547,7 +547,7 @@ given.files.'benches/performance.rs' = '''
 use records::commit::interface::CommitServicePort as Commit;
 fn run<T: Commit>(worker: T) { Commit::apply(worker); }
 '''
-then.findings = [{path="src/sink/interface.rs",line=4}]
+then.findings = [{ path = "src/sink/interface.rs", line = 4 }]
 
 [[scenarios]]
 id = "foreign-or-inactive-dispatch"
@@ -571,8 +571,8 @@ fn run(worker: Other) { Foreign::apply(worker); let _unused = Commit::apply; }
 #[cfg(test)] fn helper(worker: One) { Commit::apply(worker); }
 '''
 then.findings = [
-    {path="src/commit/interface.rs",line=1},
-    {path="src/sink/interface.rs",line=1},
+  { path = "src/commit/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 1 },
 ]
 
 [[scenarios]]
@@ -595,7 +595,7 @@ given.files.'benches/performance.rs' = '''
 use local_kit::write::interface::WriteServicePort;
 fn run<T: WriteServicePort>(worker: T) { WriteServicePort::apply(worker); }
 '''
-then.findings = [{path="src/erase/interface.rs",line=1}]
+then.findings = [{ path = "src/erase/interface.rs", line = 1 }]
 
 [[scenarios]]
 id = "shadowed-dispatch"
@@ -620,14 +620,14 @@ fn run(worker: Other) {
 }
 '''
 then.findings = [
-    {path="src/commit/interface.rs",line=1},
-    {path="src/sink/interface.rs",line=1},
+  { path = "src/commit/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 1 },
 ]
 
 [[scenarios]]
 id = "qualified-dispatch-library-and-implementation"
 scenario = "A library override wins over the package name. A namesake implementation in another module cannot supply a delegated route."
-given.include = ["**/Cargo.toml","**/src/**/*.rs","**/benches/**/*.rs"]
+given.include = ["**/Cargo.toml", "**/src/**/*.rs", "**/benches/**/*.rs"]
 given.files.'kit/Cargo.toml' = '''
 [package]
 name = "records"
@@ -656,8 +656,8 @@ use record_store::store::interface::StoreServicePort;
 fn run(worker: Local) { StoreServicePort::apply(worker); }
 '''
 then.findings = [
-    {path="kit/src/sink/interface.rs",line=3},
-    {path="kit/src/other/service.rs",line=2},
+  { path = "kit/src/sink/interface.rs", line = 3 },
+  { path = "kit/src/other/service.rs", line = 2 },
 ]
 
 [[scenarios]]
@@ -697,7 +697,7 @@ impl<W: WriteServicePort, F: FlushServicePort> Replay<W, F> {
     fn run(self) { WriteServicePort::apply(self.0); FlushServicePort::apply(self.1); }
 }
 '''
-then.findings = [{path="src/sink/interface.rs",line=4}]
+then.findings = [{ path = "src/sink/interface.rs", line = 4 }]
 
 [[scenarios]]
 id = "reexport-is-not-a-direct-import"
@@ -720,8 +720,8 @@ use records::CommitServicePort;
 fn run<T: CommitServicePort>(worker: T) { CommitServicePort::apply(worker); }
 '''
 then.findings = [
-    {path="src/commit/interface.rs",line=1},
-    {path="src/sink/interface.rs",line=1},
+  { path = "src/commit/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 1 },
 ]
 
 [[scenarios]]
@@ -767,8 +767,8 @@ fn run<CommitServicePort: Foreign>(worker: CommitServicePort) {
 }
 '''
 then.findings = [
-    {path="src/commit/interface.rs",line=1},
-    {path="src/sink/interface.rs",line=1},
+  { path = "src/commit/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 1 },
 ]
 
 [[scenarios]]
@@ -791,8 +791,8 @@ use records::commit::interface::*;
 fn run<T: CommitServicePort>(worker: T) { CommitServicePort::apply(worker); }
 '''
 then.findings = [
-    {path="src/commit/interface.rs",line=1},
-    {path="src/sink/interface.rs",line=1},
+  { path = "src/commit/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 1 },
 ]
 
 [[scenarios]]
@@ -829,6 +829,24 @@ impl WriteServicePort for Writer {
 '''
 given.files.'benches/performance.rs' = 'fn run(adapter: Writer) { adapter.publish(); }'
 then.findings = [
-    {path="src/second/interface.rs",line=1},
-    {path="src/sink/interface.rs",line=3},
+  { path = "src/second/interface.rs", line = 1 },
+  { path = "src/sink/interface.rs", line = 3 },
 ]
+
+[[scenarios]]
+id = "private-operation-groups"
+scenario = "Follow a benchmark through a service's private operation group. A disconnected operation still needs a caller."
+given.files.'src/ledger/interface.rs' = 'pub trait LedgerServicePort { fn run(&self); fn unused(&self); }'
+given.files.'src/ledger/service.rs' = 'mod posting; struct LedgerService;'
+given.files.'src/ledger/service/posting.rs' = '''
+use super::LedgerService;
+use crate::ledger::interface::LedgerServicePort;
+impl LedgerServicePort for LedgerService {
+    fn run(&self) { self.save(); }
+    fn unused(&self) {}
+}
+'''
+given.files.'src/store/interface.rs' = 'pub trait StoreServicePort { fn save(&self); }'
+given.files.'src/store/service.rs' = 'impl StoreServicePort for LedgerService { fn save(&self) {} }'
+given.files.'benches/performance.rs' = 'fn run(service: LedgerService) { service.run(); }'
+then.findings = [{ path = "src/ledger/interface.rs", line = 1 }]

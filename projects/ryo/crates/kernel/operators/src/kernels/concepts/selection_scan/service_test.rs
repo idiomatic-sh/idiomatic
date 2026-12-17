@@ -110,13 +110,15 @@ where
         phase: PairPhase::CrossFile,
         reaches: [KeyReach::EveryPiece; 2],
     };
+    let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let state = &mut work.worker.frame_mut().scratch;
     let scratch = SelectScratch::from(&mut *state);
 
     let service = B::Scan::from((
         policy,
-        crate::kernels::concepts::selection_paths::factory::new(
+        crate::kernels::concepts::selection_paths::service_test::open(
+            &paths_policy,
             &worker,
             policy,
             readers.as_slice(),
@@ -134,7 +136,8 @@ where
     let empty_scratch = SelectScratch::from(&mut *state);
     let empty_scan = B::Scan::from((
         policy,
-        crate::kernels::concepts::selection_paths::factory::new(
+        crate::kernels::concepts::selection_paths::service_test::open(
+            &paths_policy,
             &worker,
             policy,
             empty_readers.as_slice(),
@@ -167,6 +170,7 @@ where
     };
     let shape = test_dispatch::numeric_shape(1);
     let table = TestTable::from_rows(&shape, &[&[8], &[2], &[8]]);
+    let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let state = &mut work.worker.frame_mut().scratch;
     // A second, nonempty source must dispatch to the selected pair worker.
@@ -199,7 +203,8 @@ where
     ] {
         paired.multiplicity = multiplicity;
         let mut joined = TestWriter::new(&test_dispatch::numeric_shape(2));
-        let paths = crate::kernels::concepts::selection_paths::factory::new(
+        let paths = crate::kernels::concepts::selection_paths::service_test::open(
+            &paths_policy,
             &worker,
             policy,
             &pair,
@@ -326,6 +331,7 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     let [mut output, mut skipped] = [(); 2].map(|()| TestWriter::new(&shape));
     let mut refused = TestWriter::new(&test_dispatch::numeric_shape(2));
     let kit = Recorder::default();
+    let paths_policy = crate::kernels::concepts::selection_paths::factory::new(Off);
     let worker = crate::test_kernels::worker(ryo_symbols::factory::new(Off), Off);
     let service = super::factory::new(
         ScanRecorder {
@@ -356,7 +362,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
     check_scans(
         crate::test_kernels::selection(
             &service,
-            crate::kernels::concepts::selection_paths::factory::new(
+            crate::kernels::concepts::selection_paths::service_test::open(
+                &paths_policy,
                 &worker,
                 &service,
                 &readers,
@@ -367,7 +374,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
         ),
         crate::test_kernels::selection(
             &service,
-            crate::kernels::concepts::selection_paths::factory::new(
+            crate::kernels::concepts::selection_paths::service_test::open(
+                &paths_policy,
                 &worker,
                 &service,
                 &readers,
@@ -378,7 +386,8 @@ fn missing_second_projection_discards_the_first_value_and_empty_input_skips_scan
         ),
         crate::test_kernels::selection(
             &service,
-            crate::kernels::concepts::selection_paths::factory::new(
+            crate::kernels::concepts::selection_paths::service_test::open(
+                &paths_policy,
                 &worker,
                 &service,
                 &pair,

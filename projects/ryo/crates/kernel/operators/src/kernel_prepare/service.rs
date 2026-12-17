@@ -1,6 +1,6 @@
 //! Route each operation to its selected binder and executor.
 use super::interface::{KernelPrepareServicePort, OperatorShapeServicePort};
-use crate::active_kernel::interface::ActiveKernelServicePort;
+use crate::active_kernel::interface::ActiveKernelSessionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::types::PreparedStep;
@@ -197,7 +197,7 @@ impl<'a, K, X, I, Owner: AsRef<Routes<K, X, I>>, D, P, R, Store: Tables + 'a>
     }
 }
 
-impl<'a, S, K, X, I, D, P, R> ActiveKernelServicePort<'a, S>
+impl<'a, S, K, X, I, D, P, R> ActiveKernelSessionServicePort<'a, S>
     for KernelPrepareService<&'a Routes<K, X, I>, DispatchFrame<'a, D, S, P, R>>
 where
     S: Tables + 'a,

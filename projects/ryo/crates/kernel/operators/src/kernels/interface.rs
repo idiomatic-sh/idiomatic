@@ -1,6 +1,6 @@
 //! A kernel worker binds recipes and constructs the corresponding execution.
 use super::types::KernelRun;
-use crate::active_kernel::interface::ActiveKernelServicePort;
+use crate::active_kernel::interface::ActiveKernelSessionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
@@ -67,7 +67,7 @@ pub trait KernelsServicePort<S: WorkerTablesServicePort>:
     /// std::mem::swap(loan.0, other);
     /// # }
     /// ```
-    type Active<'a, D, P, R>: ActiveKernelServicePort<'a, S>
+    type Active<'a, D, P, R>: ActiveKernelSessionServicePort<'a, S>
         + From<(
             &'a Self,
             &'a D,

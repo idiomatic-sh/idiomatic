@@ -1,10 +1,8 @@
 //! Restore original ordered cells and execute the actual public evaluation services.
 use crate::builder;
-use crate::builder::{Context, Inputs, Work};
+use crate::builder::Work;
 use crate::tables::{Store, TestTable};
 use instrumentation::{Instruments, Off};
-use op::prepare::interface::PrepareServicePort as _;
-use op::prepare::types::PlanInput::Node;
 use ryo_operators as op;
 use ryo_operators::compare::types::Comparator;
 use ryo_operators::compare::types::ExpressionColumn;
@@ -16,31 +14,18 @@ use ryo_operators::compare::types::SourceAlias;
 use ryo_operators::compare::types::WholeNumber;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernels::interface::KernelsServicePort;
-use ryo_operators::operands::types::CountMark;
-use ryo_operators::operands::types::ProbeMark;
-use ryo_operators::operands::types::RowCondition;
 use ryo_operators::operands::types::SelectItem;
-use ryo_operators::operands::types::SelectedColumns;
 use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::operator_catalog::types::AntijoinArguments;
 use ryo_operators::operator_catalog::types::OperatorCall;
-use ryo_operators::operator_catalog::types::OrderArguments;
 use ryo_operators::operator_catalog::types::ProjectArguments;
-use ryo_operators::operator_catalog::types::SelectArguments;
 use ryo_operators::operator_catalog::types::UnionArguments;
 use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
-use ryo_operators::prepare::types::LogicalNode;
-use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
-use ryo_operators::prepare::types::PlanInputList;
-use ryo_operators::prepare::types::StepScope;
 use ryo_operators::run::interface::RunServicePort;
-use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::scalar_selection::interface::ScalarSelectionServicePort;
 use ryo_operators::stops::interface::StopsServicePort;
-use ryo_relations::catalog::types::Relation;
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, RecordingKit, ReplayError,
 };
@@ -51,7 +36,6 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, ShapeColumn};
 use ryo_tree::tree_read::interface::TreeReadServicePort;
-use std::collections::BTreeMap;
 use std::fmt::{Debug, Display};
 
 /// Inputs recorded at the original projection callback.
@@ -685,126 +669,6 @@ pub(crate) fn whole_expr(value: i64) -> PlanExpression {
     PlanExpression::Number(PlanNumber::Whole(WholeNumber::from(value)))
 }
 
-/// Tables and symbol order from the seeded partition reference case.
-#[derive(serde::Deserialize)]
-pub(crate) struct PartitionInput {
-    /// Heavy side of the join.
-    data: CapturedTable,
-    /// Small set of group keys.
-    driver: CapturedTable,
-    /// Original dictionary encounter order.
-    symbols: Vec<String>,
-}
-
-/// Select all columns from one filtered input.
-fn partition_filter(column: &str, comparator: Comparator, value: i64) -> OperatorCall {
-    OperatorCall::Select(SelectArguments {
-        sources: vec![op::operands::types::SelectSource {
-            step: 0.into(),
-            alias: SourceAlias::Unwritten,
-        }],
-        columns: SelectedColumns::All,
-        condition: RowCondition::Tested(
-            cmp_expr(
-                comparator,
-                col_expr(SourceAlias::Unwritten, column),
-                whole_expr(value),
-            )
-            .into(),
-        ),
-        probe: ProbeMark::Unmarked,
-        count: CountMark::Unmarked,
-    })
-}
-
-/// Project the matching group's ordered rows from the restricted side.
-fn partition_join() -> OperatorCall {
-    let driver = SourceAlias::Written("d".to_owned().into());
-    let heavy = SourceAlias::Written("h".to_owned().into());
-    OperatorCall::Select(SelectArguments {
-        sources: vec![
-            op::operands::types::SelectSource {
-                step: 0.into(),
-                alias: driver.clone(),
-            },
-            op::operands::types::SelectSource {
-                step: 1.into(),
-                alias: heavy.clone(),
-            },
-        ],
-        columns: SelectedColumns::Items(
-            vec![
-                select_item(driver.clone(), "grp", "grp"),
-                select_item(heavy.clone(), "val", "val"),
-                select_item(heavy.clone(), "rk", "rk"),
-                select_item(heavy.clone(), "st", "st"),
-            ]
-            .into(),
-        ),
-        condition: RowCondition::Tested(
-            cmp_expr(
-                Comparator::Equal,
-                col_expr(driver, "grp"),
-                col_expr(heavy, "grp"),
-            )
-            .into(),
-        ),
-        probe: ProbeMark::Unmarked,
-        count: CountMark::Unmarked,
-    })
-}
-
-/// Rebuild the emitted seventeen-node graph using the original catalog slots.
-fn partition_steps(
-    data: PlanInput<'static>,
-    driver: PlanInput<'static>,
-) -> Vec<(OperatorCall, Vec<PlanInput<'static>>)> {
-    let mut steps = vec![
-        (
-            partition_filter("val", Comparator::GreaterOrEqual, 0),
-            vec![data],
-        ),
-        (
-            partition_filter("val", Comparator::Equal, 4),
-            vec![Node(0.into())],
-        ),
-    ];
-    for index in 2_u32..14 {
-        let previous = if index == 2 { 0 } else { index - 1 };
-        let keys = vec!["grp".to_owned().into(), "val".to_owned().into()];
-        steps.push((
-            OperatorCall::Antijoin(AntijoinArguments {
-                left: 0.into(),
-                right: 1.into(),
-                left_on: keys.clone(),
-                right_on: keys,
-            }),
-            vec![Node(previous.into()), Node(1.into())],
-        ));
-    }
-    steps.push((
-        OperatorCall::Order(OrderArguments {
-            from: 0.into(),
-            keys: vec!["grp".to_owned().into()],
-            by: vec![op::operands::types::OrderComparison {
-                column: "val".to_owned().into(),
-                kind: op::operands::types::OrderKind::Number,
-                direction: op::operands::types::SortDirection::Ascending,
-            }],
-            position: "pos".to_owned().into(),
-            rank: "rk".to_owned().into(),
-            step: "st".to_owned().into(),
-        }),
-        vec![Node(13.into())],
-    ));
-    steps.push((
-        partition_filter("grp", Comparator::GreaterOrEqual, 0),
-        vec![driver],
-    ));
-    steps.push((partition_join(), vec![Node(15.into()), Node(14.into())]));
-    steps
-}
-
 /// Select the production graph associated with the recorded inputs.
 #[derive(Clone, Copy)]
 pub(crate) enum PartitionGraph {
@@ -812,117 +676,6 @@ pub(crate) enum PartitionGraph {
     Ordered,
     /// A driver probes the result of a second difference.
     Nested,
-}
-
-/// Restrict a nested relation difference to the three keys in the driver.
-fn nested_steps(
-    data: PlanInput<'static>,
-    driver: PlanInput<'static>,
-) -> Vec<(OperatorCall, Vec<PlanInput<'static>>)> {
-    let anti = || {
-        OperatorCall::Antijoin(AntijoinArguments {
-            left: 0.into(),
-            right: 1.into(),
-            left_on: vec!["grp".to_owned().into()],
-            right_on: vec!["grp".to_owned().into()],
-        })
-    };
-    vec![
-        (partition_filter("val", Comparator::Equal, 4), vec![data]),
-        (anti(), vec![data, Node(0.into())]),
-        (anti(), vec![driver, Node(1.into())]),
-    ]
-}
-
-/// Restore and bind all supplied relations before the measured probe.
-pub(crate) fn partition_work<Tree, Words, K, D, G>(
-    file_tree: (Tree, Services<K, D, G>),
-    dictionaries: Words,
-    input: PartitionInput,
-    scenario: PartitionGraph,
-    kit: impl Instruments,
-) -> Result<Work<Tree, Words, D>, ReplayError>
-where
-    K: KernelPrepareServicePort,
-    G: LogicalProgramServicePort,
-    D: RunServicePort<Store>,
-    Tree: TreeReadServicePort,
-    Words: InternServicePort,
-{
-    let (data_shape, data) = input.data.to_table()?;
-    let (driver_shape, driver) = input.driver.to_table()?;
-    let catalog = |index: u32, slot: usize| PlanInput::Catalog {
-        input: index.into(),
-        relation: Relation::SyntaxTree,
-        slot: slot.into(),
-    };
-    let data_input = catalog(0, 0);
-    let driver_input = catalog(2, 2);
-    let steps = match scenario {
-        PartitionGraph::Ordered => partition_steps(data_input, driver_input),
-        PartitionGraph::Nested => nested_steps(data_input, driver_input),
-    };
-    let builder = &file_tree.1.builder;
-    let mut graph = LogicalProgram::default();
-    builder.input(&mut graph, data_input, data_shape.clone());
-    builder.input(&mut graph, driver_input, driver_shape);
-    let node = steps
-        .iter()
-        .map(|(call, inputs)| {
-            builder.node(
-                &mut graph,
-                LogicalNode {
-                    call,
-                    inputs: PlanInputList(inputs),
-                    scope: StepScope::PerFile,
-                },
-            )
-        })
-        .last()
-        .ok_or_else(|| err("missing partition output"))?;
-    builder.emit(&mut graph, 0.into(), node, 0.into());
-    let mut dictionary = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    for symbol in input.symbols {
-        let _word = dictionaries.intern(&mut dictionary, symbol.as_bytes().into());
-    }
-    let (
-        file_tree,
-        Services {
-            kernels, worker, ..
-        },
-    ) = file_tree;
-    let plan = builder::planner(
-        kernels,
-        dictionaries.clone(),
-        builder::relation_catalog(kit.clone()),
-        builder::prefix_compiler(dictionaries.clone(), kit.clone()),
-        kit,
-    )
-    .prepare(&graph, &[], &mut dictionary)
-    .map_err(err)?;
-    Ok(Work {
-        worker,
-        plan,
-        input: Inputs {
-            tables: vec![data, TestTable::from_rows(&data_shape, &[]), driver],
-            hosted: Vec::new(),
-            closed: false,
-            file: 0.into(),
-            fail_next_fill: false,
-            tree: file_tree,
-            grammar_kinds: TestTable::vocabulary([]),
-            grammar_fields: TestTable::vocabulary([]),
-            text_policy: Vec::new(),
-            extent: NativeExtent::Filled,
-        },
-        context: Context {
-            dictionaries,
-            dictionary,
-            bytes: b"fixture text".to_vec(),
-            rendered: BTreeMap::new(),
-        },
-        node,
-    })
 }
 
 impl<Owner: ?Sized> Counterexample<Owner> for Oracle {

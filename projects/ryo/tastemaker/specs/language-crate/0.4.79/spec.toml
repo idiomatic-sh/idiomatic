@@ -502,8 +502,8 @@ fn succeeds() {
 then.only = ["idiomatic.arch/service-contract-test", "idiomatic.arch/component-unit"]
 
 [[scenarios]]
-id = "vocabulary-self-comparison"
-scenario = "A self-comparison in the service test cannot establish behavior."
+id = "disconnected-checker"
+scenario = "A unit runner must also invoke the service checker."
 given.files.'adapters/demo/src/domain/nodes/service.rs' = '''
 pub(crate) struct NodesService<I>(I);
 impl<I: Instruments> NodesServicePort for NodesService<I> {
@@ -511,10 +511,9 @@ impl<I: Instruments> NodesServicePort for NodesService<I> {
 }
 '''
 given.files.'adapters/demo/src/domain/nodes/service_test.rs' = '''
-fn check(service: &impl NodesServicePort) { assert_eq!(service.classify(0), service.classify(0)); }
+fn check(service: &impl NodesServicePort) { assert!(service.classify(0)); }
 #[test]
 fn succeeds() {
-    check(&super::factory::new(instrumentation::Off));
     run(CASES, Word::Succeeds, subject);
 }
 '''
@@ -595,5 +594,4 @@ fn succeeds() {
 then.only = ["idiomatic.arch/service-contract-test", "idiomatic.arch/component-unit"]
 then.findings = [
   { rule = "idiomatic.arch/component-unit", path = "adapters/demo/src/domain/nodes/service.rs" },
-  { rule = "idiomatic.arch/service-contract-test", path = "adapters/demo/src/domain/nodes/service.rs" },
 ]

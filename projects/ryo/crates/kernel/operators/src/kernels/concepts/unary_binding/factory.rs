@@ -11,21 +11,28 @@ use instrumentation::Instruments;
 use ryo_symbols::intern::interface::InternServicePort;
 
 /// Configure single-source operations for the worker.
-pub fn new<I, W, D, O>(
+pub fn new<I, W, D, O, Groups, Graph>(
     kit: I,
     words: W,
-    groups: impl RowGroupsServicePort + ProjectionBinding + Clone + Send + Sync,
-    graph: impl GraphIndexBindingServicePort + Clone + Send + Sync,
+    groups: Groups,
+    graph: Graph,
     dictionary: D,
     occurrences: O,
-) -> impl UnaryBindingServicePort<Dictionary = D, Occurrences = O, Kit = I>
-+ BindingWordsServicePort<Words = W>
+) -> impl UnaryBindingServicePort<
+    Dictionary = D,
+    Occurrences = O,
+    Kit = I,
+    Groups = Groups,
+    Graph = Graph,
+> + BindingWordsServicePort<Words = W>
 + Clone
 + Send
 + Sync
 where
     I: Instruments,
     W: InternServicePort,
+    Groups: RowGroupsServicePort + ProjectionBinding + Clone + Send + Sync,
+    Graph: GraphIndexBindingServicePort + Clone + Send + Sync,
     D: CaptureDictionary + Clone + Send + Sync,
     O: OccurrenceSink + Clone + Send + Sync,
 {

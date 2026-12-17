@@ -29,7 +29,7 @@ fn output_slot_is_shared_across_loans() {
     let slots = [const { OnceCell::new() }; 2];
     let mut frame = super::super::evaluation(&mut work, &slots);
     check(
-        &mut super::super::super::factory::new(&owner, &mut frame),
+        &mut super::super::super::interface_test::open(&owner, &mut frame),
         &owner,
         &recipe,
     );

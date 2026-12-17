@@ -1,4 +1,4 @@
-//! A single-use seeded projection.
+//! Projection over a seeded graph.
 use crate::operator_catalog::concepts::select_execution::schema::SeedProjection;
 use crate::operator_catalog::errors::OperatorFault;
 /// One projection over a driver and a previously indexed graph.

@@ -110,7 +110,8 @@ counts = {}
 [[points]]
 operation = "policy.ordered"
 point = "operators.policy.writers"
-calls = 4
+# Three projections, one restricted probe and one unary output.
+calls = 5
 counts = {}
 
 [[points]]

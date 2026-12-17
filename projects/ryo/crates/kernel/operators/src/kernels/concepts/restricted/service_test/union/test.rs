@@ -20,12 +20,14 @@ fn restricted_union_deduplicates_overlap_and_keeps_the_second_input() {
     let shape = test_operations::schema();
     let left = TestTable::from_rows(&shape, &[FIRST, SECOND]);
     let right = TestTable::from_rows(&shape, &[SECOND, THIRD]);
-    check(&mut super::super::super::factory::new(
-        &Off,
-        &owner,
-        &mut buffers,
-        &[left.reader(), right.reader()],
-    ));
+    check(
+        &mut crate::kernels::concepts::restricted::service_test::open(
+            &crate::kernels::concepts::restricted::factory::new(Off),
+            &owner,
+            &mut buffers,
+            &[left.reader(), right.reader()],
+        ),
+    );
     assert_eq!(u64::from(buffers.scratch.counts.step_runs), 1);
 }
 

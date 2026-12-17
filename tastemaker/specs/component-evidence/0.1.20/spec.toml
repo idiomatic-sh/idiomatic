@@ -3,7 +3,7 @@ why = "Use the same set of roles for both checks. A sibling's test, an unrelated
 closed = false
 rules = [
   { rule = "idiomatic.arch/component-unit@0.1.2", include = ["src/**/*.rs"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "Every executable role owns a unit test." },
-  { rule = "idiomatic.arch/service-contract-test@0.1.19", include = ["src/**/*.rs"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "Every supplied service runs the same checker through its production contract." },
+  { rule = "idiomatic.arch/service-contract-test@0.1.19", include = ["src/**/*.rs"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "An active service test calls the shared checker with a subject." },
   { rule = "idiomatic.arch/component-replay@0.1.1", include = ["src/**/*.rs", "tests/fixtures/**/case.toml"], exclude = ["src/**/fixtures/**"], params = { roles = { param = "roles" }, declarations = { param = "declarations" } }, description = "Each executable role has an independent replay operation." },
   { rule = "idiomatic.arch/replay-expected-outputs@0.1.0", include = ["tests/fixtures/**/case.toml"], description = "Require pinned answers and named comparisons." },
 ]
@@ -32,25 +32,10 @@ then.findings = [
 ]
 
 [[scenarios]]
-id = "method-named-answer"
-scenario = "A matching local fixture name remains independent. An alias of a service result does not."
+id = "disconnected"
+scenario = "Having a unit test and invoking the service checker are separate obligations."
 given.params = { roles = ["**/service.rs"], declarations = [], proofs = [] }
-given.files.'src/scan/service.rs' = 'impl ScanServicePort for ScanService { fn operator(&self, at: u8) -> Option<Row> { Some(Row { at }) } }'
-given.files.'src/scan/service_test.rs' = '''
-#[test] fn looks_up() { check(&super::factory::new(kit)); }
-fn check(service: &impl ScanServicePort) {
-    let operator = Some(Row { at: 5 });
-    assert_eq!(service.operator(5), operator);
-}
-'''
-given.files.'src/lookup/service.rs' = 'impl LookupServicePort for LookupService { fn operator(&self, at: u8) -> Option<Row> { Some(Row { at }) } }'
-given.files.'src/lookup/service_test.rs' = '''
-#[test] fn looks_up() { check(&super::factory::new(kit)); }
-fn check(service: &impl LookupServicePort) {
-    let observed = service.operator(5);
-    let operator = observed;
-    assert_eq!(service.operator(5), operator);
-}
-'''
-then.only = ["idiomatic.arch/service-contract-test"]
-then.findings = [{ rule = "idiomatic.arch/service-contract-test", path = "src/lookup/service.rs" }]
+given.files.'src/scan/service.rs' = 'struct ScanService;'
+given.files.'src/scan/service_test.rs' = '#[test] fn scans() { run(); }'
+then.only = ["idiomatic.arch/component-unit", "idiomatic.arch/service-contract-test"]
+then.findings = [{ rule = "idiomatic.arch/service-contract-test", path = "src/scan/service.rs" }]

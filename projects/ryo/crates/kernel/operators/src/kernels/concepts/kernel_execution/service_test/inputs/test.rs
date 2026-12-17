@@ -21,7 +21,7 @@ fn count_once_and_consume_once() {
         service_test::worker(ryo_symbols::factory::new(Off), observed.0.clone())
     };
     check(
-        &mut super::super::super::factory::new(&recorded_worker(&probes), &mut frame),
+        &mut super::super::super::interface_test::open(&recorded_worker(&probes), &mut frame),
         &probes,
     );
 }
