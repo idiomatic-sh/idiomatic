@@ -1,0 +1,267 @@
+description = "Shared service obligations for every Ryo crate."
+why = "Dependency inversion (DIP) gives every consumer a contract, including nested services. With dependency injection (DI), the composition root supplies a configured implementation. Changing that implementation should leave the consumer unchanged. Select roles by their production path so that adding a component also adds its checks."
+closed = false
+params = { declarations = { type = "set<string>", description = "Data collections with their own declaration rule." }, proofs = { type = "list<table>", description = "Collection and vocabulary role proofs mandated by the crate design." } }
+specs = [
+  { spec = "idiomatic.arch/component-evidence@0.1.20", include = ["."], params = { roles = ["**/service.rs", "**/collections/**/item.rs", "**/adapter.rs", "**/use_case.rs", "**/command.rs", "resources/**/entry.rs"], declarations = { param = "declarations" }, proofs = { param = "proofs" } }, description = "One selection of executable roles drives both unit and replay requirements for every crate." },
+]
+templates = [
+  { template = "replay-case", file = "tests/fixtures/{*case}/case.toml", count = { min = 0 }, description = "Capture the crate-owned input, independently recorded output and selectors for each replayed component." },
+]
+rules = [
+  { rule = "idiomatic.arch/port-contract-test@0.2.0", include = ["src/outbound/*/fixtures/fake.rs", "src/outbound/*/fixtures/fake_test.rs"], description = "Every port fake must exercise the same checker as the production adapters." },
+  { rule = "replay-case-slots", include = [{ placed-by = "replay-case" }], description = "Fill each capture slot from the real workload and its independent reference." },
+  { rule = "idiomatic.arch/constructor-uses-inputs@0.1.2", include = ["src/**/service.rs", "src/**/adapter.rs", "src/**/use_case.rs", "src/**/collections/**/item.rs", "src/**/factory.rs"], exclude = ["src/**/fixtures/**"], description = "Each constructed component uses the inputs its constructor requires." },
+  { rule = "idiomatic.arch/component-construction-at-root@0.2.4", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/*_test/**", "**/test.rs", "**/fixtures.rs", "**/fixtures/**", "**/cases.rs", "**/acceptance.rs"], description = "Only the component factory constructs its own implementation. Public factories and edge composition call factories. Includes the crate library root." },
+  { rule = "idiomatic.arch/concrete-service-implementation@0.1.2", include = ["src/**/*.rs"], exclude = ["src/**/fixtures.rs", "src/**/fixtures/**", "src/**/*_test.rs", "src/**/*_test/**", "src/**/test.rs", "src/**/test/**", "src/**/tests.rs", "src/**/tests/**", "src/**/cases.rs", "src/**/acceptance.rs", "src/**/benches/**"], description = "Each service.rs owns a concrete service. Every production service implements a ServicePort with methods." },
+  { rule = "idiomatic.arch/service-operations-on-traits@0.1.0", include = ["src/**/service.rs"], exclude = ["src/**/fixtures/**"], description = "Expose operations through the contract. Keep free helpers private." },
+  { rule = "idiomatic.ryo/service-takes-instruments@0.1.3", include = ["src/**/service.rs"], exclude = ["src/**/fixtures/**"], description = "Every production constructor in a service role must accept the selected instruments, including nested services." },
+  { rule = "idiomatic.ryo/service-constructor-kit@0.1.0", include = ["src/**/service.rs"], exclude = ["src/**/fixtures/**"], description = "Construct measured services with the selected instruments." },
+]
+
+[given]
+params = { declarations = [], proofs = [] }
+
+[[scenarios]]
+id = "nested"
+scenario = "A nested service with only a free function fails both ownership checks."
+given.files.'src/scan/concepts/inner/service.rs' = 'pub fn compute() {}'
+given.files.'src/scan/concepts/inner/types.rs' = 'pub struct Data;'
+given.files.'src/scan/fixtures/service.rs' = 'pub fn make() {}'
+then.findings = [
+  { rule = "idiomatic.arch/component-unit", path = "src/scan/concepts/inner/service.rs" },
+  { rule = "idiomatic.arch/component-replay", path = "src/scan/concepts/inner/service.rs" },
+  { rule = "idiomatic.arch/concrete-service-implementation", path = "src/scan/concepts/inner/service.rs", line = 1 },
+  { rule = "idiomatic.arch/service-operations-on-traits", path = "src/scan/concepts/inner/service.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "owned"
+scenario = "The service receives its kit once and keeps helpers private."
+given.files.'src/inbound/readers/operation/service.rs' = '''
+use super::interface::ReadServicePort;
+use instrumentation::Instruments;
+pub struct ReadService<I>(I);
+impl<I: Instruments> ReadService<I> {
+    pub fn new(kit: I) -> Self { Self(kit) }
+}
+impl<I: Instruments> ReadServicePort for ReadService<I> {
+    fn read(&self, input: &str) -> usize {
+        self.0.measure("read".into(), || compute(input))
+    }
+}
+fn compute(input: &str) -> usize { input.trim().len() }
+'''
+given.files.'src/inbound/readers/operation/interface.rs' = '''
+pub trait ReadServicePort { fn read(&self, input: &str) -> usize; }
+'''
+
+given.files.'src/inbound/readers/operation/service_test.rs' = '''
+use super::interface::ReadServicePort;
+#[test]
+fn read_length() { check(&super::factory::new(instrumentation::Off)); }
+fn check(service: &impl ReadServicePort) {
+    assert_eq!(service.read(" abc "), 3);
+}
+'''
+given.files.'tests/fixtures/read/case.toml' = '''
+[components]
+read = "src/inbound/readers/operation/service.rs"
+[operations]
+read = 1
+[expected_outputs]
+read = ["length"]
+[[files]]
+path = "length.txt"
+roles = ["expected"]
+sha256 = "4e07408562bedb8b60ce05c1decfe3ad16b72230967de01f640b7e4729b49fce"
+'''
+given.files.'tests/fixtures/read/length.txt' = '3'
+
+[[scenarios]]
+id = "missing-kit"
+scenario = "A concrete nested service cannot evade injection by omitting a constructor."
+given.files.'src/domain/scan/concepts/worker/service.rs' = '''
+pub struct ScanService;
+impl ScanServicePort for ScanService { fn run(&self) {} }
+'''
+then.findings = [
+  { rule = "idiomatic.arch/component-unit", path = "src/domain/scan/concepts/worker/service.rs" },
+  { rule = "idiomatic.arch/component-replay", path = "src/domain/scan/concepts/worker/service.rs" },
+  { rule = "idiomatic.ryo/service-constructor-kit", path = "src/domain/scan/concepts/worker/service.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "hardwired-child"
+scenario = "Even a correctly typed kit cannot authorize an operation to select the concrete child."
+given.files."src/domain/read/impls.rs" = "pub struct ReadService<I>(I); impl<I: Instruments> ReadService<I> { pub fn new(kit: I) -> Self { Self(kit) } } impl<I: Instruments> ReadServicePort for ReadService<I> { fn read(&self) {} }"
+given.files.'src/domain/scan/service.rs' = '''
+pub struct ScanService<I>(I);
+impl<I: Instruments> ScanService<I> {
+    pub fn new(kit: I) -> Self { Self(kit) }
+}
+impl<I: Instruments> ScanServicePort for ScanService<I> {
+    fn run(&self) { ReadService::new(self.0.clone()).read(); }
+}
+'''
+given.files.'benchmarks/provider/bench.rs' = 'fn bench() { ScanService::new(kit); }'
+given.files.'src/resources/query/run/composition.rs' = 'fn build() { ScanService::new(kit); }'
+then.findings = [
+  { rule = "idiomatic.arch/component-unit", path = "src/domain/scan/service.rs" },
+  { rule = "idiomatic.arch/component-replay", path = "src/domain/scan/service.rs" },
+  { rule = "idiomatic.arch/component-construction-at-root", path = "src/domain/scan/service.rs", line = 6 },
+  { rule = "idiomatic.arch/component-construction-at-root", path = "src/resources/query/run/composition.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "unused-kit"
+scenario = "A typed constructor cannot discard its only worker kit."
+given.files.'src/domain/scan/service.rs' = '''
+struct ScanService;
+impl ScanService { fn new<I: Instruments>(_kit: I) -> Self { Self } }
+impl ScanServicePort for ScanService { fn run(&self) {} }
+'''
+then.findings = [
+  { rule = "idiomatic.arch/component-unit", path = "src/domain/scan/service.rs" },
+  { rule = "idiomatic.arch/component-replay", path = "src/domain/scan/service.rs" },
+  { rule = "idiomatic.arch/constructor-uses-inputs", path = "src/domain/scan/service.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "services-in-other-modules"
+scenario = "Production roles apply equally at the crate root, in composition and in nested modules. Exclude test and fixture support."
+given.files.'src/lib.rs' = 'pub struct ChartService;'
+given.files.'src/upload/composition.rs' = 'struct ExportService; impl ExportUseCase for ExportService { fn run(&self) {} }'
+given.files.'src/upload/filters.rs' = 'pub struct FilterService;'
+given.files.'src/upload/behavior.rs' = 'impl FilterServicePort for super::filters::FilterService { fn filter(&self) {} }'
+given.files.'src/upload/fixtures.rs' = 'struct FakeService;'
+given.files.'src/upload/fixtures/peer.rs' = 'struct PeerService;'
+given.files.'src/upload/tests/driver.rs' = 'struct DriverService;'
+given.files.'src/upload/filters_test.rs' = 'struct StubService;'
+then.only = ["idiomatic.arch/concrete-service-implementation"]
+then.findings = [
+  { rule = "idiomatic.arch/concrete-service-implementation", path = "src/lib.rs", line = 1 },
+  { rule = "idiomatic.arch/concrete-service-implementation", path = "src/upload/composition.rs", line = 1 },
+]
+
+
+[[scenarios]]
+id = "unplaced-factory"
+scenario = "An ordinary file receives no binding privilege from its path or the name of its function."
+given.files.'src/outbound/reader/adapter.rs' = 'pub struct ReaderLocalAdapter; impl ReaderPort for ReaderLocalAdapter { fn read(&self) {} }'
+given.files.'src/outbound/reader/factory.rs' = 'fn local() { ReaderLocalAdapter::open(); }'
+then.only = ["idiomatic.arch/component-construction-at-root"]
+then.findings = [{ rule = "idiomatic.arch/component-construction-at-root", path = "src/outbound/reader/factory.rs", line = 1 }]
+
+[[scenarios]]
+id = "component-ownership"
+scenario = "The public factory wires through a component constructor. A sibling implementation cannot be selected directly from either factory."
+given.files.'src/lookup/service.rs' = '''
+pub(super) struct LookupService(Kit);
+impl LookupServicePort for LookupService { fn run(&self) {} }
+'''
+given.files.'src/fetch/service.rs' = '''
+pub(super) struct FetchService(Kit);
+impl FetchServicePort for FetchService { fn run(&self) {} }
+'''
+given.files.'src/lookup/factory.rs' = '''
+pub(crate) fn new(kit: Kit) -> impl LookupServicePort {
+    let bad = crate::fetch::service::FetchService::new(kit);
+    super::service::LookupService::new(kit)
+}
+'''
+given.files.'src/factory.rs' = '''
+pub fn new(kit: Kit) -> impl LookupServicePort {
+    let bad = crate::lookup::service::LookupService::new(kit);
+    crate::lookup::factory::new(kit)
+}
+'''
+then.only = ["idiomatic.arch/component-construction-at-root"]
+then.findings = [
+  { rule = "idiomatic.arch/component-construction-at-root", path = "src/lookup/factory.rs", line = 2 },
+  { rule = "idiomatic.arch/component-construction-at-root", path = "src/factory.rs", line = 2 },
+]
+
+[[scenarios]]
+id = "discarded-factory-input"
+scenario = "The crate factory and a nested factory cannot discard caller-selected dependencies."
+given.files.'src/factory.rs' = 'pub fn new(service: impl SyncServicePort) -> impl RunUseCase { hidden_default() }'
+given.files.'src/domain/scan/factory.rs' = 'pub(crate) fn new(client: impl ReadOutboundPort) -> impl ScanServicePort { drop(client); local() }'
+then.only = ["idiomatic.arch/constructor-uses-inputs"]
+then.findings = [
+  { rule = "idiomatic.arch/constructor-uses-inputs", path = "src/factory.rs", line = 1 },
+  { rule = "idiomatic.arch/constructor-uses-inputs", path = "src/domain/scan/factory.rs", line = 1 },
+]
+
+[[scenarios]]
+id = "unfinished-replay-case"
+scenario = "The scaffold identifies each field the capture producer must supply, including operation names and expected comparisons."
+given.files.'tests/fixtures/port/anchor/case.toml' = '''
+corpus_revision = "TM: pin the input revision"
+engine_revision = "TM: pin the recording engine revision"
+
+[[files]]
+path = "TM: input path relative to this manifest"
+roles = ["input"]
+sha256 = "TM: SHA-256 of the input bytes"
+
+[[files]]
+path = "TM: independently recorded output path"
+roles = ["expected"]
+sha256 = "TM: SHA-256 of the expected bytes"
+
+# Use the same measured operation name in every section.
+[components]
+"TM: operation" = "TM: production source relative to the crate root"
+
+[operations]
+"TM: operation" = "TM: positive integer operation count"
+
+[[points]]
+operation = "TM: operation"
+point = "TM: production instrumentation point"
+calls = "TM: integer call count"
+counts = {}
+
+[expected_outputs]
+"TM: operation" = ["TM: comparison name used by the verifier"]
+'''
+then.only = ["replay-case-slots"]
+then.findings = [
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 1 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 2 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 5 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 7 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 10 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 12 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 16 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 16 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 19 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 19 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 22 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 23 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 24 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 28 },
+  { rule = "replay-case-slots", path = "tests/fixtures/port/anchor/case.toml", line = 28 },
+]
+
+[[scenarios]]
+id = "port-fake"
+scenario = "A new fake owes an independent shared test even when no adapter changes."
+given.files.'src/outbound/files/fixtures/fake.rs' = 'struct FilesFake;'
+then.findings = [{ rule = "idiomatic.arch/port-contract-test", path = "src/outbound/files/fixtures/fake.rs" }]
+
+[[scenarios]]
+id = "every-service-constructor"
+scenario = "A measured sibling does not exempt another constructor in the same service or one in a nested role. Fixtures stay out of production."
+given.files."src/calculate/service.rs" = '''
+impl<I: Instruments> MeasureService<I> { fn new(kit: I) -> Self { Self(kit) } }
+impl Other { fn new() -> Self { Self } }
+'''
+given.files."src/calculate/concepts/precision/service.rs" = 'impl Round { fn new() -> Self { Self } }'
+given.files."src/calculate/fixtures/service.rs" = 'impl Stub { fn new() -> Self { Self } }'
+then.only = ["idiomatic.ryo/service-takes-instruments"]
+then.findings = [
+  { rule = "idiomatic.ryo/service-takes-instruments", path = "src/calculate/service.rs", line = 2 },
+  { rule = "idiomatic.ryo/service-takes-instruments", path = "src/calculate/concepts/precision/service.rs", line = 1 },
+]
