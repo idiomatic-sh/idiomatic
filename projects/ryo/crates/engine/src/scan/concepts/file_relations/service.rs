@@ -1,23 +1,19 @@
-// ignore: idiomatic.arch/file-length - Cohesive per-file relation service combining CatalogSnapshot capture, word-translation caching, column extent checks, engine/host table loading, and named relation reads.
-
-//! Catalog snapshot capture, word-translation caching, column extent checks, engine relation
+//! Word-translation caching, column extent checks, engine relation
 //! filling, host table loading, and named relation reads.
+use super::types::{
+    CatalogFillMeta, CatalogSnapshot, EngineFillRequest, EngineFillResult, EngineRelationKind,
+    ExtentBounds, FillWordState, GroupTableCopy, NamedEntry, NamedReadBuffers, NamedReadContext,
+    NamedReadResult, PackedHostTable, WordTranslationCache,
+};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
-use super::types::{
-    CatalogFillMeta, CatalogRelationInfo, CatalogSnapshot, EngineFillRequest, EngineFillResult,
-    EngineRelationKind, ExtentBounds, FillWordState, GroupTableCopy, NamedEntry,
-    NamedReadBuffers, NamedReadContext, NamedReadResult, PackedHostTable, WordTranslationCache,
-};
-use crate::scan::concepts::answers::types::AbsentWord;
-use crate::scan::concepts::outcomes::types::PartialRead;
+use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::constants::{FILE_COLUMN_NAME, NULL_WORD, WRONG_NAMED_TABLE_COUNT};
 use crate::scan::errors::{FileRefusal, PartialCause, ProviderFault};
-use crate::scan::types::{
-    ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure, ScanPoint,
-};
+use crate::scan::types::AbsentWord;
+use crate::scan::types::PartialRead;
+use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
 use instrumentation::Instruments;
-use rustc_hash::FxHashMap;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 use ryo_language::connection::concepts::facts::interface::NamedFillServicePort as _;
 use ryo_language::connection::types::FileRelation;
@@ -27,15 +23,7 @@ use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::run::types::WordBindingSlot;
-use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
-use ryo_relations::catalog::schema::{
-    FilesystemExecutable, FilesystemFile, FilesystemLine, FilesystemLineCount,
-    FilesystemReadFailure,
-};
-use ryo_relations::catalog::types::{
-    Expansions, FactForm, NameRef, NodeExtent, Relation, RelationLookup, RowScope, TreeReading,
-};
-use ryo_relations::cells::interface::RelationsItem as _;
+use ryo_relations::catalog::types::{NameRef, Relation};
 use ryo_relations::cells::types::NodeId;
 use ryo_relations::description::types::RelationName;
 use ryo_relations::row_writer::types::Missing;
@@ -57,204 +45,20 @@ use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::collections::BTreeMap;
 
-/// Classifies an engine filesystem relation from its typed catalog item and column kinds
-/// without naming `Relation::*` variants or reaching for concrete `DescriptionService`.
-fn classify_engine_relation(relation: Relation, kinds: &[CellKind]) -> Option<EngineRelationKind> {
-    if relation == FilesystemFile::RELATION && kinds == [CellKind::File] {
-        Some(EngineRelationKind::File)
-    } else if relation == FilesystemExecutable::RELATION
-        && kinds == [CellKind::File, CellKind::Flag]
-    {
-        Some(EngineRelationKind::Executable)
-    } else if relation == FilesystemLine::RELATION
-        && kinds
-            == [
-                CellKind::File,
-                CellKind::Number,
-                CellKind::Span,
-                CellKind::Symbol,
-            ]
-    {
-        Some(EngineRelationKind::Line)
-    } else if relation == FilesystemLineCount::RELATION
-        && kinds == [CellKind::File, CellKind::Number]
-    {
-        Some(EngineRelationKind::LineCount)
-    } else if relation == FilesystemReadFailure::RELATION
-        && kinds == [CellKind::File, CellKind::Symbol, CellKind::Span]
-    {
-        Some(EngineRelationKind::ReadFailure)
-    } else {
-        None
-    }
-}
-
-impl CatalogSnapshot {
-    /// Captures all static catalog metadata once at owner preparation time from the injected `catalog`.
-    #[must_use = "Store CatalogSnapshot in FrozenScanState for worker screening and fills."]
-    pub(crate) fn capture<Cat>(catalog: &Cat) -> Self
-    where
-        Cat: Catalog,
-    {
-        let all = catalog.all();
-        let mut by_relation = FxHashMap::default();
-        for &rel in all {
-            let number = catalog.number_of(rel);
-            let name = catalog.name(rel);
-            let cols = catalog.columns(rel);
-            let kinds = catalog.kinds(rel);
-            let fact_form = catalog.fact_form(rel);
-            let scope = catalog.scope_of(rel);
-            let tree_reading = catalog.tree_reading(rel);
-            let column_names: Box<[NameRef<'static>]> =
-                cols.iter().map(|&col| catalog.column_name(col)).collect();
-            let shape_cols: Vec<ShapeColumn> = cols
-                .iter()
-                .map(|&col| ShapeColumn {
-                    name: ColumnName::from(<&str>::from(catalog.column_name(col)).to_owned()),
-                    kind: catalog.kind(col),
-                })
-                .collect();
-            let (extent_included, extent_excluded) = match fact_form {
-                FactForm::NodeTable(extent) => (
-                    Some(catalog.effective_extent(extent, Expansions::Included)),
-                    Some(catalog.effective_extent(extent, Expansions::Excluded)),
-                ),
-                FactForm::Filled { .. } => (None, None),
-            };
-            let engine_kind = classify_engine_relation(rel, kinds);
-            let _old = by_relation.insert(
-                rel,
-                CatalogRelationInfo {
-                    number,
-                    name,
-                    column_names,
-                    kinds,
-                    fact_form,
-                    scope,
-                    tree_reading,
-                    extent_included,
-                    extent_excluded,
-                    engine_kind,
-                    shape: Shape::from(shape_cols),
-                },
-            );
-        }
-        Self { all, by_relation }
-    }
-
-    /// Looks up captured static metadata for `relation`.
-    #[must_use = "Inspect the captured CatalogRelationInfo for this relation."]
-    fn info(&self, relation: Relation) -> Option<&CatalogRelationInfo> {
-        self.by_relation.get(&relation)
-    }
-
-    /// Returns the captured relation ordinal (`Count`).
-    #[must_use = "Use the relation ordinal to index FileFactCache slots."]
-    pub(crate) fn number_of(&self, relation: Relation) -> Count {
-        self.info(relation)
-            .map_or(Count::from(usize::MAX), |entry| entry.number)
-    }
-
-    /// Returns the captured relation wire name, if present in the catalog snapshot.
-    #[must_use = "Use the relation wire name in diagnostics and lookups."]
-    pub(crate) fn name(&self, relation: Relation) -> Option<RelationName> {
-        self.info(relation)
-            .map(|entry| RelationName::from(<&str>::from(entry.name).to_owned()))
-    }
-
-    /// Returns the captured column cell kinds in row order.
-    #[must_use = "Inspect the column cell kinds for this relation."]
-    pub(crate) fn kinds(&self, relation: Relation) -> &'static [CellKind] {
-        self.info(relation).map_or(&[], |entry| entry.kinds)
-    }
-
-    /// Returns the captured relation fact form.
-    #[must_use = "Inspect the relation fact form for fill and extent logic."]
-    pub(crate) fn fact_form(&self, relation: Relation) -> Option<FactForm> {
-        self.info(relation).map(|entry| entry.fact_form)
-    }
-
-    /// Returns the captured relation scope (`File` or `Project`).
-    #[must_use = "Inspect the relation scope to distinguish file vs project relations."]
-    pub(crate) fn scope_of(&self, relation: Relation) -> RowScope {
-        self.info(relation)
-            .map_or(RowScope::File, |entry| entry.scope)
-    }
-
-    /// Returns the captured static native tree reading classification.
-    #[must_use = "Inspect tree_reading to decide native vs filled reading."]
-    pub(crate) fn tree_reading(&self, relation: Relation) -> TreeReading {
-        self.info(relation)
-            .map_or(TreeReading::Filled, |entry| entry.tree_reading)
-    }
-
-    /// Returns the captured effective node extent for `relation` given `expansions`.
-    #[must_use = "Use the effective NodeExtent to pick Own vs Whole native reads."]
-    pub(crate) fn effective_extent(
-        &self,
-        relation: Relation,
-        expansions: Expansions,
-    ) -> NodeExtent {
-        match self.info(relation) {
-            Some(entry) => match expansions {
-                Expansions::Included => entry.extent_included.unwrap_or(NodeExtent::Own),
-                Expansions::Excluded => entry.extent_excluded.unwrap_or(NodeExtent::Own),
-            },
-            None => NodeExtent::Own,
+#[cfg(test)]
+use super::interface::JobHostServicePort;
+use super::interface::{
+    FileRelationsServicePort, GroupCopyServicePort, HostFillServicePort, NamedReadServicePort,
+    RelationWriteServicePort, SharedHostServicePort,
+};
+impl<T> Default for NamedReadResult<T> {
+    fn default() -> Self {
+        Self {
+            tables: Vec::new(),
+            errors: Vec::new(),
+            partials: Vec::new(),
         }
     }
-
-    /// Returns the classified engine filesystem relation kind, if `relation` is engine-synthesized.
-    #[must_use = "Inspect the EngineRelationKind to decide whether the engine synthesizes this relation."]
-    pub(crate) fn engine_kind(&self, relation: Relation) -> Option<EngineRelationKind> {
-        let entry = self.info(relation)?;
-        entry.engine_kind
-    }
-
-    /// Returns the pre-built table [`Shape`] for `relation`.
-    #[must_use = "Pass the catalog Shape to FileBuffers::prepare before filling."]
-    pub(crate) fn shape(&self, relation: Relation) -> Option<&Shape> {
-        self.info(relation).map(|entry| &entry.shape)
-    }
-}
-
-impl WordTranslationCache {
-    /// Clears only the per-file own-word suffix while retaining the cached frozen base prefix,
-    /// shrinking oversized file-local buffers back to soft caps.
-    pub(crate) fn clear_file(&mut self) {
-        self.own_words.clear();
-        if self.own_words.capacity() > crate::scan::constants::SOFT_CAP_OWN_WORD_CACHE {
-            self.own_words
-                .shrink_to(crate::scan::constants::SOFT_CAP_OWN_WORD_CACHE);
-        }
-    }
-
-    /// Clears both base and per-file cached translations when the destination run dictionary resets,
-    /// shrinking oversized buffers back to soft caps.
-    pub(crate) fn clear_all(&mut self) {
-        self.base_snapshot = None;
-        self.base_words.clear();
-        if self.base_words.capacity() > crate::scan::constants::SOFT_CAP_BASE_WORD_CACHE {
-            self.base_words
-                .shrink_to(crate::scan::constants::SOFT_CAP_BASE_WORD_CACHE);
-        }
-        self.clear_file();
-    }
-}
-
-/// Builds the table [`Shape`] of a language-declared [`FileRelation`].
-#[must_use = "Pass the named relation Shape to FileBuffers::prepare before filling."]
-pub(crate) fn named_shape(schema: &FileRelation) -> Shape {
-    let columns = schema
-        .columns
-        .iter()
-        .map(|col| ShapeColumn {
-            name: ColumnName::from(<&str>::from(col.name).to_owned()),
-            kind: col.kind,
-        })
-        .collect::<Vec<_>>();
-    Shape::from(columns)
 }
 
 /// Validates every cell of one column against `bounds`.
@@ -342,120 +146,260 @@ pub(crate) fn count_lines(bytes: FileBytes<'_>) -> Count {
     Count::from(newlines.saturating_add(trailing))
 }
 
-/// Writes an empty engine table together with a catalog [`PartialRead`].
-fn empty_with_partial<S>(
-    buffers: &mut impl WorkerWriteServicePort<Store = S>,
-    prepared: &S::Prepared,
-    relation: Relation,
-    reason: &InputReadFailure,
-) -> EngineFillResult<S::Table>
-where
-    S: Tables,
-{
-    let writer = buffers.write(prepared, RowCount::from(0_usize));
-    let partial = PartialRead::catalog(
-        relation,
-        PartialCause::from(reason.as_ref().to_owned()),
-        Missing::Any,
-    );
-    EngineFillResult {
-        table: writer.finish(),
-        partial: Some(partial),
-    }
-}
-
-/// Catalog for resolving named relations and freezing worker metadata.
-#[derive(Debug)]
-pub(crate) struct ScanCatalog<Cat, I> {
-    /// Source of immutable relation definitions.
-    catalog: Cat,
-    /// Recorder used when freezing those definitions.
+/// File translations and the source of engine-generated relations.
+#[derive(Clone, Debug)]
+pub(super) struct FileRelationsService<D, Tab, I> {
+    dictionaries: D,
+    table: Tab,
     instruments: I,
 }
-impl<Cat, I> ScanCatalog<Cat, I>
-where
-    Cat: Catalog,
-    I: Instruments,
-{
-    /// Bind the catalog and recorder at scan construction.
-    pub(crate) const fn new(catalog: Cat, instruments: I) -> Self {
+impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsService<D, Tab, I> {
+    pub(super) fn new(dictionaries: D, table: Tab, instruments: I) -> Self {
         Self {
-            catalog,
+            dictionaries,
+            table,
             instruments,
         }
     }
-
-    /// Capture relation metadata once for all workers in a scan.
-    pub(crate) fn capture(&self) -> CatalogSnapshot {
-        self.instruments
-            .measure(ScanPoint::ShareCatalog.into(), || {
-                CatalogSnapshot::capture(&self.catalog)
-            })
-    }
-
-    /// Resolve a project relation in the same catalog as the snapshot.
-    pub(crate) fn relation_named(&self, name: NameRef<'_>) -> RelationLookup {
-        self.catalog.relation_named(name)
+}
+impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsService<D, Tab, I> {
+    /// Translates one `Symbol` cell word from `copy.src_dict` into `dst_dict`, remapping the absent sentinel.
+    fn translate_symbol_cell<T>(
+        &self,
+        copy: &GroupTableCopy<'_, T>,
+        cell: CellWord,
+        dst_dict: &mut Dictionary,
+    ) -> CellWord {
+        let raw = u64::from(cell);
+        if raw == NULL_WORD {
+            return cell;
+        }
+        let Ok(src_u32) = u32::try_from(raw) else {
+            return CellWord::from(NULL_WORD);
+        };
+        let src_id = TextId::from(src_u32);
+        if copy.src_absent == AbsentWord::Known(src_id) {
+            return match copy.dst_absent {
+                AbsentWord::Known(dst_id) => CellWord::from(u64::from(u32::from(dst_id))),
+                AbsentWord::Missing => CellWord::from(NULL_WORD),
+            };
+        }
+        let dst_id = self
+            .dictionaries
+            .intern(dst_dict, TextBytes::from(&copy.src_dict[src_id]));
+        CellWord::from(u64::from(u32::from(dst_id)))
     }
 }
+impl<D: InternServicePort, Tab: TableServicePort, I: Instruments> FileRelationsServicePort
+    for FileRelationsService<D, Tab, I>
+{
+    type Dictionaries = D;
+    fn dictionaries(&self) -> &D {
+        &self.dictionaries
+    }
+    /// Clears only the per-file own-word suffix while retaining the cached frozen base prefix,
+    /// shrinking oversized file-local buffers back to soft caps.
+    fn clear_file(&self, cache: &mut WordTranslationCache) {
+        cache.own_words.clear();
+        if cache.own_words.capacity() > crate::scan::constants::SOFT_CAP_OWN_WORD_CACHE {
+            cache
+                .own_words
+                .shrink_to(crate::scan::constants::SOFT_CAP_OWN_WORD_CACHE);
+        }
+    }
 
-/// Translate host values using only the selected dictionary operations.
-#[derive(Debug)]
-pub(crate) struct HostWords<D>(pub(crate) D);
-impl<D: InternServicePort> HostWords<D> {
-    /// Fill the selected host columns with this worker's dictionary numbering.
-    pub(crate) fn fill_host<'a>(
+    /// Clears both base and per-file cached translations when the destination run dictionary resets,
+    /// shrinking oversized buffers back to soft caps.
+    fn clear_all(&self, cache: &mut WordTranslationCache) {
+        cache.base_snapshot = None;
+        cache.base_words.clear();
+        if cache.base_words.capacity() > crate::scan::constants::SOFT_CAP_BASE_WORD_CACHE {
+            cache
+                .base_words
+                .shrink_to(crate::scan::constants::SOFT_CAP_BASE_WORD_CACHE);
+        }
+        self.clear_file(cache);
+    }
+    /// Builds the table [`Shape`] of a language-declared [`FileRelation`].
+    fn named_shape(&self, schema: &FileRelation) -> Shape {
+        let columns = schema
+            .columns
+            .iter()
+            .map(|col| ShapeColumn {
+                name: ColumnName::from(<&str>::from(col.name).to_owned()),
+                kind: col.kind,
+            })
+            .collect::<Vec<_>>();
+        Shape::from(columns)
+    }
+
+    /// Synchronizes cached translations with `file_dict` and builds an immutable [`WordMap`]
+    /// snapshot for one validated fill slot.
+    fn snapshot(
         &self,
+        cache: &mut WordTranslationCache,
+        file_dict: &Dictionary,
+        run_dict: &mut Dictionary,
+        reserved: &ReservedWords,
+    ) -> WordMap {
+        self.instruments.measure(
+            const { instrumentation::point_literal(super::constants::POINT_MAP) },
+            || {
+                let base = file_dict.as_ref();
+                let base_len = u64::from(TextCount::from(base));
+                let same_base = match &cache.base_snapshot {
+                    Some(prev) => BodyMatch::from((prev, base)) == BodyMatch::Shared,
+                    None => false,
+                };
+                if !same_base {
+                    cache.base_words.clear();
+                    cache
+                        .base_words
+                        .reserve(usize::try_from(base_len).unwrap_or(0_usize));
+                    for offset in 0_u64..base_len {
+                        let id = TextId::from(u32::try_from(offset).unwrap_or(u32::MAX));
+                        let run_id = self
+                            .dictionaries
+                            .intern(run_dict, TextBytes::from(&base[id]));
+                        cache.base_words.push(Half::from(u32::from(run_id)));
+                    }
+                    cache.base_snapshot = Some(base.clone());
+                    cache.own_words.clear();
+                }
+                let end = u64::from(TextCount::from(file_dict));
+                let next_start =
+                    base_len.saturating_add(u64::try_from(cache.own_words.len()).unwrap_or(0));
+                if end > next_start {
+                    for offset in next_start..end {
+                        let id = TextId::from(u32::try_from(offset).unwrap_or(u32::MAX));
+                        let run_id = self
+                            .dictionaries
+                            .intern(run_dict, TextBytes::from(&file_dict[id]));
+                        cache.own_words.push(Half::from(u32::from(run_id)));
+                    }
+                }
+                let mut map = self
+                    .table
+                    .word_map(WordRenumbering(&cache.base_words), reserved.clone());
+                for (idx, &run_half) in cache.own_words.iter().enumerate() {
+                    let file_offset = base_len.saturating_add(u64::try_from(idx).unwrap_or(0_u64));
+                    self.table.own(
+                        &mut map,
+                        CellWord::from(file_offset),
+                        CellWord::from(u64::from(u32::from(run_half))),
+                    );
+                }
+                map
+            },
+        )
+    }
+    type Host<'a, T>
+        = HostWriter<'a, Self, T>
+    where
+        Self: 'a,
+        T: TableFillServicePort + 'a;
+    type Shared<'a, S, H>
+        = SharedHostWriter<'a, Self, S, H>
+    where
+        Self: 'a,
+        S: Tables + 'a,
+        H: HostTablesServicePort + 'a;
+    #[cfg(test)]
+    type Job<'a, W, H>
+        = JobHostWriter<'a, Self, W, H>
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort + 'a,
+        H: HostTablesServicePort + 'a;
+    type Copy<'a, W, S>
+        = GroupCopyWriter<'a, Self, W, S>
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = S> + 'a,
+        S: Tables + 'a;
+    type Write<'a, W>
+        = RelationWriter<'a, Self, W>
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort + 'a;
+    type Named<'a, W, F>
+        = NamedWriter<'a, Self, W, F>
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort + 'a,
+        F: FactAccess + 'a;
+}
+/// Bind the selected resources for hostfill operations.
+pub(super) struct HostWriter<'a, P, T> {
+    policy: &'a P,
+    fill: &'a mut T,
+}
+impl<'a, P, T> From<(&'a P, &'a mut T)> for HostWriter<'a, P, T> {
+    fn from((policy, fill): (&'a P, &'a mut T)) -> Self {
+        Self { policy, fill }
+    }
+}
+impl<D: InternServicePort, Tab: TableServicePort, I: Instruments, T: TableFillServicePort>
+    HostFillServicePort for HostWriter<'_, FileRelationsService<D, Tab, I>, T>
+{
+    /// Fill the selected host columns with this worker's dictionary numbering.
+    fn fill_host<'a>(
+        &mut self,
         columns: Result<
             impl Iterator<Item = impl ExactSizeIterator<Item = HostValue<'a>>>,
             FileRefusal,
         >,
         words: &mut Dictionary,
-        fill: &mut impl TableFillServicePort,
     ) -> Result<(), FileRefusal> {
         for column in columns? {
-            let mut cells = fill.take();
+            let mut cells = self.fill.take();
             cells.clear();
             cells.reserve(column.len());
             for value in column {
                 cells.push(match value {
                     HostValue::Word(word) => word,
-                    HostValue::Text(text) => {
-                        CellWord::from(u64::from(u32::from(self.0.intern(words, text))))
-                    }
+                    HostValue::Text(text) => CellWord::from(u64::from(u32::from(
+                        self.policy.dictionaries.intern(words, text),
+                    ))),
                 });
             }
-            fill.column(cells);
+            self.fill.column(cells);
         }
         Ok(())
     }
 }
-
-/// Bind spelling translation for this worker's file relations.
-#[derive(Debug)]
-pub(crate) struct RelationWords<D, Tab> {
-    /// Resolve spellings in a worker dictionary.
-    pub(crate) dictionaries: D,
-    /// Build the mapping from each file to the worker vocabulary.
-    pub(crate) table: Tab,
-    /// Translate host cells with the selected dictionary.
-    hosts: HostWords<D>,
+/// Bind the selected resources for sharedhost operations.
+pub(super) struct SharedHostWriter<'a, P, S, H> {
+    policy: &'a P,
+    store: &'a mut S,
+    suppliers: &'a [H],
 }
-impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
+impl<'a, P, S, H> From<(&'a P, &'a mut S, &'a [H])> for SharedHostWriter<'a, P, S, H> {
+    fn from((policy, store, suppliers): (&'a P, &'a mut S, &'a [H])) -> Self {
+        Self {
+            policy,
+            store,
+            suppliers,
+        }
+    }
+}
+impl<
+    D: InternServicePort,
+    Tab: TableServicePort,
+    I: Instruments,
+    S: Tables,
+    H: HostTablesServicePort,
+> SharedHostServicePort<S> for SharedHostWriter<'_, FileRelationsService<D, Tab, I>, S, H>
+{
     /// Materializes and packs each unique [`HostSource`] in `referenced` once into sendable
     /// `S::Packed` tables, interning text into `words` so every worker shares exact `TextId`s and
     /// cell buffers without repeating `HostTablesServicePort::columns`.
-    pub(crate) fn fill_shared_host_tables<S, H>(
-        &self,
+    fn fill_shared_host_tables(
+        &mut self,
         referenced: &[HostSource],
-        suppliers: &[H],
-        store: &mut S,
         words: &mut Dictionary,
-    ) -> BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>>
-    where
-        S: Tables,
-        H: HostTablesServicePort,
-    {
+    ) -> BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>> {
+        let store = &mut *self.store;
         let mut results: BTreeMap<HostSource, Result<PackedHostTable<S::Packed>, FileRefusal>> =
             BTreeMap::new();
         for &source in referenced {
@@ -464,14 +408,13 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
             }
             let supplier_idx = usize::from(source.supplier);
             let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
-            let result = match suppliers.get(supplier_idx) {
+            let result = match self.suppliers.get(supplier_idx) {
                 Some(host) => match host.shapes().get(table_idx) {
                     Some(shape) => {
                         let prepared = store.prepare(shape);
                         let mut filler = store.write_filled(&prepared);
-                        match self
-                            .hosts
-                            .fill_host(host.columns(source.table), words, &mut filler)
+                        match HostWriter::from((self.policy, &mut filler))
+                            .fill_host(host.columns(source.table), words)
                         {
                             Ok(()) => match FillWriterServicePort::filled(filler) {
                                 Ok(validated) => {
@@ -501,21 +444,42 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
         }
         results
     }
-
+}
+#[cfg(test)]
+/// Bind the selected resources for jobhost operations.
+pub(super) struct JobHostWriter<'a, P, W, H> {
+    policy: &'a P,
+    buffers: &'a mut W,
+    suppliers: &'a [H],
+}
+#[cfg(test)]
+impl<'a, P, W, H> From<(&'a P, &'a mut W, &'a [H])> for JobHostWriter<'a, P, W, H> {
+    fn from((policy, buffers, suppliers): (&'a P, &'a mut W, &'a [H])) -> Self {
+        Self {
+            policy,
+            buffers,
+            suppliers,
+        }
+    }
+}
+#[cfg(test)]
+impl<
+    D: InternServicePort,
+    Tab: TableServicePort,
+    I: Instruments,
+    W: WorkerWriteServicePort<Store = S>,
+    H: HostTablesServicePort,
+    S: Tables,
+> JobHostServicePort<S> for JobHostWriter<'_, FileRelationsService<D, Tab, I>, W, H>
+{
     /// Fills only the [`HostSource`] tables referenced by this worker job, retaining per-source
     /// refusals for dependent bindings without aborting unrelated bindings.
-    #[cfg(test)]
-    pub(crate) fn fill_job_host_tables<S, H>(
-        &self,
+    fn fill_job_host_tables(
+        &mut self,
         referenced: &[HostSource],
-        suppliers: &[H],
-        buffers: &mut impl WorkerWriteServicePort<Store = S>,
         words: &mut Dictionary,
-    ) -> BTreeMap<HostSource, Result<S::Table, FileRefusal>>
-    where
-        S: Tables,
-        H: HostTablesServicePort,
-    {
+    ) -> BTreeMap<HostSource, Result<S::Table, FileRefusal>> {
+        let buffers = &mut *self.buffers;
         let mut results: BTreeMap<HostSource, Result<S::Table, FileRefusal>> = BTreeMap::new();
         for &source in referenced {
             if results.contains_key(&source) {
@@ -523,14 +487,13 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
             }
             let supplier_idx = usize::from(source.supplier);
             let table_idx = usize::try_from(u32::from(source.table)).unwrap_or(usize::MAX);
-            let result = match suppliers.get(supplier_idx) {
+            let result = match self.suppliers.get(supplier_idx) {
                 Some(host) => match host.shapes().get(table_idx) {
                     Some(shape) => {
                         let prepared = buffers.prepare(shape);
                         let mut filler = buffers.write_filled(&prepared);
-                        match self
-                            .hosts
-                            .fill_host(host.columns(source.table), words, &mut filler)
+                        match HostWriter::from((self.policy, &mut filler))
+                            .fill_host(host.columns(source.table), words)
                         {
                             Ok(()) => match FillWriterServicePort::filled(filler) {
                                 Ok(validated) => Ok(buffers.bound(&validated)),
@@ -547,114 +510,42 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
         }
         results
     }
-    /// Install the selected dictionary operations once.
-    pub(crate) fn new(dictionaries: D, table: Tab) -> Self {
+}
+/// Bind the selected resources for groupcopy operations.
+pub(super) struct GroupCopyWriter<'a, P, W, S> {
+    policy: &'a P,
+    buffers: &'a mut W,
+    source: &'a S,
+}
+impl<'a, P, W, S> From<(&'a P, &'a mut W, &'a S)> for GroupCopyWriter<'a, P, W, S> {
+    fn from((policy, buffers, source): (&'a P, &'a mut W, &'a S)) -> Self {
         Self {
-            hosts: HostWords(dictionaries.clone()),
-            dictionaries,
-            table,
+            policy,
+            buffers,
+            source,
         }
     }
-    /// Synchronizes cached translations with `file_dict` and builds an immutable [`WordMap`]
-    /// snapshot for one validated fill slot.
-    pub(crate) fn snapshot(
-        &self,
-        cache: &mut WordTranslationCache,
-        file_dict: &Dictionary,
-        run_dict: &mut Dictionary,
-        reserved: &ReservedWords,
-    ) -> WordMap {
-        let base = file_dict.as_ref();
-        let base_len = u64::from(TextCount::from(base));
-        let same_base = match &cache.base_snapshot {
-            Some(prev) => BodyMatch::from((prev, base)) == BodyMatch::Shared,
-            None => false,
-        };
-        if !same_base {
-            cache.base_words.clear();
-            cache
-                .base_words
-                .reserve(usize::try_from(base_len).unwrap_or(0_usize));
-            for offset in 0_u64..base_len {
-                let id = TextId::from(u32::try_from(offset).unwrap_or(u32::MAX));
-                let run_id = self
-                    .dictionaries
-                    .intern(run_dict, TextBytes::from(&base[id]));
-                cache.base_words.push(Half::from(u32::from(run_id)));
-            }
-            cache.base_snapshot = Some(base.clone());
-            cache.own_words.clear();
-        }
-        let end = u64::from(TextCount::from(file_dict));
-        let next_start = base_len.saturating_add(u64::try_from(cache.own_words.len()).unwrap_or(0));
-        if end > next_start {
-            for offset in next_start..end {
-                let id = TextId::from(u32::try_from(offset).unwrap_or(u32::MAX));
-                let run_id = self
-                    .dictionaries
-                    .intern(run_dict, TextBytes::from(&file_dict[id]));
-                cache.own_words.push(Half::from(u32::from(run_id)));
-            }
-        }
-        let mut map = self
-            .table
-            .word_map(WordRenumbering(&cache.base_words), reserved.clone());
-        for (idx, &run_half) in cache.own_words.iter().enumerate() {
-            let file_offset = base_len.saturating_add(u64::try_from(idx).unwrap_or(0_u64));
-            self.table.own(
-                &mut map,
-                CellWord::from(file_offset),
-                CellWord::from(u64::from(u32::from(run_half))),
-            );
-        }
-        map
-    }
-    /// Translates one `Symbol` cell word from `copy.src_dict` into `dst_dict`, remapping the absent sentinel.
-    fn translate_symbol_cell<S>(
-        &self,
-        copy: &GroupTableCopy<'_, S>,
-        cell: CellWord,
-        dst_dict: &mut Dictionary,
-    ) -> CellWord
-    where
-        S: Tables,
-    {
-        let raw = u64::from(cell);
-        if raw == NULL_WORD {
-            return cell;
-        }
-        let Ok(src_u32) = u32::try_from(raw) else {
-            return CellWord::from(NULL_WORD);
-        };
-        let src_id = TextId::from(src_u32);
-        if copy.src_absent == AbsentWord::Known(src_id) {
-            return match copy.dst_absent {
-                AbsentWord::Known(dst_id) => CellWord::from(u64::from(u32::from(dst_id))),
-                AbsentWord::Missing => CellWord::from(NULL_WORD),
-            };
-        }
-        let dst_id = self
-            .dictionaries
-            .intern(dst_dict, TextBytes::from(&copy.src_dict[src_id]));
-        CellWord::from(u64::from(u32::from(dst_id)))
-    }
+}
+impl<
+    D: InternServicePort,
+    Tab: TableServicePort,
+    I: Instruments,
+    W: WorkerWriteServicePort<Store = S>,
+    S: Tables,
+> GroupCopyServicePort<S> for GroupCopyWriter<'_, FileRelationsService<D, Tab, I>, W, S>
+{
     /// Copies an already-filled table into another group's buffers, translating `Symbol` cells
     /// from the source group's dictionary into the destination group's dictionary without re-filling.
-    #[must_use = "Store the translated table in the destination group's cache or named table map."]
-    pub(crate) fn copy_table_across_groups<S>(
-        &self,
-        copy: &GroupTableCopy<'_, S>,
-        dst_buffers: &mut impl WorkerWriteServicePort<Store = S>,
+    fn copy_table_across_groups(
+        &mut self,
+        copy: &GroupTableCopy<'_, S::Table>,
         dst_dict: &mut Dictionary,
-    ) -> S::Table
-    where
-        S: Tables,
-    {
-        let reader = copy.reader_store.read(copy.src_table);
+    ) -> S::Table {
+        let reader = self.source.read(copy.src_table);
         let row_count = usize::from(reader.rows());
         let columns = Shape::as_ref(copy.shape);
-        let prepared = dst_buffers.prepare(copy.shape);
-        let mut writer = dst_buffers.write(&prepared, RowCount::from(row_count));
+        let prepared = self.buffers.prepare(copy.shape);
+        let mut writer = self.buffers.write(&prepared, RowCount::from(row_count));
         if row_count == 0_usize {
             return writer.finish();
         }
@@ -667,7 +558,7 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
                 let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
                 let cell = reader.cell(rn, cn);
                 let translated = if col.kind == CellKind::Symbol {
-                    self.translate_symbol_cell(copy, cell, dst_dict)
+                    self.policy.translate_symbol_cell(copy, cell, dst_dict)
                 } else {
                     cell
                 };
@@ -677,83 +568,48 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
         }
         writer.finish()
     }
-    /// Validates a validated catalog relation fill, binding symbol words on the first nonempty `Symbol`
-    /// column and preserving interning before any subsequent extent fault.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`FileRefusal::Provider`] when any `Node`, `Span`, or `File` column violates `bounds`.
-    pub(crate) fn validate_and_bind_catalog_fill<S>(
-        &self,
-        catalog: &CatalogSnapshot,
-        meta: &CatalogFillMeta<'_>,
-        slot: &S::Validated,
-        words: &mut FillWordState<'_>,
-        buffers: &mut impl WorkerWriteServicePort<Store = S>,
-    ) -> Result<S::Table, FileRefusal>
-    where
-        S: Tables,
-    {
-        let Some(info) = catalog.info(meta.relation) else {
-            return Ok(buffers.bound(slot));
-        };
-        let mut words_bound = false;
-        for (idx, (&kind, &col_name)) in info.kinds.iter().zip(info.column_names.iter()).enumerate()
-        {
-            let col_num = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
-            let (is_nonempty, fault) = {
-                let raw_reader = buffers.raw(slot);
-                let nonempty = usize::from(raw_reader.rows()) > 0_usize;
-                let fault = check_column_extent(kind, col_name, &raw_reader, col_num, meta.bounds);
-                (nonempty, fault)
-            };
-            if kind == CellKind::Symbol && is_nonempty && !words_bound {
-                let map = self.snapshot(
-                    words.word_cache,
-                    words.file_dict,
-                    words.run_dict,
-                    meta.reserved,
-                );
-                if let WordBindingSlot::Vacant(bind) = buffers.word_slot(slot) {
-                    bind(map);
-                }
-                words_bound = true;
-            }
-            if let Some(provider_fault) = fault {
-                return Err(FileRefusal::Provider {
-                    language: meta.language.clone(),
-                    relation: RelationName::from(<&str>::from(info.name).to_owned()),
-                    fault: provider_fault,
-                });
-            }
-        }
-        Ok(buffers.bound(slot))
+}
+/// Bind the selected resources for relationwrite operations.
+pub(super) struct RelationWriter<'a, P, W> {
+    policy: &'a P,
+    buffers: &'a mut W,
+}
+impl<'a, P, W> From<(&'a P, &'a mut W)> for RelationWriter<'a, P, W> {
+    fn from((policy, buffers): (&'a P, &'a mut W)) -> Self {
+        Self { policy, buffers }
     }
+}
+impl<
+    D: InternServicePort,
+    Tab: TableServicePort,
+    I: Instruments,
+    W: WorkerWriteServicePort<Store = S>,
+    S: Tables,
+> RelationWriter<'_, FileRelationsService<D, Tab, I>, W>
+{
     /// Populates the on-demand `filesystem.line` table for `bytes`, stripping LF and CRLF endings.
-    fn fill_lines_table<S>(
-        &self,
+    fn fill_lines_table(
+        &mut self,
         file_word: CellWord,
         bytes: FileBytes<'_>,
         prepared: &S::Prepared,
-        buffers: &mut impl WorkerWriteServicePort<Store = S>,
         run_words: &mut Dictionary,
-    ) -> S::Table
-    where
-        S: Tables,
-    {
+    ) -> S::Table {
         let raw: &[u8] = bytes.into();
         let line_count = usize::from(count_lines(bytes));
-        let mut writer = buffers.write(prepared, RowCount::from(line_count));
+        let mut writer = self.buffers.write(prepared, RowCount::from(line_count));
         let mut push_line = |line_num: Count, start: Count, end: Count| {
             let start_idx = usize::from(start);
             let end_idx = usize::from(end);
             let line_slice = raw.get(start_idx..end_idx).unwrap_or(&[]);
             let sym = if core::str::from_utf8(line_slice).is_ok() {
-                self.dictionaries
+                self.policy
+                    .dictionaries
                     .intern(run_words, TextBytes::from(line_slice))
             } else {
                 let normalized = String::from_utf8_lossy(line_slice);
-                self.dictionaries
+                self.policy
+                    .dictionaries
                     .intern(run_words, TextBytes::from(normalized.as_bytes()))
             };
             let span_start = u32::try_from(start_idx).unwrap_or(u32::MAX);
@@ -794,25 +650,103 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
         }
         writer.finish()
     }
+    /// Writes an empty engine table together with a catalog [`PartialRead`].
+    fn empty_with_partial(
+        &mut self,
+        prepared: &S::Prepared,
+        relation: Relation,
+        reason: &InputReadFailure,
+    ) -> EngineFillResult<S::Table> {
+        let writer = self.buffers.write(prepared, RowCount::from(0_usize));
+        let partial = PartialRead::catalog(
+            relation,
+            PartialCause::from(reason.as_ref().to_owned()),
+            Missing::Any,
+        );
+        EngineFillResult {
+            table: writer.finish(),
+            partial: Some(partial),
+        }
+    }
+}
+impl<
+    D: InternServicePort,
+    Tab: TableServicePort,
+    I: Instruments,
+    W: WorkerWriteServicePort<Store = S>,
+    S: Tables,
+> RelationWriteServicePort<S> for RelationWriter<'_, FileRelationsService<D, Tab, I>, W>
+{
+    /// Validates a validated catalog relation fill, binding symbol words on the first nonempty `Symbol`
+    /// column and preserving interning before any subsequent extent fault.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`FileRefusal::Provider`] when any `Node`, `Span`, or `File` column violates `bounds`.
+    fn validate_and_bind_catalog_fill(
+        &mut self,
+        catalog: &CatalogSnapshot,
+        meta: &CatalogFillMeta<'_>,
+        slot: &S::Validated,
+        words: &mut FillWordState<'_>,
+    ) -> Result<S::Table, FileRefusal> {
+        let buffers = &mut *self.buffers;
+        let Some(info) = catalog.by_relation.get(&meta.relation) else {
+            return Ok(buffers.bound(slot));
+        };
+        let mut words_bound = false;
+        for (idx, (&kind, &col_name)) in info.kinds.iter().zip(info.column_names.iter()).enumerate()
+        {
+            let col_num = ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX));
+            let (is_nonempty, fault) = {
+                let raw_reader = buffers.raw(slot);
+                let nonempty = usize::from(raw_reader.rows()) > 0_usize;
+                let fault = check_column_extent(kind, col_name, &raw_reader, col_num, meta.bounds);
+                (nonempty, fault)
+            };
+            if kind == CellKind::Symbol && is_nonempty && !words_bound {
+                let map = self.policy.snapshot(
+                    words.word_cache,
+                    words.file_dict,
+                    words.run_dict,
+                    meta.reserved,
+                );
+                if let WordBindingSlot::Vacant(bind) = buffers.word_slot(slot) {
+                    self.policy.instruments.measure(
+                        const { instrumentation::point_literal(super::constants::POINT_BIND) },
+                        || bind(map),
+                    );
+                }
+                words_bound = true;
+            }
+            if let Some(provider_fault) = fault {
+                return Err(FileRefusal::Provider {
+                    language: meta.language.clone(),
+                    relation: RelationName::from(<&str>::from(info.name).to_owned()),
+                    fault: provider_fault,
+                });
+            }
+        }
+        Ok(buffers.bound(slot))
+    }
+
     /// Synthesizes one built-in engine filesystem relation for the visited file.
-    pub(crate) fn fill_engine_relation<S>(
-        &self,
+    fn fill_engine_relation(
+        &mut self,
         catalog: &CatalogSnapshot,
         req: EngineFillRequest<'_>,
-        buffers: &mut impl WorkerWriteServicePort<Store = S>,
         run_words: &mut Dictionary,
-    ) -> EngineFillResult<S::Table>
-    where
-        S: Tables,
-    {
+    ) -> EngineFillResult<S::Table> {
         let empty_shape = Shape::from(Vec::new());
-        let shape = catalog.shape(req.relation).unwrap_or(&empty_shape);
-        let prepared = buffers.prepare(shape);
+        let shape = CatalogView::from((catalog, req.relation))
+            .shape
+            .unwrap_or(&empty_shape);
+        let prepared = self.buffers.prepare(shape);
         let file_word = CellWord::from(u64::from(u32::from(req.file_id)));
         match req.kind {
             EngineRelationKind::File => match req.read {
                 FileRead::Available { .. } | FileRead::Unreadable(_) => {
-                    let mut writer = buffers.write(&prepared, RowCount::from(1_usize));
+                    let mut writer = self.buffers.write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word]);
                     EngineFillResult {
                         table: writer.finish(),
@@ -820,34 +754,34 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
                     }
                 }
                 FileRead::Missing(reason) => {
-                    empty_with_partial(buffers, &prepared, req.relation, reason)
+                    self.empty_with_partial(&prepared, req.relation, reason)
                 }
             },
             EngineRelationKind::Executable => match req.executable {
                 Ok(perm) => {
                     let flag = u64::from(perm == ExecutablePermission::Executable);
-                    let mut writer = buffers.write(&prepared, RowCount::from(1_usize));
+                    let mut writer = self.buffers.write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word, CellWord::from(flag)]);
                     EngineFillResult {
                         table: writer.finish(),
                         partial: None,
                     }
                 }
-                Err(failure) => empty_with_partial(buffers, &prepared, req.relation, failure),
+                Err(failure) => self.empty_with_partial(&prepared, req.relation, failure),
             },
             EngineRelationKind::Line => match req.read {
                 FileRead::Available { bytes, .. } => EngineFillResult {
-                    table: self.fill_lines_table(file_word, bytes, &prepared, buffers, run_words),
+                    table: self.fill_lines_table(file_word, bytes, &prepared, run_words),
                     partial: None,
                 },
                 FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
-                    empty_with_partial(buffers, &prepared, req.relation, reason)
+                    self.empty_with_partial(&prepared, req.relation, reason)
                 }
             },
             EngineRelationKind::LineCount => match req.read {
                 FileRead::Available { bytes, .. } => {
                     let lines = u64::try_from(usize::from(count_lines(bytes))).unwrap_or(u64::MAX);
-                    let mut writer = buffers.write(&prepared, RowCount::from(1_usize));
+                    let mut writer = self.buffers.write(&prepared, RowCount::from(1_usize));
                     writer.row(&[file_word, CellWord::from(lines)]);
                     EngineFillResult {
                         table: writer.finish(),
@@ -855,12 +789,12 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
                     }
                 }
                 FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
-                    empty_with_partial(buffers, &prepared, req.relation, reason)
+                    self.empty_with_partial(&prepared, req.relation, reason)
                 }
             },
             EngineRelationKind::ReadFailure => match req.read {
                 FileRead::Available { .. } => {
-                    let writer = buffers.write(&prepared, RowCount::from(0_usize));
+                    let writer = self.buffers.write(&prepared, RowCount::from(0_usize));
                     EngineFillResult {
                         table: writer.finish(),
                         partial: None,
@@ -868,9 +802,10 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
                 }
                 FileRead::Missing(reason) | FileRead::Unreadable(reason) => {
                     let sym = self
+                        .policy
                         .dictionaries
                         .intern(run_words, TextBytes::from(reason.as_ref().as_bytes()));
-                    let mut writer = buffers.write(&prepared, RowCount::from(1_usize));
+                    let mut writer = self.buffers.write(&prepared, RowCount::from(1_usize));
                     writer.row(&[
                         file_word,
                         CellWord::from(u64::from(u32::from(sym))),
@@ -884,19 +819,41 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
             },
         }
     }
+}
+/// Bind the selected resources for namedread operations.
+pub(super) struct NamedWriter<'a, P, W, F> {
+    policy: &'a P,
+    buffers: &'a mut W,
+    facts: &'a mut F,
+}
+impl<'a, P, W, F> From<(&'a P, &'a mut W, &'a mut F)> for NamedWriter<'a, P, W, F> {
+    fn from((policy, buffers, facts): (&'a P, &'a mut W, &'a mut F)) -> Self {
+        Self {
+            policy,
+            buffers,
+            facts,
+        }
+    }
+}
+impl<
+    D: InternServicePort,
+    Tab: TableServicePort,
+    I: Instruments,
+    W: WorkerWriteServicePort<Store = S>,
+    F: FactAccess,
+    S: Tables,
+> NamedWriter<'_, FileRelationsService<D, Tab, I>, W, F>
+{
     /// Validates one named relation filler against `ctx.bounds`, binding words on its first symbol column.
-    fn finish_named_schema<S>(
-        &self,
+    fn finish_named_schema(
+        &mut self,
         schema: &FileRelation,
         rel_name: RelationName,
         filler: S::Filler,
         ctx: &NamedReadContext<'_>,
-        state: &mut NamedReadBuffers<'_, impl WorkerWriteServicePort<Store = S>>,
-    ) -> Result<S::Table, FileRefusal>
-    where
-        S: Tables,
-    {
-        let buffers = &mut *state.buffers;
+        state: &mut NamedReadBuffers<'_>,
+    ) -> Result<S::Table, FileRefusal> {
+        let buffers = &mut *self.buffers;
         let validated =
             FillWriterServicePort::filled(filler).map_err(|table_err| FileRefusal::Fill {
                 relation: rel_name.clone(),
@@ -913,14 +870,17 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
                 (nonempty, fault)
             };
             if col.kind == CellKind::Symbol && nonempty && !words_bound {
-                let map = self.snapshot(
+                let map = self.policy.snapshot(
                     state.named_cache,
                     state.named_words,
                     state.run_words,
                     state.reserved,
                 );
                 if let WordBindingSlot::Vacant(bind) = buffers.word_slot(&validated) {
-                    bind(map);
+                    self.policy.instruments.measure(
+                        const { instrumentation::point_literal(super::constants::POINT_BIND) },
+                        || bind(map),
+                    );
                 }
                 words_bound = true;
             }
@@ -934,27 +894,32 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
         }
         Ok(buffers.bound(&validated))
     }
+}
+impl<
+    D: InternServicePort,
+    Tab: TableServicePort,
+    I: Instruments,
+    W: WorkerWriteServicePort<Store = S>,
+    F: FactAccess,
+    S: Tables,
+> NamedReadServicePort<S> for NamedWriter<'_, FileRelationsService<D, Tab, I>, W, F>
+{
     /// Reads all surviving language-declared named relations once in name order, retaining separate
     /// results, errors, and partials per schema.
-    pub(crate) fn read_named_tables<S, F>(
-        &self,
-        facts: &mut F,
+    fn read_named_tables(
+        &mut self,
         ctx: &NamedReadContext<'_>,
-        state: &mut NamedReadBuffers<'_, impl WorkerWriteServicePort<Store = S>>,
-    ) -> NamedReadResult<S::Table>
-    where
-        S: Tables,
-        F: FactAccess,
-    {
+        state: &mut NamedReadBuffers<'_>,
+    ) -> NamedReadResult<S::Table> {
         let mut out = NamedReadResult::default();
         if ctx.schemas.is_empty() {
             return out;
         }
         let mut fillers = Vec::with_capacity(ctx.schemas.len());
         for schema in ctx.schemas {
-            let shape = named_shape(schema);
-            let prepared = state.buffers.prepare(&shape);
-            fillers.push(state.buffers.write_filled(&prepared));
+            let shape = self.policy.named_shape(schema);
+            let prepared = self.buffers.prepare(&shape);
+            fillers.push(self.buffers.write_filled(&prepared));
         }
         let request = NamedRequest {
             relations: ctx.schemas,
@@ -962,7 +927,7 @@ impl<D: InternServicePort, Tab: TableServicePort> RelationWords<D, Tab> {
         };
         let answers = {
             let mut sinks = fillers.iter_mut().collect::<Vec<_>>();
-            F::Named::from((&mut *facts, sinks.as_mut_slice())).named(request)
+            F::Named::from((&mut *self.facts, sinks.as_mut_slice())).named(request)
         };
         if answers.len() != ctx.schemas.len() {
             for schema in ctx.schemas {

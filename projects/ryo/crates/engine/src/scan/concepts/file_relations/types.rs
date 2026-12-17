@@ -1,8 +1,8 @@
 //! Engine relation classification, catalog metadata snapshot, extent bounds, word-translation
 //! caching, and named relation read types.
-use crate::scan::concepts::answers::types::AbsentWord;
-use crate::scan::concepts::outcomes::types::PartialRead;
 use crate::scan::errors::FileRefusal;
+use crate::scan::types::AbsentWord;
+use crate::scan::types::PartialRead;
 use crate::scan::types::{ExecutablePermission, FileRead, InputReadFailure};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::connection::types::FileRelation;
@@ -16,11 +16,10 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, Count, Half, ReservedWords};
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Classification of the five built-in engine filesystem relations without naming enum variants.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum EngineRelationKind {
+pub enum EngineRelationKind {
     /// One-column `[File]` inventory relation (`filesystem.file`).
     File,
     /// Two-column `[File, Flag]` permission relation (`filesystem.executable`).
@@ -35,7 +34,7 @@ pub(crate) enum EngineRelationKind {
 
 /// Static per-relation metadata captured once during `share` from the injected `Catalog`.
 #[derive(Clone, Debug)]
-pub(crate) struct CatalogRelationInfo {
+pub struct CatalogRelationInfo {
     /// Relation ordinal (`catalog.number_of(relation)`).
     pub number: Count,
     /// Relation wire name (`catalog.name(relation)`).
@@ -62,7 +61,7 @@ pub(crate) struct CatalogRelationInfo {
 
 /// Snapshot of static catalog metadata captured once during `share` from the injected `Catalog`.
 #[derive(Clone, Debug)]
-pub(crate) struct CatalogSnapshot {
+pub struct CatalogSnapshot {
     /// Every catalog relation in declaration order.
     pub all: &'static [Relation],
     /// Per-relation static metadata keyed by [`Relation`].
@@ -71,7 +70,7 @@ pub(crate) struct CatalogSnapshot {
 
 /// Static per-language walk metadata captured once during `share` from `WalkEngine`.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct LanguageWalkSnapshot {
+pub struct LanguageWalkSnapshot {
     /// Relations for which `WalkEngine::includes_expansions(rel)` returns `Included`.
     pub expansions_included: FxHashSet<Relation>,
     /// Relations for which `WalkEngine::coverage(rel)` returns `Coverage::Absent(_)`.
@@ -84,7 +83,7 @@ pub(crate) struct LanguageWalkSnapshot {
 
 /// File extent bounds used to validate provider-written `Node`, `Span`, and `File` columns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct ExtentBounds {
+pub struct ExtentBounds {
     /// Visited file identifier.
     pub home: FileId,
     /// Total elements in the file's syntax tree.
@@ -95,7 +94,7 @@ pub(crate) struct ExtentBounds {
 
 /// Bundled per-file inputs for synthesizing one engine filesystem relation.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct EngineFillRequest<'a> {
+pub struct EngineFillRequest<'a> {
     /// Classified engine relation kind.
     pub kind: EngineRelationKind,
     /// Catalog relation identity.
@@ -110,7 +109,7 @@ pub(crate) struct EngineFillRequest<'a> {
 
 /// Result of synthesizing one built-in engine filesystem relation.
 #[derive(Debug)]
-pub(crate) struct EngineFillResult<T> {
+pub struct EngineFillResult<T> {
     /// Synthesized store table handle.
     pub table: T,
     /// Optional partial read recorded for missing files or metadata failures.
@@ -120,7 +119,7 @@ pub(crate) struct EngineFillResult<T> {
 /// Caches base-prefix `Half` translations by frozen-dictionary body identity and extends
 /// file-local translations by exclusive `u64` offsets.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct WordTranslationCache {
+pub struct WordTranslationCache {
     /// Last seen frozen base dictionary for the active file dictionary.
     pub base_snapshot: Option<FrozenDictionary>,
     /// Cached run-word IDs for the frozen base prefix (`0..base.count()`).
@@ -131,7 +130,7 @@ pub(crate) struct WordTranslationCache {
 
 /// One relation-keyed entry stored in deterministic insertion order.
 #[derive(Debug)]
-pub(crate) struct NamedEntry<T> {
+pub struct NamedEntry<T> {
     /// Relation name identifying the entry.
     pub relation: RelationName,
     /// Value bound to `relation`.
@@ -140,7 +139,7 @@ pub(crate) struct NamedEntry<T> {
 
 /// Separate per-schema results, errors, and partials retained from reading named relations.
 #[derive(Debug)]
-pub(crate) struct NamedReadResult<T> {
+pub struct NamedReadResult<T> {
     /// Successfully populated named tables in schema order.
     pub tables: Vec<NamedEntry<T>>,
     /// Per-schema refusals retained independently.
@@ -149,18 +148,8 @@ pub(crate) struct NamedReadResult<T> {
     pub partials: Vec<NamedEntry<PartialRead>>,
 }
 
-impl<T> Default for NamedReadResult<T> {
-    fn default() -> Self {
-        Self {
-            tables: Vec::new(),
-            errors: Vec::new(),
-            partials: Vec::new(),
-        }
-    }
-}
-
-/// Mutable worker handles borrowed during [`super::service::RelationWords::read_named_tables`].
-pub(crate) struct NamedReadBuffers<'a, W> {
+/// Mutable worker handles borrowed during [`super::interface::NamedReadServicePort::read_named_tables`].
+pub struct NamedReadBuffers<'a> {
     /// Per-file named relation dictionary written by the language provider.
     pub named_words: &'a mut Dictionary,
     /// Worker run dictionary receiving interned symbols.
@@ -169,12 +158,10 @@ pub(crate) struct NamedReadBuffers<'a, W> {
     pub reserved: &'a ReservedWords,
     /// Worker named-word translation cache.
     pub named_cache: &'a mut WordTranslationCache,
-    /// Group evaluator buffers.
-    pub buffers: &'a mut W,
 }
 
 /// Read-only parameters for reading language-declared named relations.
-pub(crate) struct NamedReadContext<'a> {
+pub struct NamedReadContext<'a> {
     /// Producing language name for provider diagnostics.
     pub language: &'a LanguageName,
     /// Surviving unique named schemas in name order.
@@ -184,7 +171,7 @@ pub(crate) struct NamedReadContext<'a> {
 }
 
 /// Borrowed provider metadata for validating one catalog fill slot.
-pub(crate) struct CatalogFillMeta<'a> {
+pub struct CatalogFillMeta<'a> {
     /// Producing language name for provider diagnostics.
     pub language: &'a LanguageName,
     /// Catalog relation being validated.
@@ -196,14 +183,9 @@ pub(crate) struct CatalogFillMeta<'a> {
 }
 
 /// Borrowed source table, schema, and dictionary metadata for copying a filled table across groups.
-pub(crate) struct GroupTableCopy<'a, S>
-where
-    S: Tables,
-{
-    /// Read-only store handle decoding source table cells.
-    pub reader_store: &'a S,
+pub struct GroupTableCopy<'a, T> {
     /// Source table already filled for the current file.
-    pub src_table: &'a S::Table,
+    pub src_table: &'a T,
     /// Table schema describing column cell kinds.
     pub shape: &'a Shape,
     /// Source group's run dictionary decoding `CellKind::Symbol` cells.
@@ -216,7 +198,7 @@ where
 
 /// Materialized host table shape and sendable packed block returned by `fill_shared_host_tables`.
 #[derive(Debug)]
-pub(crate) struct PackedHostTable<P> {
+pub struct PackedHostTable<P> {
     /// Declared host relation schema.
     pub shape: Shape,
     /// Sendable packed host table block read in place across workers.
@@ -224,7 +206,7 @@ pub(crate) struct PackedHostTable<P> {
 }
 
 /// Mutable dictionaries and translation cache borrowed during fill validation.
-pub(crate) struct FillWordState<'a> {
+pub struct FillWordState<'a> {
     /// Per-file source dictionary written by the provider.
     pub file_dict: &'a Dictionary,
     /// Worker run dictionary receiving interned symbols.
@@ -232,4 +214,3 @@ pub(crate) struct FillWordState<'a> {
     /// Worker word translation cache.
     pub word_cache: &'a mut WordTranslationCache,
 }
-

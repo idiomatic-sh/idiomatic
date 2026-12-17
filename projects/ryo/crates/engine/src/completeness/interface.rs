@@ -1,9 +1,6 @@
 //! Propagate uncertain answers over the worker's selected graph.
 use super::types::IncompleteRead;
-use crate::scan::concepts::file_visit::types::{GroupKey, PreparedGroup};
-use crate::scan::concepts::outcomes::types::PartialRead;
-use crate::scan::concepts::rule_dispatch::types::RuleLoopContext;
-use crate::scan::types::BindingLayout;
+use crate::scan::types::PartialRead;
 use ryo_operators::completeness::interface::CompletenessServicePort as Classifier;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
 use ryo_operators::operator_catalog::errors::OperatorFault;
@@ -13,6 +10,8 @@ use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::run::interface::RunServicePort as Run;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::lower::types::BindingNumber;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_relations::description::types::RelationName;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Project coverage and restricted execution share the worker's absence policy.
@@ -32,16 +31,13 @@ pub trait CompletenessServicePort: Classifier {
     /// Catalog relation partials from `FileFactCache` are NOT pre-attached here; they are attributed
     /// dynamically per binding in `RuleEvalService` only for catalog relations that this binding
     /// actually demands during evaluation, so enabling an unrelated rule cannot alter outcomes.
-    fn collect_rule_partials<S, P, O>(
+    fn collect_rule_partials<'a>(
         &self,
-        key: GroupKey,
-        layout: BindingLayout,
-        group: &PreparedGroup,
+        bound: &BoundPrograms,
         binding_num: BindingNumber,
-        loop_ctx: &RuleLoopContext<'_, S, P, O>,
-    ) -> Vec<PartialRead>
-    where
-        S: Tables;
+        layout_partials: &[PartialRead],
+        named: impl Iterator<Item = (&'a RelationName, &'a PartialRead)>,
+    ) -> Vec<PartialRead>;
 }
 
 /// Restrict a worker only for the lifetime of one prepared evaluation.

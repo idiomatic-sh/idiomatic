@@ -1,14 +1,21 @@
 //! Unit tests for `file_relations`: catalog snapshot, engine classification, extent checks,
 //! host tables, line counting, and named reads.
+use super::interface::{
+    FileRelationsServicePort, JobHostServicePort as _, NamedReadServicePort as _,
+    RelationWriteServicePort as _,
+};
+use super::service::{check_column_extent, count_lines};
+use super::types::{
+    EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadBuffers, NamedReadContext,
+    WordTranslationCache,
+};
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
-use super::service::{RelationWords, check_column_extent, count_lines};
-use super::types::{
-    CatalogSnapshot, EngineFillRequest, EngineRelationKind, ExtentBounds, NamedReadBuffers,
-    NamedReadContext, WordTranslationCache,
-};
+use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::errors::{FileRefusal, ProviderFault};
+use crate::scan::service_test::dictionaries as test_dictionary;
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::service_test::{catalog, runner};
 use crate::scan::types::{ExecutablePermission, FileBytes, FileRead, HostSource, InputReadFailure};
 use instrumentation::Off;
 use ryo_language::Demand;
@@ -17,7 +24,9 @@ use ryo_language::RenderRequest;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::Bytes;
 use ryo_language::author::types::SyntaxCompleteness;
-use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort, FileFactsServicePort as FactSource, NamedFillServicePort,
+};
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
 use ryo_language::connection::types::FileColumn;
@@ -28,10 +37,10 @@ use ryo_language::connection::types::FillCompleteness;
 use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::NamedRequest;
 use ryo_operators::prepare::types::HostedNumber;
-use ryo_operators::run::types::FileBuffers;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{NameRef, Relation};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{LanguageName, RelationName};
@@ -76,35 +85,27 @@ impl HostTablesServicePort for StaticHost {
     }
 }
 
+struct TestOutput<'a, F, W>(&'a mut F, W);
+impl<'a, F, W> From<(&'a mut F, W)> for TestOutput<'a, F, W> {
+    fn from((source, out): (&'a mut F, W)) -> Self {
+        Self(source, out)
+    }
+}
+
 struct MockFacts {
     wrong_count: bool,
 }
 
-impl FactSource for MockFacts {
-    fn completeness(&self) -> FileCompleteness {
-        FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
-            lexical: SyntaxCompleteness::Complete,
-        }
-    }
-    fn fill(
-        &mut self,
-        _relation: Relation,
-        _demand: &Demand,
-        _words: &mut Dictionary,
-        _out: &mut dyn TableFill,
-    ) -> FactAnswer {
+impl<T: TableFill> CatalogFillServicePort for TestOutput<'_, MockFacts, &mut T> {
+    fn fill(self, _relation: Relation, _demand: &Demand, _words: &mut Dictionary) -> FactAnswer {
+        let Self(_source, _out) = self;
         FactAnswer::Answered(FillExtent::Whole)
     }
-    fn fills_are_complete(&self) -> FillCompleteness {
-        FillCompleteness::Complete
-    }
-    fn named(
-        &mut self,
-        _request: NamedRequest<'_, '_>,
-        out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        if self.wrong_count {
+}
+impl<T: TableFill> NamedFillServicePort for TestOutput<'_, MockFacts, &mut [&mut T]> {
+    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        let Self(source, out) = self;
+        if source.wrong_count {
             return Vec::new();
         }
         for sink in out {
@@ -113,6 +114,28 @@ impl FactSource for MockFacts {
             sink.column(col);
         }
         vec![Ok(FileRows::Complete)]
+    }
+}
+impl FactSource for MockFacts {
+    type Fill<'a, T>
+        = TestOutput<'a, Self, &'a mut T>
+    where
+        Self: 'a,
+        T: TableFill + 'a;
+    type Named<'a, 'b, T>
+        = TestOutput<'a, Self, &'a mut [&'b mut T]>
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFill + 'b;
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
+    fn fills_are_complete(&self) -> FillCompleteness {
+        FillCompleteness::Complete
     }
     fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
     fn render(
@@ -139,11 +162,13 @@ fn line_counting_handles_empty_trailing_newline_and_final_line() {
 
 #[test]
 fn catalog_snapshot_discovers_all_five_engine_relations_and_shapes() {
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let mut kinds = Vec::new();
-    for &rel in CatalogService.all() {
-        if let Some(kind) = snapshot.engine_kind(rel) {
-            let shape = snapshot.shape(rel).expect("captured shape");
+    for &rel in catalog(Off).all() {
+        if let Some(kind) = CatalogView::from((&snapshot, rel)).engine_kind {
+            let shape = CatalogView::from((&snapshot, rel))
+                .shape
+                .expect("captured shape");
             assert_ne!(Shape::as_ref(shape), []);
             kinds.push(kind);
         }
@@ -157,10 +182,10 @@ fn catalog_snapshot_discovers_all_five_engine_relations_and_shapes() {
 
 #[test]
 fn engine_relations_classify_and_fill_without_naming_variants() {
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let mut found = Vec::new();
-    for &rel in CatalogService.all() {
-        if let Some(kind) = snapshot.engine_kind(rel) {
+    for &rel in catalog(Off).all() {
+        if let Some(kind) = CatalogView::from((&snapshot, rel)).engine_kind {
             found.push((rel, kind));
         }
     }
@@ -176,16 +201,12 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
     );
 
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut buffers = runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
+    let mut dict = test_dictionary(Off).layer(&FrozenDictionary::default());
     let missing_err = InputReadFailure::from("gone".to_owned());
 
     for (rel, kind) in found {
-        let missing_res = RelationWords::new(
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-        )
-        .fill_engine_relation(
+        let missing_res = write(&relations(), &mut buffers.writes()).fill_engine_relation(
             &snapshot,
             EngineFillRequest {
                 kind,
@@ -194,7 +215,6 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
                 read: FileRead::Missing(&missing_err),
                 executable: Err(&missing_err),
             },
-            &mut buffers,
             &mut dict,
         );
         let reader = buffers.as_ref().read(&missing_res.table);
@@ -211,11 +231,7 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
                 assert!(missing_res.partial.is_some());
             }
         }
-        let present_res = RelationWords::new(
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-        )
-        .fill_engine_relation(
+        let present_res = write(&relations(), &mut buffers.writes()).fill_engine_relation(
             &snapshot,
             EngineFillRequest {
                 kind,
@@ -227,7 +243,6 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
                 },
                 executable: Ok(ExecutablePermission::Executable),
             },
-            &mut buffers,
             &mut dict,
         );
         let present_reader = buffers.as_ref().read(&present_res.table);
@@ -251,10 +266,10 @@ fn engine_relations_classify_and_fill_without_naming_variants() {
 #[test]
 fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_files() {
     type ExpectedLine = (u64, u32, u32, &'static [u8]);
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let dict_service = ryo_symbols::factory::new(Off);
+    let mut buffers = runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
+    let dict_service = test_dictionary(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
 
     let cases: &[(&[u8], &[ExpectedLine])] = &[
@@ -293,11 +308,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
     ];
 
     for &(input, expected) in cases {
-        let res = RelationWords::new(
-            ryo_symbols::factory::new(Off),
-            crate::scan::service_test::fake_store::table(Off),
-        )
-        .fill_engine_relation(
+        let res = write(&relations(), &mut buffers.writes()).fill_engine_relation(
             &snapshot,
             EngineFillRequest {
                 kind: EngineRelationKind::Line,
@@ -309,7 +320,6 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
                 },
                 executable: Ok(ExecutablePermission::NotExecutable),
             },
-            &mut buffers,
             &mut dict,
         );
         assert!(res.partial.is_none());
@@ -338,7 +348,7 @@ fn filesystem_line_handles_lf_crlf_missing_trailing_newline_blank_and_empty_file
 #[test]
 fn extent_validation_detects_all_four_provider_faults() {
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers = runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("node".to_owned()),
@@ -432,8 +442,8 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         columns: &COLS,
     };
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut buffers = runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
+    let mut dict = test_dictionary(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("word".to_owned()),
         kind: CellKind::Symbol,
@@ -450,11 +460,8 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         supplier: Count::from(0_usize),
         table: HostedNumber::from(1_u32),
     };
-    let loaded = RelationWords::new(
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-    )
-    .fill_job_host_tables(&[good, bad], &suppliers, &mut buffers, &mut dict);
+    let loaded = job(&relations(), &mut buffers.writes(), &suppliers)
+        .fill_job_host_tables(&[good, bad], &mut dict);
     let good_table = loaded.get(&good).expect("good host").as_ref().expect("ok");
     let reader = buffers.as_ref().read(good_table);
     assert_eq!(reader.rows(), RowCount::from(1_usize));
@@ -468,7 +475,7 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         "host error message must be non-empty"
     );
 
-    let mut named_dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let mut named_dict = test_dictionary(Off).layer(&FrozenDictionary::default());
     let reserved =
         crate::scan::service_test::fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let mut cache = WordTranslationCache::default();
@@ -488,13 +495,9 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
         run_words: &mut dict,
         reserved: &reserved,
         named_cache: &mut cache,
-        buffers: &mut buffers,
     };
-    let bad_len = RelationWords::new(
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-    )
-    .read_named_tables(&mut mismatch, &ctx, &mut state);
+    let bad_len = named(&relations(), &mut buffers.writes(), &mut mismatch)
+        .read_named_tables(&ctx, &mut state);
     assert!(
         bad_len
             .errors
@@ -503,11 +506,8 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
     );
 
     let mut wrong_file = MockFacts { wrong_count: false };
-    let faulted = RelationWords::new(
-        ryo_symbols::factory::new(Off),
-        crate::scan::service_test::fake_store::table(Off),
-    )
-    .read_named_tables(&mut wrong_file, &ctx, &mut state);
+    let faulted = named(&relations(), &mut buffers.writes(), &mut wrong_file)
+        .read_named_tables(&ctx, &mut state);
     assert!(matches!(
         faulted
             .errors
@@ -519,4 +519,32 @@ fn host_tables_and_named_reads_retain_per_source_outcomes() {
             ..
         })
     ));
+}
+
+fn relations() -> impl FileRelationsServicePort {
+    super::factory::new(
+        test_dictionary(Off),
+        crate::scan::service_test::fake_store::table(Off),
+        Off,
+    )
+}
+fn write<'a, R: FileRelationsServicePort, W: WorkerWriteServicePort>(
+    policy: &'a R,
+    writes: &'a mut W,
+) -> R::Write<'a, W> {
+    R::Write::from((policy, writes))
+}
+fn job<'a, R: FileRelationsServicePort, W: WorkerWriteServicePort, H: HostTablesServicePort>(
+    policy: &'a R,
+    writes: &'a mut W,
+    suppliers: &'a [H],
+) -> R::Job<'a, W, H> {
+    R::Job::from((policy, writes, suppliers))
+}
+fn named<'a, R: FileRelationsServicePort, W: WorkerWriteServicePort>(
+    policy: &'a R,
+    writes: &'a mut W,
+    facts: &'a mut MockFacts,
+) -> R::Named<'a, W, MockFacts> {
+    R::Named::from((policy, writes, facts))
 }

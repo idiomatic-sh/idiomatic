@@ -2,11 +2,9 @@
 //! excludes affected right partitions before `as-of` ranking, and detects covered-empty emits.
 use super::interface::{CompletenessServicePort, RestrictionServicePort};
 use super::types::{CompletenessPoint, IncompleteRead, IncompleteScope};
-use crate::scan::concepts::file_visit::types::{GroupKey, PreparedGroup};
-use crate::scan::concepts::outcomes::types::PartialRead;
-use crate::scan::concepts::rule_dispatch::types::{GroupLayoutKey, RuleLoopContext};
 use crate::scan::constants::NULL_WORD;
-use crate::scan::types::{BindingLayout, ScanPoint};
+use crate::scan::types::PartialRead;
+use crate::scan::types::ScanPoint;
 use instrumentation::Instruments;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_operators::completeness::interface::CompletenessServicePort as Classifier;
@@ -15,7 +13,9 @@ use ryo_operators::file_run::interface::FileRunServicePort as _;
 use ryo_operators::prepare::types::BoundSource;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
+use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::bind::types::BoundReadsView;
+use ryo_relations::description::types::RelationName;
 
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
 use ryo_operators::operator_catalog::errors::OperatorFault;
@@ -125,38 +125,25 @@ impl<I: Instruments> CompletenessServicePort for CompletenessService<I> {
     /// Catalog relation partials from `FileFactCache` are NOT pre-attached here; they are attributed
     /// dynamically per binding in `RuleEvalService` only for catalog relations that this binding
     /// actually demands during evaluation, so enabling an unrelated rule cannot alter outcomes.
-    fn collect_rule_partials<S, P, O>(
+    fn collect_rule_partials<'a>(
         &self,
-        key: GroupKey,
-        layout: BindingLayout,
-        group: &PreparedGroup,
+        bound: &BoundPrograms,
         binding_num: BindingNumber,
-        loop_ctx: &RuleLoopContext<'_, S, P, O>,
-    ) -> Vec<PartialRead>
-    where
-        S: Tables,
-    {
+        layout_partials: &[PartialRead],
+        named: impl Iterator<Item = (&'a RelationName, &'a PartialRead)>,
+    ) -> Vec<PartialRead> {
         let start = self.instruments.enter(ScanPoint::RuleCoverage.into());
-        let mut partials = Vec::new();
-        if let BindingLayout::Selected(layout_idx) = layout
-            && let Some(extra) = loop_ctx.populated.partials.get(&GroupLayoutKey {
-                group: key,
-                layout: layout_idx,
-            })
-        {
-            partials.extend(extra.iter().cloned());
-        }
-        if let Some(named_res) = loop_ctx.group_named.get(&key)
-            && !named_res.partials.is_empty()
-        {
-            if let Ok(reads) = BoundReadsView::from((&group.bound, binding_num)).0 {
-                for entry in &named_res.partials {
-                    if reads.declared.contains(&entry.relation) {
-                        partials.push(entry.value.clone());
-                    }
+        let mut partials = layout_partials.to_vec();
+        let mut named = named.peekable();
+        if named.peek().is_some() {
+            let selected = BoundReadsView::from((bound, binding_num)).0;
+            for (relation, partial) in named {
+                if match selected {
+                    Ok(reads) => reads.declared.contains(relation),
+                    Err(_) => true,
+                } {
+                    partials.push(partial.clone());
                 }
-            } else {
-                partials.extend(named_res.partials.iter().map(|entry| entry.value.clone()));
             }
         }
         self.instruments.leave(start, &[]);
@@ -223,18 +210,11 @@ where
     /// # Errors
     /// Propagate the runner's error for a failed restricted step.
     fn restrict_uncertain(
-        self,
+        mut self,
         plan: &PreparedProgram,
         root: PlanNodeId,
         incomplete: &[IncompleteRead],
     ) -> Result<(), OperatorFault> {
-        let Self {
-            runner,
-            classifier,
-            operators,
-            inputs,
-            resources,
-        } = self;
         if incomplete.is_empty() {
             return Ok(());
         }
@@ -244,7 +224,7 @@ where
         }
         let order = topological_demanded(plan, root);
         let mut affected: FxHashMap<PlanNodeId, BTreeSet<IncompleteScope>> = FxHashMap::default();
-        let after_last_file = matches!(inputs.phase(), RunPhase::AfterLastFile(_));
+        let after_last_file = matches!(self.inputs.phase(), RunPhase::AfterLastFile(_));
 
         for node in order {
             let mut here = BTreeSet::new();
@@ -257,8 +237,8 @@ where
                     here.extend(src_scopes.iter().copied());
                 }
             }
-            let name = operators.name(PreparedNode::from((plan, node)).call);
-            match classifier.sensitivity_of(name) {
+            let name = self.operators.name(PreparedNode::from((plan, node)).call);
+            match self.classifier.sensitivity_of(name) {
                 AbsenceSensitivity::Monotonic => {}
                 AbsenceSensitivity::OrderedRight(src_idx) => {
                     let src_scopes = match PreparedNode::from((plan, node))
@@ -276,7 +256,7 @@ where
                     {
                         let shape = PreparedNode::from((plan, node)).shape;
                         if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
-                            seed_empty_node(runner, shape, node);
+                            self.seed_empty_node::<S>(shape, node);
                         } else {
                             let excluded =
                                 Vec::from_iter(src_scopes.iter().filter_map(|scope| match scope {
@@ -285,14 +265,18 @@ where
                                     }
                                     IncompleteScope::Repository => None,
                                 }));
-                            R::Session::from((&mut *runner, &mut *inputs, &mut *resources))
-                                .as_of_excluding(plan, node, &excluded)?;
-                            match runner.table(node) {
+                            ryo_operators::file_run::factory::new(
+                                &mut *self.runner,
+                                &mut *self.inputs,
+                                &mut *self.resources,
+                            )
+                            .as_of_excluding(plan, node, &excluded)?;
+                            match self.runner.table(node) {
                                 NodeTable::Materialized(table) => {
-                                    runner.seed(node, table);
+                                    self.runner.seed(node, table);
                                 }
                                 NodeTable::Absent | NodeTable::Empty => {
-                                    seed_empty_node(runner, shape, node);
+                                    self.seed_empty_node::<S>(shape, node);
                                 }
                             }
                         }
@@ -314,11 +298,15 @@ where
                     {
                         let shape = PreparedNode::from((plan, node)).shape;
                         if !after_last_file || src_scopes.contains(&IncompleteScope::Repository) {
-                            seed_empty_node(runner, shape, node);
+                            self.seed_empty_node::<S>(shape, node);
                         } else {
-                            R::Session::from((&mut *runner, &mut *inputs, &mut *resources))
-                                .run(plan, node)?;
-                            filter_uncertain_output(runner, node, shape, src_scopes);
+                            ryo_operators::file_run::factory::new(
+                                &mut *self.runner,
+                                &mut *self.inputs,
+                                &mut *self.resources,
+                            )
+                            .run(plan, node)?;
+                            self.filter_uncertain_output::<S>(node, shape, src_scopes);
                         }
                     }
                 }
@@ -352,88 +340,96 @@ fn topological_demanded(plan: &PreparedProgram, root: PlanNodeId) -> Vec<PlanNod
     order
 }
 
-/// Constructs an empty table matching `shape` in `buffers` and seeds it at `node`.
-fn seed_empty_node<S>(runner: &mut impl Run<S>, shape: &Shape, node: PlanNodeId)
-where
-    S: Tables,
-{
-    let prepared = runner.writes().prepare(shape);
-    let writer = runner.writes().write(&prepared, RowCount::from(0_usize));
-    let empty = writer.finish();
-    runner.seed(node, empty);
-}
-
-/// Filters a materialized output table to rows whose file/node key is outside `affected_files`.
-fn filter_uncertain_output<S>(
-    runner: &mut impl Run<S>,
-    node: PlanNodeId,
-    shape: &Shape,
-    affected_files: &BTreeSet<IncompleteScope>,
-) where
-    S: Tables,
-{
-    let handle = match runner.table(node) {
-        NodeTable::Absent | NodeTable::Empty => {
-            seed_empty_node(runner, shape, node);
-            return;
-        }
-        NodeTable::Materialized(table) => table,
-    };
-    let columns = Shape::as_ref(shape);
-    let file_col = columns
-        .iter()
-        .enumerate()
-        .find(|(_, col)| matches!(col.kind, CellKind::File | CellKind::Node))
-        .map(|(idx, col)| {
-            (
-                ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
-                col.kind,
-            )
-        });
-    let Some((key_col, key_kind)) = file_col else {
-        seed_empty_node(runner, shape, node);
-        return;
-    };
-    let kept_rows = {
-        let reader = runner.as_ref().read(&handle);
-        let row_count = usize::from(reader.rows());
-        let key_cursor = reader.column(key_col);
-        let mut kept = Vec::with_capacity(row_count);
-        for row_idx in 0_usize..row_count {
-            let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-            let raw = u64::from(key_cursor.at(row_num));
-            if raw == NULL_WORD {
-                continue;
-            }
-            let file_id = match key_kind {
-                CellKind::Node => u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX),
-                CellKind::File => u32::try_from(raw).unwrap_or(u32::MAX),
-                CellKind::Symbol | CellKind::Span | CellKind::Number | CellKind::Flag => continue,
-            };
-            if !affected_files.contains(&IncompleteScope::File(FileId::from(file_id))) {
-                kept.push(row_num);
-            }
-        }
-        kept
-    };
-    let all_cols: Vec<ColumnNumber> = (0_usize..columns.len())
-        .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
-        .collect();
-    let prepared = runner.writes().prepare(shape);
-    let mut writer = runner
-        .writes()
-        .write(&prepared, RowCount::from(kept_rows.len()));
+impl<R, P, Op, Input, Context> RestrictionReader<'_, R, P, Op, Input, Context> {
+    /// Constructs an empty table matching `shape` in `buffers` and seeds it at `node`.
+    fn seed_empty_node<S>(&mut self, shape: &Shape, node: PlanNodeId)
+    where
+        S: Tables,
+        R: Run<S>,
     {
-        let reader = runner.as_ref().read(&handle);
-        writer.gather(
-            all_cols
-                .iter()
-                .map(|&col| kept_rows.iter().map(move |&row| reader.cell(row, col))),
-            RowCount::from(kept_rows.len()),
-        );
+        let runner = &mut *self.runner;
+        let prepared = runner.writes().prepare(shape);
+        let writer = runner.writes().write(&prepared, RowCount::from(0_usize));
+        let empty = writer.finish();
+        runner.seed(node, empty);
     }
-    let filtered = writer.finish();
-    runner.seed(node, filtered);
+
+    /// Filters a materialized output table to rows whose file/node key is outside `affected_files`.
+    fn filter_uncertain_output<S>(
+        &mut self,
+        node: PlanNodeId,
+        shape: &Shape,
+        affected_files: &BTreeSet<IncompleteScope>,
+    ) where
+        S: Tables,
+        R: Run<S>,
+    {
+        let runner = &mut *self.runner;
+        let handle = match runner.table(node) {
+            NodeTable::Absent | NodeTable::Empty => {
+                self.seed_empty_node::<S>(shape, node);
+                return;
+            }
+            NodeTable::Materialized(table) => table,
+        };
+        let columns = Shape::as_ref(shape);
+        let file_col = columns
+            .iter()
+            .enumerate()
+            .find(|(_, col)| matches!(col.kind, CellKind::File | CellKind::Node))
+            .map(|(idx, col)| {
+                (
+                    ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)),
+                    col.kind,
+                )
+            });
+        let Some((key_col, key_kind)) = file_col else {
+            self.seed_empty_node::<S>(shape, node);
+            return;
+        };
+        let kept_rows = {
+            let reader = runner.as_ref().read(&handle);
+            let row_count = usize::from(reader.rows());
+            let key_cursor = reader.column(key_col);
+            let mut kept = Vec::with_capacity(row_count);
+            for row_idx in 0_usize..row_count {
+                let row_num = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
+                let raw = u64::from(key_cursor.at(row_num));
+                if raw == NULL_WORD {
+                    continue;
+                }
+                let file_id = match key_kind {
+                    CellKind::Node => u32::try_from(raw >> 32_u32).unwrap_or(u32::MAX),
+                    CellKind::File => u32::try_from(raw).unwrap_or(u32::MAX),
+                    CellKind::Symbol | CellKind::Span | CellKind::Number | CellKind::Flag => {
+                        continue;
+                    }
+                };
+                if !affected_files.contains(&IncompleteScope::File(FileId::from(file_id))) {
+                    kept.push(row_num);
+                }
+            }
+            kept
+        };
+        let all_cols: Vec<ColumnNumber> = (0_usize..columns.len())
+            .map(|idx| ColumnNumber::from(u32::try_from(idx).unwrap_or(u32::MAX)))
+            .collect();
+        let prepared = runner.writes().prepare(shape);
+        let mut writer = runner
+            .writes()
+            .write(&prepared, RowCount::from(kept_rows.len()));
+        {
+            let reader = runner.as_ref().read(&handle);
+            writer.gather(
+                all_cols
+                    .iter()
+                    .map(|&col| kept_rows.iter().map(move |&row| reader.cell(row, col))),
+                RowCount::from(kept_rows.len()),
+            );
+        }
+        let filtered = writer.finish();
+        runner.seed(node, filtered);
+    }
 }
 
 /// Computes the set of plan nodes proved empty from independently complete empty bases.

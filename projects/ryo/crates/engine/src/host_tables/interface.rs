@@ -1,5 +1,5 @@
 //! Static `HostTablesServicePort` contract for file-scope host table fills.
-use super::types::HostValue;
+use crate::host_tables::types::HostValue;
 use crate::scan::errors::FileRefusal;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_table::table::schema::Shape;

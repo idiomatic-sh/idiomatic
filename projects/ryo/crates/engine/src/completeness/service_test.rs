@@ -1,27 +1,29 @@
 //! Unit tests for `restrict_uncertain`, `covered_empty`, and `reachable_partials`.
+use super::interface::{CompletenessServicePort, RestrictionServicePort as _};
 use super::service;
-use super::service::{EmptinessProof, RestrictionReader};
+use super::service::EmptinessProof;
 use super::types::{IncompleteRead, IncompleteScope};
 use crate::completeness::types::CompletenessParts;
 use crate::scan::service_test::fake_store::{Store, TestTable};
+use crate::scan::service_test::{
+    dictionaries as test_dictionary, runner, test_catalog, test_prepare,
+};
 use instrumentation::Off;
-use ryo_operators::OperatorCatalogService;
-use ryo_operators::OperatorItems;
-use ryo_operators::PrepareService;
-use ryo_operators::completeness::interface::CompletenessServicePort;
 use ryo_operators::completeness::types::AbsenceSensitivity;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as Resources;
 use ryo_operators::file_resources::types::CapturePath;
 use ryo_operators::file_resources::types::OpenFileBytes;
 use ryo_operators::operands::types::AsOfBound;
+use ryo_operators::operands::types::{OutputColumn, Side};
 use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::operator_catalog::schema::OperatorCall;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::operator_catalog::types::AntijoinArguments;
 use ryo_operators::operator_catalog::types::AsOfArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OperatorName;
 use ryo_operators::operator_catalog::types::ProjectArguments;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
-use ryo_operators::prefix::interface::PrefixServicePort;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::BoundObservationPlace;
 use ryo_operators::prepare::types::Demand;
@@ -29,17 +31,18 @@ use ryo_operators::prepare::types::FrontierPlace;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::InputNumber;
 use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::StepScope;
+use ryo_operators::relation_fill::interface::RelationFillServicePort;
 use ryo_operators::render_rows::interface::RenderRowsServicePort as RenderRows;
 use ryo_operators::render_rows::types::RenderOutcome;
 use ryo_operators::render_rows::types::RenderRequest;
 use ryo_operators::run::interface::RunServicePort as Run;
 use ryo_operators::run::types::AdmittedSubjects;
 use ryo_operators::run::types::FactRows;
-use ryo_operators::run::types::FileBuffers;
 use ryo_operators::run::types::HeldRows;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
@@ -48,8 +51,8 @@ use ryo_operators::run::types::TextCarriage;
 use ryo_operators::run::types::TraversalFieldWords as FieldWords;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
-use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
@@ -67,13 +70,25 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::trees::interface::TreesServicePort;
-use std::sync::Mutex;
 
 type TestStore = Store;
 
 struct DummyInputs<T> {
     tree: T,
     after_last_file: bool,
+    supplied: Option<[TestTable; 2]>,
+}
+
+struct MissingFill;
+impl<'a, T, W> From<(&'a mut DummyInputs<T>, W, &'a mut Dictionary)> for MissingFill {
+    fn from(_: (&'a mut DummyInputs<T>, W, &'a mut Dictionary)) -> Self {
+        Self
+    }
+}
+impl RelationFillServicePort for MissingFill {
+    fn fill(self, _relation: RelationInput, _demand: &Demand) -> Result<(), OperatorFault> {
+        Err(OperatorFault::MissingInput)
+    }
 }
 
 impl<T: TreeReadServicePort> PlanInputs<TestStore> for DummyInputs<T> {
@@ -81,23 +96,23 @@ impl<T: TreeReadServicePort> PlanInputs<TestStore> for DummyInputs<T> {
     fn facts(&self, _relation: RelationInput) -> FactRows<TestTable> {
         FactRows::Refused(OperatorFault::MissingInput)
     }
-    fn fill(
-        &mut self,
-        _relation: RelationInput,
-        _demand: &Demand,
-        _buffers: &mut FileBuffers<TestStore>,
-        _symbols: &mut Dictionary,
-    ) -> Result<(), OperatorFault> {
-        Err(OperatorFault::MissingInput)
-    }
+    type Fill<'a, W>
+        = MissingFill
+    where
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = TestStore> + 'a;
     fn frontier(&self, _place: FrontierPlace) -> HeldRows<TestTable> {
         HeldRows::Withheld(0_u32.into())
     }
     fn hosted(&self, _number: HostedNumber) -> HeldRows<TestTable> {
         HeldRows::Withheld(0_u32.into())
     }
-    fn supplied(&self, _number: InputNumber) -> HeldRows<TestTable> {
-        HeldRows::Withheld(0_u32.into())
+    fn supplied(&self, number: InputNumber) -> HeldRows<TestTable> {
+        let Some(rows) = &self.supplied else {
+            return HeldRows::Withheld(7_u32.into());
+        };
+        let index = usize::from(number != InputNumber::from(0_usize));
+        HeldRows::Held(rows[index].clone())
     }
     fn observation(&self, _place: BoundObservationPlace) -> HeldRows<TestTable> {
         HeldRows::Withheld(0_u32.into())
@@ -133,10 +148,9 @@ struct DummyRender;
 impl RenderRows for DummyRender {
     fn render<'a>(
         &mut self,
-        _requests: impl Iterator<Item = RenderRequest<'a>>,
-        _each: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>,
-    ) -> Result<(), OperatorFault> {
-        Ok(())
+        requests: impl Iterator<Item = RenderRequest<'a>>,
+    ) -> impl Iterator<Item = Result<RenderOutcome, OperatorFault>> {
+        requests.map(|_| Ok(RenderOutcome::NotApplicable))
     }
 }
 
@@ -177,57 +191,37 @@ impl<D: InternServicePort<Instruments = Off>> Resources for DummyResources<D> {
     }
 }
 
-struct RecordingRunner<Prefix> {
-    prefix: Prefix,
-    excluded_seen: Mutex<Vec<u64>>,
-    run_rows: Result<Vec<(u64, u64)>, OperatorFault>,
+fn restrict<
+    R: Run<Store>,
+    P: CompletenessServicePort,
+    Op: OperatorCatalogServicePort,
+    T: TreeReadServicePort,
+    D: InternServicePort<Instruments = Off>,
+>(
+    completeness: &mut CompletenessParts<R, P, Op>,
+    inputs: &mut DummyInputs<T>,
+    resources: &mut DummyResources<D>,
+    plan: &PreparedProgram,
+    node: PlanNodeId,
+    incomplete: &[IncompleteRead],
+) -> Result<(), OperatorFault> {
+    P::Restriction::<'_, Store, _, _, _, _>::from((
+        &completeness.classifier,
+        &mut completeness.runner,
+        &completeness.operators,
+        inputs,
+        resources,
+    ))
+    .restrict_uncertain(plan, node, incomplete)
 }
 
-impl<Prefix: PrefixServicePort> Run<TestStore> for RecordingRunner<Prefix> {
-    type Prefix = Prefix;
-    fn prefix(&self) -> &Self::Prefix {
-        &self.prefix
+fn rows(worker: &mut impl Run<Store>, values: &[(u64, u64)]) -> TestTable {
+    let shape = worker.writes().prepare(&file_val_shape());
+    let mut writer = worker.writes().write(&shape, RowCount::from(values.len()));
+    for &(file, val) in values {
+        writer.row(&[CellWord::from(file), CellWord::from(val)]);
     }
-    fn run(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore>,
-        _resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault> {
-        let rows = self.run_rows.as_ref().map_err(Clone::clone)?;
-        let shape = ryo_operators::prepare::types::PreparedNode::from((program, node)).shape;
-        let prepared = buffers.writes().prepare(shape);
-        let mut writer = buffers
-            .writes()
-            .write(&prepared, RowCount::from(rows.len()));
-        for &(file, val) in rows {
-            writer.row(&[CellWord::from(file), CellWord::from(val)]);
-        }
-        ryo_operators::run::service::seed(buffers, node, writer.finish());
-        Ok(())
-    }
-
-    fn as_of_excluding(
-        &self,
-        program: &PreparedProgram,
-        node: PlanNodeId,
-        excluded_files: &[CellWord],
-        buffers: &mut FileBuffers<TestStore>,
-        _inputs: &mut impl PlanInputs<TestStore>,
-        _resources: &mut impl Resources,
-    ) -> Result<(), OperatorFault> {
-        self.excluded_seen
-            .lock()
-            .expect("lock")
-            .extend(excluded_files.iter().copied().map(u64::from));
-        let shape = ryo_operators::prepare::types::PreparedNode::from((program, node)).shape;
-        let prepared = buffers.writes().prepare(shape);
-        let writer = buffers.writes().write(&prepared, RowCount::from(0_usize));
-        ryo_operators::run::service::seed(buffers, node, writer.finish());
-        Ok(())
-    }
+    writer.finish()
 }
 
 fn file_val_shape() -> Shape {
@@ -247,11 +241,12 @@ fn two_input_program(
     call: &OperatorCall,
     scope: StepScope,
 ) -> (PreparedProgram, PlanNodeId, PlanNodeId, PlanNodeId) {
-    let mut logical = ryo_operators::prepare::service::logical_program();
+    let graph = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let src0 = PlanInput::Supplied(InputNumber::from(0_usize));
     let src1 = PlanInput::Supplied(InputNumber::from(1_usize));
-    ryo_operators::prepare::service::input(&mut logical, src0, file_val_shape());
-    ryo_operators::prepare::service::input(&mut logical, src1, file_val_shape());
+    graph.input(&mut logical, src0, file_val_shape());
+    graph.input(&mut logical, src1, file_val_shape());
     let cols = vec![
         ColumnName::from("file".to_owned()),
         ColumnName::from("val".to_owned()),
@@ -266,7 +261,7 @@ fn two_input_program(
     });
     let left_in = [src0];
     let right_in = [src1];
-    let left = ryo_operators::prepare::service::node(
+    let left = graph.node(
         &mut logical,
         LogicalNode {
             call: &left_call,
@@ -274,7 +269,7 @@ fn two_input_program(
             scope,
         },
     );
-    let right = ryo_operators::prepare::service::node(
+    let right = graph.node(
         &mut logical,
         LogicalNode {
             call: &right_call,
@@ -283,7 +278,7 @@ fn two_input_program(
         },
     );
     let top_in = [PlanInput::Node(left), PlanInput::Node(right)];
-    let top = ryo_operators::prepare::service::node(
+    let top = graph.node(
         &mut logical,
         LogicalNode {
             call,
@@ -291,9 +286,8 @@ fn two_input_program(
             scope,
         },
     );
-    let kernels = crate::scan::service_test::test_kernels();
-    let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
-    let mut dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
+    let prepare = test_prepare();
+    let mut dict = test_dictionary(Off).layer(&FrozenDictionary::default());
     let plan = prepare.prepare(&logical, &[], &mut dict).expect("prepare");
     (plan, left, right, top)
 }
@@ -311,17 +305,14 @@ fn antijoin_program() -> (PreparedProgram, PlanNodeId, PlanNodeId, PlanNodeId) {
 #[test]
 fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() {
     let (plan, left, right, anti) = antijoin_program();
-    let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let runner = RecordingRunner {
-        prefix: ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-        excluded_seen: Mutex::new(Vec::new()),
-        run_rows: Ok(vec![(1_u64, 10_u64), (2_u64, 20_u64)]),
-    };
+    let runner = runner(
+        Store::default().worker(WorkerShare(Count::from(1_usize))),
+        Off,
+    );
     let mut resources = DummyResources {
-        dictionaries: ryo_symbols::factory::new(Off),
-        dict: ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default()),
+        dictionaries: test_dictionary(Off),
+        dict: test_dictionary(Off).layer(&FrozenDictionary::default()),
         absent: TextId::from(0_u32),
     };
     let incomplete = [IncompleteRead {
@@ -333,46 +324,50 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     let mut file_inputs = DummyInputs {
         tree: TreesServicePort::empty(&trees),
         after_last_file: false,
+        supplied: None,
     };
-    let completeness = CompletenessParts {
+    let mut completeness = CompletenessParts {
         runner,
-        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+        operators: test_catalog(),
         classifier: super::factory::new(Off),
     };
-    RestrictionReader {
-        runner: &completeness.runner,
-        operators: &completeness.operators,
-        classifier: &completeness.classifier,
-        buffers: &mut buffers,
-        inputs: &mut file_inputs,
-        resources: &mut resources,
-    }
-    .restrict_uncertain(&plan, anti, &incomplete)
+    restrict(
+        &mut completeness,
+        &mut file_inputs,
+        &mut resources,
+        &plan,
+        anti,
+        &incomplete,
+    )
     .expect("file-phase restrict");
-    if let NodeTable::Materialized(table) = ryo_operators::run::service::table(&buffers, anti) {
-        let reader = buffers.as_ref().read(&table);
+    if let NodeTable::Materialized(table) = completeness.runner.table(anti) {
+        let reader = completeness.runner.as_ref().read(&table);
         assert_eq!(reader.rows(), RowCount::from(0_usize));
     } else {
         panic!("expected materialized empty table");
     }
 
     // In cross-file phase, only file 1 is withheld and file 2 survives.
+    completeness.runner.clear_file_memo();
     let mut cross_inputs = DummyInputs {
         tree: TreesServicePort::empty(&trees),
         after_last_file: true,
+        supplied: Some([
+            rows(&mut completeness.runner, &[(1, 10), (2, 20)]),
+            rows(&mut completeness.runner, &[]),
+        ]),
     };
-    RestrictionReader {
-        runner: &completeness.runner,
-        operators: &completeness.operators,
-        classifier: &completeness.classifier,
-        buffers: &mut buffers,
-        inputs: &mut cross_inputs,
-        resources: &mut resources,
-    }
-    .restrict_uncertain(&plan, anti, &incomplete)
+    restrict(
+        &mut completeness,
+        &mut cross_inputs,
+        &mut resources,
+        &plan,
+        anti,
+        &incomplete,
+    )
     .expect("cross-file restrict");
-    if let NodeTable::Materialized(table) = ryo_operators::run::service::table(&buffers, anti) {
-        let reader = buffers.as_ref().read(&table);
+    if let NodeTable::Materialized(table) = completeness.runner.table(anti) {
+        let reader = completeness.runner.as_ref().read(&table);
         assert_eq!(reader.rows(), RowCount::from(1_usize));
         assert_eq!(
             u64::from(reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32))),
@@ -400,7 +395,7 @@ fn restrict_uncertain_withholds_in_file_phase_and_filters_in_cross_file_phase() 
     );
     let reached = service::reachable_partials(&plan, anti, |node| to_proof(node == left));
     assert!(reached.is_empty());
-    let _count = ryo_symbols::factory::new(Off).count(&resources.dict);
+    let _count = test_dictionary(Off).count(&resources.dict);
 }
 
 #[test]
@@ -413,24 +408,29 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         left_order: ColumnName::from("val".to_owned()),
         right_order: ColumnName::from("val".to_owned()),
         bound: AsOfBound::Before,
-        output: Vec::new(),
+        output: vec![OutputColumn {
+            name: ColumnName::from("file".to_owned()),
+            side: Side::Left,
+            column: ColumnName::from("file".to_owned()),
+        }],
     });
     let (plan, _left, right, as_of_node) = two_input_program(&as_of_call, StepScope::CrossFile);
-    let dict = ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default());
-    let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let dict = test_dictionary(Off).layer(&FrozenDictionary::default());
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let runner = RecordingRunner {
-        prefix: ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-        excluded_seen: Mutex::new(Vec::new()),
-        run_rows: Ok(Vec::new()),
-    };
+    let mut runner = runner(
+        Store::default().worker(WorkerShare(Count::from(1_usize))),
+        Off,
+    );
     let mut inputs = DummyInputs {
         tree: TreesServicePort::empty(&trees),
         after_last_file: true,
+        supplied: Some([
+            rows(&mut runner, &[(5, 10), (6, 20)]),
+            rows(&mut runner, &[(5, 1), (6, 2)]),
+        ]),
     };
     let mut resources = DummyResources {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: test_dictionary(Off),
         dict,
         absent: TextId::from(0_u32),
     };
@@ -438,48 +438,50 @@ fn restrict_uncertain_excludes_files_on_as_of() {
         input: right,
         scope: IncompleteScope::File(FileId::from(5_u32)),
     }];
-    let completeness = CompletenessParts {
+    let mut completeness = CompletenessParts {
         runner,
-        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
+        operators: test_catalog(),
         classifier: super::factory::new(Off),
     };
-    RestrictionReader {
-        runner: &completeness.runner,
-        operators: &completeness.operators,
-        classifier: &completeness.classifier,
-        buffers: &mut buffers,
-        inputs: &mut inputs,
-        resources: &mut resources,
-    }
-    .restrict_uncertain(&plan, as_of_node, &incomplete)
+    restrict(
+        &mut completeness,
+        &mut inputs,
+        &mut resources,
+        &plan,
+        as_of_node,
+        &incomplete,
+    )
     .expect("as_of_excluding");
+    let NodeTable::Materialized(table) = completeness.runner.table(as_of_node) else {
+        panic!("the unaffected file must keep its as-of match");
+    };
+    let reader = completeness.runner.as_ref().read(&table);
+    assert_eq!(reader.rows(), RowCount::from(1_usize));
     assert_eq!(
-        *completeness.runner.excluded_seen.lock().expect("lock"),
-        vec![5_u64]
+        u64::from(reader.cell(RowNumber::from(0_u32), ColumnNumber::from(0_u32))),
+        6_u64
     );
 }
 
 #[test]
 fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
     let trees = crate::scan::service_test::fake_store::trees(Off);
-    let runner = RecordingRunner {
-        prefix: ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-        excluded_seen: Mutex::new(Vec::new()),
-        run_rows: Err(OperatorFault::SourceNotText),
-    };
-    let completeness = CompletenessParts {
+    let runner = runner(
+        Store::default().worker(WorkerShare(Count::from(1_usize))),
+        Off,
+    );
+    let mut completeness = CompletenessParts {
         runner,
-        operators: crate::scan::service_test::test_catalog(),
+        operators: test_catalog(),
         classifier: super::factory::new(Off),
     };
     let (plan, _left, right, anti) = antijoin_program();
-    let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut inputs = DummyInputs {
         tree: TreesServicePort::empty(&trees),
         after_last_file: false,
+        supplied: None,
     };
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = test_dictionary(Off);
     let mut resources = DummyResources {
         dict: dictionaries.layer(&FrozenDictionary::default()),
         dictionaries,
@@ -490,39 +492,39 @@ fn withholding_avoids_the_runner_but_scoped_filtering_propagates_its_fault() {
         scope: IncompleteScope::File(FileId::from(1_u32)),
     }];
     assert_eq!(
-        RestrictionReader {
-            runner: &completeness.runner,
-            operators: &completeness.operators,
-            classifier: &completeness.classifier,
-            buffers: &mut buffers,
-            inputs: &mut inputs,
-            resources: &mut resources
-        }
-        .restrict_uncertain(&plan, anti, &incomplete),
+        restrict(
+            &mut completeness,
+            &mut inputs,
+            &mut resources,
+            &plan,
+            anti,
+            &incomplete
+        ),
         Ok(())
     );
-    let NodeTable::Materialized(table) = ryo_operators::run::service::table(&buffers, anti) else {
+    let NodeTable::Materialized(table) = completeness.runner.table(anti) else {
         panic!("an incomplete per-file antijoin must be materialized as empty");
     };
     assert_eq!(
-        buffers.as_ref().read(&table).rows(),
+        completeness.runner.as_ref().read(&table).rows(),
         RowCount::from(0_usize)
     );
+    completeness.runner.clear_file_memo();
     let mut cross_inputs = DummyInputs {
         tree: TreesServicePort::empty(&trees),
         after_last_file: true,
+        supplied: None,
     };
     assert_eq!(
-        RestrictionReader {
-            runner: &completeness.runner,
-            operators: &completeness.operators,
-            classifier: &completeness.classifier,
-            buffers: &mut buffers,
-            inputs: &mut cross_inputs,
-            resources: &mut resources
-        }
-        .restrict_uncertain(&plan, anti, &incomplete),
-        Err(OperatorFault::SourceNotText)
+        restrict(
+            &mut completeness,
+            &mut cross_inputs,
+            &mut resources,
+            &plan,
+            anti,
+            &incomplete
+        ),
+        Err(OperatorFault::Withheld(7_u32.into()))
     );
 }
 

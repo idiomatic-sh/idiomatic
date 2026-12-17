@@ -1,17 +1,23 @@
 //! Unit tests for `FileInputsReader` (`ScreenFileServicePort` + `PlanInputs`, native tree extent regression,
 //! refused/partial/malformed fills) and `FileResourcesReader` (`Resources` + `RenderRows`).
-use super::service::{CatalogWords, FactCacheReset};
+use super::interface::{
+    CacheResetServicePort as _, CacheServicePort as _, CatalogFillServicePort as _,
+    FileInputsServicePort,
+};
 use super::types::{
     CatalogFillRequest, FileFactCache, FileInputsReader, FileResourcesReader, FillTiming,
     LazyFillState, LentProvider, RelationCoverage, RunWordsView,
 };
+use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::fact_access::types::NoFactReader;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, WordTranslationCache,
 };
 use crate::scan::errors::FileRefusal;
+use crate::scan::service_test::dictionaries as test_dictionary;
 use crate::scan::service_test::fake_store;
 use crate::scan::service_test::fake_store::Store;
+use crate::scan::service_test::{catalog, runner};
 use crate::scan::types::{FileBytes, FileLanguage};
 use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::{Completeness, Facts, ParseRecovery, ProjectionCoverage, RowsKnown};
@@ -24,7 +30,9 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::Bytes;
 use ryo_language::author::types::SourcePath;
 use ryo_language::author::types::SyntaxCompleteness;
-use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort, FileFactsServicePort as FactSource, NamedFillServicePort,
+};
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::FactAnswer;
@@ -35,18 +43,17 @@ use ryo_language::connection::types::FillExtent;
 use ryo_language::connection::types::FillerSentence;
 use ryo_language::connection::types::NamedRequest;
 use ryo_language::connection::types::PartialRows;
-use ryo_operators::FunctionItems;
-use ryo_operators::PrepareService;
-use ryo_operators::RunService;
-use ryo_operators::StopsService;
 use ryo_operators::file_resources::interface::FileResourcesServicePort as _;
+use ryo_operators::file_run::interface::FileRunServicePort as _;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::errors::RenderContext;
-use ryo_operators::operator_catalog::schema::OperatorCall;
+use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::plan_inputs::interface::PlanInputsServicePort as PlanInputs;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::ColumnSet;
 use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::PlanInput;
 use ryo_operators::prepare::types::PlanInputList;
 use ryo_operators::prepare::types::PreparedProgram;
@@ -54,22 +61,23 @@ use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::prepare::types::TreeForm;
 use ryo_operators::prepare::types::TreeInput;
+use ryo_operators::relation_fill::interface::RelationFillServicePort as _;
 use ryo_operators::render_rows::interface::RenderRowsServicePort as _;
-use ryo_operators::run::interface::RunServicePort as _;
+use ryo_operators::run::interface::RunServicePort;
 use ryo_operators::run::types::FactRows;
-use ryo_operators::run::types::FileBuffers;
 use ryo_operators::run::types::NativeExtent;
 use ryo_operators::run::types::NodeTable;
 use ryo_operators::run::types::TextCarriage;
 use ryo_operators::run::types::TraversalFieldWords as FieldWords;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
-use ryo_operators::worker::interface::WorkerServicePort as _;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_plan::lower::types::StepNodes;
 use ryo_programs::bind::types::BoundPrograms;
 use ryo_programs::bind::types::InputSource;
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use ryo_programs::bind::types::{BoundParts, BoundPlanView};
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::LanguageName;
@@ -97,32 +105,30 @@ use ryo_tree::trees::interface::TreesServicePort;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
+struct TestOutput<'a, F, W>(&'a mut F, W);
+impl<'a, F, W> From<(&'a mut F, W)> for TestOutput<'a, F, W> {
+    fn from((source, out): (&'a mut F, W)) -> Self {
+        Self(source, out)
+    }
+}
+
 struct CountingFacts<D> {
     dictionaries: D,
     fills: usize,
     rendered_text: &'static [u8],
 }
 
-impl<D: InternServicePort<Instruments = Off>> FactSource for CountingFacts<D> {
-    fn completeness(&self) -> FileCompleteness {
-        FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
-            lexical: SyntaxCompleteness::Complete,
-        }
-    }
-    fn fill(
-        &mut self,
-        relation: Relation,
-        _demand: &Demand,
-        words: &mut Dictionary,
-        out: &mut dyn TableFill,
-    ) -> FactAnswer {
-        self.fills += 1_usize;
-        for kind in CatalogService.kinds(relation) {
+impl<D: InternServicePort<Instruments = Off>, T: TableFill> CatalogFillServicePort
+    for TestOutput<'_, CountingFacts<D>, &mut T>
+{
+    fn fill(self, relation: Relation, _demand: &Demand, words: &mut Dictionary) -> FactAnswer {
+        let Self(source, out) = self;
+        source.fills += 1_usize;
+        for kind in catalog(Off).kinds(relation) {
             let mut col = out.take();
             let val = match kind {
                 CellKind::Symbol => {
-                    let id = self
+                    let id = source
                         .dictionaries
                         .intern(words, TextBytes::from(&b"sym"[..]));
                     CellWord::from(u64::from(u32::from(id)))
@@ -138,15 +144,35 @@ impl<D: InternServicePort<Instruments = Off>> FactSource for CountingFacts<D> {
         }
         FactAnswer::Answered(FillExtent::Whole)
     }
+}
+impl<D: InternServicePort<Instruments = Off>, T: TableFill> NamedFillServicePort
+    for TestOutput<'_, CountingFacts<D>, &mut [&mut T]>
+{
+    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        let Self(_source, _out) = self;
+        Vec::new()
+    }
+}
+impl<D: InternServicePort<Instruments = Off>> FactSource for CountingFacts<D> {
+    type Fill<'a, T>
+        = TestOutput<'a, Self, &'a mut T>
+    where
+        Self: 'a,
+        T: TableFill + 'a;
+    type Named<'a, 'b, T>
+        = TestOutput<'a, Self, &'a mut [&'b mut T]>
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFill + 'b;
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
     fn fills_are_complete(&self) -> FillCompleteness {
         FillCompleteness::Complete
-    }
-    fn named(
-        &mut self,
-        _request: NamedRequest<'_, '_>,
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        Vec::new()
     }
     fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
     fn render(
@@ -165,25 +191,14 @@ struct ModeFacts {
     mode: u8,
 }
 
-impl FactSource for ModeFacts {
-    fn completeness(&self) -> FileCompleteness {
-        FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
-            lexical: SyntaxCompleteness::Complete,
-        }
-    }
-    fn fill(
-        &mut self,
-        relation: Relation,
-        _demand: &Demand,
-        _words: &mut Dictionary,
-        out: &mut dyn TableFill,
-    ) -> FactAnswer {
-        match self.mode {
+impl<T: TableFill> CatalogFillServicePort for TestOutput<'_, ModeFacts, &mut T> {
+    fn fill(self, relation: Relation, _demand: &Demand, _words: &mut Dictionary) -> FactAnswer {
+        let Self(source, out) = self;
+        match source.mode {
             0 => FactAnswer::Refused(AbsenceCause::NoSuchConstruct),
             1 => FactAnswer::Refused(AbsenceCause::NotYetRead),
             2 => {
-                for _ in CatalogService.kinds(relation) {
+                for _ in catalog(Off).kinds(relation) {
                     let empty = out.take();
                     out.column(empty);
                 }
@@ -202,15 +217,33 @@ impl FactSource for ModeFacts {
             }
         }
     }
+}
+impl<T: TableFill> NamedFillServicePort for TestOutput<'_, ModeFacts, &mut [&mut T]> {
+    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        let Self(_source, _out) = self;
+        Vec::new()
+    }
+}
+impl FactSource for ModeFacts {
+    type Fill<'a, T>
+        = TestOutput<'a, Self, &'a mut T>
+    where
+        Self: 'a,
+        T: TableFill + 'a;
+    type Named<'a, 'b, T>
+        = TestOutput<'a, Self, &'a mut [&'b mut T]>
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFill + 'b;
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
     fn fills_are_complete(&self) -> FillCompleteness {
         FillCompleteness::Complete
-    }
-    fn named(
-        &mut self,
-        _request: NamedRequest<'_, '_>,
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        Vec::new()
     }
     fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
     fn render(
@@ -228,28 +261,28 @@ fn screen_and_plan_inputs_share_one_fill_per_relation() {
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
     let mut facts = CountingFacts {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: test_dictionary(Off),
         fills: 0_usize,
         rendered_text: b"rendered",
     };
 
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let walk = LanguageWalkSnapshot::default();
-    let rel = *CatalogService
+    let rel = *catalog(Off)
         .all()
         .iter()
-        .find(|&&rel| CatalogService.kinds(rel) == [CellKind::File])
+        .find(|&&rel| catalog(Off).kinds(rel) == [CellKind::File])
         .expect("single-file-column relation");
-    let bound = ryo_programs::bound_programs(
-        PreparedProgram::default(),
-        StepNodes::from(BTreeMap::new()),
-        vec![InputSource::Filled(rel)],
-        Vec::new(),
-    );
-    let cache = FileFactCache::new(Count::from(CatalogService.all().len()));
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Filled(rel)],
+        bindings: Vec::new(),
+    });
+    let cache = FileFactCache::from(Count::from(catalog(Off).all().len()));
     let facts_cell = RefCell::new(&mut facts);
     let file_words_cell = RefCell::new(&mut file_words);
-    let buffers_cell = RefCell::new(&mut buffers);
+    let buffers_cell = RefCell::new(buffers.writes());
     let run_words_cell = RefCell::new(&mut run_words);
     let word_cache_cell = RefCell::new(WordTranslationCache::default());
     let reserved = fake_store::table(Off).reserved_words(CellWord::from(0_u64));
@@ -320,7 +353,7 @@ fn file_resources_renders_and_translates_by_spelling() {
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
     let mut facts = CountingFacts {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: test_dictionary(Off),
         fills: 0_usize,
         rendered_text: b"fmt(x)",
     };
@@ -328,7 +361,7 @@ fn file_resources_renders_and_translates_by_spelling() {
     let file_words_cell = RefCell::new(&mut file_words);
     let paths = [SourcePath::from("src/file.src")];
     let mut resources = FileResourcesReader {
-        dictionaries: &ryo_symbols::factory::new(Off),
+        dictionaries: &test_dictionary(Off),
         symbols: &mut run_words,
         paths: &paths,
         absent: TextId::from(0_u32),
@@ -348,21 +381,17 @@ fn file_resources_renders_and_translates_by_spelling() {
         node: 0_u32.into(),
         context: &ctx,
     };
-    let mut received = None;
-    {
-        let mut renderer = resources.renderer();
-        renderer
-            .render(std::iter::once(req), |outcome| {
-                received = Some(outcome);
-                Ok(())
-            })
-            .expect("render");
-    }
+    let received = resources
+        .renderer()
+        .render(std::iter::once(req))
+        .next()
+        .transpose()
+        .expect("render");
     let Some(RenderOutcome::Rendered(run_id)) = received else {
         panic!("expected rendered outcome");
     };
     assert_eq!(
-        ryo_symbols::factory::new(Off).text(&*resources.symbols(), run_id),
+        test_dictionary(Off).text(&*resources.symbols(), run_id),
         TextBytes::from(&b"fmt(x)"[..])
     );
 }
@@ -372,7 +401,7 @@ fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
     let mut dict = fresh_words();
     let paths = [SourcePath::from("src/main.txt")];
     let mut resources = FileResourcesReader::<NoFactReader, _> {
-        dictionaries: &ryo_symbols::factory::new(Off),
+        dictionaries: &test_dictionary(Off),
         symbols: &mut dict,
         paths: &paths,
         absent: TextId::from(0_u32),
@@ -398,7 +427,10 @@ fn resources_resolves_paths_and_refuses_render_without_numbered_file() {
         context: &ctx,
     };
     let mut renderer = resources.renderer();
-    let res = renderer.render(core::iter::once(req), |_| Ok(()));
+    let res = renderer
+        .render(core::iter::once(req))
+        .next()
+        .expect("one refusal");
     assert!(matches!(res, Err(OperatorFault::RenderRefused { .. })));
 }
 
@@ -411,19 +443,19 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
     let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let walk = LanguageWalkSnapshot::default();
-    let rel = *CatalogService
+    let rel = *catalog(Off)
         .all()
         .iter()
-        .find(|&&rel| CatalogService.kinds(rel) == [CellKind::File])
+        .find(|&&rel| catalog(Off).kinds(rel) == [CellKind::File])
         .expect("single-file-column relation");
-    let bound = ryo_programs::bound_programs(
-        PreparedProgram::default(),
-        StepNodes::from(BTreeMap::new()),
-        vec![InputSource::Filled(rel)],
-        Vec::new(),
-    );
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Filled(rel)],
+        bindings: Vec::new(),
+    });
     let reserved = fake_store::table(Off).reserved_words(CellWord::from(0_u64));
     let lang = LanguageName::from("test-lang".to_owned());
     let tree = TreesServicePort::empty(&fake_store::trees(Off));
@@ -431,7 +463,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
 
     for mode in [0_u8, 1_u8, 2_u8, 3_u8] {
         let mut facts = ModeFacts { mode };
-        let mut cache = FileFactCache::new(Count::from(CatalogService.all().len()));
+        let mut cache = FileFactCache::from(Count::from(catalog(Off).all().len()));
         let facts_cell = RefCell::new(&mut facts);
         let file_words_cell = RefCell::new(&mut file_words);
         let word_cache_cell = RefCell::new(WordTranslationCache::default());
@@ -451,12 +483,12 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
             catalog: &snapshot,
             relation: rel,
             demand: &Demand::Exists,
-            provider: &provider,
             facts: &cache,
             timing: FillTiming::Lazy,
         };
         let catalog_words = catalog_fixture();
-        let outcome = catalog_words.fill_catalog_relation(&fill_req, &mut buffers, &mut run_words);
+        let outcome = fill_catalog(&catalog_words, &mut buffers.writes(), &provider)
+            .fill_catalog_relation(&fill_req, &mut run_words);
         let refusal_cell = RefCell::new(None);
         let inputs = FileInputsReader::<_, ModeFacts, _> {
             catalog_words: &catalog_words,
@@ -527,7 +559,7 @@ fn refused_relation_is_empty_table_and_partial_does_not_mark_hard_lazy_failure()
                 ));
             }
         }
-        cache.release_all(&mut buffers);
+        reset(&catalog_words, &mut buffers.writes()).release_all(&mut cache);
     }
 }
 
@@ -535,25 +567,26 @@ fn prepare_supply_tree_plan(
     snapshot: &CatalogSnapshot,
     dict: &mut Dictionary,
 ) -> (BoundPrograms, PlanNodeId) {
-    let st_shape = snapshot
-        .shape(Relation::SyntaxTree)
+    let st_shape = CatalogView::from((snapshot, Relation::SyntaxTree))
+        .shape
         .expect("syntax-tree shape")
         .clone();
     let col_ordinals: Vec<ColumnNumber> = (0_usize..Shape::as_ref(&st_shape).len())
         .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(0_u32)))
         .collect();
-    let mut logical = ryo_operators::prepare::service::logical_program();
+    let graph = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let src = PlanInput::Tree(TreeInput {
         relation: RelationInput::from(0_u32),
         catalog: Relation::SyntaxTree,
-        slot: CatalogService.number_of(Relation::SyntaxTree),
+        slot: catalog(Off).number_of(Relation::SyntaxTree),
         form: TreeForm::Elements,
         columns: &col_ordinals,
     });
-    ryo_operators::prepare::service::input(&mut logical, src, st_shape);
+    graph.input(&mut logical, src, st_shape);
     let call = OperatorCall::Base(RelationInput::from(0_u32));
     let inputs_list = [src];
-    let base_node = ryo_operators::prepare::service::node(
+    let base_node = graph.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -561,16 +594,15 @@ fn prepare_supply_tree_plan(
             scope: StepScope::PerFile,
         },
     );
-    let kernels = crate::scan::service_test::test_kernels();
-    let prepare = PrepareService::new(kernels, ryo_symbols::factory::new(Off), Off);
+    let prepare = crate::scan::service_test::test_prepare();
     let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
     // `ryo_programs::bind` sets `inputs[0] = InputSource::Absent` for `SyntaxTree` with `Supply::Tree`.
-    let bound = ryo_programs::bound_programs(
+    let bound = BoundPrograms::from(BoundParts {
         plan,
-        StepNodes::from(BTreeMap::new()),
-        vec![InputSource::Absent],
-        Vec::new(),
-    );
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Absent],
+        bindings: Vec::new(),
+    });
     (bound, base_node)
 }
 
@@ -578,7 +610,7 @@ fn prepare_supply_tree_plan(
 fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() {
     let (mut buffers, reader_store) = file_stores();
     let mut dict = fresh_words();
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = test_dictionary(Off);
     let absent = dictionaries.reserve(&mut dict, TextBytes::from(&b""[..]));
     let root_kind = dictionaries.intern(&mut dict, TextBytes::from(&b"root"[..]));
     let tok_kind = dictionaries.intern(&mut dict, TextBytes::from(&b"ident"[..]));
@@ -597,10 +629,10 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         let _finished = sink.finished();
     }
 
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let walk = LanguageWalkSnapshot::default();
     let (bound, base_node) = prepare_supply_tree_plan(&snapshot, &mut dict);
-    let cache = FileFactCache::new(Count::from(CatalogService.all().len()));
+    let cache = FileFactCache::from(Count::from(catalog(Off).all().len()));
     let hosted = BTreeMap::new();
     let view_dict = fresh_words();
 
@@ -644,7 +676,7 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
 
     let paths = [SourcePath::from("src/tree.src")];
     let mut resources = FileResourcesReader::<NoFactReader, _> {
-        dictionaries: &ryo_symbols::factory::new(Off),
+        dictionaries: &test_dictionary(Off),
         symbols: &mut dict,
         paths: &paths,
         absent,
@@ -652,20 +684,11 @@ fn non_certified_syntax_tree_bound_with_supply_tree_reads_native_tree_cleanly() 
         facts: None,
         file_words: None,
     };
-    let prefix = ryo_operators::factory::new(Off, tree.lookup().clone()).prefix();
-    let stops = StopsService::new(FunctionItems::all(), prefix, Off);
-    let runner = RunService::new(crate::scan::service_test::test_kernels(), stops, Off);
-    runner
-        .run(
-            ryo_programs::bind::types::BoundPlanView::from((&bound)).0,
-            base_node,
-            &mut buffers,
-            &mut file_inputs,
-            &mut resources,
-        )
+    ryo_operators::file_run::factory::new(&mut buffers, &mut file_inputs, &mut resources)
+        .run(BoundPlanView::from(&bound).0, base_node)
         .expect("non-certified SyntaxTree rule must read native tree without MissingInput");
 
-    match ryo_operators::run::service::table(&buffers, base_node) {
+    match buffers.table(base_node) {
         NodeTable::Materialized(tbl) => {
             let reader = buffers.as_ref().read(&tbl);
             assert_eq!(reader.rows(), RowCount::from(2_usize));
@@ -699,25 +722,26 @@ fn build_embedded_expansion_tree_and_bound(
         sink.leave_node(3_u32.into());
         let _finished = sink.finished();
     }
-    let sem_shape = snapshot
-        .shape(Relation::SemanticSyntax)
+    let sem_shape = CatalogView::from((snapshot, Relation::SemanticSyntax))
+        .shape
         .expect("semantic-syntax shape")
         .clone();
     let col_ordinals: Vec<ColumnNumber> = (0_usize..Shape::as_ref(&sem_shape).len())
         .map(|i| ColumnNumber::from(u32::try_from(i).unwrap_or(0_u32)))
         .collect();
-    let mut logical = ryo_operators::prepare::service::logical_program();
+    let graph = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let src = PlanInput::Tree(TreeInput {
         relation: RelationInput::from(0_u32),
         catalog: Relation::SemanticSyntax,
-        slot: CatalogService.number_of(Relation::SemanticSyntax),
+        slot: catalog(Off).number_of(Relation::SemanticSyntax),
         form: TreeForm::Elements,
         columns: &col_ordinals,
     });
-    ryo_operators::prepare::service::input(&mut logical, src, sem_shape);
+    graph.input(&mut logical, src, sem_shape);
     let call = OperatorCall::Base(RelationInput::from(0_u32));
     let inputs_list = [src];
-    let base_node = ryo_operators::prepare::service::node(
+    let base_node = graph.node(
         &mut logical,
         LogicalNode {
             call: &call,
@@ -727,12 +751,12 @@ fn build_embedded_expansion_tree_and_bound(
     );
     let prepare = crate::scan::service_test::test_prepare();
     let plan = prepare.prepare(&logical, &[], dict).expect("prepare");
-    let bound = ryo_programs::bound_programs(
+    let bound = BoundPrograms::from(BoundParts {
         plan,
-        StepNodes::from(BTreeMap::new()),
-        vec![InputSource::Absent, InputSource::Absent],
-        Vec::new(),
-    );
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Absent, InputSource::Absent],
+        bindings: Vec::new(),
+    });
     (tree, bound, base_node)
 }
 
@@ -740,7 +764,7 @@ fn build_embedded_expansion_tree_and_bound(
 fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     let (mut buffers, reader_store) = file_stores();
     let mut dict = fresh_words();
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = test_dictionary(Off);
     let absent = dictionaries.reserve(&mut dict, TextBytes::from(&b""[..]));
     let root_kind = dictionaries.intern(&mut dict, TextBytes::from(&b"root"[..]));
     let tok_kind = dictionaries.intern(&mut dict, TextBytes::from(&b"ident"[..]));
@@ -749,7 +773,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         CellWord::from(u64::from(u32::from(tok_kind))),
     ];
     let text_kinds = [TextCarriage::Omitted, TextCarriage::Carries];
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let (tree, bound, base_node) = build_embedded_expansion_tree_and_bound(&mut dict, &snapshot);
 
     let mut walk = LanguageWalkSnapshot::default();
@@ -761,7 +785,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         .input_relations
         .insert(RelationInput::from(1_u32), Relation::SyntaxTree);
     let (cache, hosted, view_dict) = (
-        FileFactCache::new(Count::from(CatalogService.all().len())),
+        FileFactCache::from(Count::from(catalog(Off).all().len())),
         BTreeMap::new(),
         fresh_words(),
     );
@@ -808,7 +832,7 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
     ));
     let paths = [SourcePath::from("src/macro.src")];
     let mut resources = FileResourcesReader::<NoFactReader, _> {
-        dictionaries: &ryo_symbols::factory::new(Off),
+        dictionaries: &test_dictionary(Off),
         symbols: &mut dict,
         paths: &paths,
         absent,
@@ -816,20 +840,10 @@ fn absent_input_source_respects_embedded_expansions_for_semantic_syntax() {
         facts: None,
         file_words: None,
     };
-    let prefix = ryo_operators::factory::new(Off, tree.lookup().clone()).prefix();
-    let stops = StopsService::new(FunctionItems::all(), prefix, Off);
-    let runner = RunService::new(crate::scan::service_test::test_kernels(), stops, Off);
-    runner
-        .run(
-            ryo_programs::bind::types::BoundPlanView::from((&bound)).0,
-            base_node,
-            &mut buffers,
-            &mut file_inputs,
-            &mut resources,
-        )
+    ryo_operators::file_run::factory::new(&mut buffers, &mut file_inputs, &mut resources)
+        .run(BoundPlanView::from(&bound).0, base_node)
         .expect("SemanticSyntax with expansions runs cleanly");
-    let NodeTable::Materialized(tbl) = ryo_operators::run::service::table(&buffers, base_node)
-    else {
+    let NodeTable::Materialized(tbl) = buffers.table(base_node) else {
         panic!("expected 4 materialized SemanticSyntax rows");
     };
     let reader = buffers.as_ref().read(&tbl);
@@ -841,30 +855,20 @@ struct KeySensitiveFacts<D> {
     dictionaries: D,
 }
 
-impl<D: InternServicePort<Instruments = Off>> FactSource for KeySensitiveFacts<D> {
-    fn completeness(&self) -> FileCompleteness {
-        FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
-            lexical: SyntaxCompleteness::Complete,
-        }
-    }
-
-    fn fill(
-        &mut self,
-        relation: Relation,
-        demand: &Demand,
-        words: &mut Dictionary,
-        out: &mut dyn TableFill,
-    ) -> FactAnswer {
+impl<D: InternServicePort<Instruments = Off>, T: TableFill> CatalogFillServicePort
+    for TestOutput<'_, KeySensitiveFacts<D>, &mut T>
+{
+    fn fill(self, relation: Relation, demand: &Demand, words: &mut Dictionary) -> FactAnswer {
+        let Self(source, out) = self;
         let count = match demand {
             Demand::Key { .. } => 1_usize,
             Demand::Columns(_) | Demand::Exists => 3_usize,
         };
-        for kind in CatalogService.kinds(relation) {
+        for kind in catalog(Off).kinds(relation) {
             let mut col = out.take();
             let val = match kind {
                 CellKind::Symbol => {
-                    let id = self
+                    let id = source
                         .dictionaries
                         .intern(words, TextBytes::from(&b"fn_a"[..]));
                     CellWord::from(u64::from(u32::from(id)))
@@ -880,17 +884,36 @@ impl<D: InternServicePort<Instruments = Off>> FactSource for KeySensitiveFacts<D
         }
         FactAnswer::Answered(FillExtent::Whole)
     }
+}
+impl<D: InternServicePort<Instruments = Off>, T: TableFill> NamedFillServicePort
+    for TestOutput<'_, KeySensitiveFacts<D>, &mut [&mut T]>
+{
+    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        let Self(_source, _out) = self;
+        Vec::new()
+    }
+}
+impl<D: InternServicePort<Instruments = Off>> FactSource for KeySensitiveFacts<D> {
+    type Fill<'a, T>
+        = TestOutput<'a, Self, &'a mut T>
+    where
+        Self: 'a,
+        T: TableFill + 'a;
+    type Named<'a, 'b, T>
+        = TestOutput<'a, Self, &'a mut [&'b mut T]>
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFill + 'b;
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
 
     fn fills_are_complete(&self) -> FillCompleteness {
         FillCompleteness::Complete
-    }
-
-    fn named(
-        &mut self,
-        _request: NamedRequest<'_, '_>,
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        Vec::new()
     }
 
     fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
@@ -906,19 +929,19 @@ impl<D: InternServicePort<Instruments = Off>> FactSource for KeySensitiveFacts<D
 
 #[test]
 fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let rel = Relation::Function;
-    let bound = ryo_programs::bound_programs(
-        PreparedProgram::default(),
-        StepNodes::from(BTreeMap::new()),
-        vec![InputSource::Filled(rel)],
-        Vec::new(),
-    );
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Filled(rel)],
+        bindings: Vec::new(),
+    });
     let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
     let mut file_words = fresh_words();
     let mut facts = KeySensitiveFacts {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: test_dictionary(Off),
     };
     let facts_cell = RefCell::new(&mut facts);
     let file_words_cell = RefCell::new(&mut file_words);
@@ -928,7 +951,7 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
     let tree = TreesServicePort::empty(&fake_store::trees(Off));
     let hosted = BTreeMap::new();
     let walk = LanguageWalkSnapshot::default();
-    let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
+    let cache = FileFactCache::<_>::from(Count::from(snapshot.all.len()));
     let view_dict = fresh_words();
 
     let mut inputs = FileInputsReader {
@@ -980,14 +1003,9 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
         column: ColumnNumber::from(2_u32),
         key: CellWord::from(1_u64),
     };
-    PlanInputs::fill(
-        &mut inputs,
-        0_u32.into(),
-        &keyed,
-        &mut buffers,
-        &mut run_words,
-    )
-    .expect("lazy fill succeeds");
+    super::service::CatalogWriter::from((&mut inputs, buffers.writes(), &mut run_words))
+        .fill(0_u32.into(), &keyed)
+        .expect("lazy fill succeeds");
     let FactRows::Lent(table) = PlanInputs::facts(&inputs, 0_u32.into()) else {
         panic!("expected cached table");
     };
@@ -1000,21 +1018,21 @@ fn lazy_fill_uses_whole_demand_not_keyed_narrowing() {
 
 #[test]
 fn lazy_fill_missing_claimed_provider_records_partial() {
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let rel = Relation::Function;
-    let bound = ryo_programs::bound_programs(
-        PreparedProgram::default(),
-        StepNodes::from(BTreeMap::new()),
-        vec![InputSource::Filled(rel)],
-        Vec::new(),
-    );
+    let bound = BoundPrograms::from(BoundParts {
+        plan: PreparedProgram::default(),
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Filled(rel)],
+        bindings: Vec::new(),
+    });
     let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
     let tree = TreesServicePort::empty(&fake_store::trees(Off));
     let hosted = BTreeMap::new();
     let walk = LanguageWalkSnapshot::default();
     let view_dict = fresh_words();
-    let missing_cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
+    let missing_cache = FileFactCache::<_>::from(Count::from(snapshot.all.len()));
     let mut missing_inputs = FileInputsReader::<_, NoFactReader, _> {
         catalog_words: &catalog_fixture(),
         file: FileId::from(0_u32),
@@ -1048,14 +1066,9 @@ fn lazy_fill_missing_claimed_provider_records_partial() {
         file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
         demanded_catalog: RefCell::new(Vec::new()),
     };
-    PlanInputs::fill(
-        &mut missing_inputs,
-        0_u32.into(),
-        &Demand::Exists,
-        &mut buffers,
-        &mut run_words,
-    )
-    .expect("missing claimed provider returns Ok with PartialRead");
+    super::service::CatalogWriter::from((&mut missing_inputs, buffers.writes(), &mut run_words))
+        .fill(0_u32.into(), &Demand::Exists)
+        .expect("missing claimed provider returns Ok with PartialRead");
     assert_eq!(missing_cache.coverage(rel), RelationCoverage::Partial);
     assert_eq!(usize::from(missing_cache.partials_len()), 1_usize);
 }
@@ -1069,22 +1082,12 @@ struct ColumnAwareFacts<D> {
     seen_demands: Vec<Demand>,
 }
 
-impl<D: InternServicePort<Instruments = Off>> FactSource for ColumnAwareFacts<D> {
-    fn completeness(&self) -> FileCompleteness {
-        FileCompleteness {
-            syntax: SyntaxCompleteness::Complete,
-            lexical: SyntaxCompleteness::Complete,
-        }
-    }
-
-    fn fill(
-        &mut self,
-        relation: Relation,
-        demand: &Demand,
-        words: &mut Dictionary,
-        out: &mut dyn TableFill,
-    ) -> FactAnswer {
-        self.seen_demands.push(demand.clone());
+impl<D: InternServicePort<Instruments = Off>, T: TableFill> CatalogFillServicePort
+    for TestOutput<'_, ColumnAwareFacts<D>, &mut T>
+{
+    fn fill(self, relation: Relation, demand: &Demand, words: &mut Dictionary) -> FactAnswer {
+        let Self(source, out) = self;
+        source.seen_demands.push(demand.clone());
         let is_demanded = |idx: usize| match demand {
             Demand::Columns(cols) => cols
                 .0
@@ -1092,15 +1095,15 @@ impl<D: InternServicePort<Instruments = Off>> FactSource for ColumnAwareFacts<D>
                 .any(|col| usize::try_from(u32::from(*col)).ok() == Some(idx)),
             Demand::Exists | Demand::Key { .. } => false,
         };
-        for (idx, kind) in CatalogService.kinds(relation).iter().enumerate() {
+        for (idx, kind) in catalog(Off).kinds(relation).iter().enumerate() {
             let mut col = out.take();
             let val = if is_demanded(idx) {
                 match kind {
                     CellKind::Symbol => {
-                        let _sentinel = self
+                        let _sentinel = source
                             .dictionaries
                             .intern(words, TextBytes::from(&b"sentinel"[..]));
-                        let id = self
+                        let id = source
                             .dictionaries
                             .intern(words, TextBytes::from(&b"fn_real"[..]));
                         CellWord::from(u64::from(u32::from(id)))
@@ -1117,17 +1120,36 @@ impl<D: InternServicePort<Instruments = Off>> FactSource for ColumnAwareFacts<D>
         }
         FactAnswer::Answered(FillExtent::Asked)
     }
+}
+impl<D: InternServicePort<Instruments = Off>, T: TableFill> NamedFillServicePort
+    for TestOutput<'_, ColumnAwareFacts<D>, &mut [&mut T]>
+{
+    fn named(self, _request: NamedRequest<'_, '_>) -> Vec<Result<FileRows, WalkError>> {
+        let Self(_source, _out) = self;
+        Vec::new()
+    }
+}
+impl<D: InternServicePort<Instruments = Off>> FactSource for ColumnAwareFacts<D> {
+    type Fill<'a, T>
+        = TestOutput<'a, Self, &'a mut T>
+    where
+        Self: 'a,
+        T: TableFill + 'a;
+    type Named<'a, 'b, T>
+        = TestOutput<'a, Self, &'a mut [&'b mut T]>
+    where
+        Self: 'a,
+        'b: 'a,
+        T: TableFill + 'b;
+    fn completeness(&self) -> FileCompleteness {
+        FileCompleteness {
+            syntax: SyntaxCompleteness::Complete,
+            lexical: SyntaxCompleteness::Complete,
+        }
+    }
 
     fn fills_are_complete(&self) -> FillCompleteness {
         FillCompleteness::Complete
-    }
-
-    fn named(
-        &mut self,
-        _request: NamedRequest<'_, '_>,
-        _out: &mut [&mut dyn TableFill],
-    ) -> Vec<Result<FileRows, WalkError>> {
-        Vec::new()
     }
 
     fn notes(&mut self, _tree: &FileColumns, _bytes: ByteSlice<'_>, _out: &mut Bytes) {}
@@ -1147,7 +1169,10 @@ fn build_two_rule_column_bound(
     cols_rule_a: &[ColumnNumber],
     cols_rule_b: &[ColumnNumber],
 ) -> BoundPrograms {
-    let fn_shape = snapshot.shape(rel).expect("Function shape").clone();
+    let fn_shape = CatalogView::from((snapshot, rel))
+        .shape
+        .expect("Function shape")
+        .clone();
     let calls = [
         OperatorCall::Base(RelationInput::from(0_u32)),
         OperatorCall::Base(RelationInput::from(1_u32)),
@@ -1156,22 +1181,23 @@ fn build_two_rule_column_bound(
         [PlanInput::Tree(TreeInput {
             relation: RelationInput::from(0_u32),
             catalog: rel,
-            slot: CatalogService.number_of(rel),
+            slot: catalog(Off).number_of(rel),
             form: TreeForm::Elements,
             columns: cols_rule_a,
         })],
         [PlanInput::Tree(TreeInput {
             relation: RelationInput::from(1_u32),
             catalog: rel,
-            slot: CatalogService.number_of(rel),
+            slot: catalog(Off).number_of(rel),
             form: TreeForm::Elements,
             columns: cols_rule_b,
         })],
     ];
-    let mut logical = ryo_operators::prepare::service::logical_program();
+    let graph = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     for (idx, (call, inputs)) in calls.iter().zip(input_arrays.iter()).enumerate() {
-        ryo_operators::prepare::service::input(&mut logical, inputs[0], fn_shape.clone());
-        let node = ryo_operators::prepare::service::node(
+        graph.input(&mut logical, inputs[0], fn_shape.clone());
+        let node = graph.node(
             &mut logical,
             LogicalNode {
                 call,
@@ -1179,7 +1205,7 @@ fn build_two_rule_column_bound(
                 scope: StepScope::PerFile,
             },
         );
-        ryo_operators::prepare::service::emit(
+        graph.emit(
             &mut logical,
             RuleOrdinal::from(u32::try_from(idx).unwrap_or(u32::MAX)),
             node,
@@ -1191,12 +1217,12 @@ fn build_two_rule_column_bound(
     let plan = prepare
         .prepare(&logical, &[], &mut prep_dict)
         .expect("prepare");
-    ryo_programs::bound_programs(
+    BoundPrograms::from(BoundParts {
         plan,
-        StepNodes::from(BTreeMap::new()),
-        vec![InputSource::Filled(rel), InputSource::Filled(rel)],
-        Vec::new(),
-    )
+        nodes: StepNodes::from(BTreeMap::new()),
+        inputs: vec![InputSource::Filled(rel), InputSource::Filled(rel)],
+        bindings: Vec::new(),
+    })
 }
 
 fn fill_two_rules_with_incoming(
@@ -1207,11 +1233,11 @@ fn fill_two_rules_with_incoming(
 ) -> ([u64; 16], usize, Vec<Demand>) {
     let (mut buffers, reader_store) = file_stores();
     let mut run_words = fresh_words();
-    let _reserved_zero = ryo_symbols::factory::new(Off)
-        .intern(&mut run_words, TextBytes::from(&b"reserved_zero"[..]));
+    let _reserved_zero =
+        test_dictionary(Off).intern(&mut run_words, TextBytes::from(&b"reserved_zero"[..]));
     let mut file_words = fresh_words();
     let mut facts = ColumnAwareFacts {
-        dictionaries: ryo_symbols::factory::new(Off),
+        dictionaries: test_dictionary(Off),
         seen_demands: Vec::new(),
     };
     let facts_cell = RefCell::new(&mut facts);
@@ -1224,7 +1250,7 @@ fn fill_two_rules_with_incoming(
         BTreeMap::new(),
         LanguageWalkSnapshot::default(),
     );
-    let cache = FileFactCache::<_>::new(Count::from(snapshot.all.len()));
+    let cache = FileFactCache::<_>::from(Count::from(snapshot.all.len()));
     let view_dict = fresh_words();
     let mut inputs = FileInputsReader {
         catalog_words: &catalog_fixture(),
@@ -1270,23 +1296,13 @@ fn fill_two_rules_with_incoming(
         file_language: FileLanguage::Claimed(LanguageNumber::from(0_u32)),
         demanded_catalog: RefCell::new(Vec::new()),
     };
-    PlanInputs::fill(
-        &mut inputs,
-        0_u32.into(),
-        incoming,
-        &mut buffers,
-        &mut run_words,
-    )
-    .expect("rule A fill");
+    super::service::CatalogWriter::from((&mut inputs, buffers.writes(), &mut run_words))
+        .fill(0_u32.into(), incoming)
+        .expect("rule A fill");
     let rule_b = Demand::Columns(ColumnSet(cols_rule_b.to_vec().into_boxed_slice()));
-    PlanInputs::fill(
-        &mut inputs,
-        1_u32.into(),
-        &rule_b,
-        &mut buffers,
-        &mut run_words,
-    )
-    .expect("rule B reuses cached fill");
+    super::service::CatalogWriter::from((&mut inputs, buffers.writes(), &mut run_words))
+        .fill(1_u32.into(), &rule_b)
+        .expect("rule B reuses cached fill");
     let FactRows::Lent(table) = PlanInputs::facts(&inputs, 1_u32.into()) else {
         panic!("expected cached table");
     };
@@ -1303,9 +1319,9 @@ fn fill_two_rules_with_incoming(
 
 #[test]
 fn lazy_fill_unions_column_demands_across_rules_and_matches_full_demand() {
-    let snapshot = CatalogSnapshot::capture(&CatalogService);
+    let snapshot = crate::scan::concepts::catalog_snapshot::service_test::snapshot();
     let rel = Relation::Function;
-    let width = CatalogService.kinds(rel).len();
+    let width = catalog(Off).kinds(rel).len();
     assert!(
         (3_usize..=16_usize).contains(&width),
         "Function relation must have between 3 and 16 columns for partial-vs-full demand test"
@@ -1364,13 +1380,14 @@ fn lazy_fill_unions_column_demands_across_rules_and_matches_full_demand() {
 #[test]
 fn reset_clears_unavailable_relations_and_lazy_failures_before_reusing_a_worker() {
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
-    let mut cache = FileFactCache::new(Count::from(1_usize));
-    let relation = CatalogService.all()[0];
+    let mut buffers = runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
+    let mut cache = FileFactCache::from(Count::from(1_usize));
+    let relation = catalog(Off).all()[0];
     cache.record_unavailable(relation);
     cache.record_lazy_failure(relation);
     let kit = Recorder::default();
-    FactCacheReset::new(kit.clone()).reset(&mut cache, &mut buffers, Count::from(3_usize));
+    reset(&catalog_measured(kit.clone()), &mut buffers.writes())
+        .reset(&mut cache, Count::from(3_usize));
     assert_eq!(cache.partials_len(), Count::from(0_usize));
     assert_eq!(cache.coverage(relation), RelationCoverage::Complete);
     assert_eq!(cache.lazy_state(), LazyFillState::Clean);
@@ -1388,24 +1405,46 @@ fn reset_clears_unavailable_relations_and_lazy_failures_before_reusing_a_worker(
 }
 
 fn fresh_words() -> Dictionary {
-    ryo_symbols::factory::new(Off).layer(&FrozenDictionary::default())
+    test_dictionary(Off).layer(&FrozenDictionary::default())
 }
 
-fn file_stores() -> (FileBuffers<Store>, Store) {
+fn file_stores() -> (impl RunServicePort<Store>, Store) {
     let factory = Store::default();
-    let buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let buffers = runner(factory.worker(WorkerShare(Count::from(1_usize))), Off);
     let reader_store = factory.worker(WorkerShare(Count::from(1_usize)));
     (buffers, reader_store)
 }
 
-fn catalog_fixture() -> CatalogWords<
-    impl InternServicePort<Instruments = Off>,
-    impl TableServicePort,
-    impl TreeLookupServicePort,
-> {
-    CatalogWords::new(
-        ryo_symbols::factory::new(Off),
-        fake_store::table(Off),
+pub(super) fn catalog_fixture() -> impl FileInputsServicePort {
+    catalog_measured(Off)
+}
+fn catalog_measured(kit: impl instrumentation::Instruments) -> impl FileInputsServicePort {
+    super::factory::new(
+        crate::scan::concepts::file_relations::factory::new(
+            test_dictionary(Off),
+            fake_store::table(Off),
+            Off,
+        ),
         fake_store::trees(Off).lookup().clone(),
+        kit,
     )
+}
+pub(super) fn reset<'a, R: FileInputsServicePort, W: WorkerWriteServicePort>(
+    policy: &'a R,
+    writes: &'a mut W,
+) -> R::Reset<'a, W> {
+    R::Reset::from((policy, writes))
+}
+fn fill_catalog<
+    'a,
+    'f,
+    R: FileInputsServicePort,
+    W: WorkerWriteServicePort,
+    F: ryo_language::connection::concepts::facts::interface::FileFactsServicePort,
+>(
+    policy: &'a R,
+    writes: &'a mut W,
+    provider: &'a LentProvider<'a, 'f, F>,
+) -> R::Fill<'a, 'f, W, F> {
+    R::Fill::from((policy, writes, provider))
 }
