@@ -69,7 +69,7 @@ pub trait WorkerTableServicePort: Sized {
     fn population(&self) -> &Self::Population;
 }
 
-/// Borrowed view of a worker-local table. The owning lease shares storage on
+/// Owning lease on a worker-local table. It shares storage on
 /// clone and returns it to its originating pool on final release.
 #[derive(Debug)]
 pub struct WorkerTable<C> {

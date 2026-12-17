@@ -201,12 +201,15 @@ fn check(service: &impl KeptIndexesServicePort) {
 struct ObservedLookup<L> {
     /// Selected worker's posting service.
     lookup: L,
+    /// Number of indexes built by this particular worker.
+    builds: Arc<Mutex<usize>>,
     /// Budgets after each call on the worker.
     returns: Arc<Mutex<Vec<Count>>>,
 }
 
 impl<L: RowLookupServicePort> RowLookupServicePort for ObservedLookup<L> {
     fn build(&mut self, keys: impl ExactSizeIterator<Item = IndexKey>) -> ColumnIndex {
+        *self.builds.lock().expect("build count") += 1;
         self.lookup.build(keys)
     }
     type File<'a>
@@ -228,10 +231,11 @@ impl<L: RowLookupServicePort> RowLookupServicePort for ObservedLookup<L> {
 
 #[test]
 fn each_storage_owner_returns_its_postings_once_on_final_release() {
-    let open = |returns| {
+    let open = |returns, builds| {
         let services = types_test::table();
         let lookup = ObservedLookup {
             lookup: services.clone().row_lookup(),
+            builds,
             returns,
         };
         types_test::graph::bind(
@@ -245,8 +249,10 @@ fn each_storage_owner_returns_its_postings_once_on_final_release() {
     };
     let returns = Arc::new(Mutex::new(Vec::new()));
     let other_returns = Arc::new(Mutex::new(Vec::new()));
-    let mut worker = open(Arc::clone(&returns));
-    let other = open(Arc::clone(&other_returns));
+    let builds = Arc::new(Mutex::new(0));
+    let other_builds = Arc::new(Mutex::new(0));
+    let mut worker = open(Arc::clone(&returns), Arc::clone(&builds));
+    let other = open(Arc::clone(&other_returns), Arc::clone(&other_builds));
     let shape = worker.prepare(&types_test::test_shape(&[("k", CellKind::Number)]));
     let keys = [1_u64, 2, 1, 3].map(CellWord::from);
     let expected = [RowNumber::from(0), RowNumber::from(2)];
@@ -282,8 +288,11 @@ fn each_storage_owner_returns_its_postings_once_on_final_release() {
         filler.column(keys.to_vec());
         let slot = filler.filled().expect("valid fill");
         // Publication through a different store still belongs to the filling worker.
+        let before = *builds.lock().expect("build count");
         let bound = other.bound(&slot);
         assert_eq!(other.read(&bound).rows_of(0.into(), 1.into()).0, expected);
+        assert_eq!(*builds.lock().expect("build count"), before + 1);
+        assert_eq!(*other_builds.lock().expect("other build count"), 0);
         let prior = history();
         if slot_last {
             drop(bound);

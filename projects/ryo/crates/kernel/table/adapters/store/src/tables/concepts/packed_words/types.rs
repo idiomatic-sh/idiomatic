@@ -62,6 +62,6 @@ pub(crate) struct StoredWords {
 
 /// Address of one cell within a packed column.
 #[derive(Debug)]
-pub struct PackedCell<'a>(pub &'a Words, pub RowNumber);
+pub(crate) struct PackedCell<'a>(pub(crate) &'a Words, pub(crate) RowNumber);
 /// Consecutive prefix of a packed column to append to an output buffer.
 pub(crate) struct PackedPrefix<'a>(pub &'a Words, pub RowCount);
