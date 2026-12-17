@@ -21,7 +21,7 @@ let candidates = union(left=trait-paths, right=result-paths);
 let written = select p.file as file, r.target as target from candidates as p join "reference" as r on p.id = r.occurrence;
 let aliases = select w.file as file, i.target as target from written as w join "static-import" as i on w.file = i.file and w.target = i.binding;
 let names = union(left=written, right=aliases);
-let explicit = select file from names where glob_any(target, "{KeyedFillItemServicePort,*::KeyedFillItemServicePort}");
+let explicit = select file from names where glob_any(target, "{KeyedFillItemServicePort,*::KeyedFillItemServicePort,KeyedFillBindingServicePort,*::KeyedFillBindingServicePort}");
 let macros = select id, file from source where kind = "macro-call";
 let parts = select m.id as call, m.file as file, c.child as id from macros as m join "syntax-child" as c on m.id = c.parent;
 let fills = select p.call as call from parts as p join "reference" as r on p.id = r.occurrence where glob_any(r.target, "{fills,*::fills}");
@@ -586,3 +586,16 @@ given.files.'names/item_test.rs' = '''
 }
 '''
 then.findings = [{ path = "names/item_test.rs" }]
+
+[[scenarios]]
+id = "keyed-binding-factory"
+scenario = "A borrowed keyed binding needs the keyed probe even when the normal read is measured."
+given.files.'factory.rs' = "pub fn new() -> impl for<'a> KeyedFillBindingServicePort<File<'a> = View<'a>> { Thing }"
+given.files.'item_test.rs' = '''
+#[test] fn succeeds() {
+    let p = PointProbe::new(POINT);
+    let reader = build(p.worker(), p.storage());
+    p.verify_once(|| reader.read()).expect("read");
+}
+'''
+then.findings = [{ path = "item_test.rs" }]
