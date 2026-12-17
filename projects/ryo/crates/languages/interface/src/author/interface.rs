@@ -7,6 +7,8 @@ pub type FrozenVocabulary<D> = (FrozenDictionary, D);
 pub trait AuthorServicePort {
     /// Policy used to freeze the base and open the readers' layers.
     type Dictionaries;
+    /// Recorder type shared by the dictionary and registration policies.
+    type Instruments;
     /// Reserve slot zero for empty text, then assign the names in declaration order.
     fn freeze(&self, names: CheckedNames<'_>) -> FrozenVocabulary<Self::Dictionaries>;
 }

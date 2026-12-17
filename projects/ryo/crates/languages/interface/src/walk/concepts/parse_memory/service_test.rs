@@ -16,14 +16,14 @@ use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
 use crate::author::types::{EntryObservation, ObservedEntries};
 use crate::author::types_test::author_fixture;
-use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
-use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::interface::{FileNotes, NamedFills};
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::manifest::types::{
     ManifestReader, PerFileSupport, ProjectRequest, Resolved, Support,
 };
+use crate::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::parsed_file_visit::types::ParsedFile;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,

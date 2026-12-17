@@ -15,11 +15,11 @@ use crate::author::concepts::notes::interface::NotesServicePort as _;
 use crate::author::concepts::notes::types::Noted;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
 use crate::author::concepts::shapes::types::{PreparedShapes, ShapeExtent, ShapeIndex, ShapeStep};
+use crate::author::concepts::source_trees::interface::SourceTreesServicePort as _;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::concepts::targets::interface::TargetsServicePort as _;
 use crate::author::concepts::targets::types::{TargetReach, WrittenTarget};
-use crate::author::concepts::trees::interface::TreesServicePort as _;
 use crate::author::schema::CheckedNames;
 
 use crate::author::types::{
@@ -49,7 +49,7 @@ fn author_components_share_tree_symbols_and_names() {
         let mut builder = writer.table_builder(&mut elements, &mut symbols, source);
 
         let gap = |_builder: &mut TableBuilder<'_>, _start: Offset, _end: Offset| {};
-        let mut worker = crate::author::concepts::trees::factory::new(Off, writer, gap);
+        let mut worker = crate::author::concepts::source_trees::factory::new(Off, writer, gap);
         let mut tree = worker.lossless(&mut builder, Offset::from(0_u32));
         worker.lossless_enter(&mut tree, KindBits::from(1_u16), Offset::from(0_u32));
         worker.lossless_token(

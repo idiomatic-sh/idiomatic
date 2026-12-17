@@ -1,8 +1,8 @@
 //! Synthetic provider for allocation checks.
 use crate::subject::author::types::{FixedNames, SourcePath, SyntaxCompleteness};
-use crate::subject::connection::concepts::file_visit::interface::ParsedVisitServicePort;
-use crate::subject::connection::concepts::file_visit::types::ParsedFile;
 use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::subject::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use crate::subject::connection::concepts::parsed_file_visit::types::ParsedFile;
 use crate::subject::connection::concepts::source_words::types::SourceWords;
 use crate::subject::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,

@@ -7,7 +7,7 @@ use ryo_table::table::types::{NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
 
 /// Writes a lossless syntax tree from parser events and a caller-supplied gap tokenizer.
-pub trait TreesServicePort {
+pub trait SourceTreesServicePort {
     /// Fills any uncovered byte range up to `to` using `gap`.
     fn fill_to(&mut self, tree: &mut Lossless<'_, '_>, to: Offset);
 

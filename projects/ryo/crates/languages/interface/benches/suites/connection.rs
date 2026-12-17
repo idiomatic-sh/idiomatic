@@ -10,7 +10,7 @@ use instrumentation::{Instruments, Off};
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::concepts::token_words;
-use ryo_language::author::concepts::token_words::types::TokenSpelling;
+use ryo_language::author::concepts::token_words::types::TokenWordSpelling;
 use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::{
     Bytes, FilePath, FixedNames, FixedWord, GivenProjectInventory, ObservedEntries,
@@ -22,8 +22,6 @@ use ryo_language::connection::concepts::facts::interface::{
     CatalogFillServicePort as _, FactsServicePort as _, FileFactsServicePort,
     NamedFillServicePort as _, WorkerFactsServicePort as _,
 };
-use ryo_language::connection::concepts::file_visit;
-use ryo_language::connection::concepts::file_visit::interface::FileVisitServicePort as _;
 use ryo_language::connection::concepts::fillers::interface::FillersServicePort as _;
 use ryo_language::connection::concepts::fixed::interface::FixedServicePort as _;
 use ryo_language::connection::concepts::keyed_fill_dispatch::interface::KeyedFillDispatchServicePort as KeyedFillDispatch;
@@ -37,6 +35,8 @@ use ryo_language::connection::concepts::manifest::interface::ManifestServicePort
 use ryo_language::connection::concepts::manifest::types::{
     ManifestFile, ManifestText, PerFileSupport,
 };
+use ryo_language::connection::concepts::parsed_file_visit;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedFileVisitServicePort as _;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::typed_reader::interface::ConsumeServicePort;
 use ryo_language::connection::concepts::typed_reader::types::NumberedFile;
@@ -264,7 +264,7 @@ fn check_fixed_names(count: usize) -> u64 {
                 facts.spelling(TokenText::AsWritten, ByteSlice::from(name.as_bytes()), span);
             assert_eq!(
                 spelling,
-                TokenSpelling::Text(NameText::from(name)),
+                TokenWordSpelling::Text(NameText::from(name)),
                 "fixed spelling must match the requested name"
             );
             NameText::from(name)
@@ -305,7 +305,7 @@ impl<I: Instruments, D: Dictionaries<Instruments = I>, T: FileTrees, A: Diagnost
         let mut symbols = Symbols::default();
         let mut diag_counter = SyntaxErrorCounter::default();
         let encoder = cells::factory::new(self.kit.clone());
-        let delivery = file_visit::factory::new(
+        let delivery = parsed_file_visit::factory::new(
             crate::numbering::facts(encoder.clone(), self.kit.clone()),
             self.kit.clone(),
         );

@@ -1,5 +1,5 @@
 //! Ordered spelling batches.
-use super::types::TokenSpelling;
+use super::types::TokenWordSpelling;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
 use ryo_relations::terms::types::Symbol;
@@ -10,7 +10,7 @@ pub trait TokenWordsServicePort {
         &self,
         symbols: &mut Symbols,
         source: ByteSlice<'_>,
-        spellings: impl ExactSizeIterator<Item = TokenSpelling<'s>>,
+        spellings: impl ExactSizeIterator<Item = TokenWordSpelling<'s>>,
         words: &'out mut Vec<Symbol>,
     ) -> &'out [Symbol];
 }

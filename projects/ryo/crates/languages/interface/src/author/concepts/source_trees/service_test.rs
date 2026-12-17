@@ -1,5 +1,5 @@
 //! Unit tests for `LosslessTreesService` lossless gap filling and UTF-8 prefix slicing.
-use super::interface::TreesServicePort;
+use super::interface::SourceTreesServicePort;
 
 use crate::author::concepts::builders::interface::BuildersServicePort as _;
 use crate::author::types_test::author_fixture;
@@ -168,7 +168,7 @@ fn a_tree_whose_tokens_start_past_a_mark_has_no_gap_before_them() {
 fn text_that_is_utf8_is_read_whole() {
     check(&super::factory::new(Off, author_fixture::writer(Off), gap));
 }
-fn check(worker: &impl TreesServicePort) {
+fn check(worker: &impl SourceTreesServicePort) {
     let readable = worker.readable_text(ByteSlice::from("a\u{e9}b".as_bytes()));
     assert_eq!(
         <&str>::from(readable.0),

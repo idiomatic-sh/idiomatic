@@ -1,5 +1,5 @@
 //! The runtime answers lent to the language consumer.
-use crate::author::concepts::token_words::types::TokenSpelling;
+use crate::author::concepts::token_words::types::TokenWordSpelling;
 use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::fillers::interface::FillersServicePort;
 use crate::connection::errors::WalkError;
@@ -26,7 +26,7 @@ pub trait FactsServicePort<I: Instruments>: Send + Sync {
         token: TokenText<'a>,
         source: ByteSlice<'a>,
         span: ByteSpan,
-    ) -> TokenSpelling<'a>;
+    ) -> TokenWordSpelling<'a>;
     /// Worker-specific deferred evaluation.
     type Session<'a, W>: From<(&'a Self, &'a W)> + WorkerFactsServicePort<Worker = W>
     where

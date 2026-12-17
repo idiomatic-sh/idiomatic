@@ -1,6 +1,6 @@
 //! Exercise collection using both the production and observing policies.
 use super::interface::TokenWordsServicePort;
-use super::types::TokenSpelling;
+use super::types::TokenWordSpelling;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use crate::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 use crate::author::types::ByteSlice;
@@ -94,7 +94,7 @@ fn check(worker: &impl TokenWordsServicePort) {
     let batch = worker.collect_words(
         &mut symbols,
         source,
-        spellings.into_iter().map(TokenSpelling::from),
+        spellings.into_iter().map(TokenWordSpelling::from),
         &mut words,
     );
     let expected = [

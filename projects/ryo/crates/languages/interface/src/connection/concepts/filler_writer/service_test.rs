@@ -3,6 +3,7 @@ use super::factory;
 use super::interface::{BatchServicePort as _, FillerWriterServicePort};
 use super::interface::{EmitServicePort, ProducerServicePort};
 use super::types::FillResult;
+use crate::connection::types::PartialOrigin;
 use crate::connection::types::{FactAnswer, Fill, FillExtent, FillerSentence, PartialRows};
 use crate::connection::types_test::test_tables;
 use instrumentation::Off;
@@ -238,6 +239,7 @@ fn filler_writer_preserves_columns_and_partials() {
     assert_eq!(
         finished.answer,
         FactAnswer::Partial(PartialRows {
+            origin: PartialOrigin::Unspecified,
             cause: FillerSentence::from("first cause".to_owned()),
             missing: Missing::Any,
         }),
@@ -259,6 +261,7 @@ fn filler_writer_preserves_columns_and_partials() {
     assert_eq!(
         reverse.answer,
         FactAnswer::Partial(PartialRows {
+            origin: PartialOrigin::File(FileId::from(5_u32)),
             cause: FillerSentence::from("at-first".to_owned()),
             missing: Missing::Kind(RowKind::from("block")),
         }),
@@ -308,6 +311,7 @@ fn repeated_partial_reports_keep_first_and_skip_redundant_entries() {
     assert_eq!(
         result.answer,
         FactAnswer::Partial(PartialRows {
+            origin: PartialOrigin::Unspecified,
             cause: FillerSentence::from("initial partial".to_owned()),
             missing: Missing::Any,
         }),

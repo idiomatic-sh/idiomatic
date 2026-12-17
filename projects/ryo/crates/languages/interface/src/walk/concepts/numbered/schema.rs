@@ -41,7 +41,7 @@ impl<W, D, A, I> TryFrom<(W, A, &I)> for CheckedVocabulary<W, W::Worker, D>
 where
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
-    A: AuthorServicePort<Dictionaries = D>,
+    A: AuthorServicePort<Dictionaries = D, Instruments = I>,
     I: Instruments,
 {
     type Error = FixedNamesError;

@@ -1,8 +1,8 @@
 //! Registration metadata, reusable provider state and the request-only walk contract.
 
 use crate::author::types::SourcePath;
-use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use crate::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::vocabulary::types::{
     ParseConfigurationIdentity, SkippedDirectory,

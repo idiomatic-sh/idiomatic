@@ -8,13 +8,13 @@ use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::types::{Bytes, SourcePath};
 use crate::connection::concepts::facts::interface::FileFactsServicePort;
-use crate::connection::concepts::file_visit::interface::{
-    FileVisitServicePort, ParsedVisitServicePort,
-};
-use crate::connection::concepts::file_visit::types::NumberedVisitState;
-use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::interface::SyntaxRenderer as _;
+use crate::connection::concepts::parsed_file_visit::interface::{
+    ParsedFileVisitServicePort, ParsedVisitServicePort,
+};
+use crate::connection::concepts::parsed_file_visit::types::NumberedVisitState;
+use crate::connection::concepts::parsed_file_visit::types::ParsedFile;
 use crate::connection::concepts::points::types::{LanguageCount, LanguageOutcome, LanguagePoint};
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::ConsumeServicePort;
@@ -164,7 +164,7 @@ where
 /// Workers sharing one frozen grammar and symbol vocabulary.
 pub(super) struct NumberedService<W, I, D, S, Trees, E, A, B>
 where
-    E: FileVisitServicePort<I> + Send + Sync + 'static,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
     A: CatalogServicePort + Send + Sync + 'static,
     B: DescriptionServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
@@ -189,7 +189,7 @@ where
 
 impl<W, I, D, S, Trees, E, A, B> Debug for NumberedService<W, I, D, S, Trees, E, A, B>
 where
-    E: FileVisitServicePort<I> + Send + Sync + 'static,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
     A: CatalogServicePort + Send + Sync + 'static,
     B: DescriptionServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
@@ -205,7 +205,7 @@ where
 /// Per-worker reader opened from `NumberedService`, reusing scratch and per-file dictionaries.
 pub(super) struct TypedWalkReader<'a, W, I, D, S: TokenWordsServicePort, Trees, E>
 where
-    E: FileVisitServicePort<I> + Send + Sync + 'static,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
@@ -245,7 +245,7 @@ where
 impl<W, I, D, S: TokenWordsServicePort, Trees, E> Debug
     for TypedWalkReader<'_, W, I, D, S, Trees, E>
 where
-    E: FileVisitServicePort<I> + Send + Sync + 'static,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
@@ -284,7 +284,7 @@ impl<'a, R, C> From<(&'a mut R, &'a mut C)> for VisitReader<'a, R, C> {
 impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, A, B>
     NumberedService<W, I, D, S, Trees, E, A, B>
 where
-    E: FileVisitServicePort<I> + Send + Sync + 'static,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
     A: CatalogServicePort + Send + Sync + 'static,
     B: DescriptionServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
@@ -315,7 +315,7 @@ where
 impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, A, B> NumberedServicePort
     for NumberedService<W, I, D, S, Trees, E, A, B>
 where
-    E: FileVisitServicePort<I> + Send + Sync + 'static,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
     A: CatalogServicePort + Send + Sync + 'static,
     B: DescriptionServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
@@ -378,7 +378,7 @@ where
 impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, A, B> WalkEngine
     for NumberedService<W, I, D, S, Trees, E, A, B>
 where
-    E: FileVisitServicePort<I> + Send + Sync + 'static,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
     A: CatalogServicePort + Send + Sync + 'static,
     B: DescriptionServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
@@ -465,7 +465,7 @@ where
 impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E> TypedReader
     for TypedWalkReader<'_, W, I, D, S, Trees, E>
 where
-    E: FileVisitServicePort<I> + Send + Sync + 'static,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
@@ -488,7 +488,7 @@ where
 impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, C> VisitServicePort
     for VisitReader<'_, TypedWalkReader<'_, W, I, D, S, Trees, E>, C>
 where
-    E: FileVisitServicePort<I> + Send + Sync + 'static,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
@@ -577,7 +577,7 @@ where
         };
         let checked = std::panic::catch_unwind(AssertUnwindSafe(attempt));
         let reader = self.reader.insert(reader);
-        if matches!(reader.release, TreeLifetime::File) {
+        if checked.is_err() || matches!(reader.release, TreeLifetime::File) {
             reader.tree.clear();
         }
         match checked {
@@ -607,7 +607,7 @@ where
 impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E> NumberedReader
     for TypedWalkReader<'_, W, I, D, S, Trees, E>
 where
-    E: FileVisitServicePort<I> + Send + Sync + 'static,
+    E: ParsedFileVisitServicePort<I> + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
@@ -653,7 +653,7 @@ where
     I: Instruments,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     Trees: TreesServicePort,
-    E: FileVisitServicePort<I> + 'static,
+    E: ParsedFileVisitServicePort<I> + 'static,
 {
     /// Bind the checked worker and its two spelling layers to the reader.
     pub(super) fn new(

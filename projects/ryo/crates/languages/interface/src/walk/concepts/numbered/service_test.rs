@@ -7,14 +7,14 @@ use crate::author::errors::FixedNamesError;
 use crate::author::types::SyntaxCompleteness;
 use crate::author::types::{ByteSlice, FixedNames, FixedWord, SourcePath};
 use crate::author::types_test::author_fixture;
-use crate::connection::concepts::file_visit::interface::{
-    FileVisitServicePort, ParsedVisitServicePort,
-};
-use crate::connection::concepts::file_visit::types::NumberedVisitState;
-use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::types::NoSyntaxRenderer;
 use crate::connection::concepts::fixed::interface::FixedServicePort as _;
+use crate::connection::concepts::parsed_file_visit::interface::{
+    ParsedFileVisitServicePort, ParsedVisitServicePort,
+};
+use crate::connection::concepts::parsed_file_visit::types::NumberedVisitState;
+use crate::connection::concepts::parsed_file_visit::types::ParsedFile;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{
     ConsumeServicePort, VisitServicePort as _,
@@ -23,7 +23,7 @@ use crate::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,
 };
 use crate::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
-use crate::connection::concepts::{facts, file_visit, filler_writer};
+use crate::connection::concepts::{facts, filler_writer, parsed_file_visit};
 use crate::connection::errors::WalkError;
 use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use crate::walk::concepts::walk_provider::types::EmptyScratchReader;
@@ -1068,7 +1068,7 @@ where
         ryo_language::author::factory::new(dictionaries, kit.clone()),
         &kit,
     ))?;
-    let visits = file_visit::factory::new(
+    let visits = parsed_file_visit::factory::new(
         facts::factory::new(filler_writer::factory::new(cells, kit.clone()), kit.clone()),
         kit.clone(),
     );
@@ -1091,7 +1091,7 @@ where
 #[derive(Clone)]
 struct DroppedModel(Arc<AtomicUsize>);
 
-impl FileVisitServicePort<Recorder> for DroppedModel {
+impl ParsedFileVisitServicePort<Recorder> for DroppedModel {
     fn validate(&self, _: Count) -> Result<(), WalkError> {
         Ok(())
     }

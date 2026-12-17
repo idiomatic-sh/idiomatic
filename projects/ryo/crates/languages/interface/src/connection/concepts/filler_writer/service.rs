@@ -5,6 +5,7 @@ use super::interface::{
 };
 use super::types::FillResult;
 use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
+use crate::connection::types::PartialOrigin;
 use crate::connection::types::{FactAnswer, Fill, FillerSentence, PartialRows};
 use core::marker::PhantomData;
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
@@ -186,15 +187,17 @@ where
     fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
         if self.out.is_none() {
             *self.out = Some(PartialRows {
+                origin: PartialOrigin::Unspecified,
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,
             });
         }
     }
 
-    fn partial_at(&mut self, _file: FileId, report: ReportText<'_>, missing: Missing) {
+    fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
         if self.out.is_none() {
             *self.out = Some(PartialRows {
+                origin: PartialOrigin::File(file),
                 cause: FillerSentence::from(<&str>::from(report).to_owned()),
                 missing,
             });

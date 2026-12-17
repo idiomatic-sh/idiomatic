@@ -5,7 +5,7 @@ use ryo_language::author::types::{
     EntryObservation, ManifestName, ObservedEntries, PrimaryFileRole, SourcePath,
     SyntaxCompleteness,
 };
-use ryo_language::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,

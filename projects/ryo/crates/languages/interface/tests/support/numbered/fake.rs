@@ -4,9 +4,9 @@ use instrumentation::Instruments;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::{Bytes, FixedNames, SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactSource;
-use ryo_language::connection::concepts::file_visit::interface::ParsedVisitServicePort;
-use ryo_language::connection::concepts::file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 
 use crate::visit_fixture::Bound;
 use instrumentation::Off;

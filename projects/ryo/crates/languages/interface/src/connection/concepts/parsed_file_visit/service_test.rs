@@ -1,11 +1,11 @@
 //! Check the typed visitor and its spelling policy on a real file tree.
-use super::interface::FileVisitServicePort;
+use super::interface::ParsedFileVisitServicePort;
 use super::interface::ParsedVisitServicePort;
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::{SymbolText, Symbols};
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
-use crate::author::concepts::token_words::types::TokenSpelling;
+use crate::author::concepts::token_words::types::TokenWordSpelling;
 use crate::author::concepts::{symbol_table, token_words};
 use crate::author::types::{ByteSlice, Bytes, SourcePath, SyntaxCompleteness};
 use crate::author::types_test::fixture_terms as terms;
@@ -106,7 +106,7 @@ impl<T: TokenWordsServicePort> TokenWordsServicePort for Observe<'_, T> {
         &self,
         symbols: &mut Symbols,
         source: ByteSlice<'_>,
-        spellings: impl ExactSizeIterator<Item = TokenSpelling<'s>>,
+        spellings: impl ExactSizeIterator<Item = TokenWordSpelling<'s>>,
         words: &'out mut Vec<Symbol>,
     ) -> &'out [Symbol] {
         self.0.set(self.0.get() + 1);
@@ -296,7 +296,7 @@ fn session<'a, 'b, F, L, T, C>(
 ) -> F::Session<'a, 'b, SpelledWalk, L, T, C>
 where
     'b: 'a,
-    F: FileVisitServicePort<Off>,
+    F: ParsedFileVisitServicePort<Off>,
     L: TreeLookupServicePort,
     T: TokenWordsServicePort,
     C: NumberedConsumer,

@@ -1,6 +1,6 @@
 //! Worker-bound lossless event writing and UTF-8 slicing.
 
-use super::interface::TreesServicePort;
+use super::interface::SourceTreesServicePort;
 use super::types::{Lossless, ReadableText};
 use crate::author::concepts::builders::interface::BuildersServicePort;
 
@@ -11,7 +11,7 @@ use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, Poi
 use ryo_table::table::types::{NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
 /// Lossless event worker and its selected gap tokenizer.
-pub(super) struct TreesService<I, B, G> {
+pub(super) struct SourceTreesService<I, B, G> {
     /// Worker recorder.
     instruments: I,
     /// Writer for structural events.
@@ -20,7 +20,7 @@ pub(super) struct TreesService<I, B, G> {
     gap: G,
 }
 impl<I: Instruments, B: BuildersServicePort, G: FnMut(&mut TableBuilder<'_>, Offset, Offset)>
-    TreesService<I, B, G>
+    SourceTreesService<I, B, G>
 {
     /// Bind the event builder and gap policy for lossless writes.
     pub(super) const fn new(instruments: I, builders: B, gap: G) -> Self {
@@ -32,7 +32,7 @@ impl<I: Instruments, B: BuildersServicePort, G: FnMut(&mut TableBuilder<'_>, Off
     }
 }
 impl<I: Instruments, B: BuildersServicePort, G: FnMut(&mut TableBuilder<'_>, Offset, Offset)>
-    TreesServicePort for TreesService<I, B, G>
+    SourceTreesServicePort for SourceTreesService<I, B, G>
 {
     fn fill_to(&mut self, tree: &mut Lossless<'_, '_>, to: Offset) {
         let current = tree.end;

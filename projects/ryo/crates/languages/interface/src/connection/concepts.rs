@@ -3,7 +3,6 @@
 pub mod declared;
 pub mod facts;
 pub mod file_project;
-pub mod file_visit;
 pub mod fill_dispatch;
 pub mod fill_item;
 pub mod filler_writer;
@@ -11,6 +10,7 @@ pub mod fillers;
 pub mod fixed;
 pub mod keyed_fill_dispatch;
 pub mod keyed_fill_item;
+pub mod parsed_file_visit;
 
 pub mod language_port;
 pub mod languages;

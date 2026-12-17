@@ -634,31 +634,6 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
             .map(|line| line.as_bytes().to_vec())
             .collect();
         let factory = BatchWalkFactory::new(kit.clone(), HashMap::from([(0, record)]));
-        // Verify the public freeze result independently before measuring both reader layers.
-        let vocabulary = factory.worker().vocabulary();
-        let checked = CheckedNames::try_from(vocabulary.fixed.0.as_slice())
-            .map_err(|err| ReplayError::new(err.to_string()))?;
-        let author = ryo_language::author::factory::new(dictionaries.clone(), kit.clone());
-        let (frozen, policy) = author.freeze(checked);
-        let mut slots = LayerObservation {
-            dictionaries: policy.clone(),
-            fact: None,
-            named: None,
-            independent: false,
-        };
-        slots.inspect(
-            &mut policy.layer(&frozen),
-            &policy.layer(&frozen),
-            path.as_bytes(),
-        );
-        if slots.fact.as_ref() != Some(&expected)
-            || slots.named.as_ref() != Some(&expected)
-            || !slots.independent
-        {
-            return Err(ReplayError::new(
-                "published dictionary differs from captured fixed names",
-            ));
-        }
         Ok(Preparation {
             prepared: (factory, kit, dictionaries, trees, path, source),
             expected: FrozenSlots(expected),
@@ -673,6 +648,21 @@ impl<const REGISTER: bool, D: Dictionaries<Instruments = ComponentKit>, T: FileT
             named: None,
             independent: false,
         };
+        // Measure publication alone here. The registrar case below checks the same
+        // captured slots and isolation through both layers of a real file reader.
+        if !REGISTER {
+            let vocabulary = factory.worker().vocabulary();
+            let checked = CheckedNames::try_from(vocabulary.fixed.0.as_slice())
+                .map_err(|err| ReplayError::new(err.to_string()))?;
+            let author = ryo_language::author::factory::new(dictionaries.clone(), kit.clone());
+            let (frozen, policy) = author.freeze(checked);
+            observed.inspect(
+                &mut policy.layer(&frozen),
+                &policy.layer(&frozen),
+                path.as_bytes(),
+            );
+            return Ok(observed);
+        }
         let registrar = ryo_language::walk::concepts::registrar::factory::new(
             ryo_language::author::concepts::token_words::factory::new(
                 author_fixture::table(),

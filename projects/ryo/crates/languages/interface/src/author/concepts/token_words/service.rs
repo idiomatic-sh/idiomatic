@@ -1,6 +1,6 @@
 //! Intern a complete ordered batch on one worker.
 use super::interface::TokenWordsServicePort;
-use super::types::TokenSpelling;
+use super::types::TokenWordSpelling;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
@@ -27,7 +27,7 @@ impl<S: SymbolTableServicePort, I: Instruments> TokenWordsServicePort for TokenW
         &self,
         symbols: &mut Symbols,
         source: ByteSlice<'_>,
-        spellings: impl ExactSizeIterator<Item = TokenSpelling<'s>>,
+        spellings: impl ExactSizeIterator<Item = TokenWordSpelling<'s>>,
         words: &'out mut Vec<Symbol>,
     ) -> &'out [Symbol] {
         let start = self
@@ -37,8 +37,8 @@ impl<S: SymbolTableServicePort, I: Instruments> TokenWordsServicePort for TokenW
         words.reserve(spellings.len());
         for spelling in spellings {
             words.push(match spelling {
-                TokenSpelling::Omitted => Symbol::NO_SYMBOL,
-                TokenSpelling::Text(text) => self.table.intern_derived(symbols, source, text),
+                TokenWordSpelling::Omitted => Symbol::NO_SYMBOL,
+                TokenWordSpelling::Text(text) => self.table.intern_derived(symbols, source, text),
             });
         }
         let value = CountAmount::from(u64::try_from(words.len()).unwrap_or(u64::MAX));
@@ -53,7 +53,7 @@ impl<S: SymbolTableServicePort, I: Instruments> TokenWordsServicePort for TokenW
     }
 }
 
-impl<'a> From<Option<NameText<'a>>> for TokenSpelling<'a> {
+impl<'a> From<Option<NameText<'a>>> for TokenWordSpelling<'a> {
     fn from(value: Option<NameText<'a>>) -> Self {
         value.map_or(Self::Omitted, Self::Text)
     }

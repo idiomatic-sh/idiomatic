@@ -32,6 +32,7 @@ where
     D: Dictionaries<Instruments = I>,
 {
     type Dictionaries = D;
+    type Instruments = I;
     /// Assigns the empty spelling to slot zero, then interns the validated names in order.
     fn freeze(&self, names: CheckedNames<'_>) -> FrozenVocabulary<D> {
         let start = self

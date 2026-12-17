@@ -3,7 +3,7 @@ use super::interface::{
     CatalogFillServicePort, FactsServicePort, FileFactsServicePort, NamedFillServicePort,
     WorkerFactsServicePort,
 };
-use crate::author::concepts::token_words::types::TokenSpelling;
+use crate::author::concepts::token_words::types::TokenWordSpelling;
 use crate::author::types::{ByteSlice, Bytes};
 use crate::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
 use crate::connection::concepts::fill_item::interface::FillItemServicePort as FillItem;
@@ -70,8 +70,8 @@ impl<E: FillerWriterServicePort + Send + Sync, I: Instruments> FactsServicePort<
         token: TokenText<'a>,
         source: ByteSlice<'a>,
         span: ByteSpan,
-    ) -> TokenSpelling<'a> {
-        TokenSpelling::from(token_spelling(token, source, span))
+    ) -> TokenWordSpelling<'a> {
+        TokenWordSpelling::from(token_spelling(token, source, span))
     }
     type Session<'a, W>
         = FactsReader<'a, Self, W>
@@ -391,7 +391,7 @@ macro_rules! link {
         let registrar = &*$registrar;
         let writers=$crate::connection::concepts::filler_writer::factory::new($cells,::core::clone::Clone::clone(&instruments));
         let facts = $crate::connection::concepts::facts::factory::new(writers,::core::clone::Clone::clone(&instruments));
-        let visits = $crate::connection::concepts::file_visit::factory::new(facts,::core::clone::Clone::clone(&instruments));
+        let visits = $crate::connection::concepts::parsed_file_visit::factory::new(facts,::core::clone::Clone::clone(&instruments));
         let workers=$walk;
         let author=$crate::author::factory::new(dictionaries,::core::clone::Clone::clone(&instruments));
         $crate::walk::concepts::numbered::schema::CheckedVocabulary::try_from((workers,author,&instruments)).map(|checked| {

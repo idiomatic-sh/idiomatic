@@ -87,7 +87,7 @@ sha256 = "c0d65b1c443edc93012547fb014438042ee9a49a9862e7cc465d891581dfe632"
 "language.project_entries" = "src/connection/concepts/language_port/service.rs"
 "language.fill.token_link" = "src/connection/concepts/facts/service.rs"
 "language.walk" = "src/walk/concepts/numbered/service.rs"
-"language.numbered_visit" = "src/connection/concepts/file_visit/service.rs"
+"language.numbered_visit" = "src/connection/concepts/parsed_file_visit/service.rs"
 "language.project.file_rows" = "src/project/concepts/linked/service.rs"
 
 [operations]

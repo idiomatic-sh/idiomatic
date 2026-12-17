@@ -147,9 +147,20 @@ pub enum Fill {
     Written(FillExtent),
 }
 
+/// Where the first incompleteness report originated.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PartialOrigin {
+    /// No explicit file was supplied.
+    Unspecified,
+    /// The provider identified this file.
+    File(FileId),
+}
+
 /// Partial-fill evidence recorded when a filler could not read part of a file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PartialRows {
+    /// Explicit file reported by the provider, if it identified one.
+    pub origin: PartialOrigin,
     /// First reported explanation sentence.
     pub cause: FillerSentence,
     /// Scope of rows that may be missing.

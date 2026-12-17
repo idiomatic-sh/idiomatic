@@ -4,7 +4,7 @@ use instrumentation::Instruments;
 use ryo_language::author::concepts::token_words::interface::TokenWordsServicePort;
 use ryo_language::author::errors::FixedNamesError;
 use ryo_language::connection::concepts::facts::interface::FactsServicePort;
-use ryo_language::connection::concepts::{facts, file_visit};
+use ryo_language::connection::concepts::{facts, parsed_file_visit};
 use ryo_language::walk::concepts::numbered;
 use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
 use ryo_language::walk::concepts::numbered::schema::{CheckedVocabulary, ReaderParts};
@@ -35,7 +35,7 @@ where
         ryo_language::author::factory::new(dictionaries, kit.clone()),
         &kit,
     ))?;
-    let visits = file_visit::factory::new(facts(cells, kit.clone()), kit.clone());
+    let visits = parsed_file_visit::factory::new(facts(cells, kit.clone()), kit.clone());
     let catalog = crate::fixture_terms::catalog(kit.clone());
     let description = description(kit.clone());
     Ok(numbered::factory::new(

@@ -1,9 +1,9 @@
 //! Verify that typed text policies keep each caller-selected capability.
 use super::types::{BaseRoles, ExpansionRoles, FlowRoles, TargetRoles, TextRoles, WalkSelection};
 use crate::author::concepts::names::interface::NamesServicePort as _;
+use crate::author::concepts::source_trees::interface::SourceTreesServicePort as _;
 use crate::author::concepts::targets::interface::TargetsServicePort as _;
 use crate::author::concepts::targets::types::WrittenTarget;
-use crate::author::concepts::trees::interface::TreesServicePort as _;
 use crate::author::types::{ByteSlice, SourcePath};
 use crate::author::types_test::author_fixture;
 
@@ -25,7 +25,7 @@ fn standalone_input_preserves_its_recorder() {
         dictionaries: crate::author::types_test::fixture_symbols::new(instruments.clone()),
         lookup: crate::author::types_test::fixture_trees::new(instruments.clone()),
         cells: ryo_relations::cells::factory::new(Off),
-        source: crate::author::concepts::trees::factory::new(
+        source: crate::author::concepts::source_trees::factory::new(
             instruments.clone(),
             author_fixture::writer(Off),
             |_, _, _| {},
@@ -83,7 +83,7 @@ fn link_and_document_policies_resolve_the_selected_path() {
 fn flow_reparse_uses_the_valid_utf8_prefix() {
     let roles = FlowRoles {
         keys: crate::author::concepts::keys::factory::new(Off),
-        flow_source: crate::author::concepts::trees::factory::new(
+        flow_source: crate::author::concepts::source_trees::factory::new(
             Off,
             author_fixture::writer(Off),
             |_, _, _| {},

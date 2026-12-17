@@ -6,10 +6,10 @@ use crate::subject::author::types::{
     ProjectSearchScope, SourcePath, SyntaxCompleteness, ToolMessage,
 };
 use crate::subject::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
-use crate::subject::connection::concepts::file_visit::interface::ParsedVisitServicePort;
-use crate::subject::connection::concepts::file_visit::types::ParsedFile;
 use crate::subject::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::subject::connection::concepts::fixed::interface::FixedServicePort as _;
+use crate::subject::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use crate::subject::connection::concepts::parsed_file_visit::types::ParsedFile;
 use crate::subject::connection::concepts::source_words::types::SourceWords;
 use crate::subject::connection::concepts::vocabulary::types::{
     FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds, WalkVocabulary,

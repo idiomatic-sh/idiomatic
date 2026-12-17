@@ -19,7 +19,7 @@ pub trait ParsedVisitServicePort<W: Fillers> {
         W: 'file;
 }
 /// Select the facts evaluator once for every parser callback on this worker.
-pub trait FileVisitServicePort<I: Instruments>: Send + Sync {
+pub trait ParsedFileVisitServicePort<I: Instruments>: Send + Sync {
     /// Check the delivery count after a successful parse.
     /// # Errors
     /// Reject providers that failed to deliver exactly one model.

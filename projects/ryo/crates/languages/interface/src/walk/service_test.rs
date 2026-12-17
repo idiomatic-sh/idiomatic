@@ -12,8 +12,6 @@ use crate::author::types_test::author_fixture;
 use crate::connection::concepts::facts::interface::{
     CatalogFillServicePort as _, FileFactsServicePort,
 };
-use crate::connection::concepts::file_visit::interface::ParsedVisitServicePort;
-use crate::connection::concepts::file_visit::types::ParsedFile;
 use crate::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
 use crate::connection::concepts::fillers::interface::FillersServicePort as Fillers;
 use crate::connection::concepts::fillers::interface::NamedFills;
@@ -22,6 +20,8 @@ use crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServic
 use crate::connection::concepts::manifest::types::{
     ManifestReader, ProjectRequest, Resolved, Support,
 };
+use crate::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use crate::connection::concepts::parsed_file_visit::types::ParsedFile;
 use crate::connection::concepts::project_rows::types::ProjectFileRows;
 use crate::connection::concepts::source_words::types::SourceWords;
 use crate::connection::concepts::typed_reader::interface::{

@@ -154,7 +154,7 @@ pub(crate) struct ParseMemoryReplay;
 impl<
     W: WalkEngineServicePort + 'static,
     P: LinkedServicePort + 'static,
-    F: FnOnce(
+    F: Fn(
         ComponentKit,
         BatchWalkFactory<ComponentKit>,
     ) -> Result<LanguageConnection<W, P>, FixedNamesError>,
@@ -201,12 +201,19 @@ impl<
         let kit = kit.at_point(
             "ryo_language::walk::concepts::parse_memory::service::ParseMemoryService.check_multiplier",
         );
+        {
+            let control = RecordingKit::default().component();
+            let walk =
+                BatchWalkFactory::new(control.clone(), HashMap::from([(0_u32, file.clone())]));
+            let isolated = bind(control, walk).map_err(|err| ReplayError::new(err.to_string()))?;
+            Self::check_contracts(&isolated, &source)?;
+        }
         let walk = BatchWalkFactory::new(kit.clone(), HashMap::from([(0_u32, file)]));
         let linked = bind(kit.clone(), walk).map_err(|err| ReplayError::new(err.to_string()))?;
         let expected = std::str::from_utf8(capture.file("report.txt.capture")?)
             .map_err(|err| ReplayError::new(err.to_string()))?
             .to_owned();
-        Self::check_contracts(&linked, &source)?;
+
         Ok(Preparation {
             prepared: (linked, source, ceiling, [during, after], kit),
             expected,

@@ -2,10 +2,10 @@
 
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 
-use super::interface::{FileVisitServicePort, ParsedVisitServicePort};
+use super::interface::{ParsedFileVisitServicePort, ParsedVisitServicePort};
 use super::types::{NumberedVisitState, ParsedFile};
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
-use crate::author::concepts::token_words::types::TokenSpelling;
+use crate::author::concepts::token_words::types::TokenWordSpelling;
 use crate::author::types::ByteSlice;
 use crate::connection::concepts::facts::interface::{
     FactsServicePort, FileFactsServicePort as _, WorkerFactsServicePort as _,
@@ -25,19 +25,21 @@ use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::{Element, ElementForm, FileSummary};
 
 /// Worker-wide fact source and observation kit.
-pub(super) struct FileVisitService<F, I> {
+pub(super) struct ParsedFileVisitService<F, I> {
     /// Fact provider for the current session.
     facts: F,
     /// Recorder shared by this worker.
     instruments: I,
 }
-impl<F, I: Instruments> FileVisitService<F, I> {
+impl<F, I: Instruments> ParsedFileVisitService<F, I> {
     /// Retain the fact source and visit recorder.
     pub(super) fn new(facts: F, instruments: I) -> Self {
         Self { facts, instruments }
     }
 }
-impl<F: FactsServicePort<I>, I: Instruments> FileVisitServicePort<I> for FileVisitService<F, I> {
+impl<F: FactsServicePort<I>, I: Instruments> ParsedFileVisitServicePort<I>
+    for ParsedFileVisitService<F, I>
+{
     fn validate(&self, visits: Count) -> Result<(), WalkError> {
         if usize::from(visits) == 1 {
             Ok(())
@@ -124,7 +126,7 @@ impl<'a, 'b, S, W, L, T, C>
     }
 }
 impl<W, F: FactsServicePort<I>, I, C, T: TokenWordsServicePort, L> ParsedVisitServicePort<W>
-    for FileVisitReader<'_, '_, FileVisitService<F, I>, W, L, T, C>
+    for FileVisitReader<'_, '_, ParsedFileVisitService<F, I>, W, L, T, C>
 where
     L: TreeLookupServicePort,
     W: Fillers<Instruments = I>,
@@ -155,14 +157,14 @@ where
         let words = if self.state.words_request == WordRequest::Wanted {
             let spellings = kinds.iter().enumerate().map(|(index, &kind)| {
                 if provider.spells(kind) == TextCarriage::Omitted {
-                    return TokenSpelling::Omitted;
+                    return TokenWordSpelling::Omitted;
                 }
                 let at = Position::from(u32::try_from(index).unwrap_or(u32::MAX));
                 let element = Element::from((tree, at));
                 if self.lookup.form_of(tree, at) != ElementForm::Token
                     && !element.children.is_empty()
                 {
-                    return TokenSpelling::Omitted;
+                    return TokenWordSpelling::Omitted;
                 }
                 self.owner
                     .facts

@@ -5,7 +5,7 @@ use super::service::NumberedService;
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use core::fmt::Debug;
 
-use crate::connection::concepts::file_visit::interface::FileVisitServicePort;
+use crate::connection::concepts::parsed_file_visit::interface::ParsedFileVisitServicePort;
 use crate::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use crate::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use instrumentation::Instruments;
@@ -25,7 +25,7 @@ pub fn new<I, W, D, S, T, E>(
 where
     I: Instruments,
     T: TreesServicePort,
-    E: FileVisitServicePort<I> + 'static,
+    E: ParsedFileVisitServicePort<I> + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
     S: TokenWordsServicePort + Send + Sync + 'static,

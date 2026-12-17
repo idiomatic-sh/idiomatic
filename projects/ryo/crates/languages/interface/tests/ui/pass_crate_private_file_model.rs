@@ -7,7 +7,7 @@ mod private_language {
     use ryo_language::author::types::{
         ManifestName, PrimaryFileRole, SourcePath, SyntaxCompleteness,
     };
-    use ryo_language::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+    use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
     use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
     use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
     use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;

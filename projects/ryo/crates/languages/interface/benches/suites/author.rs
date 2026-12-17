@@ -28,14 +28,14 @@ use ryo_language::author::concepts::shapes::interface::ShapesServicePort as _;
 use ryo_language::author::concepts::shapes::types::{
     PreparedShapes, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep,
 };
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as _;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use ryo_language::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 use ryo_language::author::concepts::targets::interface::TargetsServicePort as _;
 use ryo_language::author::concepts::targets::types::{TargetReach, WrittenTarget};
-use ryo_language::author::concepts::trees::interface::TreesServicePort as _;
 use ryo_language::author::concepts::{
     kind_index::{self, interface::KindIndexServicePort as _},
-    token_words::{self, interface::TokenWordsServicePort as _, types::TokenSpelling},
+    token_words::{self, interface::TokenWordsServicePort as _, types::TokenWordSpelling},
 };
 use ryo_language::author::types::{
     ByteSlice, FilePath, ManifestName, NameNote, ObservedEntries, ObservedEntryState,
@@ -290,7 +290,7 @@ fn build_lossless_scratch(
 ) -> Offset {
     let builders = author_fixture::writer(Off);
     let marks = author_fixture::marks(Off);
-    let mut trees_svc = ryo_language::author::concepts::trees::factory::new(
+    let mut trees_svc = ryo_language::author::concepts::source_trees::factory::new(
         Off,
         author_fixture::writer(Off),
         emit_gap,
@@ -353,7 +353,7 @@ fn exercise_author_contract_coverage(file: &FixtureFile) {
     let files_svc = crate::fixture_inputs::files(Off);
     let name_svc = author_fixture::names();
     let sym_svc = author_fixture::table();
-    let trees_svc = ryo_language::author::concepts::trees::factory::new(
+    let trees_svc = ryo_language::author::concepts::source_trees::factory::new(
         Off,
         author_fixture::writer(Off),
         emit_gap,
@@ -613,7 +613,7 @@ impl<const INPUT: usize> ReplayCase<RecordingKit> for PrefixReplay<INPUT> {
         })
     }
     fn run((bytes, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        ryo_language::author::concepts::trees::factory::new(
+        ryo_language::author::concepts::source_trees::factory::new(
             kit.clone(),
             author_fixture::writer(Off),
             emit_gap,
@@ -779,7 +779,7 @@ fn verify_vocabulary() -> Result<(), ReplayError> {
     let batch = token_words::factory::new(author_fixture::table(), Off).collect_words(
         &mut vocabulary,
         source,
-        kinds.0.iter().copied().map(TokenSpelling::Text),
+        kinds.0.iter().copied().map(TokenWordSpelling::Text),
         &mut buffer,
     );
     if batch != [Symbol::from(0_u32), Symbol::from(1_u32)] {

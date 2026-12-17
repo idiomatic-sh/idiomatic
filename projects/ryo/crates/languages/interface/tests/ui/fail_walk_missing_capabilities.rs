@@ -1,7 +1,7 @@
 //! walk_missing_capabilities: the compiler rejects this.
 use instrumentation::Off;
 use ryo_language::author::types::{SourcePath, SyntaxCompleteness};
-use ryo_language::connection::concepts::file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::fillers::interface::{
     FileNotes, FillersServicePort as Fillers, NamedFills,
 };
