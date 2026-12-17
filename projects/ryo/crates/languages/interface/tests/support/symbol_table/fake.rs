@@ -4,7 +4,7 @@ use crate::subject::author::concepts::symbol_table::interface::SymbolTableServic
 use crate::subject::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 use crate::subject::author::types::ByteSlice;
 use ryo_relations::cells::types::{Name, NamePlace};
-use ryo_relations::terms::types::Symbol;
+use ryo_relations::terms::types::{Symbol, UnknownReason};
 use ryo_table::table::types::{Count, NameText, Offset};
 use ryo_tree::tree_read::types::KindBits;
 use std::sync::{
@@ -53,6 +53,10 @@ impl SymbolTable for RecordingTable {
         symbol: Symbol,
     ) -> SymbolText<'a> {
         author_fixture::table().text_of(symbols, source, symbol)
+    }
+
+    fn unknown_symbol(&self, reason: UnknownReason) -> Symbol {
+        author_fixture::table().unknown_symbol(reason)
     }
 
     fn vocabulary_symbol(

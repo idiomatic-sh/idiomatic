@@ -6,26 +6,32 @@ use instrumentation::{Instruments, PointName};
 use ryo_relations::catalog::types::Column;
 use ryo_table::table::types::Count;
 
+impl<S: WalkServicePort + ?Sized> WalkServicePort for &S {
+    fn key_ordinal(&self, declared: &[Column], requested: Column) -> Count {
+        (**self).key_ordinal(declared, requested)
+    }
+}
+
 impl WalkScratchServicePort for EmptyScratchReader {
     #[inline]
     fn reset_after_file(&mut self) {}
 }
 
 /// Select the declared fill arm for a key supplied by the reader.
-#[derive(Debug)]
-pub(super) struct WalkService<'i, I: Instruments> {
-    /// Worker that requested the keyed relation.
-    instruments: &'i I,
+#[derive(Clone, Debug)]
+pub(super) struct WalkService<I: Instruments> {
+    /// Recorder of the worker that requested the keyed relation.
+    instruments: I,
 }
 
-impl<'i, I: Instruments> WalkService<'i, I> {
-    /// Borrow the worker for this dispatch.
+impl<I: Instruments> WalkService<I> {
+    /// Bind the worker's recorder once for all dispatches.
     #[must_use = "use the bound service to select a keyed fill"]
-    pub(super) const fn new(instruments: &'i I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> WalkServicePort for WalkService<'_, I> {
+impl<I: Instruments> WalkServicePort for WalkService<I> {
     /// Return the one-based arm ordinal for this column, or zero for an undeclared column.
     #[inline]
     fn key_ordinal(&self, declared: &[Column], requested: Column) -> Count {
@@ -84,7 +90,7 @@ macro_rules! fills {
         { $($body:tt)* }
         $(
             key ($column:expr)
-            |$key_file:ident, $key_words:ident, $key:ident, $key_rows:ident|
+            |$key_file:ident, $key_words:ident, $key:ident, $key_rows:ident $(, $key_owner:ident)?|
             { $($key_body:tt)* }
         )*
     ) => {
@@ -124,10 +130,20 @@ macro_rules! fills {
 
         $crate::fills! {
             @keyed $item<$($borrow,)? $kit $(, $port: $bound)*>, $relation;
-            $( ($column) |$key_file, $key_words, $key, $key_rows| { $($key_body)* } )*
+            $( ($column) |$key_file, $key_words, $key, $key_rows $(, $key_owner)?| { $($key_body)* } )*
         }
         };
     };
+    (@bind_keyed $provider:expr, $out:expr, $selector:expr) => {{
+        fn bind<'a,B,T,S>(provider:&'a B,out:&'a mut T,selector:&'a S)-><B as $crate::connection::concepts::keyed_fill_binding::interface::KeyedFillBindingServicePort>::KeyedReader<'a,T,S>
+        where B:$crate::connection::concepts::keyed_fill_binding::interface::KeyedFillBindingServicePort,
+              S:$crate::walk::interface::WalkServicePort,
+              $crate::CatalogMembership: ::core::convert::From<[<B as $crate::connection::concepts::fill_binding::interface::FillBindingServicePort>::Relation; 0]>,
+              T:$crate::RowsServicePort<<<B as $crate::connection::concepts::fill_binding::interface::FillBindingServicePort>::Relation as $crate::RelationsItem>::Row> {
+            ::core::convert::From::from((provider,out,selector))
+        }
+        bind($provider,$out,$selector)
+    }};
     (@bind $provider:expr, $out:expr) => { $crate::fills!(@bind $provider,$out,()) };
     (@bind $provider:expr, $out:expr, $selector:expr) => {{
         fn bind<'a,B,T,S>(provider:&'a B,out:&'a mut T,selector:S)-><B as $crate::connection::concepts::fill_binding::interface::FillBindingServicePort>::Reader<'a,T,S>
@@ -141,20 +157,26 @@ macro_rules! fills {
     (@keyed $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*>, $relation:ty;) => {};
     (
         @keyed $item:ident<$($borrow:lifetime,)? $kit:ident $(, $port:ident : $bound:path)*>, $relation:ty;
-        $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
+        $( ($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident $(, $key_owner:ident)?| { $($body:tt)* } )+
     ) => {
+        impl<$($borrow,)? $kit: $crate::Instruments $(, $port: $bound)*> $crate::connection::concepts::keyed_fill_binding::interface::KeyedFillBindingServicePort for $item<$($borrow,)? $kit $(, $port)*> {
+            fn key_columns(&self) -> &'static [$crate::Column] { &[ $( $column ),+ ] }
+            type KeyedReader<'a,Out,Selector> = BoundReader<'a,Self,Out,&'a Selector>
+            where Self:'a, Out:$crate::RowsServicePort<<$relation as $crate::RelationsItem>::Row>+'a,
+                  Selector:$crate::walk::interface::WalkServicePort+'a;
+        }
         impl<$($borrow,)? $kit: $crate::Instruments $(, $port: $bound)*,Selector: $crate::walk::interface::WalkServicePort,Out: $crate::RowsServicePort<<$relation as $crate::RelationsItem>::Row>> $crate::connection::concepts::keyed_fill_item::interface::KeyedFillItemServicePort for BoundReader<'_,$item<$($borrow,)? $kit $(, $port)*>,Out,Selector> {
             $crate::fills! {
                 method $item, self, kit = $crate::connection::concepts::fill_binding::interface::FillBindingServicePort::instruments(self.binding.0);
                 keys($relation);
-                $( key($column) |$file, $words, $key, $rows| { $($body)* } )+
+                $( key($column) |$file, $words, $key, $rows $(, $key_owner)?| { $($body)* } )+
             }
         }
     };
     (
         method $item:ident, $this:ident, $worker:ident = $selected:expr;
         keys($relation:ty);
-        $( key($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident| { $($body:tt)* } )+
+        $( key($column:expr) |$file:ident, $words:ident, $key:ident, $rows:ident $(, $key_owner:ident)?| { $($body:tt)* } )+
     ) => {
         const KEYS: &'static [$crate::Column] = {
             $crate::fills!(@no_duplicate_keys $( $column ),+);
@@ -212,6 +234,7 @@ macro_rules! fills {
                 };
                 if <usize as ::core::convert::From<_>>::from(selected) == inventory.2 {
                     let ($file, $words, $key, $rows) = (file, words, key, rows);
+                    $(let $key_owner = $this.binding.0;)?
                     return $worker.measure_component(
                         ::core::concat!(::core::module_path!(), ::core::stringify!(::), ::core::stringify!($item.fill_key)).into(),
                         &[

@@ -49,8 +49,7 @@ use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePor
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
 use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
-use ryo_operators::operator_catalog::errors::RenderReason;
-use ryo_operators::render_rows::types::RenderOutcome;
+use ryo_language::{RenderOutcome, RenderReason};
 use ryo_relations::catalog::schema::{
     AnalyzedSource, FilePackage, ManifestDiagnostic, ModuleIdentity, PackageDependency,
     ProjectNamespaceMembership, SourceDependency, SyntaxErrorRow, TokenLink, TokenLinkColumn,

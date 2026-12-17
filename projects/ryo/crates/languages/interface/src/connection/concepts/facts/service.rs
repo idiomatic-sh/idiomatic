@@ -290,7 +290,7 @@ impl<W: Fillers<Instruments = I>, E: FillerWriterServicePort, I: Instruments> Fi
         match W::Renderer::RENDER {
             Some(render) => render(self.worker, self.file, request, words),
             None => Ok(RenderOutcome::Unsupported(RenderReason::from(
-                UNRENDERED_LANGUAGE_REASON,
+                NoSyntaxRenderer,
             ))),
         }
     }
@@ -494,5 +494,11 @@ fn token_spelling<'a>(
                 }
             })
         }
+    }
+}
+
+impl From<NoSyntaxRenderer> for RenderReason {
+    fn from(_: NoSyntaxRenderer) -> Self {
+        Self::from(UNRENDERED_LANGUAGE_REASON)
     }
 }
