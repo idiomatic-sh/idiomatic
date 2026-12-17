@@ -305,9 +305,7 @@ where
             concat!(module_path!(), stringify!(::run_with_context)).into(),
             || {
                 let probes = self.probes();
-                let io = self.active_pair();
-                let left = io.left;
-                let right = io.right;
+                let (left, right, _, writer) = self.active_pair();
                 if arguments.left_on.len() != arguments.right_on.len() {
                     return Err(OperatorFault::ShapeMismatch);
                 }
@@ -326,7 +324,7 @@ where
                     let output_columns = left.all_columns()?;
                     for number in RowNumbers::try_from(left.rows())? {
                         RowWriteServicePort::project_row(
-                            io.writer,
+                            writer,
                             ProjectedRow::from((&output_columns, number)),
                         );
                     }
@@ -388,8 +386,7 @@ where
         policy: ProbePolicy,
     ) -> Result<(), OperatorFault> {
         let probes = self.probes();
-        let io = self.active_pair();
-        let (left, right, writer) = (io.left, io.right, io.writer);
+        let (left, right, _, writer) = self.active_pair();
 
         let output_columns = left.all_columns()?;
         let left_col = left.column(left_ord);
@@ -484,8 +481,7 @@ where
         policy: ProbePolicy,
     ) -> Result<(), OperatorFault> {
         let probes = self.probes();
-        let io = self.active_pair();
-        let (left, right, writer) = (io.left, io.right, io.writer);
+        let (left, right, _, writer) = self.active_pair();
 
         let output_columns = left.all_columns()?;
         let lhs = left.cursors(ordered_left);

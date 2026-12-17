@@ -14,7 +14,6 @@ pub trait PartitionFilterServicePort<S: Tables> {
     fn restrict_source(
         &mut self,
         entry: &PartitionEntry<'_>,
-        source: &S::Reader<'_>,
         keys: S::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<NodeTable<S::Table>, OperatorFault>;

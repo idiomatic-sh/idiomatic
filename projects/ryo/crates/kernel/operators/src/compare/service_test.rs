@@ -522,7 +522,7 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         );
     }
     let mut symbols = crate::kernel_fixture::symbols(Off).layer(&FrozenDictionary::default());
-    let prepared = prepare
+    let _prepared = prepare
         .prepare(&logical, &[], &mut symbols)
         .expect("prepare with duplicate patterns succeeds");
     assert_eq!(
@@ -535,9 +535,18 @@ fn prepare_pattern_cache_deduplicates_regex_and_globs_across_nodes() {
         1,
         "duplicate glob list across 4 nodes must compile exactly once"
     );
-    assert!(
-        prepared.as_ref().compile_cache.is_none(),
+    let _reprepared = prepare
+        .prepare(&logical, &[], &mut symbols)
+        .expect("second prepare succeeds after cache reset");
+    assert_eq!(
+        bind_calls.load(Ordering::Relaxed),
+        2,
         "per-prepare compile cache must be dropped after prepare()"
+    );
+    assert_eq!(
+        glob_calls.load(Ordering::Relaxed),
+        2,
+        "per-prepare glob cache must be dropped after prepare()"
     );
 }
 

@@ -1,5 +1,5 @@
 //! Compile immutable kernel recipes using the supplied dictionary.
-use super::types::PreparedStep;
+use super::types::{CompileScopeId, PreparedStep};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::PreparedProgram;
@@ -11,6 +11,12 @@ use ryo_table::table::types::CellWord;
 pub trait KernelPrepareServicePort:
     Clone + Send + Sync + OperatorShapeServicePort<OperatorCall>
 {
+    /// Open a per-prepare compilation scope for deduplicating compiled patterns.
+    fn begin_compile_scope(&self) -> CompileScopeId;
+
+    /// Immediately release all pattern-cache state retained for `scope`.
+    fn end_compile_scope(&self, scope: CompileScopeId);
+
     /// Bind a node’s input ordinals and literals for repeated execution.
     ///
     /// # Errors

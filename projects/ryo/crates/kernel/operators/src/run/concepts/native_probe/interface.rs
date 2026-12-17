@@ -1,7 +1,7 @@
 //! Native reads for a single bound worker invocation.
 use crate::kernels::types::BoundCondition;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
+use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::steps::types::SourceOrdinal;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
@@ -18,20 +18,6 @@ pub trait NativeProbeServicePort<S: Tables> {
         condition: BoundCondition<'_>,
         slot: &'t OnceCell<S::Table>,
     ) -> Result<BucketedScan<S::Reader<'t>>, OperatorFault>
-    where
-        S: 't;
-
-    /// Select the partner rows for the supplied driving keys.
-    ///
-    /// # Errors
-    /// Returns a fault for malformed projections or unavailable native data.
-    fn partner<'t>(
-        self,
-        condition: BoundCondition<'_>,
-        partner: SourceOrdinal,
-        driving: &S::Reader<'_>,
-        slot: &'t OnceCell<S::Table>,
-    ) -> Result<NativePartner<S::Reader<'t>>, OperatorFault>
     where
         S: 't;
 }

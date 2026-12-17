@@ -8,70 +8,67 @@ use super::run_driver::WorkerCase;
 use crate::fixtures::Oracle;
 use crate::tables::TestTable;
 use instrumentation::Instruments;
-use ryo_operators::file_resources::interface::FileResourcesServicePort;
-use ryo_operators::frame_owner::types::FrameLoan;
-use ryo_operators::kernels::concepts::axis::interface::AxisServicePort;
-use ryo_operators::kernels::concepts::axis::schema::{AxisPlan, TreeDomainCoverage};
-use ryo_operators::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
-use ryo_operators::kernels::concepts::axis_binding::schema::AxisRows;
-use ryo_operators::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
-use ryo_operators::kernels::concepts::band::interface::BandServicePort;
-use ryo_operators::kernels::concepts::band::schema::{BandHandled, BandRequest};
-use ryo_operators::kernels::concepts::band_binding::interface::BandBindingServicePort;
-use ryo_operators::kernels::concepts::band_paths::interface::BandPathsServicePort;
-use ryo_operators::kernels::concepts::composite_probe::types::CompositeProbeReader;
-use ryo_operators::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use ryo_operators::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
-use ryo_operators::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
-use ryo_operators::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
-use ryo_operators::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
-use ryo_operators::kernels::concepts::selection_scan::interface::SelectionScanServicePort;
-use ryo_operators::kernels::concepts::selection_scan::types::{ScanReadiness, SelectSpec};
-use ryo_operators::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
-use ryo_operators::kernels::concepts::unary_binding::types::{
-    UnaryContext, UnaryScratch, UnaryStep,
+use op::file_resources::interface::FileResourcesServicePort;
+use op::frame_owner::types::FrameLoan;
+use op::kernels::concepts::axis::{
+    interface::AxisServicePort,
+    schema::{AxisPlan, TreeDomainCoverage},
 };
-use ryo_operators::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
-use ryo_operators::observation::interface::ObservationServicePort;
-use ryo_operators::operands::types::NullKeyPolicy;
-use ryo_operators::operands::types::OutputColumn;
-use ryo_operators::operator_catalog::collections::operators::ordered_match::types::{
+use op::kernels::concepts::axis_binding::{interface::AxisBindingServicePort, schema::AxisRows};
+use op::kernels::concepts::axis_plan::interface::AxisPlanServicePort;
+use op::kernels::concepts::band::{
+    interface::BandServicePort,
+    schema::{BandHandled, BandRequest},
+};
+use op::kernels::concepts::band_binding::interface::BandBindingServicePort;
+use op::kernels::concepts::band_paths::interface::BandPathsServicePort;
+use op::kernels::concepts::composite_probe::types::CompositeProbeReader;
+use op::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use op::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
+use op::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
+use op::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
+use op::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
+use op::kernels::concepts::selection_scan::{
+    interface::SelectionScanServicePort,
+    types::{ScanReadiness, SelectSpec},
+};
+use op::kernels::concepts::unary_binding::{
+    interface::UnaryBindingServicePort,
+    types::{UnaryContext, UnaryScratch, UnaryStep},
+};
+use op::observation::interface::ObservationServicePort;
+use op::operands::types::{NullKeyPolicy, OutputColumn};
+use op::operator_catalog::collections::operators::ordered_match::types::{
     FileScope, Input, Pairing,
 };
-use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
-use ryo_operators::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
-use ryo_operators::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
-use ryo_operators::operator_catalog::concepts::paired_columns::interface::{
-    PairIo, PairedColumnsServicePort,
+use op::operator_catalog::collections::operators::project::types::ProjectWriter;
+use op::operator_catalog::concepts::ordered_match_groups::interface::OrderedMatchGroupsServicePort;
+use op::operator_catalog::concepts::ordered_pair::interface::OrderedPairServicePort;
+use op::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
+use op::operator_catalog::concepts::row_write::{
+    interface::RowWriteServicePort, schema::ProjectedRow,
 };
-use ryo_operators::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use ryo_operators::operator_catalog::concepts::row_write::schema::ProjectedRow;
-use ryo_operators::operator_catalog::types::AxisArguments;
-use ryo_operators::operator_catalog::types::{OperatorName, RenderSyntaxArguments};
-use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
-use ryo_operators::prepare::types::{BoundNode, PreparedProgram};
-use ryo_operators::run::concepts::worker_output::interface::WorkerOutputServicePort;
-use ryo_operators::run::concepts::worker_output::types::WrittenTable;
-use ryo_operators::run::concepts::writers::interface::WriterSessionServicePort;
-use ryo_operators::run::concepts::writers::interface::WritersServicePort;
-use ryo_operators::run::types::FileBuffers;
-use ryo_operators::run::types::NativeExtent;
-use ryo_operators::run::types::{PreparedShapeId, WriterSlot};
-use ryo_operators::steps::types::PlanNodeId;
-use ryo_operators::worker::interface::WorkerServicePort;
-use ryo_operators::{
-    operator_catalog::errors::OperatorFault, run::types::NodeTable,
-    snapshot::interface::SnapshotServicePort as _, snapshot::types::PreparedRestoreFault,
+use op::operator_catalog::errors::OperatorFault;
+use op::operator_catalog::types::{AxisArguments, OperatorName, RenderSyntaxArguments};
+use op::plan_inputs::interface::PlanInputsServicePort;
+use op::prepare::types::{BoundNode, PreparedProgram};
+use op::run::concepts::worker_output::{interface::WorkerOutputServicePort, types::WrittenTable};
+use op::run::concepts::writers::interface::{
+    WriterGatherServicePort, WriterSessionServicePort, WritersServicePort,
 };
+use op::run::types::{FileBuffers, NativeExtent, NodeTable, PreparedShapeId, WriterSlot};
+use op::snapshot::{interface::SnapshotServicePort as _, types::PreparedRestoreFault};
+use op::steps::types::PlanNodeId;
+use op::worker::interface::WorkerServicePort;
+use ryo_operators as op;
+use ryo_operators::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort;
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
     ReplayError,
 };
 use ryo_symbols::intern::interface::InternServicePort;
-use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::RowHit;
-use ryo_table::table::types::{CellKind, CellWord, RowCount};
+use ryo_table::table::schema::{ColumnNumber, Shape};
+use ryo_table::table::types::{CellKind, CellWord, RowCount, RowHit};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
@@ -488,7 +485,14 @@ impl<'a, T: PairedColumnsServicePort<'a, N>, const N: usize> PairedColumnsServic
     fn matcher(&self) -> &'a Self::Matcher {
         self.0.matcher()
     }
-    fn active_pair(&mut self) -> PairIo<'a, '_, Self::Left, Self::Right, Self::Writer, N> {
+    fn active_pair(
+        &mut self,
+    ) -> (
+        &'a Self::Left,
+        &'a Self::Right,
+        [&'a Self::Right; N],
+        &mut Self::Writer,
+    ) {
         self.1.measure("operators.columns.active_pair".into(), || {
             self.0.active_pair()
         })
@@ -605,24 +609,17 @@ impl<B: UnaryBindingServicePort> UnaryBindingServicePort for Scan<B> {
         F: FileResourcesServicePort + 'a,
         W: RowWriteServicePort + 'a;
 }
+/// Borrowed unary dispatch inputs wrapped by `Scan`.
+type DispatchArgs<'a, B, S, F, W> = (&'a Scan<B>, &'a S, &'a mut F, &'a mut W, UnaryScratch<'a>);
 impl<
     'a,
     B: UnaryBindingServicePort,
     S: TableReadServicePort + 'a,
     F: FileResourcesServicePort + 'a,
     W: RowWriteServicePort + 'a,
-> From<(&'a Scan<B>, &'a S, &'a mut F, &'a mut W, UnaryScratch<'a>)>
-    for Scan<B::Dispatch<'a, S, F, W>>
+> From<DispatchArgs<'a, B, S, F, W>> for Scan<B::Dispatch<'a, S, F, W>>
 {
-    fn from(
-        (binding, source, file, writer, scratch): (
-            &'a Scan<B>,
-            &'a S,
-            &'a mut F,
-            &'a mut W,
-            UnaryScratch<'a>,
-        ),
-    ) -> Self {
+    fn from((binding, source, file, writer, scratch): DispatchArgs<'a, B, S, F, W>) -> Self {
         Scan(
             B::Dispatch::from((&binding.0, source, file, writer, scratch)),
             binding.1.clone(),
@@ -659,6 +656,12 @@ impl<B: WritersServicePort> WritersServicePort for Scan<B> {
     where
         Self: 'a,
         S: Tables + 'a;
+    type Gather<'a, 'r, S>
+        = Scan<B::Gather<'a, 'r, S>>
+    where
+        Self: 'a,
+        S: Tables + 'a + 'r,
+        'r: 'a;
     type Writer<'a, S>
         = Scan<B::Writer<'a, S>>
     where
@@ -670,6 +673,22 @@ impl<'a, W: WritersServicePort, S: Tables> From<(&'a Scan<W>, FrameLoan<&'a mut 
 {
     fn from((binding, frame): (&'a Scan<W>, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
         Self(W::Session::from((&binding.0, frame)), binding.1.clone())
+    }
+}
+/// Borrowed writer gather inputs wrapped by `Scan`.
+type GatherArgs<'a, 'r, W, S> = (
+    &'a Scan<W>,
+    FrameLoan<&'a mut FileBuffers<S>>,
+    &'a <S as Tables>::Reader<'r>,
+);
+impl<'a, 'r, W: WritersServicePort, S: Tables + 'r> From<GatherArgs<'a, 'r, W, S>>
+    for Scan<W::Gather<'a, 'r, S>>
+{
+    fn from((binding, frame, reader): GatherArgs<'a, 'r, W, S>) -> Self {
+        Self(
+            W::Gather::from((&binding.0, frame, reader)),
+            binding.1.clone(),
+        )
     }
 }
 impl<S: Tables, T: WriterSessionServicePort<S>> WriterSessionServicePort<S> for Scan<T> {
@@ -690,28 +709,27 @@ impl<S: Tables, T: WriterSessionServicePort<S>> WriterSessionServicePort<S> for 
     fn ensure_output_slot(&mut self, writer: WriterSlot, shape: &Shape) -> PreparedShapeId {
         self.0.ensure_output_slot(writer, shape)
     }
+    fn prepared_shape(&self, node: PlanNodeId) -> Result<PreparedShapeId, OperatorFault> {
+        self.0.prepared_shape(node)
+    }
+}
+impl<S: Tables, T: WriterGatherServicePort<S>> WriterGatherServicePort<S> for Scan<T> {
     fn gather_keys(
         &mut self,
         shape: &Shape,
-        read: &S::Reader<'_>,
         column: ColumnNumber,
         keys: S::DistinctKeys,
     ) -> Result<S::Table, OperatorFault> {
-        self.0.gather_keys(shape, read, column, keys)
+        self.0.gather_keys(shape, column, keys)
     }
     fn gather_keys_ordered(
         &mut self,
         shape: &Shape,
-        read: &S::Reader<'_>,
         column: ColumnNumber,
         keys: S::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<S::Table, OperatorFault> {
-        self.0
-            .gather_keys_ordered(shape, read, column, keys, policy)
-    }
-    fn prepared_shape(&self, node: PlanNodeId) -> Result<PreparedShapeId, OperatorFault> {
-        self.0.prepared_shape(node)
+        self.0.gather_keys_ordered(shape, column, keys, policy)
     }
 }
 impl<'a, B: WritersServicePort, S: Tables + 'a>

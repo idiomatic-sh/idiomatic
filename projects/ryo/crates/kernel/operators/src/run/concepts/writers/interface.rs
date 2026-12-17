@@ -24,6 +24,17 @@ pub trait WritersServicePort {
     where
         Self: 'a,
         S: Tables + 'a;
+    /// Bind this worker's preparation policy to one store and an already-opened source reader.
+    type Gather<'a, 'r, S>: WriterGatherServicePort<S>
+        + From<(
+            &'a Self,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a S::Reader<'r>,
+        )> + 'a
+    where
+        Self: 'a,
+        S: Tables + 'a + 'r,
+        'r: 'a;
     /// Each writer borrows the selected policy, active store and prepared shape until publication.
     type Writer<'a, S>: WorkerOutputServicePort<Table = S::Table>
         + From<(&'a Self, &'a mut S, &'a S::Prepared, RowCount)>
@@ -57,14 +68,22 @@ pub trait WriterSessionServicePort<S: Tables> {
     fn empty_source(&mut self, node: PlanNodeId, shape: &Shape) -> Result<S::Table, OperatorFault>;
     /// Resolve the output slot for a source or node writer, preparing each canonical shape only once.
     fn ensure_output_slot(&mut self, writer: WriterSlot, shape: &Shape) -> PreparedShapeId;
-    /// Gather from an open reader of this store in key order, preserving source order within each key.
+    /// Resolve a previously prepared output for lazy publication.
+    ///
+    /// # Errors
+    /// Return a missing-slot fault when the node has no prepared output.
+    fn prepared_shape(&self, node: PlanNodeId) -> Result<PreparedShapeId, OperatorFault>;
+}
+
+/// Gather rows from a reader bound at session construction into a temporary table.
+pub trait WriterGatherServicePort<S: Tables> {
+    /// Gather from the bound reader in key order, preserving source order within each key.
     ///
     /// # Errors
     /// Report invalid projection width or a missing prepared shape.
     fn gather_keys(
         &mut self,
         shape: &Shape,
-        read: &S::Reader<'_>,
         column: ColumnNumber,
         keys: S::DistinctKeys,
     ) -> Result<S::Table, OperatorFault>;
@@ -75,14 +94,8 @@ pub trait WriterSessionServicePort<S: Tables> {
     fn gather_keys_ordered(
         &mut self,
         shape: &Shape,
-        read: &S::Reader<'_>,
         column: ColumnNumber,
         keys: S::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<S::Table, OperatorFault>;
-    /// Resolve a previously prepared output for lazy publication.
-    ///
-    /// # Errors
-    /// Return a missing-slot fault when the node has no prepared output.
-    fn prepared_shape(&self, node: PlanNodeId) -> Result<PreparedShapeId, OperatorFault>;
 }

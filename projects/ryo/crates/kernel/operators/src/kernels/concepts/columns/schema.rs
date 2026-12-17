@@ -2,8 +2,8 @@
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{CellKind, Count};
 
-/// Four physical cursor slots cover common scalar and composite partition keys on the stack.
-pub(crate) const INLINE_COLUMNS: usize = 4;
+/// Eight physical cursor slots cover common joins, walks, worklists and composite partition keys on the stack.
+pub(crate) const INLINE_COLUMNS: usize = 8;
 
 /// Eight inline physical column slots cover common joins, walks and graph indices without allocating.
 pub(crate) const INLINE_OPEN: usize = 8;
@@ -59,6 +59,25 @@ impl<C> AsRef<[C]> for BoundCursors<C> {
             Self::Empty => &[],
             Self::Short { slots, width } => slots.split_at(usize::from(*width)).0,
             Self::Wide(values) => values,
+        }
+    }
+}
+
+impl<C: Copy> From<&[C]> for BoundCursors<C> {
+    fn from(values: &[C]) -> Self {
+        let Some((&first, rest)) = values.split_first() else {
+            return Self::Empty;
+        };
+        if values.len() > INLINE_COLUMNS {
+            return Self::Wide(values.to_vec());
+        }
+        let mut slots = [first; INLINE_COLUMNS];
+        for (slot, &cursor) in slots.iter_mut().skip(1).zip(rest) {
+            *slot = cursor;
+        }
+        Self::Short {
+            slots,
+            width: values.len().into(),
         }
     }
 }

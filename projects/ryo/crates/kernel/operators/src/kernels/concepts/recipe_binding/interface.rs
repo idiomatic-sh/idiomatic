@@ -1,7 +1,7 @@
 //! Bind a node to a reusable worker recipe.
 use crate::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
-use crate::kernel_prepare::types::PreparedStep;
+use crate::kernel_prepare::types::{CompileScopeId, PreparedStep};
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::types::PreparedProgram;
@@ -20,6 +20,12 @@ pub trait RecipeBindingServicePort:
     + ScalarBindingsServicePort
     + EvaluationBindingServicePort
 {
+    /// Open a per-prepare compilation scope for deduplicating compiled patterns.
+    fn begin_compile_scope(&self) -> CompileScopeId;
+
+    /// Immediately release all pattern-cache state retained for `scope`.
+    fn end_compile_scope(&self, scope: CompileScopeId);
+
     /// Reuse worker state or compile a fresh recipe.
     ///
     /// # Errors

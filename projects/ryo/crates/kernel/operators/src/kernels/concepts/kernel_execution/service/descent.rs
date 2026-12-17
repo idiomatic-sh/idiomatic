@@ -1,6 +1,6 @@
 //! Descend into a paired producer and unwind its restricted results.
-use super::KernelExecutionService;
 use super::Keyed;
+use super::{ExecutionRun, KernelExecutionService};
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -50,7 +50,9 @@ use crate::run::concepts::inputs::interface::InputsServicePort;
 use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
-use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
+use crate::run::concepts::writers::interface::{
+    WriterGatherServicePort as _, WriterSessionServicePort as _, WritersServicePort,
+};
 use crate::run::types::WriterSlot;
 use crate::steps::types::PlanNodeId;
 use instrumentation::Instruments;
@@ -60,16 +62,9 @@ use ryo_table::table::types::KeyReach;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
-impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
-    PartnerDescentServicePort<'r, Store>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerDescentServicePort<'r, Store>
     for KernelExecutionService<
-        &'scope I,
-        &'scope O,
-        &'scope Eval,
-        &'scope Resolver,
-        &'scope Native,
-        &'scope Order,
-        &'scope mut Evaluation<'r, D, Store, P, R>,
+        ExecutionRun<'_, I, O, Eval, Resolver, Native, Order, Evaluation<'r, D, Store, P, R>>,
     >
 where
     D: RunDriverServicePort<Store>,
@@ -121,12 +116,13 @@ where
         let Some(left_shape) = target_node.source_shapes.first() else {
             return Err(OperatorFault::MissingInput);
         };
-        let filtered_left = <O::Writers as WritersServicePort>::Session::from((
-            self.owner.policies().writers(),
-            FrameLoan(&mut *self.run.buffers),
+        let filtered_left = <O::Writers as WritersServicePort>::Gather::from((
+            self.0.owner.policies().writers(),
+            FrameLoan(&mut *self.0.run.buffers),
+            &left_reader,
         ))
-        .gather_keys_ordered(left_shape, &left_reader, target_col, keys, policy)?;
-        let filtered_rows = self.run.buffers.store.read(&filtered_left).rows();
+        .gather_keys_ordered(left_shape, target_col, keys, policy)?;
+        let filtered_rows = self.0.run.buffers.store.read(&filtered_left).rows();
         if usize::from(filtered_rows) == 0 {
             self.count_run(target_id);
             probe.phase = Some(PairProbePhase::Unwind {
@@ -150,19 +146,19 @@ where
             let right_on =
                 ColumnNumber::from(DeclaredFieldIndex::try_from((right_shape, right_name))?);
             (<Keyed<O> as KeyedServicePort>::Probe::from((
-                self.owner.policies().scans().keyed(),
-                &*self.run.buffers,
-                self.owner.policies().scans().partitions(),
+                self.0.owner.policies().scans().keyed(),
+                &*self.0.run.buffers,
+                self.0.owner.policies().scans().partitions(),
             ))
             .pair_probe_eligibility(
-                self.run.program,
-                &self.run.inputs.phase(),
+                self.0.run.program,
+                &self.0.run.inputs.phase(),
                 *right_id,
                 right_on,
                 filtered_rows,
             )? == ProbeEligibility::Eligible)
                 .then(|| {
-                    let next_keys = self.run.buffers.store.each_key(&filtered_left, left_on);
+                    let next_keys = self.0.run.buffers.store.each_key(&filtered_left, left_on);
                     (*right_id, right_on, next_keys)
                 })
         } else {
@@ -201,7 +197,7 @@ where
             policy,
         } = descent;
         let keyed_ord = sel_key.term.source;
-        let other_ord = self.order.kept_ordinal(keyed_ord);
+        let other_ord = self.0.order.kept_ordinal(keyed_ord);
         if let Some(missing) = self.missing_node(target_id, keyed_ord)? {
             probe.phase = Some(PairProbePhase::Descend {
                 target_id,
@@ -221,22 +217,17 @@ where
         let Some(keyed_shape) = target_node.source_shapes.get(usize::from(keyed_ord)) else {
             return Err(OperatorFault::MissingInput);
         };
-        let filtered_source = <O::Writers as WritersServicePort>::Session::from((
-            self.owner.policies().writers(),
-            FrameLoan(&mut *self.run.buffers),
-        ))
-        .gather_keys_ordered(
-            keyed_shape,
+        let filtered_source = <O::Writers as WritersServicePort>::Gather::from((
+            self.0.owner.policies().writers(),
+            FrameLoan(&mut *self.0.run.buffers),
             &keyed_reader,
-            sel_key.term.column,
-            keys,
-            policy,
-        )?;
-        let filtered_rows = self.run.buffers.store.read(&filtered_source).rows();
+        ))
+        .gather_keys_ordered(keyed_shape, sel_key.term.column, keys, policy)?;
+        let filtered_rows = self.0.run.buffers.store.read(&filtered_source).rows();
         if usize::from(filtered_rows) == 0 {
-            self.run.buffers.store.release(filtered_source);
+            self.0.run.buffers.store.release(filtered_source);
             self.count_run(target_id);
-            let empty = <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.owner.policies().restricted(), self.owner, self.run.buffers, &[]))
+            let empty = <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[]))
                 .empty_table_of(target_id, &target_node.shape)?;
             probe.phase = Some(PairProbePhase::Unwind {
                 current: Some(empty),
@@ -249,9 +240,9 @@ where
         ) && let BoundOperation::Select(inner_sel) =
             &step.as_ref().as_ref().data
             && let ProbePlan::Keyed(eq_cols) = <Keyed<O> as KeyedServicePort>::Probe::from((
-                self.owner.policies().scans().keyed(),
-                &*self.run.buffers,
-                self.owner.policies().scans().partitions(),
+                self.0.owner.policies().scans().keyed(),
+                &*self.0.run.buffers,
+                self.0.owner.policies().scans().partitions(),
             ))
             .pair_equijoin_columns(
                 &inner_sel.candidates,
@@ -259,19 +250,19 @@ where
                 &target_node.source_shapes,
             )
             && <Keyed<O> as KeyedServicePort>::Probe::from((
-                self.owner.policies().scans().keyed(),
-                &*self.run.buffers,
-                self.owner.policies().scans().partitions(),
+                self.0.owner.policies().scans().keyed(),
+                &*self.0.run.buffers,
+                self.0.owner.policies().scans().partitions(),
             ))
             .pair_probe_eligibility(
-                self.run.program,
-                &self.run.inputs.phase(),
+                self.0.run.program,
+                &self.0.run.inputs.phase(),
                 *other_id,
                 eq_cols.partner,
                 filtered_rows,
             )? == ProbeEligibility::Eligible
         {
-            let store = &self.run.buffers.store;
+            let store = &self.0.run.buffers.store;
             PairProbePhase::Descend {
                 target_id: *other_id,
                 target_col: eq_cols.partner,
@@ -293,32 +284,35 @@ where
     }
 
     /// Execute one restricted derived two-source select frame into a temporary owned table.
-    fn run_restricted_pair_table<'t>(
+    fn run_restricted_pair_table(
         &mut self,
         frame: RestrictedSelectFrame<'_>,
         spec: SelectSpec<'_>,
-        filtered_source: &'t Store::Table,
-        other_read: Store::Reader<'t>,
-    ) -> Result<Store::Table, OperatorFault>
-    where
-        Store: 't,
-    {
+        filtered_source: &Store::Table,
+        other: Option<&Store::Table>,
+    ) -> Result<Store::Table, OperatorFault> {
+        let other_slot = OnceCell::new();
+        let other_read = match other {
+            Some(table) => self.0.run.buffers.store.read(table),
+            None => self.pull_ready(frame.id, frame.other_source, &other_slot)?,
+        };
         let slot = <O::Writers as WritersServicePort>::Session::from((
-            self.owner.policies().writers(),
-            FrameLoan(&mut *self.run.buffers),
+            self.0.owner.policies().writers(),
+            FrameLoan(&mut *self.0.run.buffers),
         ))
         .ensure_output_slot(WriterSlot::Output(frame.id), &frame.node.shape);
-        let st = &mut self.run.buffers.scratch;
+        let st = &mut self.0.run.buffers.scratch;
         let Some(prepared) = st.prepared_shapes.get(slot.0) else {
             return Err(OperatorFault::NotRun);
         };
-        let filtered_read = self.run.buffers.store.read(filtered_source);
-        let readers = self
-            .order
-            .order_pair_readers(frame.other_source, filtered_read, other_read);
+        let filtered_read = self.0.run.buffers.store.read(filtered_source);
+        let readers =
+            self.0
+                .order
+                .order_pair_readers(frame.other_source, filtered_read, other_read);
         let mut out = <O::Writers as WritersServicePort>::Writer::from((
-            self.owner.policies().writers(),
-            &mut self.run.buffers.store,
+            self.0.owner.policies().writers(),
+            &mut self.0.run.buffers.store,
             prepared,
             0.into(),
         ));
@@ -326,11 +320,11 @@ where
             seen: &mut st.projected,
             answers: &mut st.answers,
         };
-        let policy = self.owner.selection();
-        let paths = <<O::Policies as StepPoliciesServicePort>::Paths as SelectionPathsBindingServicePort>::Session::from((self.owner.policies().paths(), self.owner,
+        let policy = self.0.owner.selection();
+        let paths = <<O::Policies as StepPoliciesServicePort>::Paths as SelectionPathsBindingServicePort>::Session::from((self.0.owner.policies().paths(), self.0.owner,
             policy,
             readers.as_slice(),
-            self.run.resources,
+            self.0.run.resources,
             &mut out,
             scratch));
         let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((policy, paths))
@@ -349,8 +343,8 @@ where
     ) -> Result<Store::Table, OperatorFault> {
         let next = if let Some(right_owned) = current {
             let out = {
-                let right_read = self.run.buffers.store.read(&right_owned);
-                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.owner.policies().restricted(), self.owner, self.run.buffers, &[right_read]))
+                let right_read = self.0.run.buffers.store.read(&right_owned);
+                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[right_read]))
                     .finish_restricted_anti(
                         id,
                         node,
@@ -359,13 +353,13 @@ where
                         node.profile.file_domain,
                     )
             };
-            self.run.buffers.store.release(right_owned);
+            self.0.run.buffers.store.release(right_owned);
             out
         } else {
             let slot = OnceCell::new();
             match self.pull_ready(id, 1.into(), &slot) {
                 Ok(fallback) => {
-                    <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.owner.policies().restricted(), self.owner, self.run.buffers, &[fallback]))
+                    <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[fallback]))
                         .finish_restricted_anti(
                             id,
                             node,
@@ -377,7 +371,7 @@ where
                 Err(fault) => Err(fault),
             }
         };
-        self.run.buffers.store.release(filtered_left);
+        self.0.run.buffers.store.release(filtered_left);
         let table = next?;
         self.count_run(id);
         Ok(table)
@@ -392,20 +386,21 @@ where
     ) -> Result<Store::Table, OperatorFault> {
         let step_result = {
             let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
-                self.evaluator.recipes(),
-                FrameLoan(&mut *self.run.buffers),
+                self.0.evaluator.recipes(),
+                FrameLoan(&mut *self.0.run.buffers),
             ));
             if let RecipeLookup::Hit(found) = recipes.cached_recipe(frame.id, frame.node) {
                 Ok(found)
             } else {
                 let shapes = frame.node.source_shapes.iter().collect::<Vec<_>>();
-                self.owner
+                self.0
+                    .owner
                     .prepare(
-                        self.run.program,
+                        self.0.run.program,
                         frame.id,
                         &shapes,
-                        self.run.inputs.kind_words(),
-                        self.run.resources.symbols(),
+                        self.0.run.inputs.kind_words(),
+                        self.0.run.resources.symbols(),
                     )
                     .and_then(|built| recipes.store_recipe(frame.id, frame.node, built))
             }
@@ -426,19 +421,12 @@ where
                 phase,
                 reaches: [KeyReach::EveryPiece; 2],
             };
-            if let Some(other_owned) = current.as_ref() {
-                let other_read = self.run.buffers.store.read(other_owned);
-                self.run_restricted_pair_table(frame, spec, &filtered_source, other_read)
-            } else {
-                let slot = OnceCell::new();
-                let other_read = self.pull_ready(frame.id, frame.other_source, &slot)?;
-                self.run_restricted_pair_table(frame, spec, &filtered_source, other_read)
-            }
+            self.run_restricted_pair_table(frame, spec, &filtered_source, current.as_ref())
         });
         if let Some(other_owned) = current {
-            self.run.buffers.store.release(other_owned);
+            self.0.run.buffers.store.release(other_owned);
         }
-        self.run.buffers.store.release(filtered_source);
+        self.0.run.buffers.store.release(filtered_source);
         let table = result?;
         self.count_run(frame.id);
         Ok(table)

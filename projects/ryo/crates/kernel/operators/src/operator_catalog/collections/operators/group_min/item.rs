@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the group-min operator.
 use crate::kernels::concepts::group_min_kernel::interface::GroupMinKernelServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::{FileDomain, SortDirection, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -63,7 +63,7 @@ where
         file_domain: FileDomain,
     ) -> Result<(), OperatorFault> {
         let grouping = self.worker().row_groups();
-        let UnaryIo { source, writer, .. } = self.active_io();
+        let (source, _, writer) = self.active_io();
         let key_ords = Vec::from(DeclaredFieldIndices::try_from((
             shape,
             arguments.keys.as_slice(),

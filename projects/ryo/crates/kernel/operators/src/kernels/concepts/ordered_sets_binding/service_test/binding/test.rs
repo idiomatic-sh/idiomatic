@@ -195,11 +195,7 @@ fn check_worker<B, D, P, R, Base, Rows, Union>(
     R: FileResourcesServicePort,
 {
     let literal = &frame.program.as_ref()[frame.node];
-    super::super::check_session(
-        &mut B::Session::from((service.set_policy(), frame)),
-        literal,
-        rows,
-    );
+    super::super::check_session(service, frame, literal, rows);
     assert_eq!(service.operation_observer().scope, "binding");
     assert_eq!(
         service.outputs().output_policy().observer.scope,
@@ -207,7 +203,7 @@ fn check_worker<B, D, P, R, Base, Rows, Union>(
     );
     let bind = "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets";
     let publish = "ryo_operators::operator_catalog::collections::operators::rows::item::run";
-    assert_eq!(service.operation_observer().events, Calls(bind, 1));
+    assert_eq!(service.operation_observer().events, Calls(bind, 4));
     assert_eq!(
         service.outputs().output_policy().observer.events,
         Calls(publish, 1)

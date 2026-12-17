@@ -5,46 +5,7 @@ use crate::operator_catalog::collections::operators::ordered_match::types::{
     OrderedKey, OrderedMatchRows,
 };
 use crate::operator_catalog::errors::OperatorFault;
-use instrumentation::{Instruments, PointName};
-
-/// Keep the measurement open while the caller projects each matched pair.
-struct MeasuredMatches<'a, I, Rows, Span> {
-    /// Recorder selected by this worker.
-    kit: &'a I,
-    /// Original merge point shared with rejection reporting.
-    point: PointName,
-    /// Remaining pairs in key and row order.
-    rows: Rows,
-    /// Taken on first exhaustion or closed on early drop.
-    span: Option<Span>,
-}
-
-impl<'a, I: Instruments, Rows, Span> MeasuredMatches<'a, I, Rows, Span> {
-    /// Start forwarding the sequence without consuming or closing its span.
-    pub(super) const fn new(kit: &'a I, point: PointName, rows: Rows, span: Span) -> Self {
-        Self {
-            kit,
-            point,
-            rows,
-            span: Some(span),
-        }
-    }
-}
-
-impl<I: Instruments, Rows: Iterator<Item = OrderedMatchRows>, Span> Iterator
-    for MeasuredMatches<'_, I, Rows, Span>
-{
-    type Item = OrderedMatchRows;
-    fn next(&mut self) -> Option<Self::Item> {
-        let pair = self.rows.next();
-        if pair.is_none()
-            && let Some(_span) = self.span.take()
-        {
-            self.kit.outcome(self.point, MergeOutcome::Succeeded.into());
-        }
-        pair
-    }
-}
+use instrumentation::Instruments;
 
 /// Worker-selected merger with one measurement per complete merge.
 #[derive(Clone)]
@@ -79,7 +40,7 @@ impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> 
             }
         }
         let mut remaining = right.iter().peekable();
-        let matches = left.iter().filter_map(move |entry| {
+        let mut matches = left.iter().filter_map(move |entry| {
             while remaining
                 .next_if(|candidate| {
                     candidate.key < entry.key
@@ -95,6 +56,16 @@ impl<I: Instruments> OrderedMatchKeysServicePort for OrderedMatchKeysService<I> 
                     right: matched.point.row,
                 })
         });
-        Ok(MeasuredMatches::new(&self.kit, point, matches, span))
+        let mut span = Some(span);
+        let kit = &self.kit;
+        Ok(std::iter::from_fn(move || {
+            let pair = matches.next();
+            if pair.is_none()
+                && let Some(_span) = span.take()
+            {
+                kit.outcome(point, MergeOutcome::Succeeded.into());
+            }
+            pair
+        }))
     }
 }

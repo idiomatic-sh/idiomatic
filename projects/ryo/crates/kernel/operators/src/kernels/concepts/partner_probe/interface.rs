@@ -45,7 +45,6 @@ pub(in crate::kernels) trait PartnerProbeServicePort<'r, Store: Tables + 'r, I: 
         node: &'r BoundNode,
         select: &Selection,
         partner: SourceOrdinal,
-        kept: &Store::Reader<'r>,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<PairPartner<'r, Store>, OperatorFault>;
 }

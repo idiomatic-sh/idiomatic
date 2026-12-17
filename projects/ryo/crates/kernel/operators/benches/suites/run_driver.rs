@@ -27,7 +27,7 @@ use ryo_operators::active_kernel::interface::ActiveKernelSessionServicePort;
 use ryo_operators::file_resources::interface::FileResourcesServicePort;
 use ryo_operators::kernel_prepare::interface::KernelPrepareServicePort;
 use ryo_operators::kernel_prepare::interface::OperatorShapeServicePort;
-use ryo_operators::kernel_prepare::types::PreparedStep;
+use ryo_operators::kernel_prepare::types::{CompileScopeId, PreparedStep};
 use ryo_operators::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ryo_operators::kernels::concepts::traversal_binding::types::QueueLoan;
 use ryo_operators::kernels::concepts::worklist_kernel::interface::{
@@ -122,6 +122,14 @@ impl<I: Instruments, K: KernelPrepareServicePort> OperatorShapeServicePort<Opera
     }
 }
 impl<I: Instruments, K: KernelPrepareServicePort> KernelPrepareServicePort for DirectKernel<K, I> {
+    fn begin_compile_scope(&self) -> CompileScopeId {
+        self.0.begin_compile_scope()
+    }
+
+    fn end_compile_scope(&self, scope: CompileScopeId) {
+        self.0.end_compile_scope(scope);
+    }
+
     fn prepare(
         &self,
         program: &PreparedProgram,

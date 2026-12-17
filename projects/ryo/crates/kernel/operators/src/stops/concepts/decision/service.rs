@@ -47,60 +47,54 @@ pub(super) struct DecisionPolicy<I, E, B> {
     sets: B,
 }
 
-/// One exclusive frame borrow throughout a recursive stop check.
-pub(super) struct DecisionFrame<'a, Prefix, S: Tables, P, R> {
-    /// Match lazy file prefixes.
+/// Active file-scoped stop decision session.
+pub(super) struct DecisionFile<'a, I, E, B, Prefix, F, P, R> {
+    /// Worker-owned policies borrowed for this file.
+    policy: &'a DecisionPolicy<I, E, B>,
+    /// Match lazy file prefixes while a file is active.
     prefix: &'a Prefix,
-    /// Active memo and table storage.
-    buffers: &'a mut FileBuffers<S>,
-    /// Provider of already-known facts.
+    /// Active memo and table storage while a file is active.
+    buffers: &'a mut F,
+    /// Provider of already-known facts while a file is active.
     inputs: &'a P,
-    /// File path and symbol dictionary.
+    /// File path and symbol dictionary while a file is active.
     resources: &'a mut R,
 }
 
 /// Share the selected policy between all files and scope each borrow to one check.
 #[derive(Clone)]
-pub(super) struct DecisionService<D, F> {
-    /// Worker-owned configuration or its active borrow.
-    policy: D,
-    /// Present only while a file is active.
-    frame: F,
-}
+pub(super) struct DecisionService<State>(State);
 impl<I: Instruments, E: EvaluationBindingServicePort, B: SetsBindingServicePort>
-    DecisionService<DecisionPolicy<I, E, B>, ()>
+    DecisionService<DecisionPolicy<I, E, B>>
 {
     /// Retain all policies across file borrows.
     pub(super) const fn new(evaluation: E, sets: B, instruments: I) -> Self {
-        Self {
-            policy: DecisionPolicy {
-                instruments,
-                evaluation,
-                sets,
-            },
-            frame: (),
-        }
+        Self(DecisionPolicy {
+            instruments,
+            evaluation,
+            sets,
+        })
     }
 }
-impl<I: Instruments, E, B> ObservationServicePort for DecisionService<DecisionPolicy<I, E, B>, ()> {
+impl<I: Instruments, E, B> ObservationServicePort for DecisionService<DecisionPolicy<I, E, B>> {
     type Kit = I;
     fn operation_observer(&self) -> &I {
-        &self.policy.instruments
+        &self.0.instruments
     }
 }
 impl<
     I: Instruments,
     E: EvaluationBindingServicePort + ScalarBindingsServicePort + Send + Sync,
     B: SetsBindingServicePort,
-> DecisionServicePort for DecisionService<DecisionPolicy<I, E, B>, ()>
+> DecisionServicePort for DecisionService<DecisionPolicy<I, E, B>>
 {
     type Policy = DecisionPolicy<I, E, B>;
     fn decision_policy(&self) -> &Self::Policy {
-        &self.policy
+        &self.0
     }
     type Selection = E::Selection;
     type File<'a, Prefix, S, P, R>
-        = DecisionService<&'a Self::Policy, DecisionFrame<'a, Prefix, S, P, R>>
+        = DecisionService<DecisionFile<'a, I, E, B, Prefix, FileBuffers<S>, P, R>>
     where
         Self: 'a,
         Prefix: PrefixServicePort + 'a,
@@ -115,7 +109,7 @@ impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
         FrameLoan<&'a mut FileBuffers<S>>,
         &'a P,
         &'a mut R,
-    )> for DecisionService<&'a DecisionPolicy<I, E, B>, DecisionFrame<'a, Prefix, S, P, R>>
+    )> for DecisionService<DecisionFile<'a, I, E, B, Prefix, FileBuffers<S>, P, R>>
 {
     fn from(
         (policy, prefix, buffers, inputs, resources): (
@@ -129,15 +123,13 @@ impl<'a, Prefix, I: Instruments, E, B, S: Tables, P, R>
         let start = policy
             .instruments
             .enter(crate::stops::constants::BIND.into());
-        let file = Self {
+        let file = Self(DecisionFile {
             policy,
-            frame: DecisionFrame {
-                prefix,
-                buffers: buffers.0,
-                inputs,
-                resources,
-            },
-        };
+            prefix,
+            buffers: buffers.0,
+            inputs,
+            resources,
+        });
         policy.instruments.leave(start, &[]);
         file
     }
@@ -150,15 +142,14 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> ProofServicePort
-    for DecisionService<&DecisionPolicy<I, E, B>, DecisionFrame<'_, Prefix, S, P, R>>
+> ProofServicePort for DecisionService<DecisionFile<'_, I, E, B, Prefix, FileBuffers<S>, P, R>>
 {
     /// Stop only when an existing result is logically or physically empty.
     fn stored_stop(&self, node: PlanNodeId) -> StopAnswer {
-        match <&NodeTable<_>>::from((&self.frame.buffers.scratch, node)) {
+        match <&NodeTable<_>>::from((&self.0.buffers.scratch, node)) {
             NodeTable::Empty => StopAnswer::Empty,
             NodeTable::Materialized(table)
-                if usize::from(self.frame.buffers.store.read(table.as_ref()).rows()) == 0 =>
+                if usize::from(self.0.buffers.store.read(table.as_ref()).rows()) == 0 =>
             {
                 StopAnswer::Empty
             }
@@ -172,11 +163,11 @@ impl<
         let Some(bound) = program.as_ref().nodes.get(index) else {
             return StopAnswer::Proceed;
         };
-        match <&NodeTable<_>>::from((&self.frame.buffers.scratch, node)) {
+        match <&NodeTable<_>>::from((&self.0.buffers.scratch, node)) {
             NodeTable::Empty => return StopAnswer::Empty,
             NodeTable::Materialized(table) => {
                 return if usize::from(StoredReadServicePort::rows(
-                    &self.frame.buffers.store.read(table.as_ref()),
+                    &self.0.buffers.store.read(table.as_ref()),
                 )) == 0
                 {
                     StopAnswer::Empty
@@ -190,7 +181,7 @@ impl<
             return StopAnswer::Proceed;
         }
         let (cached, try_prefix) = {
-            let state = &self.frame.buffers.scratch;
+            let state = &self.0.buffers.scratch;
             let entry = state
                 .known
                 .get(index)
@@ -212,10 +203,10 @@ impl<
         }
         if try_prefix
             && Prefix::File::from((
-                self.frame.prefix,
-                FrameLoan(&mut *self.frame.buffers),
-                self.frame.inputs,
-                &mut *self.frame.resources,
+                self.0.prefix,
+                FrameLoan(&mut *self.0.buffers),
+                self.0.inputs,
+                &mut *self.0.resources,
             ))
             .probe_active_matcher(program, node)
                 == Presence::Present
@@ -223,7 +214,7 @@ impl<
             return StopAnswer::Empty;
         }
         if let Some(entry) = cached {
-            let after = &self.frame.buffers.scratch;
+            let after = &self.0.buffers.scratch;
             let deps = bound.profile.relation_deps;
             let mask_clean =
                 (deps.mask.0 & (after.empty_fills_mask.0 ^ entry.seen_empty_mask.0)) == 0;
@@ -234,7 +225,7 @@ impl<
             }
         }
         let decision = self.uncached(program, bound, file);
-        let writable = &mut self.frame.buffers.scratch;
+        let writable = &mut self.0.buffers.scratch;
         let entry = KnownStop {
             epoch: writable.known_epoch,
             seen_empty_mask: writable.empty_fills_mask,
@@ -273,42 +264,44 @@ impl<
             None
         };
         let fact_mask = StopFlags(STOP_FLAG_BASE_FACT.0 | STOP_FLAG_FACT_WORDS.0);
-        let known_empty =
-            (Presence::from(StopMask(flags, STOP_FLAG_KIND)) == Presence::Present
+        let known_empty = (Presence::from(StopMask(flags, STOP_FLAG_KIND)) == Presence::Present
+            && select.is_some_and(|test| {
+                B::Probe::from((
+                    self.0.policy.sets.probe_policy(),
+                    &*self.0.buffers,
+                    self.0.inputs,
+                ))
+                .excludes_kinds(program, bound, test)
+                    == StopAnswer::Empty
+            }))
+            || (Presence::from(StopMask(flags, STOP_FLAG_FILE)) == Presence::Present
                 && select.is_some_and(|test| {
-                    B::Probe::from((
-                        self.policy.sets.probe_policy(),
-                        &*self.frame.buffers,
-                        self.frame.inputs,
-                    ))
-                    .excludes_kinds(program, bound, test)
-                        == StopAnswer::Empty
-                }))
-                || (Presence::from(StopMask(flags, STOP_FLAG_FILE)) == Presence::Present
-                    && select.is_some_and(|test| {
-                        matches!(
-                            self.policy.evaluation.evaluation()(self.frame.resources)
-                                .file_rejection(test, file, bound.profile.file_domain),
-                            FileDecision::Rejected(_)
-                        )
-                    }))
-                || self.needs_known(program, bound, file) == StopAnswer::Empty
-                || (Presence::from(StopMask(flags, fact_mask)) == Presence::Present && {
-                    let predicate = match select {
-                        Some(test) => FactPredicate::Select(
+                    matches!(
+                        self.0.policy.evaluation.evaluation()(self.0.resources).file_rejection(
                             test,
-                            self.frame.resources.find_word([].as_slice().into()),
+                            file,
+                            bound.profile.file_domain
                         ),
-                        None => FactPredicate::Base,
-                    };
-                    B::Probe::from((
-                        self.policy.sets.probe_policy(),
-                        &*self.frame.buffers,
-                        self.frame.inputs,
-                    ))
-                    .excludes_facts(program, bound, predicate)
-                        == StopAnswer::Empty
-                });
+                        FileDecision::Rejected(_)
+                    )
+                }))
+            || self.needs_known(program, bound, file) == StopAnswer::Empty
+            || (Presence::from(StopMask(flags, fact_mask)) == Presence::Present && {
+                let predicate = match select {
+                    Some(test) => FactPredicate::Select(
+                        test,
+                        self.0.resources.find_word([].as_slice().into()),
+                    ),
+                    None => FactPredicate::Base,
+                };
+                B::Probe::from((
+                    self.0.policy.sets.probe_policy(),
+                    &*self.0.buffers,
+                    self.0.inputs,
+                ))
+                .excludes_facts(program, bound, predicate)
+                    == StopAnswer::Empty
+            });
         if known_empty {
             StopAnswer::Empty
         } else {
@@ -392,24 +385,23 @@ impl<
     S: Tables,
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
-> StopFileServicePort
-    for DecisionService<&DecisionPolicy<I, E, B>, DecisionFrame<'_, Prefix, S, P, R>>
+> StopFileServicePort for DecisionService<DecisionFile<'_, I, E, B, Prefix, FileBuffers<S>, P, R>>
 {
     type Selection = E::Selection;
     fn stopped(&mut self, program: &PreparedProgram, node: PlanNodeId) -> StopAnswer {
-        let instruments = &self.policy.instruments;
+        let instruments = &self.0.policy.instruments;
         let start = instruments.enter(crate::stops::constants::STOP.into());
         // A speculative stop can only act on a node in this program. Demand
         // remains responsible for reporting an invalid plan address.
-        let decision = match self.frame.inputs.phase() {
+        let decision = match self.0.inputs.phase() {
             RunPhase::AfterLastFile(_) => StopAnswer::Proceed,
             RunPhase::File(file) => match program.as_ref().nodes.get(NodeAddress::from(node).0) {
                 None => StopAnswer::Proceed,
-                Some(bound) => match <&NodeTable<_>>::from((&self.frame.buffers.scratch, node)) {
+                Some(bound) => match <&NodeTable<_>>::from((&self.0.buffers.scratch, node)) {
                     NodeTable::Empty => StopAnswer::Empty,
                     NodeTable::Materialized(table) => {
                         if usize::from(StoredReadServicePort::rows(
-                            &self.frame.buffers.store.read(table.as_ref()),
+                            &self.0.buffers.store.read(table.as_ref()),
                         )) == 0
                         {
                             StopAnswer::Empty

@@ -10,7 +10,7 @@ use crate::operator_catalog::types::OperatorCall;
 use crate::prepare::constants::SHARED_PROBE_MAX_DRIVER_ROWS;
 
 use crate::prepare::types::{Consumers, PartitionTarget, PreparedProgram};
-use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
+use crate::run::concepts::writers::interface::{WriterGatherServicePort as _, WritersServicePort};
 use crate::run::types::FrameSlot;
 use crate::run::types::{FileBuffers, NodeRows, NodeTable, RunPhase};
 use crate::steps::schema::NodeAddress;
@@ -23,82 +23,103 @@ use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 /// Worker-owned partition policy.
 #[derive(Clone)]
-pub(super) struct PartitionBindingService<I, Y, Buffers = ()> {
+pub(super) struct PartitionPolicy<I, Y> {
     /// Recorder supplied by the caller.
     kit: I,
     /// Policy for prepared outputs on this worker.
     writers: Y,
-    /// Shared for probes and exclusive for filters on a live file.
-    buffers: Buffers,
 }
 
-impl<I, Y> AsRef<Y> for PartitionBindingService<I, Y> {
+/// Read-only partition probe borrowing the current file frame.
+pub(super) struct PartitionSlotProbe<'a, I, B> {
+    /// Recorder supplied by the caller.
+    kit: &'a I,
+    /// Shared file buffers inspected for slot availability.
+    buffers: &'a B,
+}
+
+/// Exclusive partition filter borrowing file buffers and a bound source reader.
+pub(super) struct PartitionFilter<'a, I, Y, B, R> {
+    /// Recorder supplied by the caller.
+    kit: &'a I,
+    /// Policy for prepared outputs on this worker.
+    writers: &'a Y,
+    /// Exclusive file buffers receiving the restricted table.
+    buffers: FrameLoan<&'a mut B>,
+    /// Source reader bound during partition filtering.
+    source: &'a R,
+}
+
+/// Worker-owned partition policy or active probe/filter session.
+#[derive(Clone)]
+pub(super) struct PartitionBindingService<State>(State);
+
+impl<I, Y> AsRef<Y> for PartitionBindingService<PartitionPolicy<I, Y>> {
     fn as_ref(&self) -> &Y {
-        &self.writers
+        &self.0.writers
     }
 }
-impl<I: Instruments, Y: WritersServicePort> PartitionBindingService<I, Y> {
+impl<I: Instruments, Y: WritersServicePort> PartitionBindingService<PartitionPolicy<I, Y>> {
     /// Retain the recorder across files.
     pub(super) const fn new(kit: I, writers: Y) -> Self {
-        Self {
-            kit,
-            writers,
-            buffers: (),
-        }
+        Self(PartitionPolicy { kit, writers })
     }
 }
 
 impl<I: Instruments, Y: WritersServicePort> PartitionBindingServicePort
-    for PartitionBindingService<I, Y>
+    for PartitionBindingService<PartitionPolicy<I, Y>>
 {
     type Kit = I;
     fn observer(&self) -> &I {
-        &self.kit
+        &self.0.kit
     }
     type Probe<'a, S>
-        = PartitionBindingService<&'a I, &'a Y, &'a FileBuffers<S>>
+        = PartitionBindingService<PartitionSlotProbe<'a, I, FileBuffers<S>>>
     where
         Self: 'a,
         S: Tables + 'a;
-    type Filter<'a, S>
-        = PartitionBindingService<&'a I, &'a Y, FrameLoan<&'a mut FileBuffers<S>>>
+    type Filter<'a, 'r, S>
+        = PartitionBindingService<PartitionFilter<'a, I, Y, FileBuffers<S>, S::Reader<'r>>>
     where
         Self: 'a,
-        S: Tables + 'a;
+        S: Tables + 'a + 'r,
+        'r: 'a;
 }
 
-impl<'a, Y: WritersServicePort, W: PartitionBindingServicePort + AsRef<Y>, S: Tables>
-    From<(&'a W, &'a FileBuffers<S>)>
-    for PartitionBindingService<&'a W::Kit, &'a Y, &'a FileBuffers<S>>
+impl<'a, W: PartitionBindingServicePort, S: Tables> From<(&'a W, &'a FileBuffers<S>)>
+    for PartitionBindingService<PartitionSlotProbe<'a, W::Kit, FileBuffers<S>>>
 {
     fn from((owner, buffers): (&'a W, &'a FileBuffers<S>)) -> Self {
-        Self {
+        Self(PartitionSlotProbe {
             kit: owner.observer(),
-            writers: owner.as_ref(),
             buffers,
-        }
+        })
     }
 }
-impl<'a, Y: WritersServicePort, W: PartitionBindingServicePort + AsRef<Y>, S: Tables>
-    From<(&'a W, FrameLoan<&'a mut FileBuffers<S>>)>
-    for PartitionBindingService<&'a W::Kit, &'a Y, FrameLoan<&'a mut FileBuffers<S>>>
+impl<'a, 'r, Y: WritersServicePort, W: PartitionBindingServicePort + AsRef<Y>, S: Tables + 'r>
+    From<(&'a W, FrameLoan<&'a mut FileBuffers<S>>, &'a S::Reader<'r>)>
+    for PartitionBindingService<PartitionFilter<'a, W::Kit, Y, FileBuffers<S>, S::Reader<'r>>>
 {
-    fn from((owner, buffers): (&'a W, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
-        Self {
+    fn from(
+        (owner, buffers, source): (&'a W, FrameLoan<&'a mut FileBuffers<S>>, &'a S::Reader<'r>),
+    ) -> Self {
+        Self(PartitionFilter {
             kit: owner.observer(),
             writers: owner.as_ref(),
             buffers,
-        }
+            source,
+        })
     }
 }
 
-impl<I: Instruments, Y: WritersServicePort, S: Tables> PartitionProbeServicePort
-    for PartitionBindingService<&I, &Y, &FileBuffers<S>>
+impl<I: Instruments, S: Tables> PartitionProbeServicePort
+    for PartitionBindingService<PartitionSlotProbe<'_, I, FileBuffers<S>>>
 {
     fn slots(&self, nodes: &[PlanNodeId]) -> SlotAvailability {
-        self.kit
+        self.0
+            .kit
             .measure_leaf(concat!(module_path!(), stringify!(::slots)).into(), || {
-                let buffers = self.buffers;
+                let buffers = self.0.buffers;
                 let state = &buffers.scratch;
                 for &node in nodes {
                     let slot = FrameSlot::from((&state.coloring, &state.protected, node));
@@ -120,9 +141,10 @@ impl<I: Instruments, Y: WritersServicePort, S: Tables> PartitionProbeServicePort
         target_col: ColumnNumber,
         driver_rows: RowCount,
     ) -> PartitionLookup<'a> {
-        self.kit
+        self.0
+            .kit
             .measure_leaf(concat!(module_path!(), stringify!(::lookup)).into(), || {
-                let buffers = self.buffers;
+                let buffers = self.0.buffers;
                 if !matches!(phase, RunPhase::File(_)) {
                     return PartitionLookup::Unavailable;
                 }
@@ -174,17 +196,17 @@ impl<I: Instruments, Y: WritersServicePort, S: Tables> PartitionProbeServicePort
 }
 
 impl<I: Instruments, Y: WritersServicePort, S: Tables> PartitionFilterServicePort<S>
-    for PartitionBindingService<&I, &Y, FrameLoan<&mut FileBuffers<S>>>
+    for PartitionBindingService<PartitionFilter<'_, I, Y, FileBuffers<S>, S::Reader<'_>>>
 {
     fn restrict_source(
         &mut self,
         entry: &PartitionEntry<'_>,
-        source: &S::Reader<'_>,
         keys: S::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<NodeTable<S::Table>, OperatorFault> {
-        let kit = self.kit;
-        let buffers = &mut *self.buffers.0;
+        let kit = self.0.kit;
+        let buffers = &mut *self.0.buffers.0;
+        let source = self.0.source;
         let point = concat!(module_path!(), stringify!(::restrict_source)).into();
         let start = kit.enter(point);
         let source_rows = usize::from(source.rows());
@@ -200,8 +222,8 @@ impl<I: Instruments, Y: WritersServicePort, S: Tables> PartitionFilterServicePor
                 .source_shapes
                 .get(usize::from(entry.keyed_source))
                 .ok_or(OperatorFault::MissingInput)?;
-            let selected = Y::Session::from((self.writers, FrameLoan(&mut *buffers)))
-                .gather_keys_ordered(shape, source, entry.keyed_col, keys, policy)?;
+            let selected = Y::Gather::from((self.0.writers, FrameLoan(&mut *buffers), source))
+                .gather_keys_ordered(shape, entry.keyed_col, keys, policy)?;
             selected_rows = usize::from(buffers.store.read(&selected).rows());
             if selected_rows == 0 {
                 buffers.store.release(selected);

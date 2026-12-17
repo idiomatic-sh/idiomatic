@@ -1,5 +1,9 @@
 //! Verify ordered-pair and set-algebra kernels execute against worker buffers.
-use super::interface::{OrderedSetsBindingServicePort, OrderedUnionServicePort as _};
+use super::interface::{
+    OrderedAlignedSetsServicePort as _, OrderedAntiOwnedServicePort as _,
+    OrderedPairSetsServicePort as _, OrderedSetsBindingServicePort, OrderedUnionServicePort as _,
+};
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
@@ -18,6 +22,7 @@ use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::concepts::output_binding::interface::OutputBindingServicePort;
 use crate::operator_catalog::interface::OperatorCatalogServicePort as _;
 use crate::operator_catalog::types::{AntijoinArguments, AsOfArguments, OrderedMatchArguments};
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::run::concepts::recipe_session::interface::RecipeSessionServicePort as _;
@@ -200,10 +205,7 @@ fn owned_probe_releases_the_right_table_on_refusal_and_success() {
         let worker = crate::test_kernels::worker(crate::kernel_fixture::symbols(Off), Off);
         let mark = frame.buffers.scratch.temporaries.len();
         let _prior = PORTS.replace(Some(Vec::new()));
-        let result =
-            crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame)
-                .ordered_sets()
-                .finish_anti_owned(node, args, &source, right);
+        let result = finish_anti_owned(&worker, &mut frame, node, args, &source, right);
         let trace = PORTS.take().unwrap();
         assert_eq!(trace.first(), Some(&PortCall::Read(address)));
         assert_eq!(trace.last(), Some(&PortCall::Release(address)));
@@ -416,16 +418,25 @@ fn ordered_operations_require_their_output_slot() {
     }
 }
 
-fn check_output_slot<'scope, 'frame>(
-    execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
+fn check_output_slot<'scope, 'frame, E>(
+    execution: &mut E,
     node: &BoundNode,
     step: &PreparedStep,
     tables: &[TestTable],
     expected: &Result<(), OperatorFault>,
-) {
+) where
+    E: KernelExecutionServicePort<'scope, 'frame, Store = Store>,
+{
     let mark = execution.frame().buffers.scratch.temporaries.len();
     if let OperatorCall::Rows(_) = node.call {
-        assert_eq!(execution.ordered_sets().rows(step), *expected);
+        assert_eq!(
+            <E::Worker as OrderedSetsBindingServicePort>::Session::from((
+                execution.worker().set_policy(),
+                execution.frame(),
+            ))
+            .rows(step),
+            *expected
+        );
         verify_output(execution.frame(), mark, expected);
         return;
     }
@@ -449,47 +460,59 @@ fn check_output_slot<'scope, 'frame>(
         verify_output(execution.frame(), mark, expected);
     } else if let OperatorCall::Intersection(_) = &node.call {
         assert_eq!(
-            execution
-                .ordered_sets()
-                .membership(step, &left, &right, RowHit::Hit),
+            <E::Worker as OrderedSetsBindingServicePort>::PairSession::from((
+                execution.worker().set_policy(),
+                (execution.frame(), &left, &right),
+            ))
+            .membership(step, RowHit::Hit),
             *expected
         );
         verify_output(execution.frame(), mark, expected);
     } else if let OperatorCall::Antijoin(args) = &node.call {
         assert_eq!(
-            execution.ordered_sets().finish_antijoin(
-                node,
-                args,
-                &left,
-                &right,
-                RightAccess::Table(right_table)
-            ),
+            <E::Worker as OrderedSetsBindingServicePort>::PairSession::from((
+                execution.worker().set_policy(),
+                (execution.frame(), &left, &right),
+            ))
+            .finish_antijoin(node, args, RightAccess::Table(right_table)),
             *expected
         );
         verify_output(execution.frame(), mark, expected);
         assert_eq!(
-            execution
-                .ordered_sets()
-                .finish_anti_owned(node, args, &left, right_table.clone()),
+            <E::Worker as OrderedSetsBindingServicePort>::AntiOwnedSession::from((
+                execution.worker().set_policy(),
+                (execution.frame(), &left),
+            ))
+            .finish_anti_owned(node, args, right_table.clone()),
             *expected
         );
         verify_output(execution.frame(), mark, expected);
     } else if let OperatorCall::AsOf(args) = &node.call {
         assert_eq!(
-            execution.ordered_sets().as_of(node, args, &left, &right),
+            <E::Worker as OrderedSetsBindingServicePort>::AlignedSession::from((
+                execution.worker().set_policy(),
+                (execution.frame(), &left, &right),
+            ))
+            .as_of(node, args),
             *expected
         );
         verify_output(execution.frame(), mark, expected);
         assert_eq!(
-            execution.ordered_sets().run_paired(node, &left, &right),
+            <E::Worker as OrderedSetsBindingServicePort>::AlignedSession::from((
+                execution.worker().set_policy(),
+                (execution.frame(), &left, &right),
+            ))
+            .run_paired(node),
             *expected
         );
         verify_output(execution.frame(), mark, expected);
     } else if let OperatorCall::OrderedMatch(args) = &node.call {
         assert_eq!(
-            execution
-                .ordered_sets()
-                .ordered_match(node, args, &left, &right),
+            <E::Worker as OrderedSetsBindingServicePort>::AlignedSession::from((
+                execution.worker().set_policy(),
+                (execution.frame(), &left, &right),
+            ))
+            .ordered_match(node, args),
             *expected
         );
         verify_output(execution.frame(), mark, expected);
@@ -557,20 +580,31 @@ fn rows_recover_after_an_unrelated_recipe_is_rejected() {
     release_output(&mut frame, mark);
 }
 
-fn check_publication<'scope, 'frame>(
-    execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
-    step: &PreparedStep,
-) {
+fn check_publication<'scope, 'frame, E>(execution: &mut E, step: &PreparedStep)
+where
+    E: KernelExecutionServicePort<'scope, 'frame, Store = Store>,
+{
     let unrelated = test_operations::workload(OperatorName::Union, 4, Off).unwrap();
     let node = Index::index(unrelated.plan.as_ref(), unrelated.node);
     let foreign = node.binding.as_deref().unwrap();
     let mark = execution.frame().buffers.scratch.temporaries.len();
     assert_eq!(
-        execution.ordered_sets().rows(foreign),
+        <E::Worker as OrderedSetsBindingServicePort>::Session::from((
+            execution.worker().set_policy(),
+            execution.frame(),
+        ))
+        .rows(foreign),
         Err(OperatorFault::Unbound)
     );
     verify_output(execution.frame(), mark, &Err(OperatorFault::Unbound));
-    assert_eq!(execution.ordered_sets().rows(step), Ok(()));
+    assert_eq!(
+        <E::Worker as OrderedSetsBindingServicePort>::Session::from((
+            execution.worker().set_policy(),
+            execution.frame(),
+        ))
+        .rows(step),
+        Ok(())
+    );
 }
 
 /// Bind a real binary operation that returns the same text column as the row recipe.
@@ -652,12 +686,7 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
         );
         assert_eq!(union(&mut execution, combined, merged, &sources), Ok(()));
     }
-    check_session(
-        &mut crate::kernels::concepts::kernel_execution::interface_test::open(&worker, &mut frame)
-            .ordered_sets(),
-        literal,
-        &step,
-    );
+    check_session(&worker, &mut frame, literal, &step);
     let NodeTable::Materialized(TableHandle::Owned(output)) = &frame.output else {
         panic!("missing literal output")
     };
@@ -665,12 +694,33 @@ fn compatible_text_operations_recover_on_one_prepared_slot() {
     release_output(&mut frame, mark);
 }
 
-fn check_session<'scope, 'frame, Session>(
-    service: &mut Session,
+fn finish_anti_owned<W, D, S, P, R>(
+    worker: &W,
+    frame: &mut Evaluation<'_, D, S, P, R>,
+    node: &BoundNode,
+    args: &AntijoinArguments,
+    left: &S::Reader<'_>,
+    right: S::Table,
+) -> Result<(), OperatorFault>
+where
+    W: OrderedSetsBindingServicePort,
+    S: WorkerTablesServicePort,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    W::AntiOwnedSession::from((worker.set_policy(), (frame, left)))
+        .finish_anti_owned(node, args, right)
+}
+
+fn check_session<W, D, P, R>(
+    worker: &W,
+    frame: &mut Evaluation<'_, D, Store, P, R>,
     literal: &BoundNode,
     rows: &PreparedStep,
 ) where
-    Session: OrderedSetsServicePort<'scope, 'frame, Store>,
+    W: OrderedSetsBindingServicePort,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
 {
     let shape = &literal.shape;
     let union = text_binding(OperatorName::Union, shape);
@@ -692,48 +742,54 @@ fn check_session<'scope, 'frame, Session>(
     let fields = TestTable::from_rows(&test_operations::schema(), &[]);
     let reader = text.reader();
     let source = fields.reader();
-    assert_eq!(
-        service.membership(rows, &reader, &reader, RowHit::Hit),
-        Err(OperatorFault::Unbound)
-    );
-    assert_eq!(
-        service.membership(membership, &reader, &reader, RowHit::Hit),
-        Ok(())
-    );
-    assert_eq!(
-        service.finish_antijoin(literal, args, &reader, &reader, RightAccess::ReaderOnly),
-        Err(OperatorFault::MissingInput)
-    );
-    assert_eq!(
-        service.finish_antijoin(excluded, args, &reader, &reader, RightAccess::ReaderOnly),
-        Ok(())
-    );
-    assert_eq!(
-        service.finish_anti_owned(literal, args, &reader, text.clone()),
-        Err(OperatorFault::MissingInput)
-    );
-    assert_eq!(
-        service.finish_anti_owned(excluded, args, &reader, text.clone()),
-        Ok(())
-    );
-    assert_eq!(
-        service.as_of(literal, as_of, &source, &source),
-        Err(OperatorFault::ShapeMismatch)
-    );
-    assert_eq!(service.as_of(near, as_of, &source, &source), Ok(()));
-    assert_eq!(
-        service.ordered_match(literal, ordered, &source, &source),
-        Err(OperatorFault::ShapeMismatch)
-    );
-    assert_eq!(
-        service.ordered_match(pair, ordered, &source, &source),
-        Ok(())
-    );
-    assert_eq!(
-        service.run_paired(literal, &source, &source),
-        Err(OperatorFault::WrongOperation)
-    );
-    assert_eq!(service.run_paired(pair, &source, &source), Ok(()));
+    {
+        let mut pairs =
+            W::PairSession::from((worker.set_policy(), (&mut *frame, &reader, &reader)));
+        assert_eq!(
+            pairs.membership(rows, RowHit::Hit),
+            Err(OperatorFault::Unbound)
+        );
+        assert_eq!(pairs.membership(membership, RowHit::Hit), Ok(()));
+        assert_eq!(
+            pairs.finish_antijoin(literal, args, RightAccess::ReaderOnly),
+            Err(OperatorFault::MissingInput)
+        );
+        assert_eq!(
+            pairs.finish_antijoin(excluded, args, RightAccess::ReaderOnly),
+            Ok(())
+        );
+    }
+    {
+        let mut owned = W::AntiOwnedSession::from((worker.set_policy(), (&mut *frame, &reader)));
+        assert_eq!(
+            owned.finish_anti_owned(literal, args, text.clone()),
+            Err(OperatorFault::MissingInput)
+        );
+        assert_eq!(
+            owned.finish_anti_owned(excluded, args, text.clone()),
+            Ok(())
+        );
+    }
+    {
+        let mut aligned =
+            W::AlignedSession::from((worker.set_policy(), (&mut *frame, &source, &source)));
+        assert_eq!(
+            aligned.as_of(literal, as_of),
+            Err(OperatorFault::ShapeMismatch)
+        );
+        assert_eq!(aligned.as_of(near, as_of), Ok(()));
+        assert_eq!(
+            aligned.ordered_match(literal, ordered),
+            Err(OperatorFault::ShapeMismatch)
+        );
+        assert_eq!(aligned.ordered_match(pair, ordered), Ok(()));
+        assert_eq!(
+            aligned.run_paired(literal),
+            Err(OperatorFault::WrongOperation)
+        );
+        assert_eq!(aligned.run_paired(pair), Ok(()));
+    }
+    let mut service = W::Session::from((worker.set_policy(), frame));
     assert_eq!(service.rows(merged), Err(OperatorFault::Unbound));
     assert_eq!(service.rows(rows), Ok(()));
 }
@@ -781,7 +837,7 @@ fn one_loan_recovers_after_each_refusal() {
         bindings,
         Calls(
             "ryo_operators::kernels::concepts::ordered_sets_binding::service::bind_sets",
-            1
+            4
         )
     );
     assert_eq!(
@@ -825,67 +881,65 @@ where
     let fields = TestTable::from_rows(&test_operations::schema(), &[]);
     let reader = text.reader();
     let source = fields.reader();
+    {
+        let mut pairs = W::PairSession::from((worker.set_policy(), (&mut frame, &reader, &reader)));
+        assert_eq!(pairs.membership(membership, RowHit::Hit), Ok(()));
+        assert_eq!(
+            pairs.membership(rows, RowHit::Hit),
+            Err(OperatorFault::Unbound)
+        );
+        assert_eq!(pairs.membership(membership, RowHit::Hit), Ok(()));
+        assert_eq!(
+            pairs.finish_antijoin(excluded, args, RightAccess::ReaderOnly),
+            Ok(())
+        );
+        assert_eq!(
+            pairs.finish_antijoin(literal, args, RightAccess::ReaderOnly),
+            Err(OperatorFault::MissingInput)
+        );
+        assert_eq!(
+            pairs.finish_antijoin(excluded, args, RightAccess::ReaderOnly),
+            Ok(())
+        );
+    }
+    {
+        let mut owned = W::AntiOwnedSession::from((worker.set_policy(), (&mut frame, &reader)));
+        assert_eq!(
+            owned.finish_anti_owned(excluded, args, text.clone()),
+            Ok(())
+        );
+        assert_eq!(
+            owned.finish_anti_owned(literal, args, text.clone()),
+            Err(OperatorFault::MissingInput)
+        );
+        assert_eq!(
+            owned.finish_anti_owned(excluded, args, text.clone()),
+            Ok(())
+        );
+    }
+    {
+        let mut aligned =
+            W::AlignedSession::from((worker.set_policy(), (&mut frame, &source, &source)));
+        assert_eq!(aligned.as_of(near, as_of), Ok(()));
+        assert_eq!(
+            aligned.as_of(literal, as_of),
+            Err(OperatorFault::ShapeMismatch)
+        );
+        assert_eq!(aligned.as_of(near, as_of), Ok(()));
+        assert_eq!(aligned.ordered_match(pair, ordered), Ok(()));
+        assert_eq!(
+            aligned.ordered_match(literal, ordered),
+            Err(OperatorFault::ShapeMismatch)
+        );
+        assert_eq!(aligned.ordered_match(pair, ordered), Ok(()));
+        assert_eq!(aligned.run_paired(pair), Ok(()));
+        assert_eq!(
+            aligned.run_paired(literal),
+            Err(OperatorFault::WrongOperation)
+        );
+        assert_eq!(aligned.run_paired(pair), Ok(()));
+    }
     let mut service = W::Session::from((worker.set_policy(), &mut frame));
-    assert_eq!(
-        service.membership(membership, &reader, &reader, RowHit::Hit),
-        Ok(())
-    );
-    assert_eq!(
-        service.membership(rows, &reader, &reader, RowHit::Hit),
-        Err(OperatorFault::Unbound)
-    );
-    assert_eq!(
-        service.membership(membership, &reader, &reader, RowHit::Hit),
-        Ok(())
-    );
-    assert_eq!(
-        service.finish_antijoin(excluded, args, &reader, &reader, RightAccess::ReaderOnly),
-        Ok(())
-    );
-    assert_eq!(
-        service.finish_antijoin(literal, args, &reader, &reader, RightAccess::ReaderOnly),
-        Err(OperatorFault::MissingInput)
-    );
-    assert_eq!(
-        service.finish_antijoin(excluded, args, &reader, &reader, RightAccess::ReaderOnly),
-        Ok(())
-    );
-    assert_eq!(
-        service.finish_anti_owned(excluded, args, &reader, text.clone()),
-        Ok(())
-    );
-    assert_eq!(
-        service.finish_anti_owned(literal, args, &reader, text.clone()),
-        Err(OperatorFault::MissingInput)
-    );
-    assert_eq!(
-        service.finish_anti_owned(excluded, args, &reader, text.clone()),
-        Ok(())
-    );
-    assert_eq!(service.as_of(near, as_of, &source, &source), Ok(()));
-    assert_eq!(
-        service.as_of(literal, as_of, &source, &source),
-        Err(OperatorFault::ShapeMismatch)
-    );
-    assert_eq!(service.as_of(near, as_of, &source, &source), Ok(()));
-    assert_eq!(
-        service.ordered_match(pair, ordered, &source, &source),
-        Ok(())
-    );
-    assert_eq!(
-        service.ordered_match(literal, ordered, &source, &source),
-        Err(OperatorFault::ShapeMismatch)
-    );
-    assert_eq!(
-        service.ordered_match(pair, ordered, &source, &source),
-        Ok(())
-    );
-    assert_eq!(service.run_paired(pair, &source, &source), Ok(()));
-    assert_eq!(
-        service.run_paired(literal, &source, &source),
-        Err(OperatorFault::WrongOperation)
-    );
-    assert_eq!(service.run_paired(pair, &source, &source), Ok(()));
     check_rows_recovery(&mut service, rows, merged);
     drop(service);
     assert_eq!(worker.outputs(), &Loans(2));

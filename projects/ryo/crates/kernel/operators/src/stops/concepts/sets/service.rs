@@ -42,55 +42,50 @@ struct FactProbe<'a> {
     word: CellWord,
 }
 
-/// Read the worker's tree and already-filled relations without taking a mutable borrow.
-pub(super) struct SetProbeFrame<'a, S: Tables, P> {
-    /// Existing relation fills and tables.
-    buffers: &'a FileBuffers<S>,
+/// Read-only stop-set probe borrowing the active file frame and inputs.
+pub(super) struct SetsProbe<'a, I, B, P> {
+    /// Observer shared across probes.
+    instruments: &'a I,
+    /// Existing relation fills and tables while inspecting an active file.
+    buffers: &'a B,
     /// Syntax and facts for the current file.
     inputs: &'a P,
 }
 
 /// The selected worker lends its observer to each read-only probe.
 #[derive(Clone)]
-pub(super) struct SetsService<I, F> {
-    /// Observer shared across probes.
-    instruments: I,
-    /// Present only while inspecting an active file.
-    frame: F,
-}
-impl<I: Instruments> SetsService<I, ()> {
+pub(super) struct SetsService<State>(State);
+impl<I: Instruments> SetsService<I> {
     /// Retain the caller's observer.
     pub(super) const fn new(instruments: I) -> Self {
-        Self {
-            instruments,
-            frame: (),
-        }
+        Self(instruments)
     }
 }
-impl<I: Instruments> SetsBindingServicePort for SetsService<I, ()> {
+impl<I: Instruments> SetsBindingServicePort for SetsService<I> {
     type Policy = I;
     fn probe_policy(&self) -> &I {
-        &self.instruments
+        &self.0
     }
     type Probe<'a, S, P>
-        = SetsService<&'a I, SetProbeFrame<'a, S, P>>
+        = SetsService<SetsProbe<'a, I, FileBuffers<S>, P>>
     where
         Self: 'a,
         S: Tables + 'a,
         P: PlanInputsServicePort<S> + 'a;
 }
 impl<'a, I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
-    From<(&'a I, &'a FileBuffers<S>, &'a P)> for SetsService<&'a I, SetProbeFrame<'a, S, P>>
+    From<(&'a I, &'a FileBuffers<S>, &'a P)> for SetsService<SetsProbe<'a, I, FileBuffers<S>, P>>
 {
     fn from((instruments, buffers, inputs): (&'a I, &'a FileBuffers<S>, &'a P)) -> Self {
-        Self {
+        Self(SetsProbe {
             instruments,
-            frame: SetProbeFrame { buffers, inputs },
-        }
+            buffers,
+            inputs,
+        })
     }
 }
 impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
-    SetsService<&I, SetProbeFrame<'_, S, P>>
+    SetsService<SetsProbe<'_, I, FileBuffers<S>, P>>
 {
     /// Check whether a single `TreeForm::Elements` kind word is absent from the open file's tree.
     fn absent_kind(
@@ -102,25 +97,25 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
         word: CellWord,
     ) -> StopAnswer {
         let TreeSource::Resolved(resolved) =
-            TreeSource::from((program, &self.frame.buffers.scratch, bound, source))
+            TreeSource::from((program, &self.0.buffers.scratch, bound, source))
         else {
             return StopAnswer::Proceed;
         };
         if resolved.form != TreeForm::Elements
             || Option::<ColumnNumber>::from(Projection(resolved.columns, column)) != Some(1.into())
             || matches!(
-                self.frame.inputs.native_extent(resolved.relation),
+                self.0.inputs.native_extent(resolved.relation),
                 NativeExtent::Filled
             )
         {
             return StopAnswer::Proceed;
         }
-        let kind_words = self.frame.inputs.kind_words();
+        let kind_words = self.0.inputs.kind_words();
         if self
-            .frame
+            .0
             .inputs
             .tree_reader()
-            .kinds(self.frame.inputs.tree())
+            .kinds(self.0.inputs.tree())
             .any(|code| {
                 let idx = usize::from(u16::from(code));
                 idx >= kind_words.len() || kind_words.get(idx) == Some(&word)
@@ -145,25 +140,25 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
             return StopAnswer::Empty;
         }
         let TreeSource::Resolved(resolved) =
-            TreeSource::from((program, &self.frame.buffers.scratch, bound, source))
+            TreeSource::from((program, &self.0.buffers.scratch, bound, source))
         else {
             return StopAnswer::Proceed;
         };
         if resolved.form != TreeForm::Elements
             || Option::<ColumnNumber>::from(Projection(resolved.columns, column)) != Some(1.into())
             || matches!(
-                self.frame.inputs.native_extent(resolved.relation),
+                self.0.inputs.native_extent(resolved.relation),
                 NativeExtent::Filled
             )
         {
             return StopAnswer::Proceed;
         }
-        let kind_words = self.frame.inputs.kind_words();
+        let kind_words = self.0.inputs.kind_words();
         if self
-            .frame
+            .0
             .inputs
             .tree_reader()
-            .kinds(self.frame.inputs.tree())
+            .kinds(self.0.inputs.tree())
             .any(|code| {
                 let idx = usize::from(u16::from(code));
                 kind_words.get(idx).is_none_or(|&present| {
@@ -196,25 +191,25 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
             return StopAnswer::Proceed;
         }
         let TreeSource::Resolved(resolved) =
-            TreeSource::from((program, &self.frame.buffers.scratch, bound, source))
+            TreeSource::from((program, &self.0.buffers.scratch, bound, source))
         else {
             return StopAnswer::Proceed;
         };
         if resolved.form != TreeForm::Elements
             || Option::<ColumnNumber>::from(Projection(resolved.columns, column)) != Some(1.into())
             || matches!(
-                self.frame.inputs.native_extent(resolved.relation),
+                self.0.inputs.native_extent(resolved.relation),
                 NativeExtent::Filled
             )
         {
             return StopAnswer::Proceed;
         }
-        let kind_words = self.frame.inputs.kind_words();
+        let kind_words = self.0.inputs.kind_words();
         if self
-            .frame
+            .0
             .inputs
             .tree_reader()
-            .kinds(self.frame.inputs.tree())
+            .kinds(self.0.inputs.tree())
             .any(|code| {
                 let idx = usize::from(u16::from(code));
                 kind_words.get(idx).is_none_or(|present| {
@@ -232,13 +227,13 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
 
     /// A field name is present only when this file both names its code and has an edge using it.
     fn absent_field(&self, word: CellWord) -> StopAnswer {
-        let names = match self.frame.inputs.field_words() {
+        let names = match self.0.inputs.field_words() {
             TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
         };
         if names.iter().enumerate().any(|(code, name)| {
             *name == word
                 && u16::try_from(code)
-                    .is_ok_and(|code| !self.frame.inputs.tree()[FieldCode::from(code)].is_empty())
+                    .is_ok_and(|code| !self.0.inputs.tree()[FieldCode::from(code)].is_empty())
         }) {
             StopAnswer::Proceed
         } else {
@@ -248,13 +243,13 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
 
     /// Check in a single `field_words()` scan whether every word in `set` is absent from the tree.
     fn absent_field_set(&self, set: &SymbolSet) -> StopAnswer {
-        let names = match self.frame.inputs.field_words() {
+        let names = match self.0.inputs.field_words() {
             TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
         };
         if names.iter().enumerate().any(|(code, name)| {
             MembershipHit::from((set, *name)) == MembershipHit::Present
                 && u16::try_from(code)
-                    .is_ok_and(|code| !self.frame.inputs.tree()[FieldCode::from(code)].is_empty())
+                    .is_ok_and(|code| !self.0.inputs.tree()[FieldCode::from(code)].is_empty())
         }) {
             StopAnswer::Proceed
         } else {
@@ -264,7 +259,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
 
     /// Check in a single `field_words()` scan whether every literal symbol in `items` is absent.
     fn absent_field_items(&self, items: &[Scalar]) -> StopAnswer {
-        let names = match self.frame.inputs.field_words() {
+        let names = match self.0.inputs.field_words() {
             TraversalFieldWords::Fixed(words) | TraversalFieldWords::File(words) => words,
         };
         if names.iter().enumerate().any(|(code, name)| {
@@ -272,7 +267,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
                 .iter()
                 .any(|item| matches!(item, Scalar::Value(Symbol, word) if word == name))
                 && u16::try_from(code)
-                    .is_ok_and(|code| !self.frame.inputs.tree()[FieldCode::from(code)].is_empty())
+                    .is_ok_and(|code| !self.0.inputs.tree()[FieldCode::from(code)].is_empty())
         }) {
             StopAnswer::Proceed
         } else {
@@ -335,13 +330,13 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
     where
         S: 't,
     {
-        if !self.frame.buffers.scratch.fills.contains(&source.relation) {
+        if !self.0.buffers.scratch.fills.contains(&source.relation) {
             return Ok(None);
         }
-        self.frame
+        self.0
             .buffers
             .store
-            .read_filled_fact(source, slot, self.frame.inputs.facts(source.relation))
+            .read_filled_fact(source, slot, self.0.inputs.facts(source.relation))
             .map(Some)
     }
 
@@ -349,11 +344,11 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
     fn missing_fact_word(&self, probe: FactProbe<'_>, empty_word: Option<CellWord>) -> StopAnswer {
         if let TreeSource::Resolved(resolved) = TreeSource::from((
             probe.program,
-            &self.frame.buffers.scratch,
+            &self.0.buffers.scratch,
             probe.bound,
             probe.source,
         )) && !matches!(
-            self.frame.inputs.native_extent(resolved.relation),
+            self.0.inputs.native_extent(resolved.relation),
             NativeExtent::Filled
         ) {
             let physical = Option::<ColumnNumber>::from(Projection(resolved.columns, probe.column));
@@ -400,11 +395,11 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
         }
         if let TreeSource::Resolved(resolved) = TreeSource::from((
             probe.program,
-            &self.frame.buffers.scratch,
+            &self.0.buffers.scratch,
             probe.bound,
             probe.source,
         )) && !matches!(
-            self.frame.inputs.native_extent(resolved.relation),
+            self.0.inputs.native_extent(resolved.relation),
             NativeExtent::Filled
         ) {
             let physical = Option::<ColumnNumber>::from(Projection(resolved.columns, probe.column));
@@ -462,11 +457,11 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
         }
         if let TreeSource::Resolved(resolved) = TreeSource::from((
             probe.program,
-            &self.frame.buffers.scratch,
+            &self.0.buffers.scratch,
             probe.bound,
             probe.source,
         )) && !matches!(
-            self.frame.inputs.native_extent(resolved.relation),
+            self.0.inputs.native_extent(resolved.relation),
             NativeExtent::Filled
         ) {
             let physical = Option::<ColumnNumber>::from(Projection(resolved.columns, probe.column));
@@ -595,7 +590,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>>
     }
 }
 impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
-    for SetsService<&I, SetProbeFrame<'_, S, P>>
+    for SetsService<SetsProbe<'_, I, FileBuffers<S>, P>>
 {
     fn excludes_kinds(
         &self,
@@ -603,7 +598,7 @@ impl<I: Instruments, S: Tables, P: PlanInputsServicePort<S>> SetsServicePort
         bound: &BoundNode,
         test: &Scalar,
     ) -> StopAnswer {
-        let kit = self.instruments;
+        let kit = self.0.instruments;
         let point = concat!(module_path!(), stringify!(::excludes_kinds)).into();
         let start = kit.enter(point);
         let decision = self.kind_decision(program, bound, test);

@@ -1,10 +1,10 @@
 //! Read a projection through the chosen selection policy.
-use super::KernelExecutionService;
+use super::{KernelExecutionService, ProjectionRun};
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
 use crate::kernels::concepts::execute::schema::KernelProgress;
-use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
+use crate::kernels::concepts::kernel_projection::interface::KernelProjectionSessionServicePort;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
 use crate::kernels::concepts::selection_paths_binding::interface::SelectionPathsBindingServicePort;
 use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
@@ -21,7 +21,6 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernels::concepts::keyed::schema::SelectProbe;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::kernels::concepts::select_kernel::interface::SelectKernelServicePort as _;
-use crate::kernels::concepts::select_order::interface::SelectOrderServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_scan::types::SelectSpec;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
@@ -34,11 +33,9 @@ use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::SelectArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::BoundNode;
-use crate::run::concepts::inputs::interface::InputsServicePort;
-use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::node_publication::interface::NodePublicationServicePort;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort as _;
-use crate::run::concepts::writers::interface::{WriterSessionServicePort as _, WritersServicePort};
+use crate::run::concepts::writers::interface::{WriterGatherServicePort as _, WritersServicePort};
 use crate::run::types::RunPhase;
 use instrumentation::Instruments;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -47,39 +44,37 @@ use ryo_table::table::types::KeyReach;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
-impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
-    KernelProjectionServicePort<Store>
+impl<'scope, 'r, 't, I, O, D, Store, P, R, Eval> KernelProjectionSessionServicePort<Store>
     for KernelExecutionService<
-        &'scope I,
-        &'scope O,
-        &'scope Eval,
-        &'scope Resolver,
-        &'scope Native,
-        &'scope Order,
-        &'scope mut Evaluation<'r, D, Store, P, R>,
+        ProjectionRun<
+            'scope,
+            I,
+            O,
+            Eval,
+            Evaluation<'r, D, Store, P, R>,
+            &'scope [Store::Reader<'t>],
+        >,
     >
 where
     D: RunDriverServicePort<Store>,
     Eval: NodePublicationServicePort,
-    Resolver: InputsServicePort,
-    Native: NativeKeyedServicePort,
-    Order: SelectOrderServicePort,
     I: Instruments,
     O: ObservationServicePort
         + KernelPrepareServicePort
         + SelectionWorkerServicePort
         + WorkerPoliciesServicePort,
-    Store: Tables + 'r,
+    Store: Tables + 'r + 't,
+    't: 'scope,
     P: PlanInputsServicePort<Store>,
     R: FileResourcesServicePort,
 {
-    /// Run a restricted select for keyed antijoin probing over already-opened source readers.
+    /// Run a restricted select for keyed antijoin probing over the bound source readers.
     fn finish_restricted_select(
         &mut self,
         probe: SelectProbe<'_, Store>,
-        readers: &[Store::Reader<'_>],
         handles: &[OnceCell<Store::Table>],
     ) -> Result<Option<Store::Table>, OperatorFault> {
+        let (run, readers) = (&mut *self.0.run, self.0.readers);
         let SelectProbe {
             id,
             node,
@@ -102,30 +97,33 @@ where
             .source_shapes
             .get(source)
             .ok_or(OperatorFault::MissingInput)?;
-        let buffers = &mut *self.run.buffers;
-        let writers = self.owner.policies().writers();
-        let filtered =
-            <O::Writers as WritersServicePort>::Session::from((writers, FrameLoan(&mut *buffers)))
-                .gather_keys(shape, selected, term.column, keys)?;
+        let buffers = &mut *run.buffers;
+        let writers = self.0.owner.policies().writers();
+        let filtered = <O::Writers as WritersServicePort>::Gather::from((
+            writers,
+            FrameLoan(&mut *buffers),
+            selected,
+        ))
+        .gather_keys(shape, term.column, keys)?;
         // Preparation and projection can both fail after gathering. Return the
         // private table to this worker on every result, including early errors.
         let result = (|| {
-            let bound = <&BoundNode>::try_from((self.run.program, NodeAddress::from(id)))?;
+            let bound = <&BoundNode>::try_from((run.program, NodeAddress::from(id)))?;
             let step = {
                 let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
-                    self.evaluator.recipes(),
+                    self.0.evaluator.recipes(),
                     FrameLoan(&mut *buffers),
                 ));
                 if let RecipeLookup::Hit(found) = recipes.cached_recipe(id, bound) {
                     found
                 } else {
                     let shapes = bound.source_shapes.iter().collect::<Vec<_>>();
-                    let built = self.owner.prepare(
-                        self.run.program,
+                    let built = self.0.owner.prepare(
+                        run.program,
                         id,
                         &shapes,
-                        self.run.inputs.kind_words(),
-                        self.run.resources.symbols(),
+                        run.inputs.kind_words(),
+                        run.resources.symbols(),
                     )?;
                     recipes.store_recipe(id, bound, built)?
                 }
@@ -160,11 +158,11 @@ where
                 seen: &mut state.projected,
                 answers: &mut state.answers,
             };
-            let policy = self.owner.selection();
-            let paths = <<O::Policies as StepPoliciesServicePort>::Paths as SelectionPathsBindingServicePort>::Session::from((self.owner.policies().paths(), self.owner,
+            let policy = self.0.owner.selection();
+            let paths = <<O::Policies as StepPoliciesServicePort>::Paths as SelectionPathsBindingServicePort>::Session::from((self.0.owner.policies().paths(), self.0.owner,
                 policy,
                 next_readers.as_slice(),
-                self.run.resources,
+                run.resources,
                 &mut out,
                 scratch));
             let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((policy, paths))
@@ -181,18 +179,18 @@ where
         result.map(Some)
     }
 
-    /// Write and publish a select result over opened `sources`, timing any probed band.
+    /// Write and publish a select result over the bound `sources`, timing any probed band.
     fn finish_select_readers(
         &mut self,
         select: &Selection,
         args: &SelectArguments,
-        sources: &[Store::Reader<'_>],
         bucketed: [Option<ColumnNumber>; 2],
         reaches: [KeyReach; 2],
     ) -> Result<KernelProgress, OperatorFault> {
-        let phase = match self.run.inputs.phase() {
+        let (run, sources) = (&mut *self.0.run, self.0.readers);
+        let phase = match run.inputs.phase() {
             RunPhase::File(_) => {
-                if <&BoundNode>::try_from((self.run.program, NodeAddress::from(self.run.node)))
+                if <&BoundNode>::try_from((run.program, NodeAddress::from(run.node)))
                     .is_ok_and(|bound| bound.profile.file_domain == FileDomain::SingleFileClean)
                 {
                     PairPhase::SingleFileClean
@@ -203,21 +201,19 @@ where
             RunPhase::AfterLastFile(_) => PairPhase::CrossFile,
         };
         let band = matches!(args.probe, ProbeMark::Probed(_)).then(|| {
-            self.kit
+            self.0
+                .kit
                 .enter(crate::kernels::constants::SELECT_BAND.into())
         });
         let result = {
-            let state = &mut self.run.buffers.scratch;
-            let &slot = state
-                .prepared
-                .get(&self.run.node)
-                .ok_or(OperatorFault::NotRun)?;
+            let state = &mut run.buffers.scratch;
+            let &slot = state.prepared.get(&run.node).ok_or(OperatorFault::NotRun)?;
             let Some(prepared) = state.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
             let mut out = <O::Writers as WritersServicePort>::Writer::from((
-                self.owner.policies().writers(),
-                &mut self.run.buffers.store,
+                self.0.owner.policies().writers(),
+                &mut run.buffers.store,
                 prepared,
                 0.into(),
             ));
@@ -225,11 +221,11 @@ where
                 seen: &mut state.projected,
                 answers: &mut state.answers,
             };
-            let policy = self.owner.selection();
-            let paths = <<O::Policies as StepPoliciesServicePort>::Paths as SelectionPathsBindingServicePort>::Session::from((self.owner.policies().paths(), self.owner,
+            let policy = self.0.owner.selection();
+            let paths = <<O::Policies as StepPoliciesServicePort>::Paths as SelectionPathsBindingServicePort>::Session::from((self.0.owner.policies().paths(), self.0.owner,
                 policy,
                 sources,
-                self.run.resources,
+                run.resources,
                 &mut out,
                 scratch));
             let answer = <O::Binding as SelectionBindingServicePort>::Scan::from((policy, paths))
@@ -241,11 +237,11 @@ where
                     reaches,
                 });
             if let Some(start) = band {
-                self.kit.leave(start, &[]);
+                self.0.kit.leave(start, &[]);
             }
             out.finish_lazy(answer)?.into()
         };
-        self.run.output = self.run.buffers.store.publish_output(result);
+        run.output = run.buffers.store.publish_output(result);
         Ok(KernelProgress::Done)
     }
 }

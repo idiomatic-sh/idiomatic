@@ -1,7 +1,9 @@
 //! Small boundary inputs skip restriction and remain available for ordinary selection.
 use crate::kernels::concepts::execute::schema::{KernelProgress, PairProbeState, SubgraphDescent};
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort;
+use crate::kernels::concepts::kernel_projection::interface::{
+    KernelProjectionServicePort, KernelProjectionSessionServicePort as _,
+};
 use crate::kernels::concepts::keyed::schema::{PairProbePhase, SelectProbe, SelectedKey};
 use crate::kernels::concepts::partition_binding::schema::PartitionEntry;
 use crate::operator_catalog::collections::operators::select::types::ProjectedColumn;
@@ -19,7 +21,7 @@ use crate::steps::types::PlanNodeId;
 use crate::test_tables::{Store, TestTable};
 use instrumentation::Off;
 use ryo_table::table::types::KeyReach;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::cell::OnceCell;
 
 #[test]
@@ -37,15 +39,12 @@ fn select_over_open_readers() {
     );
 }
 
-fn check<'scope, 'r>(
-    service: &mut (
-             impl KernelExecutionServicePort<'scope, 'r, Store = Store>
-             + KernelProjectionServicePort<Store>
-             + PartnerProbeServicePort<'r, Store, Off>
-         ),
-    source: &TestTable,
-    nodes: &'r [PlanNodeId],
-) {
+fn check<'scope, 'r, E>(service: &mut E, source: &TestTable, nodes: &'r [PlanNodeId])
+where
+    E: KernelExecutionServicePort<'scope, 'r, Store = Store>
+        + KernelProjectionServicePort<Store>
+        + PartnerProbeServicePort<'r, Store, Off>,
+{
     let frame = service.frame();
     let owner = frame.node;
     let node = &frame.program.as_ref()[owner];
@@ -91,7 +90,12 @@ fn check<'scope, 'r>(
     assert_eq!(service.frame().rows_in, 3_u64.into());
     service.frame().node = u32::MAX.into();
     assert_eq!(
-        service.finish_select_readers(select, args, &readers, [None; 2], [KeyReach::EveryPiece; 2]),
+        E::Session::from((service.projection_policy(), &readers)).finish_select_readers(
+            select,
+            args,
+            [None; 2],
+            [KeyReach::EveryPiece; 2]
+        ),
         Err(OperatorFault::NotRun)
     );
     assert!(matches!(service.frame().output, NodeTable::Absent));
@@ -105,39 +109,57 @@ fn check<'scope, 'r>(
     );
     assert_eq!(active.buffers.scratch.prepared.get(&owner), Some(&slot));
     assert_eq!(
-        service.finish_select_readers(select, args, &readers, [None; 2], [KeyReach::EveryPiece; 2]),
+        E::Session::from((service.projection_policy(), &readers)).finish_select_readers(
+            select,
+            args,
+            [None; 2],
+            [KeyReach::EveryPiece; 2]
+        ),
         Ok(KernelProgress::Done)
     );
     let NodeTable::Materialized(TableHandle::Owned(rows)) = &service.frame().output else {
         panic!("select must publish rows")
     };
     assert_eq!(rows.rows_as_words(), source.rows_as_words());
+    check_restricted(service, &entry, source, &readers);
+}
 
+fn check_restricted<'scope, 'r, E>(
+    service: &mut E,
+    entry: &PartitionEntry<'_>,
+    source: &TestTable,
+    readers: &[<Store as WorkerTablesServicePort>::Reader<'_>],
+) where
+    E: KernelExecutionServicePort<'scope, 'r, Store = Store>
+        + KernelProjectionServicePort<Store>
+        + PartnerProbeServicePort<'r, Store, Off>,
+{
     // Restrict the selection to node 1 and check the full row rather than its count.
     let shape = crate::test_operations::schema();
     let row = &[1, 0, 1, 0, 1, 0, 7, 1, 0, 1];
     let selected = TestTable::from_rows(&shape, &[row]);
-    let [empty, valid] =
-        [(); 2].map(|()| gather(&entry, &service.frame().buffers.store, &selected));
+    let [empty, valid] = [(); 2].map(|()| gather(entry, &service.frame().buffers.store, &selected));
     let handles = [OnceCell::new()];
     assert_eq!(
-        service.finish_restricted_select(empty, &[], &handles),
+        E::Session::from((service.projection_policy(), &[]))
+            .finish_restricted_select(empty, &handles),
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(
-        service.finish_restricted_select(valid, &readers, &handles),
+        E::Session::from((service.projection_policy(), readers))
+            .finish_restricted_select(valid, &handles),
         Ok(Some(TestTable::from_rows(&shape, &[row])))
     );
     assert!(handles[0].get().is_none());
 
     assert_eq!(
-        service.run_partition_entry_select(&entry, &selected),
+        service.run_partition_entry_select(entry, &selected),
         Ok(Some(TestTable::from_rows(&shape, &[row])))
     );
     let project = super::super::projection(&[&[3]]);
     let non_select = PartitionEntry {
         entry_node: &project.plan.as_ref()[project.node],
-        ..entry
+        ..*entry
     };
     assert_eq!(
         service.run_partition_entry_select(&non_select, &selected),

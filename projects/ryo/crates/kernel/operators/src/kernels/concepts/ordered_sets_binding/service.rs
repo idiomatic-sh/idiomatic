@@ -45,7 +45,10 @@ use ryo_table::{
     worker_tables::interface::WorkerTablesServicePort as Tables,
 };
 
-use super::interface::{OrderedSetsBindingServicePort, OrderedUnionServicePort};
+use super::interface::{
+    OrderedAlignedSetsServicePort, OrderedAntiOwnedServicePort, OrderedPairSetsServicePort,
+    OrderedSetsBindingServicePort, OrderedUnionServicePort,
+};
 
 /// Share one observer between set membership, projection and publication.
 #[derive(Clone)]
@@ -122,6 +125,57 @@ impl<
         S: Tables + 'frame,
         P: PlanInputsServicePort<S> + 'frame,
         R: FileResourcesServicePort + 'frame;
+    type PairSession<'scan, 'frame, 'l, 'r, D, S, P, R>
+        = OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        (
+            &'scan mut Evaluation<'frame, D, S, P, R>,
+            &'scan S::Reader<'l>,
+            &'scan S::Reader<'r>,
+        ),
+    >
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'l: 'scan,
+        'r: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'l + 'r,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type AlignedSession<'scan, 'frame, 'a, D, S, P, R>
+        = OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        (
+            &'scan mut Evaluation<'frame, D, S, P, R>,
+            &'scan S::Reader<'a>,
+            &'scan S::Reader<'a>,
+        ),
+    >
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'a: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'a,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type AntiOwnedSession<'scan, 'frame, 'l, D, S, P, R>
+        = OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        (
+            &'scan mut Evaluation<'frame, D, S, P, R>,
+            &'scan S::Reader<'l>,
+        ),
+    >
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'l: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'l,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
     type UnionSession<'scan, 'frame, 'table, D, S, P, R>
         = OrderedSetsBindingService<
         &'scan OrderedSetPolicies<I, B, W, O>,
@@ -164,16 +218,47 @@ where
     P: PlanInputsServicePort<S>,
     R: FileResourcesServicePort,
 {
+    /// Write the rows encoded in the shared literal recipe.
+    fn rows(&mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
+        let worker = &self.policy.outputs;
+        let run = &mut *self.frame;
+        let result = {
+            let BoundOperation::Rows(rows) = &step.as_ref().data else {
+                return Err(OperatorFault::Unbound);
+            };
+            let mut out = W::Session::from((&self.policy.writers, FrameLoan(&mut *run.buffers)))
+                .writer(run.node, rows.len().into())?;
+            <O::Rows as RowsOutput<_>>::Writer::from((worker.output_policy(), &mut out))
+                .write_rows(rows);
+            out.finish()
+        };
+        run.output = run.buffers.store.publish_output(Some(result));
+        Ok(())
+    }
+}
+
+impl<'scan, 'frame, 'a, I: Instruments, O, B, W, D, S, P, R> OrderedAlignedSetsServicePort<S>
+    for OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        (
+            &'scan mut Evaluation<'frame, D, S, P, R>,
+            &'scan S::Reader<'a>,
+            &'scan S::Reader<'a>,
+        ),
+    >
+where
+    O: OutputBindingServicePort,
+    B: PairedBindingServicePort,
+    W: WritersServicePort,
+    S: Tables + 'frame + 'a,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
     /// Execute `AsOf` or `OrderedMatch` over paired frame-slot readers sharing lifetime `'a`.
-    fn run_paired<'a>(
-        &mut self,
-        node: &BoundNode,
-        left: &S::Reader<'a>,
-        right: &S::Reader<'a>,
-    ) -> Result<(), OperatorFault> {
+    fn run_paired(&mut self, node: &BoundNode) -> Result<(), OperatorFault> {
         match &node.call {
-            Call::AsOf(args) => self.as_of(node, args, left, right),
-            Call::OrderedMatch(args) => self.ordered_match(node, args, left, right),
+            Call::AsOf(args) => self.as_of(node, args),
+            Call::OrderedMatch(args) => self.ordered_match(node, args),
             Call::Base(_)
             | Call::Rows(_)
             | Call::Select(_)
@@ -210,14 +295,8 @@ where
     }
 
     /// Pair rows at their nearest eligible positions.
-    fn as_of<'a>(
-        &mut self,
-        node: &BoundNode,
-        arguments: &AsOfArguments,
-        left: &S::Reader<'a>,
-        right: &S::Reader<'a>,
-    ) -> Result<(), OperatorFault> {
-        let run = &mut *self.frame;
+    fn as_of(&mut self, node: &BoundNode, arguments: &AsOfArguments) -> Result<(), OperatorFault> {
+        let (run, left, right) = (&mut *self.frame.0, self.frame.1, self.frame.2);
         self.policy
             .kit
             .measure_result(concat!(module_path!(), stringify!(::as_of)).into(), || {
@@ -258,14 +337,12 @@ where
     }
 
     /// Publish consumed pairs of ordered input rows.
-    fn ordered_match<'a>(
+    fn ordered_match(
         &mut self,
         node: &BoundNode,
         arguments: &OrderedMatchArguments,
-        left: &S::Reader<'a>,
-        right: &S::Reader<'a>,
     ) -> Result<(), OperatorFault> {
-        let run = &mut *self.frame;
+        let (run, left, right) = (&mut *self.frame.0, self.frame.1, self.frame.2);
         let [left_shape, right_shape] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::ShapeMismatch);
         };
@@ -293,34 +370,28 @@ where
         run.output = run.buffers.store.publish_output(result);
         Ok(())
     }
+}
 
-    /// Write the rows encoded in the shared literal recipe.
-    fn rows(&mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
-        let worker = &self.policy.outputs;
-        let run = &mut *self.frame;
-        let result = {
-            let BoundOperation::Rows(rows) = &step.as_ref().data else {
-                return Err(OperatorFault::Unbound);
-            };
-            let mut out = W::Session::from((&self.policy.writers, FrameLoan(&mut *run.buffers)))
-                .writer(run.node, rows.len().into())?;
-            <O::Rows as RowsOutput<_>>::Writer::from((worker.output_policy(), &mut out))
-                .write_rows(rows);
-            out.finish()
-        };
-        run.output = run.buffers.store.publish_output(Some(result));
-        Ok(())
-    }
-
+impl<'scan, 'frame, 'l, 'r, I: Instruments, O, B, W, D, S, P, R> OrderedPairSetsServicePort<S>
+    for OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        (
+            &'scan mut Evaluation<'frame, D, S, P, R>,
+            &'scan S::Reader<'l>,
+            &'scan S::Reader<'r>,
+        ),
+    >
+where
+    O: OutputBindingServicePort,
+    B: PairedBindingServicePort,
+    W: WritersServicePort,
+    S: Tables + 'frame + 'l + 'r,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
     /// Test left rows for whole-row membership on the right.
-    fn membership(
-        &mut self,
-        step: &PreparedStep,
-        left: &S::Reader<'_>,
-        right: &S::Reader<'_>,
-        expected: RowHit,
-    ) -> Result<(), OperatorFault> {
-        let run = &mut *self.frame;
+    fn membership(&mut self, step: &PreparedStep, expected: RowHit) -> Result<(), OperatorFault> {
+        let (run, left, right) = (&mut *self.frame.0, self.frame.1, self.frame.2);
         let BoundOperation::Columns(order) = &step.as_ref().data else {
             return Err(OperatorFault::Unbound);
         };
@@ -349,16 +420,14 @@ where
         Ok(())
     }
 
-    /// Finish an antijoin once both left and right readers are available.
+    /// Finish an antijoin once both left and right readers are bound.
     fn finish_antijoin(
         &mut self,
         node: &BoundNode,
         arguments: &AntijoinArguments,
-        left: &S::Reader<'_>,
-        right: &S::Reader<'_>,
         access: RightAccess<'_, S::Table>,
     ) -> Result<(), OperatorFault> {
-        let run = &mut *self.frame;
+        let (run, left, right) = (&mut *self.frame.0, self.frame.1, self.frame.2);
         let [left_shape, right_shape] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::MissingInput);
         };
@@ -413,19 +482,40 @@ where
         run.output = run.buffers.store.publish_output(result);
         Ok(())
     }
+}
+
+impl<'scan, 'frame, 'l, I: Instruments, O, B, W, D, S, P, R> OrderedAntiOwnedServicePort<S>
+    for OrderedSetsBindingService<
+        &'scan OrderedSetPolicies<I, B, W, O>,
+        (
+            &'scan mut Evaluation<'frame, D, S, P, R>,
+            &'scan S::Reader<'l>,
+        ),
+    >
+where
+    O: OutputBindingServicePort,
+    B: PairedBindingServicePort,
+    W: WritersServicePort,
+    S: Tables + 'frame + 'l,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
     /// Finish an antijoin against an owned restricted right table, always releasing `owned`.
     fn finish_anti_owned(
         &mut self,
         node: &BoundNode,
         args: &AntijoinArguments,
-        left: &S::Reader<'_>,
         owned: S::Table,
     ) -> Result<(), OperatorFault> {
         let outcome = {
-            let right = self.frame.buffers.store.read(&owned);
-            self.finish_antijoin(node, args, left, &right, RightAccess::Table(&owned))
+            let right = self.frame.0.buffers.store.read(&owned);
+            let mut pair = OrderedSetsBindingService {
+                policy: self.policy,
+                frame: (&mut *self.frame.0, self.frame.1, &right),
+            };
+            pair.finish_antijoin(node, args, RightAccess::Table(&owned))
         };
-        self.frame.buffers.store.release(owned);
+        self.frame.0.buffers.store.release(owned);
         outcome
     }
 }

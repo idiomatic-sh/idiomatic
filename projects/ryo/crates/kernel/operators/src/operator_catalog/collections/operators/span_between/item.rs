@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the span-between operator.
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -69,11 +69,7 @@ where
     Session::Writer: TableWriteServicePort,
 {
     fn append_interval(&mut self, operands: [ColumnNumber; 2]) -> Result<(), OperatorFault> {
-        let UnaryIo {
-            source: input,
-            writer,
-            resources,
-        } = self.active_io();
+        let (input, resources, writer) = self.active_io();
         let source_len: Count = <&[u8]>::from(resources.source()).len().into();
         input.require_spans(operands)?;
         let [start, end] = operands.map(|column| input.column(column));

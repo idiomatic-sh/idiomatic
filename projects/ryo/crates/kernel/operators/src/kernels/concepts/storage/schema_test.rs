@@ -1,6 +1,5 @@
 //! Observe each indexed endpoint read, the stored edges, and the actual emitted component rows.
 use super::schema::{Components, DirectedEdge, GraphFault, Vertex};
-use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_index_binding::interface::ComponentEdgesServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexServicePort as _;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
@@ -201,8 +200,7 @@ fn domain_adjacency_types_compact_graph_value_test_succeeds() {
     let shape = endpoints();
     let table = TestTable::from_rows(&shape, &[&[1, 2], &[2, 3]]);
     let reader = table.reader();
-    let mut opened = OpenedColumns::default();
-    let keys = reader.bind_columns(&mut opened, &[]);
+    let keys = reader.bind_columns(&[]);
     let partition =
         Option::<RowNumber>::from(PartitionProbe(&Partitions::default(), keys.as_ref(), &[]))
             .map(u32::from);

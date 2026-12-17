@@ -84,8 +84,7 @@ where
         phase: &RunPhase<'_>,
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
-        let io = self.active_io();
-        let source = io.source;
+        let (source, resources, writer) = self.active_io();
         let observer = owner.operation_observer();
         observer.measure(
             concat!(module_path!(), stringify!(::run)).into(),
@@ -106,7 +105,7 @@ where
                 let mut recent = VecDeque::with_capacity(2);
                 let scan = (
                     owner.capture_dictionary(),
-                    io.resources,
+                    resources,
                     PatternFragment(arguments.pattern.as_ref()),
                     sep,
                     captures.as_slice(),
@@ -142,14 +141,12 @@ where
                     if let Some(captured) = cache.get(&key) {
                         if captures.is_empty() {
                             for _ in 0..usize::from(captured.matches) {
-                                io.writer
-                                    .project_row(ProjectedRow::from((&output_columns, at)));
+                                writer.project_row(ProjectedRow::from((&output_columns, at)));
                             }
                         } else {
                             for capture in captured.ids.chunks_exact(captures.len()) {
-                                io.writer.project_row(ProjectedRow::from((
-                                    &output_columns,
-                                    at,
+                                writer.project_row(ProjectedRow::from((
+                                    ProjectedRow::from((&output_columns, at)),
                                     ProjectedRow {
                                         kinds: capture.iter().map(|_| CellKind::Symbol),
                                         values: capture

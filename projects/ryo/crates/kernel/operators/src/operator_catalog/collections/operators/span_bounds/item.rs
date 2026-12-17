@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the span-bounds operator.
 use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -73,11 +73,7 @@ where
     Session::Writer: TableWriteServicePort,
 {
     fn append_endpoints(&mut self, column: ColumnNumber) -> Result<(), OperatorFault> {
-        let UnaryIo {
-            source: input,
-            writer,
-            ..
-        } = self.active_io();
+        let (input, _, writer) = self.active_io();
         input.require_spans([column])?;
         let span = input.column(column);
         let width = usize::from(input.rows());

@@ -1,5 +1,8 @@
 //! Nonempty operations share one prepared slot but publish independent, ordered answers.
-use super::super::super::interface::{OrderedSetsBindingServicePort, OrderedUnionServicePort as _};
+use super::super::super::interface::{
+    OrderedAlignedSetsServicePort as _, OrderedAntiOwnedServicePort as _,
+    OrderedPairSetsServicePort as _, OrderedSetsBindingServicePort, OrderedUnionServicePort as _,
+};
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
@@ -164,33 +167,30 @@ fn check_membership<B, D, P, R>(
     let left_reader = left.reader();
     let right_reader = right.reader();
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame)).membership(
-            rows,
-            &left_reader,
-            &right_reader,
-            RowHit::Hit
-        ),
+        B::PairSession::from((
+            worker.set_policy(),
+            (&mut *frame, &left_reader, &right_reader)
+        ))
+        .membership(rows, RowHit::Hit),
         Err(OperatorFault::Unbound)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame)).membership(
-            member,
-            &left_reader,
-            &right_reader,
-            RowHit::Hit
-        ),
+        B::PairSession::from((
+            worker.set_policy(),
+            (&mut *frame, &left_reader, &right_reader)
+        ))
+        .membership(member, RowHit::Hit),
         Ok(())
     );
     assert_eq!(published(&frame.output), [[1]]);
     super::super::release_output(frame, mark);
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame)).membership(
-            member,
-            &left_reader,
-            &right_reader,
-            RowHit::Miss
-        ),
+        B::PairSession::from((
+            worker.set_policy(),
+            (&mut *frame, &left_reader, &right_reader)
+        ))
+        .membership(member, RowHit::Miss),
         Ok(())
     );
     assert_eq!(published(&frame.output), [[3], [4]]);
@@ -201,45 +201,33 @@ fn check_membership<B, D, P, R>(
         panic!("antijoin")
     };
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame)).finish_antijoin(
-            literal,
-            args,
-            &left_reader,
-            &right_reader,
-            RightAccess::ReaderOnly
-        ),
+        B::PairSession::from((
+            worker.set_policy(),
+            (&mut *frame, &left_reader, &right_reader)
+        ))
+        .finish_antijoin(literal, args, RightAccess::ReaderOnly),
         Err(OperatorFault::MissingInput)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame)).finish_antijoin(
-            excluded,
-            args,
-            &left_reader,
-            &right_reader,
-            RightAccess::ReaderOnly
-        ),
+        B::PairSession::from((
+            worker.set_policy(),
+            (&mut *frame, &left_reader, &right_reader)
+        ))
+        .finish_antijoin(excluded, args, RightAccess::ReaderOnly),
         Ok(())
     );
     assert_eq!(published(&frame.output), [[3], [4]]);
     super::super::release_output(frame, mark);
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame)).finish_anti_owned(
-            literal,
-            args,
-            &left_reader,
-            right.clone()
-        ),
+        B::AntiOwnedSession::from((worker.set_policy(), (&mut *frame, &left_reader)))
+            .finish_anti_owned(literal, args, right.clone()),
         Err(OperatorFault::MissingInput)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame)).finish_anti_owned(
-            excluded,
-            args,
-            &left_reader,
-            right
-        ),
+        B::AntiOwnedSession::from((worker.set_policy(), (&mut *frame, &left_reader)))
+            .finish_anti_owned(excluded, args, right),
         Ok(())
     );
     assert_eq!(published(&frame.output), [[3], [4]]);
@@ -284,44 +272,47 @@ where
     );
     let (origin, partner) = (origins.reader(), partners.reader());
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame))
-            .as_of(literal, as_of, &origin, &partner),
+        B::AlignedSession::from((worker.set_policy(), (&mut *frame, &origin, &partner)))
+            .as_of(literal, as_of),
         Err(OperatorFault::ShapeMismatch)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame))
-            .as_of(earlier, as_of, &origin, &partner),
+        B::AlignedSession::from((worker.set_policy(), (&mut *frame, &origin, &partner)))
+            .as_of(earlier, as_of),
         Ok(())
     );
     assert_eq!(published(&frame.output), [[3]]);
     super::super::release_output(frame, mark);
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame))
-            .ordered_match(literal, ordered, &origin, &partner),
+        B::AlignedSession::from((worker.set_policy(), (&mut *frame, &origin, &partner)))
+            .ordered_match(literal, ordered),
         Err(OperatorFault::ShapeMismatch)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame))
-            .ordered_match(later, ordered, &origin, &partner),
+        B::AlignedSession::from((worker.set_policy(), (&mut *frame, &origin, &partner)))
+            .ordered_match(later, ordered),
         Ok(())
     );
     assert_eq!(published(&frame.output), [[1]]);
     super::super::release_output(frame, mark);
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame)).run_paired(literal, &origin, &partner),
+        B::AlignedSession::from((worker.set_policy(), (&mut *frame, &origin, &partner)))
+            .run_paired(literal),
         Err(OperatorFault::WrongOperation)
     );
     assert!(matches!(frame.output, NodeTable::Absent));
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame)).run_paired(earlier, &origin, &partner),
+        B::AlignedSession::from((worker.set_policy(), (&mut *frame, &origin, &partner)))
+            .run_paired(earlier),
         Ok(())
     );
     assert_eq!(published(&frame.output), [[3]]);
     super::super::release_output(frame, mark);
     assert_eq!(
-        B::Session::from((worker.set_policy(), &mut *frame)).run_paired(later, &origin, &partner),
+        B::AlignedSession::from((worker.set_policy(), (&mut *frame, &origin, &partner)))
+            .run_paired(later),
         Ok(())
     );
     assert_eq!(published(&frame.output), [[1]]);

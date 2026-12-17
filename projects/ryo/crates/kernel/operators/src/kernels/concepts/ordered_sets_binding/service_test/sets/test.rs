@@ -1,7 +1,10 @@
 //! Set operations reject malformed joins and recipes before writing to their common row layout.
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
+use crate::kernels::concepts::ordered_sets_binding::interface::{
+    OrderedAntiOwnedServicePort as _, OrderedPairSetsServicePort as _,
+    OrderedSetsBindingServicePort,
+};
 use crate::operator_catalog::collections::operators::union::types::UnionSource;
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestTable};
@@ -29,11 +32,10 @@ fn valid_inputs_can_follow_refused_inputs() {
     );
 }
 
-fn check<'scope, 'frame>(
-    execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
-    node: &BoundNode,
-    tables: &[TestTable],
-) {
+fn check<'scope, 'frame, E>(execution: &mut E, node: &BoundNode, tables: &[TestTable])
+where
+    E: KernelExecutionServicePort<'scope, 'frame, Store = Store>,
+{
     let mark = execution.frame().buffers.scratch.temporaries.len();
     let unrelated = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
     let foreign = Index::index(unrelated.plan.as_ref(), unrelated.node);
@@ -68,52 +70,56 @@ fn check<'scope, 'frame>(
     );
     super::super::verify_output(execution.frame(), mark, &Ok(()));
     assert_eq!(
-        execution
-            .ordered_sets()
-            .membership(invalid, &left, &right, RowHit::Hit),
+        <E::Worker as OrderedSetsBindingServicePort>::PairSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left, &right),
+        ))
+        .membership(invalid, RowHit::Hit),
         Err(OperatorFault::Unbound)
     );
     super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::Unbound));
     assert_eq!(
-        execution
-            .ordered_sets()
-            .membership(membership, &left, &right, RowHit::Hit),
+        <E::Worker as OrderedSetsBindingServicePort>::PairSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left, &right),
+        ))
+        .membership(membership, RowHit::Hit),
         Ok(())
     );
     super::super::verify_output(execution.frame(), mark, &Ok(()));
     assert_eq!(
-        execution.ordered_sets().finish_antijoin(
-            foreign,
-            args,
-            &left,
-            &right,
-            RightAccess::ReaderOnly
-        ),
+        <E::Worker as OrderedSetsBindingServicePort>::PairSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left, &right),
+        ))
+        .finish_antijoin(foreign, args, RightAccess::ReaderOnly),
         Err(OperatorFault::MissingInput)
     );
     super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::MissingInput));
     assert_eq!(
-        execution.ordered_sets().finish_antijoin(
-            anti,
-            args,
-            &left,
-            &right,
-            RightAccess::ReaderOnly
-        ),
+        <E::Worker as OrderedSetsBindingServicePort>::PairSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left, &right),
+        ))
+        .finish_antijoin(anti, args, RightAccess::ReaderOnly),
         Ok(())
     );
     super::super::verify_output(execution.frame(), mark, &Ok(()));
     assert_eq!(
-        execution
-            .ordered_sets()
-            .finish_anti_owned(foreign, args, &left, tables[1].clone()),
+        <E::Worker as OrderedSetsBindingServicePort>::AntiOwnedSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left),
+        ))
+        .finish_anti_owned(foreign, args, tables[1].clone()),
         Err(OperatorFault::MissingInput)
     );
     super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::MissingInput));
     assert_eq!(
-        execution
-            .ordered_sets()
-            .finish_anti_owned(anti, args, &left, tables[1].clone()),
+        <E::Worker as OrderedSetsBindingServicePort>::AntiOwnedSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left),
+        ))
+        .finish_anti_owned(anti, args, tables[1].clone()),
         Ok(())
     );
     super::super::verify_output(execution.frame(), mark, &Ok(()));

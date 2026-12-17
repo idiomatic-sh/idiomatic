@@ -2,7 +2,6 @@
 use crate::kernels::concepts::graph_read_binding::types::GraphKeys;
 
 use super::interface::ColumnAccessServicePort;
-use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::partitions::schema::{
     GraphColumns, PartitionProbe, PartitionRow, Partitions,
@@ -43,13 +42,11 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
             .collect::<Vec<_>>(),
         [[11, 5], [7, 13], [11, 5]]
     );
-    let mut opened = OpenedColumns::default();
-    let value = reader.open_column(&mut opened, 1.into());
+    let keys = reader.bind_columns(&[1.into()]);
+    let value = keys.as_ref()[0];
     assert_eq!(value.at(0.into()), 5.into());
-    let keys = reader.bind_columns(&mut opened, &[1.into()]);
     assert_eq!(keys.as_ref()[0].at(1.into()), 11.into());
     check_partitions(keys.as_ref());
-    assert_eq!(usize::from(opened.len), 1);
     assert_eq!(
         reader.require_spans([0.into()]),
         Err(OperatorFault::ShapeMismatch)
@@ -61,8 +58,6 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
     let ordinals = [ColumnNumber::from(1)];
     let single = reader.cursors(&ordinals);
     assert_eq!(single[0].at(1.into()), 11.into());
-    let counted = reader.with_count(0.into(), &ordinals, &single, Some(31.into()), 2.into());
-    check_words(counted, &[5, 31, 2]);
     let all = reader.all_columns().unwrap();
     assert_eq!(all.as_ref().len(), 2);
     check_words(ProjectedRow::from((&all, 1.into())), &[7, 11]);
@@ -72,8 +67,7 @@ fn check(reader: &impl ColumnAccessServicePort, output: &mut impl RowWriteServic
     );
     check_words(
         ProjectedRow::from((
-            &all,
-            1.into(),
+            ProjectedRow::from((&all, 1.into())),
             ProjectedRow {
                 kinds: [CellKind::Number; 2].into_iter(),
                 values: [19.into(), 23.into()].into_iter(),

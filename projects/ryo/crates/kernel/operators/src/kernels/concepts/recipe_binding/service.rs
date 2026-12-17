@@ -10,10 +10,10 @@ use crate::compare::concepts::evaluation_binding::interface::{
 use crate::compare::concepts::scalar_words::interface::ScalarWordsServicePort;
 use crate::compare::interface::CompareServicePort;
 use crate::compare::schema::WorkerFork;
-use crate::compare::schema::{GlobPatternList, PatternBytes};
+use crate::compare::schema::{GlobPatternList, PatternBytes, PatternCache};
 use crate::compare::types::{BoundComparison, BoundPredicate, Function, LiteralText, Scalar};
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
-use crate::kernel_prepare::types::PreparedStep;
+use crate::kernel_prepare::types::{BinderId, CompileScopeId, PreparedStep, ScopeSequence};
 use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::recipe::types::{BoundOperation, RecipeScope, StepRecipe};
 use crate::kernels::concepts::select_uniqueness::{
@@ -34,9 +34,8 @@ use crate::operator_catalog::concepts::operator_bindings::types::SelectedRecipe;
 use crate::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use crate::operator_catalog::concepts::select_execution::interface::SelectExecutionServicePort;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::operator_catalog::types::{OperatorCall as Call, OperatorName};
-use crate::prepare::types::PreparedNode;
-use crate::prepare::types::PreparedProgram;
+use crate::operator_catalog::types::{OperatorCall as Call, OperatorName, SelectArguments};
+use crate::prepare::types::{PreparedNode, PreparedProgram};
 use crate::run::types::OperatorsPoint;
 use crate::scalar_bindings::interface::ScalarBindingsServicePort;
 use crate::steps::schema::NodeAddress;
@@ -46,12 +45,17 @@ use regex::bytes::Regex;
 use rustc_hash::FxHashSet;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::collections::hash_map::RandomState;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
+use std::hash::BuildHasher as _;
 
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::CellWord;
-use std::sync::PoisonError;
+#[cfg(test)]
+use ryo_table::table::types::Count;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// Collect all distinct column references across `shapes` for `SelectedColumns::All`.
 fn all_selected_columns(shapes: &[&Shape]) -> Result<Vec<Scalar>, OperatorFault> {
@@ -113,151 +117,15 @@ fn fork_worker_binding(
     })
 }
 
-/// Look up or compile a byte regex inside the per-prepare pattern cache when present.
-fn compile_cached(
-    program: &PreparedProgram,
-    pattern: &LiteralText,
-) -> Result<Regex, OperatorFault> {
-    let Some(cache) = &program.as_ref().compile_cache else {
-        return ByteMatcher::try_from(pattern).map(Regex::from);
-    };
-    let bytes = pattern.as_ref().as_bytes();
-    let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(cached) = guard.raw_regexes.get(bytes) {
-        return cached.clone();
-    }
-    let compiled = ByteMatcher::try_from(pattern).map(Regex::from);
-    let _prior = guard
-        .raw_regexes
-        .insert(PatternBytes(Box::from(bytes)), compiled.clone());
-    compiled
-}
-
-/// Look up a cached single-pattern scalar predicate inside `program`'s per-prepare cache.
-fn lookup_cached_literal(
-    program: &PreparedProgram,
-    function: Function,
-    pattern: &LiteralText,
-) -> Option<Result<BoundComparison, OperatorFault>> {
-    let cache = program.as_ref().compile_cache.as_ref()?;
-    let bytes = pattern.as_ref().as_bytes();
-    let guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
-    match function {
-        Function::Matches => guard.matches.get(bytes).map(|entry| {
-            entry
-                .clone()
-                .map(BoundPredicate::Regex)
-                .map(BoundComparison::from)
-        }),
-        Function::GlobAny => guard
-            .single_globs
-            .get(bytes)
-            .map(|globs| Ok(BoundComparison::from(BoundPredicate::Globs(globs.clone())))),
-        Function::Camel
-        | Function::Concat
-        | Function::EndsWith
-        | Function::FloatTextGreaterOrEqual
-        | Function::IntegerSuccessor
-        | Function::Kebab
-        | Function::Lower
-        | Function::NaturalLess
-        | Function::NumericGreaterOrEqual
-        | Function::Pascal
-        | Function::Snake
-        | Function::StartsWith => None,
-    }
-}
-
-/// Store a compiled single-pattern scalar predicate inside `program`'s per-prepare cache.
-fn store_cached_literal(
-    program: &PreparedProgram,
-    function: Function,
-    pattern: &LiteralText,
-    compiled: &Result<BoundComparison, OperatorFault>,
-) {
-    let Some(cache) = program.as_ref().compile_cache.as_ref() else {
-        return;
-    };
-    let bytes = pattern.as_ref().as_bytes();
-    match function {
-        Function::Matches => {
-            let stored = match compiled {
-                Ok(bound) => match bound.as_ref() {
-                    BoundPredicate::Regex(re) => Some(Ok(re.clone())),
-                    BoundPredicate::Prefix(_)
-                    | BoundPredicate::Suffix(_)
-                    | BoundPredicate::Globs(_)
-                    | BoundPredicate::Natural(_)
-                    | BoundPredicate::Numeric(_)
-                    | BoundPredicate::Finite(_)
-                    | BoundPredicate::Successor(_) => None,
-                },
-                Err(fault) => Some(Err(fault.clone())),
-            };
-            if let Some(entry) = stored {
-                let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
-                let _prior = guard.matches.insert(PatternBytes(Box::from(bytes)), entry);
-            }
-        }
-        Function::GlobAny => {
-            if let Ok(bound) = compiled
-                && let BoundPredicate::Globs(globs) = bound.as_ref()
-            {
-                let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
-                let _prior = guard
-                    .single_globs
-                    .insert(PatternBytes(Box::from(bytes)), globs.clone());
-            }
-        }
-        Function::Camel
-        | Function::Concat
-        | Function::EndsWith
-        | Function::FloatTextGreaterOrEqual
-        | Function::IntegerSuccessor
-        | Function::Kebab
-        | Function::Lower
-        | Function::NaturalLess
-        | Function::NumericGreaterOrEqual
-        | Function::Pascal
-        | Function::Snake
-        | Function::StartsWith => {}
-    }
-}
-
-/// Look up a cached multi-pattern glob set inside `program`'s per-prepare cache.
-fn lookup_cached_globs(
-    program: &PreparedProgram,
-    patterns: &[LiteralText],
-) -> Option<BoundComparison> {
-    let cache = program.as_ref().compile_cache.as_ref()?;
-    let guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
-    guard
-        .multi_globs
-        .get(patterns)
-        .map(|globs| BoundComparison::from(BoundPredicate::Globs(globs.clone())))
-}
-
-/// Store a compiled multi-pattern glob set inside `program`'s per-prepare cache.
-fn store_cached_globs(
-    program: &PreparedProgram,
-    patterns: &[LiteralText],
-    compiled: &Result<BoundComparison, OperatorFault>,
-) {
-    let Some(cache) = program.as_ref().compile_cache.as_ref() else {
-        return;
-    };
-    if let Ok(bound) = compiled
-        && let BoundPredicate::Globs(globs) = bound.as_ref()
-    {
-        let mut guard = cache.lock().unwrap_or_else(PoisonError::into_inner);
-        let _prior = guard
-            .multi_globs
-            .insert(GlobPatternList(Box::from(patterns)), globs.clone());
-    }
+/// One live per-prepare pattern cache keyed by a binder-assigned `CompileScopeId`.
+struct ScopedPatternCache {
+    /// Stable binder-assigned identifier for the active `PrepareService::bind_steps` pass.
+    id: CompileScopeId,
+    /// Deduplicated compiled regexes and glob sets for `id`.
+    cache: PatternCache,
 }
 
 /// Compile immutable recipes using the same catalog and expression policy as execution.
-#[derive(Clone)]
 pub(super) struct RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops> {
     /// Select an access path and resolve candidate columns.
     select: Select,
@@ -271,6 +139,223 @@ pub(super) struct RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops> {
     operators: Ops,
     /// Record each binding, including failed attempts.
     kit: I,
+    /// Stable per-binder identifier shared across clones of this binder.
+    binder_id: BinderId,
+    /// Shared monotonic domain identifier counter across clones of this binder.
+    next_scope: Arc<AtomicU64>,
+    /// Active per-prepare pattern deduplication caches keyed by `CompileScopeId`.
+    compile_caches: Arc<Mutex<Vec<ScopedPatternCache>>>,
+}
+
+impl<C: Clone, I: Clone, Binder: Clone, Select: Clone, Uniqueness: Clone, Ops: Clone> Clone
+    for RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops>
+{
+    fn clone(&self) -> Self {
+        Self {
+            select: self.select.clone(),
+            uniqueness: self.uniqueness.clone(),
+            compare: self.compare.clone(),
+            binder: self.binder.clone(),
+            operators: self.operators.clone(),
+            kit: self.kit.clone(),
+            binder_id: self.binder_id,
+            next_scope: Arc::clone(&self.next_scope),
+            compile_caches: Arc::clone(&self.compile_caches),
+        }
+    }
+}
+
+impl<C, I, Binder, Select, Uniqueness, Ops>
+    RecipeBindingService<C, I, Binder, Select, Uniqueness, Ops>
+{
+    /// Count active compile-cache entries retained on this binder for test assertions.
+    #[cfg(test)]
+    pub(super) fn compile_cache_len(&self) -> Count {
+        Count::from(
+            self.compile_caches
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .len(),
+        )
+    }
+
+    /// Look up or compile a byte regex inside the per-prepare pattern cache when active.
+    fn compile_cached(
+        &self,
+        scope: Option<CompileScopeId>,
+        pattern: &LiteralText,
+    ) -> Result<Regex, OperatorFault> {
+        let Some(id) = scope else {
+            return ByteMatcher::try_from(pattern).map(Regex::from);
+        };
+        let bytes = pattern.as_ref().as_bytes();
+        let mut guard = self
+            .compile_caches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(entry) = guard.iter_mut().find(|entry| entry.id == id) else {
+            drop(guard);
+            return ByteMatcher::try_from(pattern).map(Regex::from);
+        };
+        if let Some(cached) = entry.cache.raw_regexes.get(bytes) {
+            return cached.clone();
+        }
+        let compiled = ByteMatcher::try_from(pattern).map(Regex::from);
+        let _prior = entry
+            .cache
+            .raw_regexes
+            .insert(PatternBytes(Box::from(bytes)), compiled.clone());
+        compiled
+    }
+
+    /// Look up a cached single-pattern scalar predicate inside the per-prepare cache.
+    fn lookup_cached_literal(
+        &self,
+        scope: Option<CompileScopeId>,
+        function: Function,
+        pattern: &LiteralText,
+    ) -> Option<Result<BoundComparison, OperatorFault>> {
+        let id = scope?;
+        let bytes = pattern.as_ref().as_bytes();
+        let guard = self
+            .compile_caches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let cache = &guard.iter().find(|entry| entry.id == id)?.cache;
+        match function {
+            Function::Matches => cache.matches.get(bytes).map(|entry| {
+                entry
+                    .clone()
+                    .map(BoundPredicate::Regex)
+                    .map(BoundComparison::from)
+            }),
+            Function::GlobAny => cache
+                .single_globs
+                .get(bytes)
+                .map(|globs| Ok(BoundComparison::from(BoundPredicate::Globs(globs.clone())))),
+            Function::Camel
+            | Function::Concat
+            | Function::EndsWith
+            | Function::FloatTextGreaterOrEqual
+            | Function::IntegerSuccessor
+            | Function::Kebab
+            | Function::Lower
+            | Function::NaturalLess
+            | Function::NumericGreaterOrEqual
+            | Function::Pascal
+            | Function::Snake
+            | Function::StartsWith => None,
+        }
+    }
+
+    /// Store a compiled single-pattern scalar predicate inside the per-prepare cache.
+    fn store_cached_literal(
+        &self,
+        scope: Option<CompileScopeId>,
+        function: Function,
+        pattern: &LiteralText,
+        compiled: &Result<BoundComparison, OperatorFault>,
+    ) {
+        let Some(id) = scope else {
+            return;
+        };
+        let bytes = pattern.as_ref().as_bytes();
+        let mut guard = self
+            .compile_caches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(entry) = guard.iter_mut().find(|entry| entry.id == id) else {
+            return;
+        };
+        let cache = &mut entry.cache;
+        match function {
+            Function::Matches => {
+                let stored = match compiled {
+                    Ok(bound) => match bound.as_ref() {
+                        BoundPredicate::Regex(re) => Some(Ok(re.clone())),
+                        BoundPredicate::Prefix(_)
+                        | BoundPredicate::Suffix(_)
+                        | BoundPredicate::Globs(_)
+                        | BoundPredicate::Natural(_)
+                        | BoundPredicate::Numeric(_)
+                        | BoundPredicate::Finite(_)
+                        | BoundPredicate::Successor(_) => None,
+                    },
+                    Err(fault) => Some(Err(fault.clone())),
+                };
+                if let Some(item) = stored {
+                    let _prior = cache.matches.insert(PatternBytes(Box::from(bytes)), item);
+                }
+            }
+            Function::GlobAny => {
+                if let Ok(bound) = compiled
+                    && let BoundPredicate::Globs(globs) = bound.as_ref()
+                {
+                    let _prior = cache
+                        .single_globs
+                        .insert(PatternBytes(Box::from(bytes)), globs.clone());
+                }
+            }
+            Function::Camel
+            | Function::Concat
+            | Function::EndsWith
+            | Function::FloatTextGreaterOrEqual
+            | Function::IntegerSuccessor
+            | Function::Kebab
+            | Function::Lower
+            | Function::NaturalLess
+            | Function::NumericGreaterOrEqual
+            | Function::Pascal
+            | Function::Snake
+            | Function::StartsWith => {}
+        }
+    }
+
+    /// Look up a cached multi-pattern glob set inside the per-prepare cache.
+    fn lookup_cached_globs(
+        &self,
+        scope: Option<CompileScopeId>,
+        patterns: &[LiteralText],
+    ) -> Option<BoundComparison> {
+        let id = scope?;
+        let guard = self
+            .compile_caches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard
+            .iter()
+            .find(|entry| entry.id == id)?
+            .cache
+            .multi_globs
+            .get(patterns)
+            .map(|globs| BoundComparison::from(BoundPredicate::Globs(globs.clone())))
+    }
+
+    /// Store a compiled multi-pattern glob set inside the per-prepare cache.
+    fn store_cached_globs(
+        &self,
+        scope: Option<CompileScopeId>,
+        patterns: &[LiteralText],
+        compiled: &Result<BoundComparison, OperatorFault>,
+    ) {
+        let Some(id) = scope else {
+            return;
+        };
+        if let Ok(bound) = compiled
+            && let BoundPredicate::Globs(globs) = bound.as_ref()
+        {
+            let mut guard = self
+                .compile_caches
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(entry) = guard.iter_mut().find(|entry| entry.id == id) {
+                let _prior = entry
+                    .cache
+                    .multi_globs
+                    .insert(GlobPatternList(Box::from(patterns)), globs.clone());
+            }
+        }
+    }
 }
 
 impl<C, I: Instruments, Binder, Select, Uniqueness, Ops: Clone>
@@ -292,6 +377,9 @@ impl<C, I: Instruments, Binder, Select, Uniqueness, Ops: Clone>
             binder,
             operators: catalog.selected_operators().clone(),
             kit,
+            binder_id: BinderId(RandomState::new().hash_one(0_u8)),
+            next_scope: Arc::new(AtomicU64::new(1)),
+            compile_caches: Arc::new(Mutex::new(Vec::new())),
         }
     }
 }
@@ -434,6 +522,81 @@ impl<
     }
 }
 
+impl<C, I, Binder, Planner, Select, Uniqueness, Ops>
+    RecipeBindingService<C, I, Binder, SelectionPolicies<Planner, Select>, Uniqueness, Ops>
+where
+    C: CompareServicePort
+        + EvaluationBindingServicePort
+        + ScalarBindingsServicePort
+        + Clone
+        + Send
+        + Sync,
+    Binder: BindingServicePort,
+    Planner: SelectExecutionServicePort,
+    Select: SelectionAccessServicePort,
+    Uniqueness: SelectUniquenessServicePort,
+{
+    /// Resolve one `Select` step using the worker's compile-time comparison cache.
+    fn bind_select(
+        &self,
+        program: &PreparedProgram,
+        node: PlanNodeId,
+        scope: Option<CompileScopeId>,
+        arguments: &SelectArguments,
+        inputs: &[&Shape],
+        symbols: &mut Dictionary,
+    ) -> Result<BoundOperation, OperatorFault> {
+        let mut binder = SelectBinder::from(arguments);
+        let mut compiled = None;
+        loop {
+            match self
+                .binder
+                .bind_select_step(&mut binder, compiled.take().into(), inputs, symbols)
+            {
+                Ok(SelectBindStep::Done(bound)) => {
+                    let values = match bound.columns {
+                        BoundColumns::All => all_selected_columns(inputs)?,
+                        BoundColumns::Items(items) => items,
+                    };
+                    break Ok(BoundOperation::Select(self.build_selection(
+                        program,
+                        node,
+                        inputs,
+                        bound.condition,
+                        values,
+                        bound.admission,
+                    )));
+                }
+                Ok(SelectBindStep::NeedGlobs(patterns)) => {
+                    let bound = if let Some(cached) = self.lookup_cached_globs(scope, &patterns) {
+                        Ok(cached)
+                    } else {
+                        let fresh = self.compare.bind_globs(&patterns);
+                        self.store_cached_globs(scope, &patterns, &fresh);
+                        fresh
+                    };
+                    compiled = Some(bound);
+                }
+                Ok(SelectBindStep::NeedLiteral(function, pattern)) => {
+                    let bound = if let Some(cached) =
+                        self.lookup_cached_literal(scope, function, &pattern)
+                    {
+                        cached
+                    } else {
+                        let fresh = self
+                            .compare
+                            .bind(function, pattern.as_ref().as_bytes().into());
+                        self.store_cached_literal(scope, function, &pattern, &fresh);
+                        fresh
+                    };
+                    compiled = Some(bound);
+                }
+                Err(fault) => break Err(fault),
+            }
+        }
+    }
+}
+
 impl<C, I, Binder, Planner, Select, Uniqueness, Ops> RecipeBindingServicePort
     for RecipeBindingService<C, I, Binder, SelectionPolicies<Planner, Select>, Uniqueness, Ops>
 where
@@ -450,6 +613,30 @@ where
     Uniqueness: SelectUniquenessServicePort,
     Ops: OperatorBindingsServicePort + Clone + Send + Sync,
 {
+    fn begin_compile_scope(&self) -> CompileScopeId {
+        let id = CompileScopeId {
+            owner: self.binder_id,
+            sequence: ScopeSequence(self.next_scope.fetch_add(1, Ordering::Relaxed)),
+        };
+        let mut guard = self
+            .compile_caches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.push(ScopedPatternCache {
+            id,
+            cache: PatternCache::default(),
+        });
+        id
+    }
+
+    fn end_compile_scope(&self, scope: CompileScopeId) {
+        let mut guard = self
+            .compile_caches
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.retain(|entry| entry.id != scope);
+    }
+
     fn bind(
         &self,
         program: &PreparedProgram,
@@ -458,6 +645,7 @@ where
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<PreparedStep, OperatorFault> {
+        let scope = program.as_ref().compile_scope;
         let operation = PreparedNode::from((program, node)).call;
         let name = OperatorName::from(operation);
         let point = OperatorsPoint::PrepareStep(name).into();
@@ -465,68 +653,15 @@ where
             let data = if let Some(forked) = fork_worker_binding(program, node)? {
                 Ok(forked)
             } else if let Call::Replace(arguments) = operation {
-                Ok(BoundOperation::Pattern(compile_cached(
-                    program,
-                    &arguments.pattern,
-                )))
+                Ok(BoundOperation::Pattern(
+                    self.compile_cached(scope, &arguments.pattern),
+                ))
             } else if let Call::SourceMatches(arguments) = operation {
-                Ok(BoundOperation::Pattern(compile_cached(
-                    program,
-                    &arguments.pattern,
-                )))
+                Ok(BoundOperation::Pattern(
+                    self.compile_cached(scope, &arguments.pattern),
+                ))
             } else if let Call::Select(arguments) = operation {
-                let resolver = &self.binder;
-                let mut binder = SelectBinder::from(arguments);
-                let mut compiled = None;
-                loop {
-                    match resolver.bind_select_step(
-                        &mut binder,
-                        compiled.take().into(),
-                        inputs,
-                        symbols,
-                    ) {
-                        Ok(SelectBindStep::Done(bound)) => {
-                            let values = match bound.columns {
-                                BoundColumns::All => all_selected_columns(inputs)?,
-                                BoundColumns::Items(items) => items,
-                            };
-                            break Ok(BoundOperation::Select(self.build_selection(
-                                program,
-                                node,
-                                inputs,
-                                bound.condition,
-                                values,
-                                bound.admission,
-                            )));
-                        }
-                        Ok(SelectBindStep::NeedGlobs(patterns)) => {
-                            let bound =
-                                if let Some(cached) = lookup_cached_globs(program, &patterns) {
-                                    Ok(cached)
-                                } else {
-                                    let fresh = self.compare.bind_globs(&patterns);
-                                    store_cached_globs(program, &patterns, &fresh);
-                                    fresh
-                                };
-                            compiled = Some(bound);
-                        }
-                        Ok(SelectBindStep::NeedLiteral(function, pattern)) => {
-                            let bound = if let Some(cached) =
-                                lookup_cached_literal(program, function, &pattern)
-                            {
-                                cached
-                            } else {
-                                let fresh = self
-                                    .compare
-                                    .bind(function, pattern.as_ref().as_bytes().into());
-                                store_cached_literal(program, function, &pattern, &fresh);
-                                fresh
-                            };
-                            compiled = Some(bound);
-                        }
-                        Err(fault) => break Err(fault),
-                    }
-                }
+                self.bind_select(program, node, scope, arguments, inputs, symbols)
             } else {
                 let step = self.bind_item(operation, inputs, symbols)?;
                 if step.as_ref().name != name {

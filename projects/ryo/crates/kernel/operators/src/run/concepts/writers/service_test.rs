@@ -1,5 +1,7 @@
 //! Verify temporary table writers and empty source allocation.
-use super::interface::{WriterSessionServicePort as _, WritersServicePort};
+use super::interface::{
+    WriterGatherServicePort as _, WriterSessionServicePort as _, WritersServicePort,
+};
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::concepts::projection_writer::interface::ProjectionWriterServicePort;
 use crate::operands::types::NullKeyPolicy;
@@ -34,6 +36,20 @@ where
     S: Tables,
 {
     W::Session::from((worker, FrameLoan(&mut *buffers)))
+}
+
+/// Borrow the selected preparation worker with a bound source reader for gather fixtures.
+pub(crate) fn gather<'a, 'r, W, S>(
+    worker: &'a W,
+    buffers: &'a mut FileBuffers<S>,
+    reader: &'a S::Reader<'r>,
+) -> W::Gather<'a, 'r, S>
+where
+    W: WritersServicePort,
+    S: Tables + 'r,
+    'r: 'a,
+{
+    W::Gather::from((worker, FrameLoan(&mut *buffers), reader))
 }
 
 /// Prepare the fixture output before testing the consuming kernel.
@@ -264,7 +280,10 @@ where
     TableWriteServicePort::row(&mut writer, &[13.into(), 6.into()]);
     TableWriteServicePort::row(&mut writer, &[14.into(), 8.into()]);
     TableWriteServicePort::row(&mut writer, &[15.into(), u64::MAX.into()]);
-    let source = buffers.store.finish_output(writer, Ok(())).unwrap();
+    let source = buffers
+        .store
+        .finish_output(writer.finish(), Ok(()))
+        .unwrap();
     assert_eq!(
         source.rows_as_words(),
         [[11, 8], [12, 4], [13, 6], [14, 8], [15, u64::MAX]]
@@ -289,23 +308,23 @@ fn check_gathered_rows<W, S>(
         let grouped = buffers.store.each_key(&probe, column);
         let kept = buffers.store.each_key(&probe, column);
         let filtered = buffers.store.each_key(&probe, column);
-        let mut session = W::Session::from((writers, FrameLoan(&mut *buffers)));
+        let mut session = W::Gather::from((writers, FrameLoan(&mut *buffers), &reader));
         assert_eq!(
-            session.gather_keys(shape, &reader, column, grouped),
+            session.gather_keys(shape, column, grouped),
             Ok(TestTable::from_rows(
                 shape,
                 &[&[12, 4], &[11, 8], &[14, 8], &[15, u64::MAX]]
             ))
         );
         assert_eq!(
-            session.gather_keys_ordered(shape, &reader, column, kept, NullKeyPolicy::KeepNull),
+            session.gather_keys_ordered(shape, column, kept, NullKeyPolicy::KeepNull),
             Ok(TestTable::from_rows(
                 shape,
                 &[&[11, 8], &[12, 4], &[14, 8], &[15, u64::MAX]]
             ))
         );
         assert_eq!(
-            session.gather_keys_ordered(shape, &reader, column, filtered, NullKeyPolicy::SkipNull),
+            session.gather_keys_ordered(shape, column, filtered, NullKeyPolicy::SkipNull),
             Ok(TestTable::from_rows(shape, &[&[11, 8], &[12, 4], &[14, 8]]))
         );
     }
@@ -319,16 +338,15 @@ fn check_gathered_rows<W, S>(
     let prior = PORTS.replace(Some(Vec::new()));
     let stale = buffers.store.each_key(&probe, column);
     assert_eq!(
-        W::Session::from((writers, FrameLoan(&mut *buffers)))
-            .gather_keys(shape, &reader, column, stale),
+        W::Gather::from((writers, FrameLoan(&mut *buffers), &reader))
+            .gather_keys(shape, column, stale),
         Err(OperatorFault::NotRun)
     );
     assert_eq!(buffers.scratch.temporaries.len(), retained);
     let ordered = buffers.store.each_key(&probe, column);
     assert_eq!(
-        W::Session::from((writers, FrameLoan(&mut *buffers))).gather_keys_ordered(
+        W::Gather::from((writers, FrameLoan(&mut *buffers), &reader)).gather_keys_ordered(
             shape,
-            &reader,
             column,
             ordered,
             NullKeyPolicy::KeepNull
@@ -343,13 +361,13 @@ fn check_gathered_rows<W, S>(
     let keys = buffers.store.each_key(&retry, column);
     // Every probe id is zero, while the source ids run from 11 through 15.
     let absent = buffers.store.each_key(&probe, 0.into());
-    let mut recovered = W::Session::from((writers, FrameLoan(&mut *buffers)));
+    let mut recovered = W::Gather::from((writers, FrameLoan(&mut *buffers), &reader));
     assert_eq!(
-        recovered.gather_keys(shape, &reader, column, keys),
+        recovered.gather_keys(shape, column, keys),
         Ok(TestTable::from_rows(shape, &[&[13, 6]]))
     );
     assert_eq!(
-        recovered.gather_keys_ordered(shape, &reader, 0.into(), absent, NullKeyPolicy::KeepNull),
+        recovered.gather_keys_ordered(shape, 0.into(), absent, NullKeyPolicy::KeepNull),
         Ok(TestTable::from_rows(shape, &[]))
     );
 }
@@ -372,7 +390,7 @@ where
     assert_eq!(
         buffers
             .store
-            .finish_output(failed, Err(OperatorFault::DuplicateOrder)),
+            .finish_output(failed.finish(), Err(OperatorFault::DuplicateOrder)),
         Err(OperatorFault::DuplicateOrder)
     );
     assert_eq!(PORTS.replace(prior).unwrap(), [PortCall::Release(recycled)]);
@@ -381,7 +399,7 @@ where
         .unwrap();
     TableWriteServicePort::row(&mut retry, &[17.into(), 4.into()]);
     let before_retry = PORTS.replace(Some(Vec::new()));
-    let completed = buffers.store.finish_output(retry, Ok(())).unwrap();
+    let completed = buffers.store.finish_output(retry.finish(), Ok(())).unwrap();
     let NodeTable::Materialized(TableHandle::Owned(published)) =
         buffers.store.publish_output(Some(completed))
     else {

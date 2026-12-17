@@ -27,15 +27,13 @@ pub(in crate::kernels) trait PartnerDescentServicePort<'r, Store: Tables + 'r> {
         sel_key: SelectedKey<'r>,
     ) -> Result<Option<PlanNodeId>, OperatorFault>;
     /// Execute one restricted derived two-source select frame into a temporary owned table.
-    fn run_restricted_pair_table<'t>(
+    fn run_restricted_pair_table(
         &mut self,
         frame: RestrictedSelectFrame<'_>,
         spec: SelectSpec<'_>,
-        filtered_source: &'t Store::Table,
-        other_read: Store::Reader<'t>,
-    ) -> Result<Store::Table, OperatorFault>
-    where
-        Store: 't;
+        filtered_source: &Store::Table,
+        other: Option<&Store::Table>,
+    ) -> Result<Store::Table, OperatorFault>;
     /// Unwind one `PendingPairFrame::Anti` frame, releasing its owned restricted tables.
     fn unwind_pair_anti(
         &mut self,

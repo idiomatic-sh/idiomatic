@@ -28,7 +28,7 @@ use crate::kernels::concepts::replace_kernel::interface::ReplaceKernelServicePor
 use crate::kernels::concepts::source_matches_kernel::interface::SourceMatchesKernelServicePort as _;
 use crate::kernels::concepts::span_between_kernel::interface::SpanBetweenKernelServicePort as _;
 use crate::kernels::concepts::span_bounds_kernel::interface::SpanBoundsKernelServicePort as _;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::{ActiveIo, UnaryServicePort};
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch};
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort as _;
@@ -117,12 +117,8 @@ where
     fn worker(&self) -> &'scan Worker {
         self.owner
     }
-    fn active_io(&mut self) -> UnaryIo<'_, Source, File, Writer> {
-        UnaryIo {
-            source: self.source,
-            resources: self.file,
-            writer: self.writer,
-        }
+    fn active_io(&mut self) -> ActiveIo<'_, Source, File, Writer> {
+        (self.source, self.file, self.writer)
     }
     /// Write a whole column for each selected unary transform.
     fn execute_eager_unary(

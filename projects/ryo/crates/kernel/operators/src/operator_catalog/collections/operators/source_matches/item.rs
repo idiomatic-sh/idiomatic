@@ -92,8 +92,7 @@ where
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
-        let io = self.active_io();
-        let source = io.source;
+        let (source, resources, writer) = self.active_io();
         let observer = owner.operation_observer();
         observer.measure(
             concat!(module_path!(), stringify!(::run)).into(),
@@ -133,7 +132,7 @@ where
                         .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
                     let end = usize::try_from(word & u64::from(u32::MAX))
                         .map_err(|_cause| OperatorFault::InvalidSourceMatchSpan)?;
-                    let bytes = <&[u8]>::from(io.resources.source());
+                    let bytes = <&[u8]>::from(resources.source());
                     let Some(interval) = bytes.get(start..end) else {
                         return Err(OperatorFault::InvalidSourceMatchSpan);
                     };
@@ -157,11 +156,10 @@ where
                     let sink_inputs = (
                         owner.occurrence_sink(),
                         pattern.as_ref().map_err(Clone::clone)?,
-                        &mut *io.resources,
+                        &mut *resources,
                         |matched: &[CellWord]| {
-                            io.writer.project_row(ProjectedRow::from((
-                                &output_columns,
-                                at,
+                            writer.project_row(ProjectedRow::from((
+                                ProjectedRow::from((&output_columns, at)),
                                 ProjectedRow {
                                     kinds: generated.iter().copied(),
                                     values: (0..generated.len()).map(|index| {

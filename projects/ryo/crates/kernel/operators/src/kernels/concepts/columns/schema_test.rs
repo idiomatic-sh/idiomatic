@@ -1,5 +1,4 @@
 //! Verify deduplicated column opening, span validation, and row projection helpers.
-use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
@@ -40,12 +39,12 @@ fn opens_columns_once_and_projects_selected_row() {
         2
     );
 
-    let mut opened = OpenedColumns::default();
-    let first = reader.open_column(&mut opened, 1.into());
-    let second = reader.open_column(&mut opened, 1.into());
-    assert_eq!(first.at(0.into()), second.at(0.into()));
-    let bound = reader.bind_columns(&mut opened, &[1.into(), 0.into()]);
-    assert_eq!(bound.as_ref().len(), 2);
+    let bound = reader.bind_columns(&[1.into(), 1.into(), 0.into()]);
+    assert_eq!(bound.as_ref().len(), 3);
+    assert_eq!(
+        bound.as_ref()[0].at(0.into()),
+        bound.as_ref()[1].at(0.into())
+    );
 
     let mut store = Store::<false>::default();
     let columns = reader.all_columns().unwrap();
@@ -106,10 +105,9 @@ fn repeated_wide_bindings_preserve_declared_order_beyond_the_inline_capacity() {
     let shape = crate::test_dispatch::numeric_shape(10);
     let source = TestTable::from_rows(&shape, &[&[10, 11, 12, 13, 14, 15, 16, 17, 18, 19]]);
     let reader = source.reader();
-    let mut opened = OpenedColumns::default();
     let columns = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 8, 1].map(Into::into);
     for _ in 0_usize..2 {
-        let bound = reader.bind_columns(&mut opened, &columns);
+        let bound = reader.bind_columns(&columns);
         assert_eq!(
             bound
                 .as_ref()
@@ -118,6 +116,5 @@ fn repeated_wide_bindings_preserve_declared_order_beyond_the_inline_capacity() {
                 .collect::<Vec<_>>(),
             [10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 18, 11]
         );
-        assert_eq!(usize::from(opened.len) + opened.overflow.len(), 10);
     }
 }

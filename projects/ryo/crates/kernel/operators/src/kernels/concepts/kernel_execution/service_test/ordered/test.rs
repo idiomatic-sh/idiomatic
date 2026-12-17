@@ -3,6 +3,7 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::service_test;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::OperatorName;
@@ -39,21 +40,22 @@ fn output_slot_is_shared_across_loans() {
     assert_eq!(rows.rows_as_words(), [[1], [2], [3]]);
 }
 
-fn check<'scope, 'r, W>(
-    service: &mut impl KernelExecutionServicePort<'scope, 'r, Store = Store, Worker = W>,
-    owner: &W,
-    recipe: &PreparedStep,
-) where
-    W: 'scope,
+fn check<'scope, 'r, E, W>(service: &mut E, owner: &W, recipe: &PreparedStep)
+where
+    E: KernelExecutionServicePort<'scope, 'r, Store = Store, Worker = W>,
+    W: OrderedSetsBindingServicePort + 'scope,
 {
     assert!(ptr::eq(service.worker(), owner));
     let node = service.frame().node;
     assert_eq!(
-        service.ordered_sets().rows(recipe),
+        W::Session::from((service.worker().set_policy(), service.frame())).rows(recipe),
         Err(OperatorFault::NotRun)
     );
     super::super::prepare_output(service, node);
-    assert_eq!(service.ordered_sets().rows(recipe), Ok(()));
+    assert_eq!(
+        W::Session::from((service.worker().set_policy(), service.frame())).rows(recipe),
+        Ok(())
+    );
     assert!(ptr::eq(service.worker(), owner));
     assert_eq!(service.frame().rows_in, 0_u64.into());
 }

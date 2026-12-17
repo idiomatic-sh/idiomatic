@@ -21,7 +21,6 @@ pub mod composite_probe_binding;
 pub(crate) mod cycles_kernel;
 pub(crate) mod difference_kernel;
 pub mod execute;
-pub(crate) mod execute_binding;
 pub mod execution_binding;
 pub mod execution_policies;
 pub(crate) mod extend_kernel;

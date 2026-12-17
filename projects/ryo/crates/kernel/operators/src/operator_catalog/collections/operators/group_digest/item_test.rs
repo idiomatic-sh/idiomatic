@@ -1,8 +1,9 @@
 //! Read complete digest/count rows in encounter order through a hosted source.
 use crate::cases::Recipe;
-use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
-use crate::test_tables::{TestCursor, TestTable, TestWriter};
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
+use crate::run::concepts::row_groups::schema::AggregateCount;
+use crate::test_tables::{TestTable, TestWriter};
 use crate::{
     operator_catalog::errors::OperatorFault, operator_catalog::types::GroupDigestArguments,
     operator_catalog::types::OperatorCall, operator_catalog::types::OperatorName,
@@ -12,7 +13,7 @@ use instrumentation::Off;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::schema::Shape;
-use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 
 const EXEC: &str =
@@ -256,17 +257,16 @@ fn operator_contract() {
 /// Exercise the digest writer for the historical aggregate field-order contract.
 pub(crate) fn check_digest_order(source_path: &str) {
     let mut writer = TestWriter::new(&test_dispatch::numeric_shape(2));
-    let source = TestTable::from_rows(&test_dispatch::numeric_shape(0), &[&[]]);
-    let keys: &[TestCursor<'_>] = &[];
     RowWriteServicePort::project_row(
         &mut writer,
-        source.reader().with_count(
-            0.into(),
-            &[],
-            keys,
-            Some((-5_i64).cast_unsigned().into()),
-            3_usize.into(),
-        ),
+        ProjectedRow {
+            kinds: [CellKind::Number, CellKind::Number].into_iter(),
+            values: [
+                CellWord::from((-5_i64).cast_unsigned()),
+                CellWord::from(AggregateCount(3_usize.into())),
+            ]
+            .into_iter(),
+        },
     );
     crate::cases::check(
         source_path,

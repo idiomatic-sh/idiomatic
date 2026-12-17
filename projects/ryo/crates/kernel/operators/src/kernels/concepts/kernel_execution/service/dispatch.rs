@@ -1,20 +1,22 @@
 //! Advance the active operator or roll back its incomplete work.
-use super::super::interface::KernelExecutionServicePort as _;
 use super::GraphReads;
-use super::KernelExecutionService;
 use super::Keyed;
+use super::{ExecutionRun, KernelExecutionService};
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::base_kernel::interface::BaseKernelServicePort as _;
-use crate::kernels::concepts::execute::interface::ExecuteSessionServicePort as _;
+use crate::kernels::concepts::execute::interface::{
+    ExecuteServicePort, ExecuteSessionServicePort as _,
+};
 use crate::kernels::concepts::execute::schema::{
     AntiPhase, KernelDispatch, KernelProgress, KernelState, PairPartner, PrimaryCount, PullRequest,
 };
-use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
 use crate::kernels::concepts::graph_index_binding::interface::GraphIndexBindingServicePort;
 use crate::kernels::concepts::kernel_dispatch::interface::KernelDispatchServicePort;
 use crate::kernels::concepts::kernel_inputs::interface::KernelInputsServicePort as _;
-use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort as _;
+use crate::kernels::concepts::kernel_projection::interface::{
+    KernelProjectionServicePort, KernelProjectionSessionServicePort as _,
+};
 use crate::kernels::concepts::ordered_sets::types::RightAccess;
 use crate::kernels::concepts::partner_probe::interface::PartnerProbeServicePort as _;
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort as _;
@@ -36,9 +38,9 @@ use crate::kernels::concepts::keyed::interface::{KeyedProbeServicePort as _, Key
 use crate::kernels::concepts::keyed::schema::{
     Form, PairProbePhase, PendingPairFrame, ProbePlan, ProbeTarget, RestrictedTarget, SelectProbe,
 };
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
 use crate::kernels::concepts::ordered_sets_binding::interface::{
-    OrderedSetsBindingServicePort, OrderedUnionServicePort as _,
+    OrderedAlignedSetsServicePort as _, OrderedAntiOwnedServicePort as _,
+    OrderedPairSetsServicePort as _, OrderedSetsBindingServicePort, OrderedUnionServicePort as _,
 };
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::recipe::types::BoundOperation;
@@ -72,16 +74,95 @@ use ryo_table::table::types::KeyReach;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
-impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
+    KernelExecutionService<
+        ExecutionRun<'_, I, O, Eval, Resolver, Native, Order, Evaluation<'r, D, Store, P, R>>,
+    >
+where
+    Eval: NodePublicationServicePort,
+    Resolver: InputsServicePort,
+    Native: NativeKeyedServicePort,
+    Order: SelectOrderServicePort,
+    I: Instruments,
+    O: ObservationServicePort
+        + KernelPrepareServicePort
+        + WorkerPoliciesServicePort
+        + OrderedSetsBindingServicePort
+        + PairedBindingServicePort
+        + SelectionWorkerServicePort,
+    D: RunDriverServicePort<Store>,
+    Store: Tables + 'r,
+    P: PlanInputsServicePort<Store>,
+    R: FileResourcesServicePort,
+{
+    /// Run a standard operator over its primary and stack-held extra readers.
+    fn step_standard(
+        &mut self,
+        node: &'r BoundNode,
+        step: &PreparedStep,
+        primary_ordinal: Option<SourceOrdinal>,
+        state: &mut KernelState<'r, Store, I::Start>,
+    ) -> Result<KernelProgress, OperatorFault> {
+        let owner = self.0.run.node;
+        if let Some(prim) = primary_ordinal
+            && let Some(id) = self.ensure_primary(owner, prim, state)?
+        {
+            return Ok(KernelProgress::NeedNode(id));
+        }
+        if let Some(id) = self.missing_standard_node(node, &mut state.axis_plan)? {
+            return Ok(KernelProgress::NeedNode(id));
+        }
+        let axis_plan = super::standard_axis_plan(node, state.axis_plan)?;
+        let primary = Option::take(&mut self.0.run.primary_reader);
+        let slots = [const { OnceCell::new() }; 3];
+        let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
+        let policies = self.0.owner.policies();
+        loop {
+            let request =
+                <<O::Policies as StepPoliciesServicePort>::Standard as ExecuteServicePort>::Session::from(
+                    (
+                        policies.standard_dispatch().step_policy(),
+                        policies,
+                        &mut *self.0.run,
+                        primary.as_ref(),
+                        extras,
+                    ),
+                )
+                .next_pull(axis_plan, node)?;
+            let ordinal = match request {
+                PullRequest::Ready => break,
+                PullRequest::Primary(_) => return Err(OperatorFault::MissingInput),
+                PullRequest::Standard(ordinal) => ordinal,
+            };
+            if let Some(id) = self.missing_node(owner, ordinal)? {
+                self.0.run.primary_reader = primary;
+                return Ok(KernelProgress::NeedNode(id));
+            }
+            let (slot, extra) = slots
+                .iter()
+                .zip(&mut extras)
+                .find(|(_, reader)| reader.is_none())
+                .ok_or(OperatorFault::MissingInput)?;
+            *extra = Some(self.pull_ready(owner, ordinal, slot)?);
+        }
+        <<O::Policies as StepPoliciesServicePort>::Standard as ExecuteServicePort>::Session::from(
+            (
+                policies.standard_dispatch().step_policy(),
+                policies,
+                &mut *self.0.run,
+                primary.as_ref(),
+                extras,
+            ),
+        )
+        .run_standard(axis_plan, node, step)?;
+        Ok(KernelProgress::Done)
+    }
+}
+
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
     KernelDispatchServicePort<'r, Store, I>
     for KernelExecutionService<
-        &'scope I,
-        &'scope O,
-        &'scope Eval,
-        &'scope Resolver,
-        &'scope Native,
-        &'scope Order,
-        &'scope mut Evaluation<'r, D, Store, P, R>,
+        ExecutionRun<'_, I, O, Eval, Resolver, Native, Order, Evaluation<'r, D, Store, P, R>>,
     >
 where
     Eval: NodePublicationServicePort,
@@ -108,30 +189,30 @@ where
         args: &SelectArguments,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
-        let owner = self.run.node;
+        let owner = self.0.run.node;
         let condition = &select.condition;
-        let partner = self.order.choose_pair_partner(
-            self.run.program,
+        let partner = self.0.order.choose_pair_partner(
+            self.0.run.program,
             node,
-            &self.run.buffers.scratch.fills,
+            &self.0.run.buffers.scratch.fills,
             condition.into(),
             &args.probe,
         );
-        let kept_ord = self.order.kept_ordinal(partner);
-        if self.run.primary_reader.is_none() {
-            let primary_slot = &self.run.frame_slots[0];
-            match Native::Probe::from((self.native, &mut *self.run)).select_bucket(
+        let kept_ord = self.0.order.kept_ordinal(partner);
+        if self.0.run.primary_reader.is_none() {
+            let primary_slot = &self.0.run.frame_slots[0];
+            match Native::Probe::from((self.0.native, &mut *self.0.run)).select_bucket(
                 kept_ord,
                 condition.into(),
                 primary_slot,
             )? {
                 BucketedScan::Matched(bucketed) => {
-                    self.run.primary_reader = Some(bucketed.reader);
+                    self.0.run.primary_reader = Some(bucketed.reader);
                     state.primary_counted = PrimaryCount::Counted;
                     state.primary_bucket = Some(bucketed.column);
                 }
                 BucketedScan::Empty => {
-                    self.run.output = NodeTable::Empty;
+                    self.0.run.output = NodeTable::Empty;
                     return Ok(KernelProgress::Done);
                 }
                 BucketedScan::Declined => {}
@@ -140,35 +221,36 @@ where
         if let Some(done) = self.ensure_nonempty_primary(owner, kept_ord, state)? {
             return Ok(done);
         }
-        let kept = self.take_primary()?;
         let (matched, partner_bucket) =
-            match self.resolve_pair_partner(node, select, partner, &kept, state)? {
+            match self.resolve_pair_partner(node, select, partner, state)? {
                 PairPartner::Ready { reader, bucket } => (reader, bucket),
-                PairPartner::Suspend(KernelProgress::NeedNode(id)) => {
-                    self.run.primary_reader = Some(kept);
-                    return Ok(KernelProgress::NeedNode(id));
-                }
                 PairPartner::Suspend(other) => return Ok(other),
             };
+        let kept = self.take_primary()?;
         if usize::from(matched.rows()) == 0 {
-            self.run.output = NodeTable::Empty;
+            self.0.run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
-        let sources = self.order.order_pair_readers(partner, kept, matched);
-        let bucketed = self
-            .order
-            .order_pair_readers(partner, state.primary_bucket, partner_bucket);
-        let reaches = if matches!(self.run.inputs.phase(), RunPhase::AfterLastFile(_)) {
-            let source_tables = self.order.order_pair_readers(
+        let sources = self.0.order.order_pair_readers(partner, kept, matched);
+        let bucketed =
+            self.0
+                .order
+                .order_pair_readers(partner, state.primary_bucket, partner_bucket);
+        let reaches = if matches!(self.0.run.inputs.phase(), RunPhase::AfterLastFile(_)) {
+            let source_tables = self.0.order.order_pair_readers(
                 partner,
-                self.run.frame_slots[0].get(),
-                self.run.frame_slots[1].get(),
+                self.0.run.frame_slots[0].get(),
+                self.0.run.frame_slots[1].get(),
             );
             self.select_candidate_reaches(&select.candidates, &source_tables)
         } else {
             [KeyReach::EveryPiece; 2]
         };
-        self.finish_select_readers(select, args, &sources, bucketed, reaches)
+        <Self as KernelProjectionServicePort<Store>>::Session::from((
+            self.projection_policy(),
+            sources.as_slice(),
+        ))
+        .finish_select_readers(select, args, bucketed, reaches)
     }
 
     /// Advance `Call::Select` (seeded closure, paired probe, or general multi-source).
@@ -179,12 +261,12 @@ where
         args: &SelectArguments,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
-        let owner = self.run.node;
+        let owner = self.0.run.node;
         let BoundOperation::Select(select) = &step.as_ref().data else {
             return Err(OperatorFault::Unbound);
         };
-        let candidate = SeedCandidate(self.run.program, node, SeedJoin(step, args));
-        let frame = &*self.run.buffers;
+        let candidate = SeedCandidate(self.0.run.program, node, SeedJoin(step, args));
+        let frame = &*self.0.run.buffers;
         if let Some(target) = Option::<SeededTarget<'_>>::from(candidate)
             && !frame.scratch.protected.contains(&target.closure_id)
             && matches!(NodeRows::from((frame, target.closure_id)), NodeRows::Absent)
@@ -198,11 +280,12 @@ where
             let driving = self.take_primary()?;
             let e_slot = OnceCell::new();
             let edges = self.pull_ready(target.closure_id, 0.into(), &e_slot)?;
-            let graph = self.owner.policies().scans().single_source().graph_reads();
+            let policies = self.0.owner.policies();
+            let graph = policies.scans().single_source().graph_reads();
             let destination = <GraphReads<O> as GraphIndexBindingServicePort>::Index::from((
                 graph,
                 &edges,
-                &mut self.run.buffers.scratch.graph,
+                &mut self.0.run.buffers.scratch.graph,
             ))
             .index_graph(
                 target.endpoints,
@@ -210,20 +293,23 @@ where
                 target.edge_shape,
                 Destinations::Reachable,
             )?;
-            let buffers = &mut *self.run.buffers;
+            let buffers = &mut *self.0.run.buffers;
             let out = <O::Writers as WritersServicePort>::Session::from((
-                self.owner.policies().writers(),
+                policies.writers(),
                 FrameLoan(&mut *buffers),
             ))
             .writer(owner, driving.rows())?;
-            let table = <<O::Policies as StepPoliciesServicePort>::Seeded as SeededProjectionBindingServicePort>::Session::from((self.owner.policies().seeded(), &driving,
+            let table = <<O::Policies as StepPoliciesServicePort>::Seeded as SeededProjectionBindingServicePort>::Session::from((
+                policies.seeded(),
+                &driving,
                 graph,
                 &destination,
                 &mut buffers.scratch.graph,
                 &mut buffers.store,
-                out))
+                out,
+            ))
             .project_seed(&target.projection)?;
-            self.run.output = self.run.buffers.store.publish_output(Some(table));
+            self.0.run.output = self.0.run.buffers.store.publish_output(Some(table));
             return Ok(KernelProgress::Done);
         }
         if node.source_shapes.len() == 2 {
@@ -231,12 +317,12 @@ where
         }
         if node.source_shapes.len() == 1 {
             let slot = OnceCell::new();
-            let (source, bucket_col) = match Native::Probe::from((self.native, &mut *self.run))
+            let (source, bucket_col) = match Native::Probe::from((self.0.native, &mut *self.0.run))
                 .select_bucket(0.into(), (&select.condition).into(), &slot)?
             {
                 BucketedScan::Matched(bucketed) => (bucketed.reader, Some(bucketed.column)),
                 BucketedScan::Empty => {
-                    self.run.output = NodeTable::Empty;
+                    self.0.run.output = NodeTable::Empty;
                     return Ok(KernelProgress::Done);
                 }
                 BucketedScan::Declined => {
@@ -247,21 +333,20 @@ where
                 }
             };
             if usize::from(source.rows()) == 0 {
-                self.run.output = NodeTable::Empty;
+                self.0.run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);
             }
-            let reaches = if matches!(self.run.inputs.phase(), RunPhase::AfterLastFile(_)) {
+            let reaches = if matches!(self.0.run.inputs.phase(), RunPhase::AfterLastFile(_)) {
                 self.select_candidate_reaches(&select.candidates, &[slot.get(), None])
             } else {
                 [KeyReach::EveryPiece; 2]
             };
-            return self.finish_select_readers(
-                select,
-                args,
-                &[source],
-                [bucket_col, None],
-                reaches,
-            );
+            let sources = [source];
+            return <Self as KernelProjectionServicePort<Store>>::Session::from((
+                self.projection_policy(),
+                sources.as_slice(),
+            ))
+            .finish_select_readers(select, args, [bucket_col, None], reaches);
         }
         let count = node.source_shapes.len();
         if let Some(id) = self.first_missing_node(owner, (0..count).map(SourceOrdinal::from))? {
@@ -271,13 +356,11 @@ where
             .take(count)
             .collect::<Vec<_>>();
         let sources = self.pull_all(owner, &handles)?;
-        self.finish_select_readers(
-            select,
-            args,
-            &sources,
-            [None, None],
-            [KeyReach::EveryPiece; 2],
-        )
+        <Self as KernelProjectionServicePort<Store>>::Session::from((
+            self.projection_policy(),
+            sources.as_slice(),
+        ))
+        .finish_select_readers(select, args, [None, None], [KeyReach::EveryPiece; 2])
     }
 
     /// Execute one probe step of `step_antijoin`, returning `Some(NeedNode)` if suspended.
@@ -299,13 +382,13 @@ where
             column,
             keys,
         }) = <Keyed<O> as KeyedServicePort>::Probe::from((
-            self.owner.policies().scans().keyed(),
-            &*self.run.buffers,
-            self.owner.policies().scans().partitions(),
+            self.0.owner.policies().scans().keyed(),
+            &*self.0.run.buffers,
+            self.0.owner.policies().scans().partitions(),
         ))
         .probe_target(
-            self.run.program,
-            &self.run.inputs.phase(),
+            self.0.run.program,
+            &self.0.run.inputs.phase(),
             cur_owner,
             cur_args,
             active,
@@ -328,7 +411,7 @@ where
                     column,
                     keys,
                 };
-                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.owner.policies().restricted(), self.owner, self.run.buffers, &[lhs, rhs]))
+                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[lhs, rhs]))
                         .apply_union_probe(rt, mapping)?
             }
             Form::Select(selection_key) => {
@@ -348,7 +431,11 @@ where
                     selection_key,
                     keys,
                 };
-                let ans = self.finish_restricted_select(probe, &readers, &handles)?;
+                let ans = <Self as KernelProjectionServicePort<Store>>::Session::from((
+                    self.projection_policy(),
+                    readers.as_slice(),
+                ))
+                .finish_restricted_select(probe, &handles)?;
                 if ans.is_some() {
                     self.count_run(id);
                 }
@@ -366,7 +453,7 @@ where
                     column,
                     keys,
                 };
-                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.owner.policies().restricted(), self.owner, self.run.buffers, &[whole]))
+                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[whole]))
                         .apply_anti_probe(rt, inner_args, &mut state.anti_stack)?
             }
         };
@@ -381,15 +468,19 @@ where
         args: &'r AntijoinArguments,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
-        let owner = self.run.node;
+        let owner = self.0.run.node;
         if let Some(done) = self.ensure_nonempty_primary(owner, 0.into(), state)? {
             return Ok(done);
         }
         if state.probe_span.is_none() {
-            state.probe_span = Some(self.kit.enter(crate::kernels::constants::ANTI_PROBE.into()));
+            state.probe_span = Some(
+                self.0
+                    .kit
+                    .enter(crate::kernels::constants::ANTI_PROBE.into()),
+            );
             state.anti_phase = Some(AntiPhase::Probe { owner, args });
         }
-        let Some(left_table) = self.run.frame_slots[0].get() else {
+        let Some(left_table) = self.0.run.frame_slots[0].get() else {
             return Err(OperatorFault::NotRun);
         };
         loop {
@@ -425,15 +516,15 @@ where
                         };
                         let result = if let Some(right) = current {
                             let next = {
-                                let reader = self.run.buffers.store.read(&right);
-                                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.owner.policies().restricted(), self.owner, self.run.buffers, &[reader]))
+                                let reader = self.0.run.buffers.store.read(&right);
+                                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, self.0.run.buffers, &[reader]))
                                     .unwind_anti_frame(frame)
                             };
-                            self.run.buffers.store.release(right);
+                            self.0.run.buffers.store.release(right);
                             next
                         } else {
-                            <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.owner.policies().restricted(), self.owner,
-                                self.run.buffers,
+                            <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner,
+                                self.0.run.buffers,
                                 fallback.as_slice()))
                             .unwind_anti_frame(frame)
                         };
@@ -444,8 +535,11 @@ where
                     if let Some(owned) = current {
                         self.leave_probe(state);
                         let left = self.take_primary()?;
-                        self.ordered_sets()
-                            .finish_anti_owned(node, args, &left, owned)?;
+                        O::AntiOwnedSession::from((
+                            self.0.owner.set_policy(),
+                            (&mut *self.0.run, &left),
+                        ))
+                        .finish_anti_owned(node, args, owned)?;
                         return Ok(KernelProgress::Done);
                     }
                     if let Some(id) = self.missing_node(owner, 1.into())? {
@@ -456,11 +550,13 @@ where
                     let right = self.pull_ready(owner, 1.into(), &slot)?;
                     self.leave_probe(state);
                     let left = self.take_primary()?;
-                    self.ordered_sets().finish_antijoin(
+                    O::PairSession::from((
+                        self.0.owner.set_policy(),
+                        (&mut *self.0.run, &left, &right),
+                    ))
+                    .finish_antijoin(
                         node,
                         args,
-                        &left,
-                        &right,
                         slot.get()
                             .map_or(RightAccess::ReaderOnly, RightAccess::Table),
                     )?;
@@ -478,7 +574,7 @@ where
         step: &PreparedStep,
         state: &mut KernelState<'_, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
-        let owner = self.run.node;
+        let owner = self.0.run.node;
         let count = node.producers.len();
         if count == 2 {
             if let Some(id) = self.ensure_primary(owner, 0.into(), state)? {
@@ -488,7 +584,7 @@ where
                 return Ok(KernelProgress::NeedNode(id));
             }
             let left = self.take_primary()?;
-            let right = self.pull_ready(owner, 1.into(), &self.run.frame_slots[1])?;
+            let right = self.pull_ready(owner, 1.into(), &self.0.run.frame_slots[1])?;
             let mut non_empty = Vec::with_capacity(2);
             if usize::from(left.rows()) > 0 {
                 non_empty.push(UnionSource {
@@ -503,12 +599,12 @@ where
                 });
             }
             if non_empty.is_empty() {
-                self.run.output = NodeTable::Empty;
+                self.0.run.output = NodeTable::Empty;
                 return Ok(KernelProgress::Done);
             }
             O::UnionSession::from((
-                self.owner.set_policy(),
-                (&mut *self.run, non_empty.as_slice()),
+                self.0.owner.set_policy(),
+                (&mut *self.0.run, non_empty.as_slice()),
             ))
             .union_many(node, step)?;
             return Ok(KernelProgress::Done);
@@ -524,7 +620,7 @@ where
         for ord in 0..count {
             if let Some(Producer::Node(id)) = node.producers.get(ord)
                 && matches!(
-                    <&NodeTable<_>>::from((&self.run.buffers.scratch, *id)),
+                    <&NodeTable<_>>::from((&self.0.run.buffers.scratch, *id)),
                     NodeTable::Empty
                 )
             {
@@ -533,7 +629,7 @@ where
             active_ords.push(ord);
         }
         if active_ords.is_empty() {
-            self.run.output = NodeTable::Empty;
+            self.0.run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
         let handles = std::iter::repeat_with(OnceCell::new)
@@ -550,12 +646,12 @@ where
             }
         }
         if non_empty.is_empty() {
-            self.run.output = NodeTable::Empty;
+            self.0.run.output = NodeTable::Empty;
             return Ok(KernelProgress::Done);
         }
         O::UnionSession::from((
-            self.owner.set_policy(),
-            (&mut *self.run, non_empty.as_slice()),
+            self.0.owner.set_policy(),
+            (&mut *self.0.run, non_empty.as_slice()),
         ))
         .union_many(node, step)?;
         Ok(KernelProgress::Done)
@@ -568,29 +664,30 @@ where
         step: &PreparedStep,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<KernelProgress, OperatorFault> {
-        let owner = self.run.node;
+        let owner = self.0.run.node;
         match KernelDispatch::try_from(&node.call)? {
             KernelDispatch::Base => {
                 if let Some(id) = self.missing_node(owner, 0.into())? {
                     return Ok(KernelProgress::NeedNode(id));
                 }
-                let mark = self.run.buffers.scratch.temporaries.len().into();
+                let mark = self.0.run.buffers.scratch.temporaries.len().into();
                 let slot = OnceCell::new();
                 let rows = self.pull_ready(owner, 0.into(), &slot)?.rows();
-                self.run.output = <O::Base as BaseOutput<_>>::Writer::from((
-                    self.owner.output_policy(),
-                    FrameLoan(&mut *self.run.buffers),
+                self.0.run.output = <O::Base as BaseOutput<_>>::Writer::from((
+                    self.0.owner.output_policy(),
+                    FrameLoan(&mut *self.0.run.buffers),
                 ))
                 .finish_base(slot, rows, mark)?
                 .0;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Paired => {
-                let fills = &self.run.buffers.scratch.fills;
+                let fills = &self.0.run.buffers.scratch.fills;
                 let first = self
+                    .0
                     .order
-                    .choose_paired_first(self.run.program, node, fills);
-                let second = self.order.kept_ordinal(first);
+                    .choose_paired_first(self.0.run.program, node, fills);
+                let second = self.0.order.kept_ordinal(first);
                 if let Some(done) = self.ensure_nonempty_primary(owner, first, state)? {
                     return Ok(done);
                 }
@@ -598,15 +695,20 @@ where
                     return Ok(KernelProgress::NeedNode(id));
                 }
                 let first_reader = self.take_primary()?;
-                let second_reader = self.pull_ready(owner, second, &self.run.frame_slots[1])?;
+                let second_reader = self.pull_ready(owner, second, &self.0.run.frame_slots[1])?;
                 if usize::from(second_reader.rows()) == 0 {
-                    self.run.output = NodeTable::Empty;
+                    self.0.run.output = NodeTable::Empty;
                     return Ok(KernelProgress::Done);
                 }
                 let [left, right] =
-                    self.order
+                    self.0
+                        .order
                         .order_pair_readers(second, first_reader, second_reader);
-                self.ordered_sets().run_paired(node, &left, &right)?;
+                O::AlignedSession::from((
+                    self.0.owner.set_policy(),
+                    (&mut *self.0.run, &left, &right),
+                ))
+                .run_paired(node)?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Select(args) => self.step_select(node, step, args, state),
@@ -616,51 +718,23 @@ where
                     return Ok(KernelProgress::NeedNode(id));
                 }
                 let source = self.take_primary()?;
-                let start = self.kit.enter(crate::kernels::constants::RENDER.into());
-                let answer = self
-                    .standard(Some(&source), [None; 3])
-                    .run_render(node, args);
-                self.kit.leave(start, &[]);
+                let start = self.0.kit.enter(crate::kernels::constants::RENDER.into());
+                let policies = self.0.owner.policies();
+                let answer = <<O::Policies as StepPoliciesServicePort>::Standard as ExecuteServicePort>::Session::from((
+                    policies.standard_dispatch().step_policy(),
+                    policies,
+                    &mut *self.0.run,
+                    Some(&source),
+                    [None; 3],
+                ))
+                .run_render(node, args);
+                self.0.kit.leave(start, &[]);
                 answer?;
                 Ok(KernelProgress::Done)
             }
             KernelDispatch::Union => self.step_union(node, step, state),
             KernelDispatch::Standard(primary_ordinal) => {
-                if let Some(prim) = primary_ordinal
-                    && let Some(id) = self.ensure_primary(owner, prim, state)?
-                {
-                    return Ok(KernelProgress::NeedNode(id));
-                }
-                if let Some(id) = self.missing_standard_node(node, &mut state.axis_plan)? {
-                    return Ok(KernelProgress::NeedNode(id));
-                }
-                let axis_plan = super::standard_axis_plan(node, state.axis_plan)?;
-                let primary = Option::take(&mut self.run.primary_reader);
-                let slots = [const { OnceCell::new() }; 3];
-                let mut extras: [Option<Store::Reader<'_>>; 3] = [None, None, None];
-                loop {
-                    let request = self
-                        .standard(primary.as_ref(), extras)
-                        .next_pull(axis_plan, node)?;
-                    let ordinal = match request {
-                        PullRequest::Ready => break,
-                        PullRequest::Primary(_) => return Err(OperatorFault::MissingInput),
-                        PullRequest::Standard(ordinal) => ordinal,
-                    };
-                    if let Some(id) = self.missing_node(owner, ordinal)? {
-                        self.run.primary_reader = primary;
-                        return Ok(KernelProgress::NeedNode(id));
-                    }
-                    let (slot, extra) = slots
-                        .iter()
-                        .zip(&mut extras)
-                        .find(|(_, reader)| reader.is_none())
-                        .ok_or(OperatorFault::MissingInput)?;
-                    *extra = Some(self.pull_ready(owner, ordinal, slot)?);
-                }
-                self.standard(primary.as_ref(), extras)
-                    .run_standard(axis_plan, node, step)?;
-                Ok(KernelProgress::Done)
+                self.step_standard(node, step, primary_ordinal, state)
             }
         }
     }
@@ -674,17 +748,17 @@ where
             current: Some(owned),
         }) = state.anti_phase.take()
         {
-            self.run.buffers.store.release(owned);
+            self.0.run.buffers.store.release(owned);
         }
         for frame in state.anti_stack.drain(..) {
-            self.run.buffers.store.release(frame.left);
+            self.0.run.buffers.store.release(frame.left);
         }
         if let Some(mut probe) = state.pair_probe.take() {
             match probe.phase.take() {
                 Some(PairProbePhase::Unwind {
                     current: Some(owned),
                 }) => {
-                    self.run.buffers.store.release(owned);
+                    self.0.run.buffers.store.release(owned);
                 }
                 Some(PairProbePhase::RunSubgraph { subgraph_nodes, .. }) => {
                     self.clear_temporary_subgraph(subgraph_nodes);
@@ -696,9 +770,9 @@ where
                 match frame {
                     PendingPairFrame::Select {
                         filtered_source, ..
-                    } => self.run.buffers.store.release(filtered_source),
+                    } => self.0.run.buffers.store.release(filtered_source),
                     PendingPairFrame::Anti { filtered_left, .. } => {
-                        self.run.buffers.store.release(filtered_left);
+                        self.0.run.buffers.store.release(filtered_left);
                     }
                 }
             }

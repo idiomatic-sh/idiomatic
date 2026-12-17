@@ -3,7 +3,6 @@ use super::interface::WorklistColumnsServicePort;
 use super::interface::WorklistColumnsSessionServicePort;
 use super::schema::WorklistColumns;
 use crate::kernels::concepts::columns::schema::BoundCursors;
-use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
@@ -75,13 +74,7 @@ impl<'a, I: Instruments, C: PairedColumnsServicePort<'a, 0> + 'a>
         self.kit.measure_result(
             concat!(module_path!(), stringify!(::bind_worklist)).into(),
             || {
-                let pair = self.active.active_pair();
-                let roots = pair.left;
-                let edges = pair.right;
-                let (mut root_opened, mut edge_opened) =
-                    (OpenedColumns::default(), OpenedColumns::default());
-                let root_fields = roots.bind_columns(&mut root_opened, root_keys);
-                let edge_fields = edges.bind_columns(&mut edge_opened, edge_keys);
+                let (roots, edges, _, _) = self.active.active_pair();
                 let root_column = ColumnNumber::from(DeclaredFieldIndex::try_from((
                     root_shape,
                     &arguments.root,
@@ -90,24 +83,69 @@ impl<'a, I: Instruments, C: PairedColumnsServicePort<'a, 0> + 'a>
                     root_shape,
                     &arguments.state,
                 ))?);
-                let [entity, initial] =
-                    [root_column, state_column].map(|col| roots.open_column(&mut root_opened, col));
+                let mut root_inline = [root_column; 16];
+                let mut root_overflow = Vec::new();
+                let root_total = root_keys.len() + 2;
+                let root_all = if let Some(prefix) = root_inline.get_mut(..root_total) {
+                    if let Some(head) = prefix.get_mut(..root_keys.len()) {
+                        head.copy_from_slice(root_keys);
+                    }
+                    if let Some(tail) = prefix.get_mut(root_keys.len()..) {
+                        tail.copy_from_slice(&[root_column, state_column]);
+                    }
+                    &*prefix
+                } else {
+                    root_overflow.reserve_exact(root_total);
+                    root_overflow.extend_from_slice(root_keys);
+                    root_overflow.push(root_column);
+                    root_overflow.push(state_column);
+                    root_overflow.as_slice()
+                };
+                let bound_roots = roots.bind_columns(root_all);
+                let [root_slice @ .., entity, initial] = bound_roots.as_ref() else {
+                    return Err(OperatorFault::ShapeMismatch);
+                };
+                let root_fields = BoundCursors::from(root_slice);
                 let output_kinds = [root_column, state_column].map(|column| roots.kind(column));
 
                 let edge_column =
                     |name| DeclaredFieldIndex::try_from((edge_shape, name)).map(ColumnNumber::from);
-                let source = edges.open_column(&mut edge_opened, edge_column(&arguments.source)?);
-                let target =
-                    edges.open_column(&mut edge_opened, edge_column(&arguments.destination)?);
-                let before = edges.open_column(&mut edge_opened, edge_column(&arguments.before)?);
-                let after = edges.open_column(&mut edge_opened, edge_column(&arguments.after)?);
-                let rank = edges.open_column(&mut edge_opened, edge_column(&arguments.order)?);
+                let edge_tail = [
+                    edge_column(&arguments.source)?,
+                    edge_column(&arguments.destination)?,
+                    edge_column(&arguments.before)?,
+                    edge_column(&arguments.after)?,
+                    edge_column(&arguments.order)?,
+                ];
+                let mut edge_inline = [edge_tail[0]; 16];
+                let mut edge_overflow = Vec::new();
+                let edge_total = edge_keys.len() + 5;
+                let edge_all = if let Some(prefix) = edge_inline.get_mut(..edge_total) {
+                    if let Some(head) = prefix.get_mut(..edge_keys.len()) {
+                        head.copy_from_slice(edge_keys);
+                    }
+                    if let Some(tail) = prefix.get_mut(edge_keys.len()..) {
+                        tail.copy_from_slice(&edge_tail);
+                    }
+                    &*prefix
+                } else {
+                    edge_overflow.reserve_exact(edge_total);
+                    edge_overflow.extend_from_slice(edge_keys);
+                    edge_overflow.extend_from_slice(&edge_tail);
+                    edge_overflow.as_slice()
+                };
+                let bound_edges = edges.bind_columns(edge_all);
+                let [edge_slice @ .., source, target, before, after, rank] = bound_edges.as_ref()
+                else {
+                    return Err(OperatorFault::ShapeMismatch);
+                };
+                let edge_fields = BoundCursors::from(edge_slice);
 
                 Ok(WorklistColumns {
                     root_keys: root_fields,
                     edge_keys: edge_fields,
-                    roots: [entity, initial],
-                    edges: [source, target, before, after, rank],
+                    roots: [*entity, *initial],
+                    edges: [*source, *target, *before, *after, *rank],
                     kinds: output_kinds,
                 })
             },

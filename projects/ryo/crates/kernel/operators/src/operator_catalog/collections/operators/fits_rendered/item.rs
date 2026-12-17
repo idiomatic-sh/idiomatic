@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the fits-rendered operator.
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::fits_rendered_kernel::interface::FitsRenderedKernelServicePort;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -43,11 +43,7 @@ where
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
-        let UnaryIo {
-            source: input,
-            resources,
-            writer,
-        } = self.active_io();
+        let (input, resources, writer) = self.active_io();
         let symbols = resources.words();
         let file = resources.source();
 

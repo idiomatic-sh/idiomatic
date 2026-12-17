@@ -4,12 +4,10 @@ use super::schema::WholeColumns;
 use crate::kernels::concepts::columns::schema::{
     BoundCursors, INLINE_COLUMNS, OpenedColumn, OpenedColumns,
 };
-use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
-use crate::run::concepts::row_groups::schema::AggregateCount;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
-use ryo_table::table::types::{CellKind, CellWord, RowCount, RowNumber};
+use ryo_table::table::types::{CellKind, CellWord, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as TableColumns;
 
 /// Open and reuse cursors on the reader chosen for the current operation.
@@ -25,18 +23,8 @@ pub(crate) trait ColumnAccessServicePort: TableColumns + Sized {
 
     /// Open each requested column once; kernels keep the cursors through their complete scan.
     fn cursors(&self, ordinals: &[ColumnNumber]) -> Vec<Self::Cursor<'_>>;
-    /// Return the already-opened cursor for `column`, or open and record it once.
-    fn open_column<'scan>(
-        &'scan self,
-        opened: &mut OpenedColumns<Self::Cursor<'scan>>,
-        column: ColumnNumber,
-    ) -> Self::Cursor<'scan>;
-    /// Bind every declared position once in caller order, reusing any previously opened column.
-    fn bind_columns<'scan>(
-        &'scan self,
-        opened: &mut OpenedColumns<Self::Cursor<'scan>>,
-        columns: &[ColumnNumber],
-    ) -> BoundCursors<Self::Cursor<'scan>>;
+    /// Bind every declared position once in caller order, deduplicating repeated column ordinals.
+    fn bind_columns(&self, columns: &[ColumnNumber]) -> BoundCursors<Self::Cursor<'_>>;
     /// Open the complete row in its original column order.
     fn all_columns(
         &self,
@@ -49,18 +37,6 @@ pub(crate) trait ColumnAccessServicePort: TableColumns + Sized {
         &self,
         operands: [ColumnNumber; N],
     ) -> Result<(), OperatorFault>;
-    /// Publish a group's first key row followed by the optional digest and the signed count.
-    fn with_count(
-        &self,
-        first: RowNumber,
-        keys: &[ColumnNumber],
-        cursors: &[Self::Cursor<'_>],
-        digest: Option<CellWord>,
-        count: RowCount,
-    ) -> ProjectedRow<
-        impl ExactSizeIterator<Item = CellKind>,
-        impl ExactSizeIterator<Item = CellWord>,
-    >;
 }
 
 // Projection borrows the caller's table. This extension never chooses a reader,
@@ -91,38 +67,30 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
             .map(|ordinal| self.column(*ordinal))
             .collect::<Vec<<T as TableColumns>::Cursor<'_>>>()
     }
-    fn open_column<'scan>(
-        &'scan self,
-        opened: &mut OpenedColumns<Self::Cursor<'scan>>,
-        column: ColumnNumber,
-    ) -> Self::Cursor<'scan> {
-        let used = usize::from(opened.len);
-        for entry in opened.inline.iter().take(used).flatten() {
-            if entry.column == column {
-                return entry.cursor;
-            }
-        }
-        if let Some(entry) = opened.overflow.iter().find(|entry| entry.column == column) {
-            return entry.cursor;
-        }
-        let cursor = self.column(column);
-        let entry = OpenedColumn { column, cursor };
-        if let Some(slot) = opened.inline.get_mut(used) {
-            *slot = Some(entry);
-            opened.len = (used + 1).into();
-        } else {
-            opened.overflow.push(entry);
-        }
-        cursor
-    }
-    fn bind_columns<'scan>(
-        &'scan self,
-        opened: &mut OpenedColumns<Self::Cursor<'scan>>,
-        columns: &[ColumnNumber],
-    ) -> BoundCursors<Self::Cursor<'scan>> {
-        let mut open = |column| self.open_column(opened, column);
+    fn bind_columns(&self, columns: &[ColumnNumber]) -> BoundCursors<Self::Cursor<'_>> {
         let Some((&first, rest)) = columns.split_first() else {
             return BoundCursors::Empty;
+        };
+        let mut opened = OpenedColumns::default();
+        let mut open = |column| {
+            let used = usize::from(opened.len);
+            for entry in opened.inline.iter().take(used).flatten() {
+                if entry.column == column {
+                    return entry.cursor;
+                }
+            }
+            if let Some(entry) = opened.overflow.iter().find(|entry| entry.column == column) {
+                return entry.cursor;
+            }
+            let cursor = self.column(column);
+            let entry = OpenedColumn { column, cursor };
+            if let Some(slot) = opened.inline.get_mut(used) {
+                *slot = Some(entry);
+                opened.len = (used + 1).into();
+            } else {
+                opened.overflow.push(entry);
+            }
+            cursor
         };
         if columns.len() > INLINE_COLUMNS {
             return BoundCursors::Wide(columns.iter().copied().map(open).collect());
@@ -171,31 +139,5 @@ impl<T: TableColumns> ColumnAccessServicePort for T {
             return Err(OperatorFault::ShapeMismatch);
         }
         Ok(())
-    }
-    fn with_count(
-        &self,
-        first: RowNumber,
-        keys: &[ColumnNumber],
-        cursors: &[Self::Cursor<'_>],
-        digest: Option<CellWord>,
-        count: RowCount,
-    ) -> ProjectedRow<
-        impl ExactSizeIterator<Item = CellKind>,
-        impl ExactSizeIterator<Item = CellWord>,
-    > {
-        debug_assert_eq!(keys.len(), cursors.len(), "one cursor per group key");
-        let count = CellWord::from(AggregateCount(count));
-        let fields = 0..keys.len() + 1 + usize::from(digest.is_some());
-        ProjectedRow {
-            kinds: fields.clone().map(move |at| {
-                keys.get(at)
-                    .map_or(CellKind::Number, |&column| self.kind(column))
-            }),
-            values: fields.map(move |at| match cursors.get(at) {
-                Some(column) => column.at(first),
-                None if at == keys.len() => digest.unwrap_or(count),
-                None => count,
-            }),
-        }
     }
 }

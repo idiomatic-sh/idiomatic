@@ -11,21 +11,8 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table_read::interface::TableReadServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
 
-/// Disjoint reborrows of the bound ports for one item. Their lifetime ends before publication.
-#[derive(Debug)]
-pub struct UnaryIo<
-    'a,
-    Source: TableReadServicePort,
-    File: FileResourcesServicePort,
-    Writer: RowWriteServicePort,
-> {
-    /// Primary table, shared for reads.
-    pub source: &'a Source,
-    /// This file's text dictionary and renderer.
-    pub resources: &'a mut File,
-    /// Exclusive result sink.
-    pub writer: &'a mut Writer,
-}
+/// Disjoint references to the active source reader, file resources, and output writer.
+pub type ActiveIo<'a, S, F, W> = (&'a S, &'a mut F, &'a mut W);
 
 /// One borrow spans a complete invocation. No item can select a different reader or writer per row.
 pub trait UnaryServicePort<'scan> {
@@ -40,7 +27,7 @@ pub trait UnaryServicePort<'scan> {
     /// The worker and its instruments outlive the dispatch.
     fn worker(&self) -> &'scan Self::Worker;
     /// Borrow the reader with the disjoint file state and output of this invocation.
-    fn active_io(&mut self) -> UnaryIo<'_, Self::Source, Self::File, Self::Writer>;
+    fn active_io(&mut self) -> ActiveIo<'_, Self::Source, Self::File, Self::Writer>;
     /// Write computed columns after the selected source prefix.
     ///
     /// # Errors

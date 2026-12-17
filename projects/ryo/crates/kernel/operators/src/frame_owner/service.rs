@@ -46,38 +46,31 @@ use ryo_table::table::types::Count;
 use std::borrow::{Borrow, BorrowMut};
 use std::marker::PhantomData;
 
-/// Worker-local store and retained data with the selected publication recorder.
-pub(super) struct OperatorFrameState<S: Tables, I> {
-    /// The frame selected at construction.
-    frame: FileBuffers<S>,
-    /// Recorder for successful publications.
-    instruments: I,
-}
-impl<S: Tables, I, Storage: Borrow<OperatorFrameState<S, I>>, const ROOT: bool>
-    Borrow<OperatorFrameState<S, I>> for FrameOwnerService<S, I, Storage, ROOT>
+impl<S: Tables, I, Storage: Borrow<(FileBuffers<S>, I)>, const ROOT: bool>
+    Borrow<(FileBuffers<S>, I)> for FrameOwnerService<S, I, Storage, ROOT>
 {
-    fn borrow(&self) -> &OperatorFrameState<S, I> {
+    fn borrow(&self) -> &(FileBuffers<S>, I) {
         self.storage.borrow()
     }
 }
-impl<S: Tables, I, Storage: BorrowMut<OperatorFrameState<S, I>>, const ROOT: bool>
-    BorrowMut<OperatorFrameState<S, I>> for FrameOwnerService<S, I, Storage, ROOT>
+impl<S: Tables, I, Storage: BorrowMut<(FileBuffers<S>, I)>, const ROOT: bool>
+    BorrowMut<(FileBuffers<S>, I)> for FrameOwnerService<S, I, Storage, ROOT>
 {
-    fn borrow_mut(&mut self) -> &mut OperatorFrameState<S, I> {
+    fn borrow_mut(&mut self) -> &mut (FileBuffers<S>, I) {
         self.storage.borrow_mut()
     }
 }
-impl<S: Tables, I, W: FrameAccessServicePort<Store = S> + Borrow<OperatorFrameState<S, I>>>
-    Borrow<OperatorFrameState<S, I>> for SuspendedFrame<W>
+impl<S: Tables, I, W: FrameAccessServicePort<Store = S> + Borrow<(FileBuffers<S>, I)>>
+    Borrow<(FileBuffers<S>, I)> for SuspendedFrame<W>
 {
-    fn borrow(&self) -> &OperatorFrameState<S, I> {
+    fn borrow(&self) -> &(FileBuffers<S>, I) {
         self.worker.borrow()
     }
 }
-impl<S: Tables, I, W: FrameAccessServicePort<Store = S> + BorrowMut<OperatorFrameState<S, I>>>
-    BorrowMut<OperatorFrameState<S, I>> for SuspendedFrame<W>
+impl<S: Tables, I, W: FrameAccessServicePort<Store = S> + BorrowMut<(FileBuffers<S>, I)>>
+    BorrowMut<(FileBuffers<S>, I)> for SuspendedFrame<W>
 {
-    fn borrow_mut(&mut self) -> &mut OperatorFrameState<S, I> {
+    fn borrow_mut(&mut self) -> &mut (FileBuffers<S>, I) {
         self.worker.borrow_mut()
     }
 }
@@ -86,13 +79,15 @@ impl<S: Tables, I, W: FrameAccessServicePort<Store = S> + BorrowMut<OperatorFram
 pub(super) struct FrameOwnerService<
     S: Tables,
     I,
-    Storage = OperatorFrameState<S, I>,
+    Storage = (FileBuffers<S>, I),
     const ROOT: bool = true,
 > {
     /// Owns the frame at the root and the restoration guard during a restriction.
     storage: Storage,
-    /// The store and recorder selected before the first restriction.
-    binding: PhantomData<OperatorFrameState<S, I>>,
+    /// The store type selected before the first restriction.
+    store: PhantomData<S>,
+    /// The write policy selected before the first restriction.
+    policy: PhantomData<I>,
 }
 impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
     /// Retain the selected store for this worker's lifetime.
@@ -138,15 +133,16 @@ impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
             },
         };
         Self {
-            storage: OperatorFrameState {
-                frame: FileBuffers {
+            storage: (
+                FileBuffers {
                     store,
                     scratch,
                     suspended: Vec::new(),
                 },
                 instruments,
-            },
-            binding: PhantomData,
+            ),
+            store: PhantomData,
+            policy: PhantomData,
         }
     }
 }
@@ -154,19 +150,19 @@ impl<S: Tables, I: WritePolicyServicePort> FrameOwnerService<S, I> {
 impl<
     S: Tables,
     I: WritePolicyServicePort,
-    Storage: BorrowMut<OperatorFrameState<S, I>>,
+    Storage: BorrowMut<(FileBuffers<S>, I)>,
     const ROOT: bool,
 > ObservationServicePort for FrameOwnerService<S, I, Storage, ROOT>
 {
     type Kit = I::Kit;
     fn operation_observer(&self) -> &I::Kit {
-        self.storage.borrow().instruments.observer()
+        self.storage.borrow().1.observer()
     }
 }
 impl<
     S: Tables,
     I: WritePolicyServicePort,
-    Storage: BorrowMut<OperatorFrameState<S, I>>,
+    Storage: BorrowMut<(FileBuffers<S>, I)>,
     const ROOT: bool,
 > FrameOwnerServicePort for FrameOwnerService<S, I, Storage, ROOT>
 {
@@ -184,17 +180,19 @@ impl<
         FrameOwnerService::<S, I, _, false> {
             storage: SuspendedFrame::from(FrameOwnerService::<S, I, _, false> {
                 storage: self.storage.borrow_mut(),
-                binding: PhantomData::<OperatorFrameState<S, I>>,
+                store: PhantomData,
+                policy: PhantomData,
             }),
-            binding: PhantomData::<OperatorFrameState<S, I>>,
+            store: PhantomData,
+            policy: PhantomData,
         }
     }
     type Store = S;
     fn view(&self) -> FrameLoan<&FileBuffers<S>> {
-        FrameLoan(&self.storage.borrow().frame)
+        FrameLoan(&self.storage.borrow().0)
     }
     fn lend(&mut self) -> FrameLoan<&mut FileBuffers<S>> {
-        FrameLoan(&mut self.storage.borrow_mut().frame)
+        FrameLoan(&mut self.storage.borrow_mut().0)
     }
 }
 impl<W: FrameAccessServicePort> FrameStorageServicePort for &mut W {
@@ -368,7 +366,7 @@ fn expire(epoch: &mut StopEpoch, known: &mut [KnownStop]) {
 impl<
     S: Tables,
     I: WritePolicyServicePort,
-    Storage: BorrowMut<OperatorFrameState<S, I>>,
+    Storage: BorrowMut<(FileBuffers<S>, I)>,
     const ROOT: bool,
 > WorkerFrameServicePort<S> for FrameOwnerService<S, I, Storage, ROOT>
 {
@@ -376,24 +374,24 @@ impl<
     where
         S: 'loan,
     {
-        let OperatorFrameState { frame, instruments } = self.storage.borrow_mut();
+        let (frame, instruments) = self.storage.borrow_mut();
         I::Writer::from((&*instruments, &mut frame.store))
     }
     fn counts(&self) -> RunCounts {
-        let frame = &self.storage.borrow().frame;
+        let frame = &self.storage.borrow().0;
         RunCounts {
             nodes_made: frame.scratch.counts.nodes_made,
             step_runs: frame.scratch.counts.step_runs,
         }
     }
-    fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
-        NodeRows::from((&self.storage.borrow().frame, node))
+    fn rows(&self, node: PlanNodeId) -> NodeRows<S::Reader<'_>> {
+        NodeRows::from((&self.storage.borrow().0, node))
     }
     fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {
-        NodeTable::from((&self.storage.borrow().frame, node))
+        NodeTable::from((&self.storage.borrow().0, node))
     }
     fn seed(&mut self, node: PlanNodeId, value: S::Table) {
-        let OperatorFrameState { frame, instruments } = self.storage.borrow_mut();
+        let (frame, instruments) = self.storage.borrow_mut();
         let rows = frame.store.read(&value).rows();
         let input = MeasurementCount {
             name: ROWS_IN.into(),
@@ -415,7 +413,7 @@ impl<
         );
     }
     fn set_coloring(&mut self, coloring: FrameColoring) {
-        let frame = &mut self.storage.borrow_mut().frame;
+        let frame = &mut self.storage.borrow_mut().0;
         let unchanged = match (&frame.scratch.coloring, &coloring) {
             (FrameColoring::Identity, FrameColoring::Identity) => true,
             (FrameColoring::Colored(current), FrameColoring::Colored(next)) => {
@@ -430,7 +428,7 @@ impl<
         }
         self.clear_dirty();
         self.clear_known();
-        let state = &mut self.storage.borrow_mut().frame.scratch;
+        let state = &mut self.storage.borrow_mut().0.scratch;
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
         if let Some(prefix) = state.prefix.as_mut() {
@@ -451,7 +449,7 @@ impl<
         }
         self.clear_dirty();
         self.clear_known();
-        let frame = &mut self.storage.borrow_mut().frame;
+        let frame = &mut self.storage.borrow_mut().0;
         let state = &mut frame.scratch;
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
@@ -491,7 +489,7 @@ impl<
         }
         self.clear_dirty();
         self.clear_known();
-        let frame = &mut self.storage.borrow_mut().frame;
+        let frame = &mut self.storage.borrow_mut().0;
         let state = &mut frame.scratch;
         #[cfg(debug_assertions)]
         state.released_nodes.clear();
@@ -510,7 +508,7 @@ impl<
         self.clear_constants();
         // Indirect consumers can still have an Empty decision derived from a seed.
         self.clear_known();
-        let state = &mut self.storage.borrow_mut().frame.scratch;
+        let state = &mut self.storage.borrow_mut().0.scratch;
         if matches!(state.frame_protection, FrameProtection::Inherited) {
             state.frame_protection = FrameProtection::Saved(std::mem::take(&mut state.protected));
         } else {
@@ -525,7 +523,7 @@ impl<
     }
     fn protect(&mut self, nodes: &[PlanNodeId]) {
         for &node in nodes {
-            let state = &mut self.storage.borrow_mut().frame.scratch;
+            let state = &mut self.storage.borrow_mut().0.scratch;
             let old_slot = FrameSlot::from((&state.coloring, &state.protected, node));
             if matches!(state.frame_protection, FrameProtection::Inherited) {
                 if state.protected.contains(&node) {
@@ -552,7 +550,7 @@ impl<
     }
     fn release_frame_nodes(&mut self, nodes: &[PlanNodeId]) {
         for &node in nodes {
-            let state = &mut self.storage.borrow_mut().frame.scratch;
+            let state = &mut self.storage.borrow_mut().0.scratch;
             if state.protected.contains(&node) {
                 continue;
             }
@@ -562,7 +560,7 @@ impl<
                 let _inserted = self
                     .storage
                     .borrow_mut()
-                    .frame
+                    .0
                     .scratch
                     .released_nodes
                     .insert(node);
@@ -741,6 +739,6 @@ impl GraphScratch {
 #[cfg(test)]
 impl<S: Tables, I: WritePolicyServicePort> From<FrameOwnerService<S, I>> for FileBuffers<S> {
     fn from(owner: FrameOwnerService<S, I>) -> Self {
-        owner.storage.frame
+        owner.storage.0
     }
 }

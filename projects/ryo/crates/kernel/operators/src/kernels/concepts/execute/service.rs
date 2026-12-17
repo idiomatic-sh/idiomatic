@@ -8,20 +8,18 @@ use crate::kernels::concepts::axis::schema::AxisPlan;
 use crate::kernels::concepts::axis::schema::TreeDomainCoverage;
 use crate::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use crate::kernels::concepts::axis_kernel::interface::AxisKernelServicePort as _;
-use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort;
-use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
 use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::ordered_sets_binding::interface::{
+    OrderedPairSetsServicePort as _, OrderedSetsBindingServicePort,
+};
 use crate::kernels::concepts::physical_bindings::interface::PhysicalBindingsServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
-use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
 use crate::kernels::concepts::traversal::interface::{
     TraversalServicePort, TraversalSessionServicePort as _,
 };
 use crate::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use crate::kernels::concepts::unary_binding::types::{UnaryContext, UnaryScratch, UnaryStep};
 use crate::kernels::concepts::unary_dispatch::interface::UnaryDispatchServicePort as _;
-use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -595,11 +593,11 @@ where
                 let (Some(left), [Some(right), None, None]) = (self.primary, &self.extras) else {
                     return Err(OperatorFault::MissingInput);
                 };
-                <Sets<T> as OrderedSetsBindingServicePort>::Session::from((
+                <Sets<T> as OrderedSetsBindingServicePort>::PairSession::from((
                     self.worker.scans().sets().set_policy(),
-                    &mut *self.frame,
+                    (&mut *self.frame, left, right),
                 ))
-                .membership(step, left, right, hit)
+                .membership(step, hit)
             }
             Call::SubtreeClass(_) | Call::OrderedDfs(_) | Call::Worklist(_) => V::Session::from((
                 self.traversal.walk_policy(),
@@ -638,35 +636,5 @@ where
             | Call::SpanBounds(_)
             | Call::Words(_) => self.run_unary(node, step),
         }
-    }
-}
-
-/// Selection available for the invocation's full lifetime.
-type Standard<W> =
-    <<W as WorkerPoliciesServicePort>::Policies as StepPoliciesServicePort>::Standard;
-impl<'scope, 'frame, T> ExecuteBindingServicePort<'scope, 'frame> for T
-where
-    T: KernelExecutionServicePort<'scope, 'frame>,
-{
-    fn standard<'a, 'p, 'r>(
-        &'a mut self,
-        primary: Option<&'a <Self::Store as Tables>::Reader<'p>>,
-        extras: [Option<<Self::Store as Tables>::Reader<'r>>; 3],
-    ) -> impl ExecuteSessionServicePort<'frame> + 'a
-    where
-        'scope: 'a,
-        'p: 'a,
-        'r: 'a,
-        Self::Store: 'p + 'r,
-        'frame: 'a,
-    {
-        let worker = KernelExecutionServicePort::worker(self).policies();
-        <Standard<T::Worker> as ExecuteServicePort>::Session::from((
-            worker.standard_dispatch().step_policy(),
-            worker,
-            self.frame(),
-            primary,
-            extras,
-        ))
     }
 }

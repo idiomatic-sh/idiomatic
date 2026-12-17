@@ -1,7 +1,7 @@
 //! Select a probe strategy and resolve missing partners.
-use super::KernelExecutionService;
 use super::Keyed;
 use super::Partitions;
+use super::{ExecutionRun, KernelExecutionService};
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::band::schema::PairPhase;
@@ -54,7 +54,9 @@ use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, Producer, StepScope};
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::inputs::interface::InputsServicePort;
-use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::native_keyed::interface::{
+    NativeKeyedServicePort, NativePartnerProbeServicePort as _,
+};
 use crate::run::concepts::native_keyed::schema::BucketedScan;
 use crate::run::concepts::native_keyed::schema::NativePartner;
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort as _;
@@ -70,16 +72,9 @@ use ryo_table::table::types::{KeyReach, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
-impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
-    PartnerProbeServicePort<'r, Store, I>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> PartnerProbeServicePort<'r, Store, I>
     for KernelExecutionService<
-        &'scope I,
-        &'scope O,
-        &'scope Eval,
-        &'scope Resolver,
-        &'scope Native,
-        &'scope Order,
-        &'scope mut Evaluation<'r, D, Store, P, R>,
+        ExecutionRun<'_, I, O, Eval, Resolver, Native, Order, Evaluation<'r, D, Store, P, R>>,
     >
 where
     D: RunDriverServicePort<Store>,
@@ -106,8 +101,8 @@ where
     ) -> Result<Option<Store::Table>, OperatorFault> {
         let step = {
             let mut recipes = <Eval::Recipes as WorkerRecipeServicePort>::Session::from((
-                self.evaluator.recipes(),
-                FrameLoan(&mut *self.run.buffers),
+                self.0.evaluator.recipes(),
+                FrameLoan(&mut *self.0.run.buffers),
             ));
             if let RecipeLookup::Hit(found) =
                 recipes.cached_recipe(entry.entry_id, entry.entry_node)
@@ -115,12 +110,12 @@ where
                 found
             } else {
                 let shapes = entry.entry_node.source_shapes.iter().collect::<Vec<_>>();
-                let built = self.owner.prepare(
-                    self.run.program,
+                let built = self.0.owner.prepare(
+                    self.0.run.program,
                     entry.entry_id,
                     &shapes,
-                    self.run.inputs.kind_words(),
-                    self.run.resources.symbols(),
+                    self.0.run.inputs.kind_words(),
+                    self.0.run.resources.symbols(),
                 )?;
                 recipes.store_recipe(entry.entry_id, entry.entry_node, built)?
             }
@@ -136,32 +131,30 @@ where
             reaches: [KeyReach::EveryPiece; 2],
         };
         if entry.entry_node.producers.len() == 2 {
-            let other_source = self.order.kept_ordinal(entry.keyed_source);
-            let other_slot = OnceCell::new();
-            let other_read = self.pull_ready(entry.entry_id, other_source, &other_slot)?;
+            let other_source = self.0.order.kept_ordinal(entry.keyed_source);
             let frame = RestrictedSelectFrame {
                 id: entry.entry_id,
                 node: entry.entry_node,
                 args: entry.entry_args,
                 other_source,
             };
-            self.run_restricted_pair_table(frame, spec, filtered_source, other_read)
+            self.run_restricted_pair_table(frame, spec, filtered_source, None)
                 .map(Some)
         } else {
-            let writers = self.owner.policies().writers();
+            let writers = self.0.owner.policies().writers();
             let slot = <O::Writers as WritersServicePort>::Session::from((
                 writers,
-                FrameLoan(&mut *self.run.buffers),
+                FrameLoan(&mut *self.0.run.buffers),
             ))
             .ensure_output_slot(WriterSlot::Output(entry.entry_id), &entry.entry_node.shape);
-            let st = &mut self.run.buffers.scratch;
+            let st = &mut self.0.run.buffers.scratch;
             let Some(prepared) = st.prepared_shapes.get(slot.0) else {
                 return Err(OperatorFault::NotRun);
             };
-            let filtered_read = self.run.buffers.store.read(filtered_source);
+            let filtered_read = self.0.run.buffers.store.read(filtered_source);
             let mut out = <O::Writers as WritersServicePort>::Writer::from((
                 writers,
-                &mut self.run.buffers.store,
+                &mut self.0.run.buffers.store,
                 prepared,
                 0.into(),
             ));
@@ -169,11 +162,11 @@ where
                 seen: &mut st.projected,
                 answers: &mut st.answers,
             };
-            let policy = self.owner.selection();
-            let paths = <<O::Policies as StepPoliciesServicePort>::Paths as SelectionPathsBindingServicePort>::Session::from((self.owner.policies().paths(), self.owner,
+            let policy = self.0.owner.selection();
+            let paths = <<O::Policies as StepPoliciesServicePort>::Paths as SelectionPathsBindingServicePort>::Session::from((self.0.owner.policies().paths(), self.0.owner,
                 policy,
                 std::slice::from_ref(&filtered_read),
-                self.run.resources,
+                self.0.run.resources,
                 &mut out,
                 scratch));
             let outcome = <O::Binding as SelectionBindingServicePort>::Scan::from((policy, paths))
@@ -197,7 +190,7 @@ where
         } = descent;
         for ext_id in entry.external_nodes {
             if matches!(
-                NodeRows::from((&*self.run.buffers, *ext_id)),
+                NodeRows::from((&*self.0.run.buffers, *ext_id)),
                 NodeRows::Absent
             ) {
                 probe.phase = Some(PairProbePhase::Descend {
@@ -210,8 +203,8 @@ where
             }
         }
         if <Partitions<O> as PartitionBindingServicePort>::Probe::from((
-            self.owner.policies().scans().partitions(),
-            &*self.run.buffers,
+            self.0.owner.policies().scans().partitions(),
+            &*self.0.run.buffers,
         ))
         .slots(entry.subgraph_nodes)
             != SlotAvailability::Vacant
@@ -222,16 +215,12 @@ where
         let keyed_slot = OnceCell::new();
         let keyed_reader = self.pull_ready(entry.entry_id, entry.keyed_source, &keyed_slot)?;
         let mut filter = <Partitions<O> as PartitionBindingServicePort>::Filter::from((
-            self.owner.policies().scans().partitions(),
-            FrameLoan(&mut *self.run.buffers),
-        ));
-        let filtered = PartitionFilterServicePort::restrict_source(
-            &mut filter,
-            &entry,
+            self.0.owner.policies().scans().partitions(),
+            FrameLoan(&mut *self.0.run.buffers),
             &keyed_reader,
-            keys,
-            policy,
-        )?;
+        ));
+        let filtered =
+            PartitionFilterServicePort::restrict_source(&mut filter, &entry, keys, policy)?;
         drop(filter);
         let filtered_source = match filtered {
             NodeTable::Absent => {
@@ -240,11 +229,12 @@ where
             }
             NodeTable::Materialized(table) => table,
             NodeTable::Empty => {
-                Eval::Session::from((self.evaluator, FrameLoan(&mut *self.run.buffers))).install(
-                    entry.entry_id,
-                    Publication(NodeTable::Empty),
-                    StepScope::PerFile,
-                );
+                Eval::Session::from((self.0.evaluator, FrameLoan(&mut *self.0.run.buffers)))
+                    .install(
+                        entry.entry_id,
+                        Publication(NodeTable::Empty),
+                        StepScope::PerFile,
+                    );
                 self.count_run(entry.entry_id);
                 probe.phase = Some(PairProbePhase::RunSubgraph {
                     target_id,
@@ -254,19 +244,19 @@ where
             }
         };
         let built_table = self.run_partition_entry_select(&entry, &filtered_source);
-        self.run.buffers.store.release(filtered_source);
+        self.0.run.buffers.store.release(filtered_source);
         let installed = match built_table? {
             None => NodeTable::Empty,
             Some(table) => {
-                if usize::from(self.run.buffers.store.read(&table).rows()) == 0 {
-                    self.run.buffers.store.release(table);
+                if usize::from(self.0.run.buffers.store.read(&table).rows()) == 0 {
+                    self.0.run.buffers.store.release(table);
                     NodeTable::Empty
                 } else {
                     NodeTable::Materialized(TableHandle::Owned(table))
                 }
             }
         };
-        Eval::Session::from((self.evaluator, FrameLoan(&mut *self.run.buffers))).install(
+        Eval::Session::from((self.0.evaluator, FrameLoan(&mut *self.0.run.buffers))).install(
             entry.entry_id,
             Publication(installed),
             StepScope::PerFile,
@@ -299,12 +289,12 @@ where
                         continue;
                     }
                     let key_rows = RowCount::from(keys.len());
-                    let partitions = self.owner.policies().scans().partitions();
-                    let program = self.run.program;
-                    let phase = self.run.inputs.phase();
+                    let partitions = self.0.owner.policies().scans().partitions();
+                    let program = self.0.run.program;
+                    let phase = self.0.run.inputs.phase();
                     let ProbePlan::Keyed(target) = <Keyed<O> as KeyedServicePort>::Probe::from((
-                        self.owner.policies().scans().keyed(),
-                        &*self.run.buffers,
+                        self.0.owner.policies().scans().keyed(),
+                        &*self.0.run.buffers,
                         partitions,
                     ))
                     .pair_probe_target(program, &phase, target_id, target_col, key_rows)?
@@ -312,7 +302,7 @@ where
                         let partition =
                             <Partitions<O> as PartitionBindingServicePort>::Probe::from((
                                 partitions,
-                                &*self.run.buffers,
+                                &*self.0.run.buffers,
                             ))
                             .lookup(program, &phase, target_id, target_col, key_rows);
                         if let PartitionLookup::Ready(entry) = partition {
@@ -359,17 +349,17 @@ where
                     target_id,
                     subgraph_nodes,
                 }) => {
-                    let buffers = &mut *self.run.buffers;
+                    let buffers = &mut *self.0.run.buffers;
                     let owned = match NodeTable::from((&*buffers, target_id)) {
                         NodeTable::Materialized(tbl) => Some(tbl),
                         NodeTable::Empty => {
                             let shape = &<&BoundNode>::try_from((
-                                self.run.program,
+                                self.0.run.program,
                                 NodeAddress::from(target_id),
                             ))?
                             .shape;
                             Some(
-                                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.owner.policies().restricted(), self.owner, buffers, &[]))
+                                <<O::Policies as StepPoliciesServicePort>::Restricted as RestrictedBindingServicePort>::Session::from((self.0.owner.policies().restricted(), self.0.owner, buffers, &[]))
                                     .empty_table_of(target_id, shape)?,
                             )
                         }
@@ -410,15 +400,15 @@ where
             return Ok(PairProbeOutcome::Fallback);
         };
         if !matches!(
-            NodeRows::from((&*self.run.buffers, *partner_id)),
+            NodeRows::from((&*self.0.run.buffers, *partner_id)),
             NodeRows::Absent
         ) {
             return Ok(PairProbeOutcome::Fallback);
         }
         let ProbePlan::Keyed(eq_cols) = <Keyed<O> as KeyedServicePort>::Probe::from((
-            self.owner.policies().scans().keyed(),
-            &*self.run.buffers,
-            self.owner.policies().scans().partitions(),
+            self.0.owner.policies().scans().keyed(),
+            &*self.0.run.buffers,
+            self.0.owner.policies().scans().partitions(),
         ))
         .pair_equijoin_columns(&select.candidates, partner, &node.source_shapes) else {
             return Ok(PairProbeOutcome::Fallback);
@@ -426,15 +416,15 @@ where
         let Some(kept_table) = self.primary_table(node, kept_ord) else {
             return Ok(PairProbeOutcome::Fallback);
         };
-        let kept_rows = self.run.buffers.store.read(kept_table).rows();
+        let kept_rows = self.0.run.buffers.store.read(kept_table).rows();
         if <Keyed<O> as KeyedServicePort>::Probe::from((
-            self.owner.policies().scans().keyed(),
-            &*self.run.buffers,
-            self.owner.policies().scans().partitions(),
+            self.0.owner.policies().scans().keyed(),
+            &*self.0.run.buffers,
+            self.0.owner.policies().scans().partitions(),
         ))
         .pair_probe_eligibility(
-            self.run.program,
-            &self.run.inputs.phase(),
+            self.0.run.program,
+            &self.0.run.inputs.phase(),
             *partner_id,
             eq_cols.partner,
             kept_rows,
@@ -442,7 +432,7 @@ where
         {
             return Ok(PairProbeOutcome::Fallback);
         }
-        let keys = self.run.buffers.store.each_key(kept_table, eq_cols.kept);
+        let keys = self.0.run.buffers.store.each_key(kept_table, eq_cols.kept);
         let probe = state.pair_probe.insert(Box::new(PairProbeState {
             phase: Some(PairProbePhase::Descend {
                 target_id: *partner_id,
@@ -465,20 +455,23 @@ where
         node: &'r BoundNode,
         select: &Selection,
         partner: SourceOrdinal,
-        kept: &Store::Reader<'r>,
         state: &mut KernelState<'r, Store, I::Start>,
     ) -> Result<PairPartner<'r, Store>, OperatorFault> {
-        let kept_ord = self.order.kept_ordinal(partner);
-        let owner = self.run.node;
+        let kept_ord = self.0.order.kept_ordinal(partner);
+        let owner = self.0.run.node;
         let condition = &select.condition;
-        let partner_slot = &self.run.frame_slots[1];
+        let partner_slot = &self.0.run.frame_slots[1];
         let native = if state.pair_probe.is_none() {
-            Native::Probe::from((self.native, &mut *self.run)).partner(
-                condition.into(),
-                partner,
-                kept,
-                partner_slot,
-            )?
+            let kept = self
+                .0
+                .run
+                .primary_reader
+                .take()
+                .ok_or(OperatorFault::MissingInput)?;
+            let probed = Native::PartnerProbe::from((self.0.native, &mut *self.0.run, &kept))
+                .partner(condition.into(), partner, partner_slot);
+            self.0.run.primary_reader = Some(kept);
+            probed?
         } else {
             NativePartner::Declined
         };
@@ -490,13 +483,13 @@ where
                 });
             }
             NativePartner::Empty => {
-                self.run.output = NodeTable::Empty;
+                self.0.run.output = NodeTable::Empty;
                 return Ok(PairPartner::Suspend(KernelProgress::Done));
             }
             NativePartner::Declined => {}
         }
         let bucket = if state.pair_probe.is_none() {
-            Native::Probe::from((self.native, &mut *self.run)).select_bucket(
+            Native::Probe::from((self.0.native, &mut *self.0.run)).select_bucket(
                 partner,
                 condition.into(),
                 partner_slot,
@@ -512,7 +505,7 @@ where
                 });
             }
             BucketedScan::Empty => {
-                self.run.output = NodeTable::Empty;
+                self.0.run.output = NodeTable::Empty;
                 return Ok(PairPartner::Suspend(KernelProgress::Done));
             }
             BucketedScan::Declined => {}
@@ -521,7 +514,7 @@ where
             || matches!(
                 node.producers.get(usize::from(partner)),
                 Some(Producer::Node(partner_id))
-                    if self.run
+                    if self.0.run
                         .program
                         .as_ref()
                         .nodes
@@ -542,9 +535,9 @@ where
             }
             PairProbeOutcome::Restricted(restricted) => {
                 let table = partner_slot.get_or_init(|| restricted);
-                self.run.buffers.scratch.temporaries.push(table.clone());
+                self.0.run.buffers.scratch.temporaries.push(table.clone());
                 Ok(PairPartner::Ready {
-                    reader: self.run.buffers.store.read(table),
+                    reader: self.0.run.buffers.store.read(table),
                     bucket: None,
                 })
             }

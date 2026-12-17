@@ -183,7 +183,7 @@ impl<S: StepSnapshotServicePort, P: PrefixSnapshotServicePort, I: Instruments> S
                     },
                     partition_subgraphs,
                     prefix,
-                    compile_cache: None,
+                    compile_scope: None,
                 };
                 Ok(RestoredGraph(graph, ()).into())
             },

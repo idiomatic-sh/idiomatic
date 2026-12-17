@@ -5,9 +5,7 @@ use crate::kernels::concepts::subtree_signatures::interface::{
 };
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::paired_columns::interface::{
-    PairIo, PairedColumnsServicePort,
-};
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::{
     DeclaredFieldIndex, DeclaredFieldIndices, ExtendedFields,
 };
@@ -240,12 +238,7 @@ where
     ) -> Result<(), OperatorFault> {
         self.recorder()
             .measure(concat!(module_path!(), stringify!(::run)).into(), || {
-                let PairIo {
-                    left: input,
-                    right: edges,
-                    related: [nodes, leaves],
-                    writer: out,
-                } = self.active_pair();
+                let (input, edges, [nodes, leaves], out) = self.active_pair();
                 let [source_shape, edges_shape, nodes_shape, leaves_shape, ..] = shapes else {
                     return Err(OperatorFault::MissingInput);
                 };

@@ -2,7 +2,7 @@
 use super::interface::{GraphReadBindingServicePort, GraphReaderServicePort};
 use super::schema::GraphColumn;
 use super::types::{GraphBuffers, GraphInput, GraphKeys, GraphRequest};
-use crate::kernels::concepts::columns::schema::OpenedColumns;
+use crate::kernels::concepts::columns::schema::BoundCursors;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
 
 use instrumentation::Instruments;
@@ -105,11 +105,38 @@ impl<'r, I: Instruments, T: TableColumnsServicePort> GraphReaderServicePort
             {
                 return Err(TableError::TooManyRows);
             }
-            let mut opened = OpenedColumns::default();
+            let mut inline = [
+                origin,
+                destination,
+                origin,
+                origin,
+                origin,
+                origin,
+                origin,
+                origin,
+            ];
+            let mut overflow = Vec::new();
+            let total = 2 + positions.len();
+            let all_columns = if let Some(prefix) = inline.get_mut(..total) {
+                if let Some(tail) = prefix.get_mut(2..) {
+                    tail.copy_from_slice(positions);
+                }
+                &*prefix
+            } else {
+                overflow.reserve_exact(total);
+                overflow.push(origin);
+                overflow.push(destination);
+                overflow.extend_from_slice(positions);
+                overflow.as_slice()
+            };
+            let bound = source.bind_columns(all_columns);
+            let [origin_cursor, destination_cursor, rest @ ..] = bound.as_ref() else {
+                return Err(TableError::ShapesDiffer);
+            };
             Ok(GraphInput {
-                origin: source.open_column(&mut opened, origin),
-                destination: source.open_column(&mut opened, destination),
-                keys: GraphKeys::from(source.bind_columns(&mut opened, positions)),
+                origin: *origin_cursor,
+                destination: *destination_cursor,
+                keys: GraphKeys::from(BoundCursors::from(rest)),
                 endpoints,
             })
         })

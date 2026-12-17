@@ -10,20 +10,25 @@ use crate::file_run::interface::FileSessionServicePort as _;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
-use crate::kernel_prepare::types::PreparedStep;
+use crate::kernel_prepare::types::{CompileScopeId, PreparedStep};
 use crate::kernels::concepts::axis::schema::AxisPlan;
-use crate::kernels::concepts::execute::interface::ExecuteSessionServicePort as _;
-use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
+use crate::kernels::concepts::execute::interface::{
+    ExecuteServicePort, ExecuteSessionServicePort as _,
+};
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::kernel_projection::interface::KernelProjectionServicePort as _;
+use crate::kernels::concepts::kernel_projection::interface::{
+    KernelProjectionServicePort, KernelProjectionSessionServicePort as _,
+};
 use crate::kernels::concepts::keyed::schema::{SelectProbe, SelectedKey};
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
-use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
+use crate::kernels::concepts::ordered_sets_binding::interface::{
+    OrderedAlignedSetsServicePort as _, OrderedSetsBindingServicePort,
+};
 use crate::kernels::concepts::recipe::interface::RecipeServicePort;
 use crate::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use crate::kernels::concepts::selection_paths::interface::SelectionPathsServicePort;
+use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
 use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
@@ -37,6 +42,7 @@ use crate::operator_catalog::concepts::operator_bindings;
 use crate::operator_catalog::concepts::ordered_dfs_kernel::interface::OrderedDfsKernelServicePort;
 use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::errors::OperatorFault;
+use crate::operator_catalog::types::AsOfArguments;
 use crate::operator_catalog::types::OperatorCall;
 use crate::operator_catalog::types::OperatorName;
 use crate::operator_catalog::types::ProjectArguments;
@@ -44,6 +50,7 @@ use crate::operator_catalog::types::UnionArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use crate::prepare::interface::PrepareServicePort as _;
+use crate::prepare::types::BoundNode;
 use crate::prepare::types::LogicalProgram;
 use crate::prepare::types::PlanInput;
 use crate::prepare::types::PlanInputList;
@@ -72,7 +79,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::cell::OnceCell;
 use std::ops::Index;
 use std::ptr;
@@ -170,6 +177,14 @@ impl<K: KernelsServicePort<Store>> OperatorShapeServicePort<OperatorCall> for Pr
     }
 }
 impl<K: KernelsServicePort<Store>> KernelPrepareServicePort for ProjectOverride<K> {
+    fn begin_compile_scope(&self) -> CompileScopeId {
+        self.primary.begin_compile_scope()
+    }
+
+    fn end_compile_scope(&self, scope: CompileScopeId) {
+        self.primary.end_compile_scope(scope);
+    }
+
     fn prepare(
         &self,
         program: &PreparedProgram,
@@ -547,20 +562,27 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
                 output: NodeTable::Absent,
             };
             let result = if let OperatorCall::AsOf(args) = &node.call {
-                crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut run)
-                    .ordered_sets()
-                    .as_of(node, args, &left.reader(), &right.reader())
+                run_as_of(
+                    &kernels,
+                    &mut run,
+                    node,
+                    args,
+                    &left.reader(),
+                    &right.reader(),
+                )
             } else {
                 let OperatorCall::OrderedDfs(_) = &node.call else {
                     panic!("unexpected paired operation")
                 };
-                crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut run)
-                    .standard(Some(&left.reader()), [Some(right.reader()), None, None])
-                    .run_standard(
-                        AxisPlan::Empty,
-                        node,
-                        node.binding.as_deref().expect("prepared ordered walk"),
-                    )
+                run_standard(
+                    &kernels,
+                    &mut run,
+                    Some(&left.reader()),
+                    [Some(right.reader()), None, None],
+                    AxisPlan::Empty,
+                    node,
+                    node.binding.as_deref().expect("prepared ordered walk"),
+                )
             };
             assert_eq!(result, Err(expected));
             assert!(matches!(run.output, NodeTable::Absent));
@@ -571,6 +593,62 @@ fn paired_services_reject_missing_shapes_and_unprepared_outputs() {
             assert_eq!(points[point].outcomes["Failed"], 1);
         }
     }
+}
+
+fn run_as_of<'a, W, D, S, P, R>(
+    worker: &W,
+    frame: &mut Evaluation<'_, D, S, P, R>,
+    node: &BoundNode,
+    args: &AsOfArguments,
+    left: &S::Reader<'a>,
+    right: &S::Reader<'a>,
+) -> Result<(), OperatorFault>
+where
+    W: OrderedSetsBindingServicePort,
+    S: WorkerTablesServicePort + 'a,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    W::AlignedSession::from((worker.set_policy(), (frame, left, right))).as_of(node, args)
+}
+
+fn run_standard<W, D, S, P, R>(
+    worker: &W,
+    frame: &mut Evaluation<'_, D, S, P, R>,
+    primary: Option<&S::Reader<'_>>,
+    extras: [Option<S::Reader<'_>>; 3],
+    axis_plan: AxisPlan,
+    node: &BoundNode,
+    step: &PreparedStep,
+) -> Result<(), OperatorFault>
+where
+    W: WorkerPoliciesServicePort,
+    S: WorkerTablesServicePort,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
+    <<W::Policies as StepPoliciesServicePort>::Standard as ExecuteServicePort>::Session::from((
+        worker.policies().standard_dispatch().step_policy(),
+        worker.policies(),
+        frame,
+        primary,
+        extras,
+    ))
+    .run_standard(axis_plan, node, step)
+}
+
+fn run_restricted_select<E, S>(
+    execution: &mut E,
+    probe: SelectProbe<'_, S>,
+    readers: &[S::Reader<'_>],
+    handles: &[OnceCell<S::Table>],
+) -> Result<Option<S::Table>, OperatorFault>
+where
+    S: WorkerTablesServicePort,
+    E: KernelProjectionServicePort<S>,
+{
+    E::Session::from((execution.projection_policy(), readers))
+        .finish_restricted_select(probe, handles)
 }
 
 fn check<'scope, 'frame>(
@@ -748,7 +826,7 @@ fn restricted_select_recycles_its_gather_on_preparation_error() {
     let (result, calls) = {
         let mut execution =
             super::concepts::kernel_execution::interface_test::open(&owner, &mut frame);
-        let result = execution.finish_restricted_select(probe, &[reader], &[OnceCell::new()]);
+        let result = run_restricted_select(&mut execution, probe, &[reader], &[OnceCell::new()]);
         // The failed loan must still belong to the worker selected by the caller.
         assert!(ptr::eq(execution.worker(), &raw const owner));
         (result, PORTS.take().expect("traced gather"))

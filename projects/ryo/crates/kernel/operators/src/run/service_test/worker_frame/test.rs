@@ -291,7 +291,7 @@ impl<S: Tables, F: FrameOwnerServicePort<Store = S>> WorkerFrameServicePort<S> f
         self.0.counts()
     }
 
-    fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
+    fn rows(&self, node: PlanNodeId) -> NodeRows<S::Reader<'_>> {
         self.0.rows(node)
     }
 

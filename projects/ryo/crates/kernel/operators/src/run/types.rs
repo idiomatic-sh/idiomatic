@@ -93,13 +93,13 @@ impl From<StepCount> for u64 {
 }
 
 /// A node's rows in a file's buffers.
-pub enum NodeRows<'b, S: WorkerTablesServicePort + 'b> {
+pub enum NodeRows<R> {
     /// The node was not run in this file, or its rows were released.
     Absent,
     /// The node was determined to have no rows.
     Empty,
     /// The node was run and its rows are held.
-    Materialized(S::Reader<'b>),
+    Materialized(R),
 }
 
 /// Ownership state of a worker result table.

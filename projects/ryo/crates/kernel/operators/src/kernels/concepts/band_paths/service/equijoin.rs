@@ -47,7 +47,7 @@ fn local_rows(index: &LocalHashIndex, key: Option<BandKey>) -> Option<&[RowNumbe
 }
 
 impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
-    BandAttempt<'_, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
+    BandAttempt<&BandInputs<'scan, 'read, 'cols, S, P>, &mut BandOutput<E, F>>
 where
     S: TableRead + 'cols,
     P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
@@ -218,23 +218,39 @@ where
             stop: sides.stop,
             order,
         };
-        self.execute_equijoin_plan(plan)
+        BandAttempt::from(((self.read, plan), self.write)).execute_equijoin_plan()
     }
+}
+
+impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
+    BandAttempt<
+        (
+            &BandInputs<'scan, 'read, 'cols, S, P>,
+            &EquijoinPlan<'_, S::Cursor<'cols>>,
+        ),
+        &mut BandOutput<E, F>,
+    >
+where
+    S: TableRead + 'cols,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
+{
     /// Evaluate partner/cross checks and emit (or buffer) one matched `(driver, partner)` pair.
     fn accept_partner_row(
         self,
-        plan: &EquijoinPlan<'_, S::Cursor<'cols>>,
         cur: &mut [RowNumber; 2],
         p_row: RowNumber,
         matched_pairs: &mut Vec<MatchedPair>,
     ) -> Result<PartnerStep, OperatorFault> {
+        let (inputs, plan) = self.read;
         super::set_side(cur, plan.partner_side, p_row);
         if (!plan.partner_checks.is_empty()
-            && self.read.compiler.predicate()(&plan.partner_checks, &mut self.write.eval)
+            && inputs.compiler.predicate()(&plan.partner_checks, &mut self.write.eval)
                 .evaluate(cur)?
                 != FlatVerdict::Holds)
             || (!plan.cross_checks.is_empty()
-                && self.read.compiler.predicate()(&plan.cross_checks, &mut self.write.eval)
+                && inputs.compiler.predicate()(&plan.cross_checks, &mut self.write.eval)
                     .evaluate(cur)?
                     != FlatVerdict::Holds)
         {
@@ -253,15 +269,121 @@ where
             PartnerStep::Continue
         })
     }
+    /// Walk `p_rows` for one driver row, honoring `bitmap` and `StopOnFirst` short-circuiting.
+    fn emit_partner_slice(
+        self,
+        d_row: RowNumber,
+        p_rows: &[RowNumber],
+        bitmap: Option<&RowBitmap>,
+        state: &mut DriverRunState,
+    ) -> Result<(), OperatorFault> {
+        let (inputs, plan) = self.read;
+        if p_rows.is_empty() {
+            return Ok(());
+        }
+        super::set_side(&mut state.cur, plan.driver_side, d_row);
+        for &p_row in p_rows {
+            if let Some(mask) = bitmap
+                && bitmap_contains(mask, p_row) == RowPresence::Absent
+            {
+                continue;
+            }
+            if BandAttempt::from(((inputs, plan), &mut *self.write)).accept_partner_row(
+                &mut state.cur,
+                p_row,
+                &mut state.matched_pairs,
+            )? == PartnerStep::Stop
+            {
+                break;
+            }
+        }
+        Ok(())
+    }
+    /// Collect surviving driver rows before building the local hash index for `ScanPartner`.
+    fn collect_scan_driver_rows(
+        self,
+        driver_prefiltered: Option<Vec<RowNumber>>,
+    ) -> Result<Vec<RowNumber>, OperatorFault> {
+        let (inputs, plan) = self.read;
+        let driver = BandAttempt::from((inputs, &mut *self.write)).source(plan.driver_side)?;
+        if let Some(filtered) = driver_prefiltered {
+            return Ok(filtered);
+        }
+        let rows = RowNumbers::try_from(driver.rows())?;
+        if plan.driver_checks.is_empty() {
+            return Ok(rows.collect());
+        }
+        let mut cur = [RowNumber::from(0); 2];
+        let mut kept = Vec::new();
+        let mut predicate = inputs.compiler.predicate()(&plan.driver_checks, &mut self.write.eval);
+        for row in rows {
+            super::set_side(&mut cur, plan.driver_side, row);
+            if predicate.evaluate(&cur)? == FlatVerdict::Holds {
+                kept.push(row);
+            }
+        }
+        Ok(kept)
+    }
+}
+
+impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
+    BandAttempt<
+        (
+            &BandInputs<'scan, 'read, 'cols, S, P>,
+            &EquijoinPlan<'_, S::Cursor<'cols>>,
+            &[&S::Cursor<'_>],
+        ),
+        &mut BandOutput<E, F>,
+    >
+where
+    S: TableRead + 'cols,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
+{
+    /// Stream partner rows against `driver_index` until exhausted or `ScanStep::Done`.
+    fn stream_scan_partner_rows(
+        self,
+        partner_filtered: Option<Vec<RowNumber>>,
+        driver_index: &LocalHashIndex,
+        state: &mut ScanPartnerState,
+    ) -> Result<(), OperatorFault> {
+        let (inputs, plan, partner_cols) = self.read;
+        let mut run = |write: &mut BandOutput<E, F>, p_row| {
+            BandAttempt::from(((inputs, plan, partner_cols), write)).probe_streamed_partner_row(
+                driver_index,
+                p_row,
+                state,
+            )
+        };
+        if let Some(p_rows) = partner_filtered {
+            for p_row in p_rows {
+                if run(self.write, p_row)? == ScanStep::Done {
+                    break;
+                }
+            }
+        } else {
+            let rows = RowNumbers::try_from(
+                BandAttempt::from((inputs, &mut *self.write))
+                    .source(plan.partner_side)?
+                    .rows(),
+            )?;
+            for p_row in rows {
+                if run(self.write, p_row)? == ScanStep::Done {
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
     /// Probe `driver_index` for one streamed `partner` row `p_row` and record accepted matches.
     fn probe_streamed_partner_row(
         self,
-        plan: &EquijoinPlan<'_, S::Cursor<'cols>>,
         driver_index: &LocalHashIndex,
-        partner_cols: &[&S::Cursor<'_>],
         p_row: RowNumber,
         state: &mut ScanPartnerState,
     ) -> Result<ScanStep, OperatorFault> {
+        let (inputs, plan, partner_cols) = self.read;
         let Some(key) = super::hash_words(partner_cols.iter().map(|column| column.at(p_row)), None)
         else {
             return Ok(ScanStep::Continue);
@@ -271,7 +393,7 @@ where
         };
         super::set_side(&mut state.cur, plan.partner_side, p_row);
         if !plan.partner_checks.is_empty()
-            && self.read.compiler.predicate()(&plan.partner_checks, &mut self.write.eval)
+            && inputs.compiler.predicate()(&plan.partner_checks, &mut self.write.eval)
                 .evaluate(&state.cur)?
                 != FlatVerdict::Holds
         {
@@ -290,7 +412,7 @@ where
             };
             super::set_side(&mut state.cur, plan.driver_side, d_row);
             if !plan.cross_checks.is_empty()
-                && self.read.compiler.predicate()(&plan.cross_checks, &mut self.write.eval)
+                && inputs.compiler.predicate()(&plan.cross_checks, &mut self.write.eval)
                     .evaluate(&state.cur)?
                     != FlatVerdict::Holds
             {
@@ -322,143 +444,37 @@ where
         }
         Ok(ScanStep::Continue)
     }
-    /// Build a tiny `LocalHashIndex` on the surviving driver rows and stream-scan `partner` in
-    /// ascending `RowNumber` order, preserving exact `Exhaustive` `(left, right)` and `StopOnFirst`
-    /// ascending-driver + earliest-partner semantics while skipping `NULL` keys.
-    fn execute_scan_partner(
-        self,
-        mut plan: EquijoinPlan<'_, S::Cursor<'cols>>,
-        driver_cols: &[&S::Cursor<'_>],
-        partner_cols: &[&S::Cursor<'_>],
-        partner_filtered: Option<Vec<RowNumber>>,
-    ) -> Result<(), OperatorFault> {
-        let driver = self.source(plan.driver_side)?;
-        let kept_rows = if let Some(filtered) = plan.driver_prefiltered.take() {
-            filtered
-        } else {
-            let rows = RowNumbers::try_from(driver.rows())?;
-            if plan.driver_checks.is_empty() {
-                rows.collect()
-            } else {
-                let mut cur = [RowNumber::from(0); 2];
-                let mut kept = Vec::new();
-                let mut predicate =
-                    self.read.compiler.predicate()(&plan.driver_checks, &mut self.write.eval);
-                for row in rows {
-                    super::set_side(&mut cur, plan.driver_side, row);
-                    if predicate.evaluate(&cur)? == FlatVerdict::Holds {
-                        kept.push(row);
-                    }
-                }
-                kept
-            }
-        };
-        if kept_rows.is_empty() {
-            return Ok(());
-        }
-        let driver_index = super::build_local_index(kept_rows.iter().map(|&row| {
-            super::hash_words(driver_cols.iter().map(|column| column.at(row)), None)
-                .map(|key| LocalEntry { key, row })
-        }));
-        if driver_index.rows.is_empty() {
-            return Ok(());
-        }
-        let mut state = ScanPartnerState {
-            matched: if plan.stop == ProbeStop::StopOnFirst {
-                vec![DriverMatch::Unmatched; driver_index.rows.len()]
-            } else {
-                Vec::new()
-            },
-            remaining: Count::from(driver_index.rows.len()),
-            matched_pairs: Vec::new(),
-            semi_pairs: Vec::new(),
-            cur: [RowNumber::from(0); 2],
-        };
-        if let Some(p_rows) = partner_filtered {
-            for p_row in p_rows {
-                if BandAttempt::from((self.read, &mut *self.write)).probe_streamed_partner_row(
-                    &plan,
-                    &driver_index,
-                    partner_cols,
-                    p_row,
-                    &mut state,
-                )? == ScanStep::Done
-                {
-                    break;
-                }
-            }
-        } else {
-            for p_row in RowNumbers::try_from(self.source(plan.partner_side)?.rows())? {
-                if BandAttempt::from((self.read, &mut *self.write)).probe_streamed_partner_row(
-                    &plan,
-                    &driver_index,
-                    partner_cols,
-                    p_row,
-                    &mut state,
-                )? == ScanStep::Done
-                {
-                    break;
-                }
-            }
-        }
-        drop(driver_index);
-        if plan.stop == ProbeStop::StopOnFirst {
-            state.semi_pairs.sort_unstable_by_key(|pair| pair.driver);
-            for pair in state.semi_pairs {
-                (self.write.emit)([pair.left, pair.right], &mut self.write.eval)?;
-            }
-            Ok(())
-        } else {
-            self.emit_reordered_pairs(state.matched_pairs)
-        }
-    }
-    /// Walk `p_rows` for one driver row, honoring `bitmap` and `StopOnFirst` short-circuiting.
-    fn emit_partner_slice(
-        self,
-        plan: &EquijoinPlan<'_, S::Cursor<'cols>>,
-        d_row: RowNumber,
-        p_rows: &[RowNumber],
-        bitmap: Option<&RowBitmap>,
-        state: &mut DriverRunState,
-    ) -> Result<(), OperatorFault> {
-        if p_rows.is_empty() {
-            return Ok(());
-        }
-        super::set_side(&mut state.cur, plan.driver_side, d_row);
-        for &p_row in p_rows {
-            if let Some(mask) = bitmap
-                && bitmap_contains(mask, p_row) == RowPresence::Absent
-            {
-                continue;
-            }
-            if BandAttempt::from((self.read, &mut *self.write)).accept_partner_row(
-                plan,
-                &mut state.cur,
-                p_row,
-                &mut state.matched_pairs,
-            )? == PartnerStep::Stop
-            {
-                break;
-            }
-        }
-        Ok(())
-    }
+}
+
+impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
+    BandAttempt<
+        (
+            &BandInputs<'scan, 'read, 'cols, S, P>,
+            &EquijoinPlan<'_, S::Cursor<'cols>>,
+            S::Cursor<'_>,
+        ),
+        &mut BandOutput<E, F>,
+    >
+where
+    S: TableRead + 'cols,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
+{
     /// Evaluate one driver row against `plan.probe`, emitting or buffering all accepted matches.
     fn visit_equijoin_driver(
         self,
-        plan: &EquijoinPlan<'_, S::Cursor<'cols>>,
-        driving_key: S::Cursor<'_>,
         step: DriverStep,
         match_buf: &mut Vec<RowNumber>,
         state: &mut DriverRunState,
     ) -> Result<(), OperatorFault> {
+        let (inputs, plan, driving_key) = self.read;
         let d_row = step.row;
         if step.filter == DriverFilter::CheckDriver && !plan.driver_checks.is_empty() {
             super::set_side(&mut state.cur, plan.driver_side, d_row);
-            if self.read.compiler.predicate()(&plan.driver_checks, &mut self.write.eval)
-                .evaluate(&state.cur)?
-                != FlatVerdict::Holds
-            {
+            let verdict = inputs.compiler.predicate()(&plan.driver_checks, &mut self.write.eval)
+                .evaluate(&state.cur)?;
+            if verdict != FlatVerdict::Holds {
                 return Ok(());
             }
         }
@@ -475,8 +491,7 @@ where
                 }
                 super::set_side(&mut state.cur, plan.driver_side, d_row);
                 let mut accept = |row| {
-                    BandAttempt::from((self.read, &mut *self.write)).accept_partner_row(
-                        plan,
+                    BandAttempt::from(((inputs, plan), &mut *self.write)).accept_partner_row(
                         &mut state.cur,
                         row,
                         &mut state.matched_pairs,
@@ -518,7 +533,8 @@ where
                 if u64::from(key) == u64::MAX {
                     return Ok(());
                 }
-                let partner = self.source(plan.partner_side)?;
+                let partner =
+                    BandAttempt::from((inputs, &mut *self.write)).source(plan.partner_side)?;
                 match mode {
                     TableProbeMode::BorrowRows => (
                         TableRead::rows_of(partner, *partner_col, key).0,
@@ -550,35 +566,119 @@ where
             }
             PartnerProbe::ScanPartner { .. } => return Ok(()),
         };
-        self.emit_partner_slice(plan, d_row, p_rows, bitmap, state)
+        BandAttempt::from(((inputs, plan), self.write))
+            .emit_partner_slice(d_row, p_rows, bitmap, state)
     }
-    /// Drive the chosen `EquijoinPlan` and restore `(lhs, rhs)` encounter order when reversed.
-    fn execute_equijoin_plan(
-        self,
-        plan: EquijoinPlan<'_, S::Cursor<'cols>>,
-    ) -> Result<(), OperatorFault> {
-        if let PartnerProbe::ScanPartner {
+}
+
+impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
+    BandAttempt<
+        (
+            &BandInputs<'scan, 'read, 'cols, S, P>,
+            EquijoinPlan<'_, S::Cursor<'cols>>,
+        ),
+        &mut BandOutput<E, F>,
+    >
+where
+    S: TableRead + 'cols,
+    P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,
+    E: FnMut(&Scalar, &[RowNumber]) -> Result<ScalarCell, OperatorFault> + 'scan,
+    F: FnMut([RowNumber; 2], &mut E) -> Result<(), OperatorFault> + 'scan,
+{
+    /// Build a tiny `LocalHashIndex` on the surviving driver rows and stream-scan `partner` in
+    /// ascending `RowNumber` order, preserving exact `Exhaustive` `(left, right)` and `StopOnFirst`
+    /// ascending-driver + earliest-partner semantics while skipping `NULL` keys.
+    fn execute_scan_partner(self) -> Result<(), OperatorFault> {
+        let (
+            inputs,
+            EquijoinPlan {
+                driver_side,
+                partner_side,
+                driving_col,
+                driver_checks,
+                partner_checks,
+                cross_checks,
+                driver_prefiltered,
+                probe,
+                stop,
+                order,
+            },
+        ) = self.read;
+        let PartnerProbe::ScanPartner {
             driver_cols,
             partner_cols,
-            filtered,
-        } = plan.probe
-        {
-            let scan_plan = EquijoinPlan {
-                probe: PartnerProbe::TableIndex {
-                    partner_col: plan.driving_col,
-                    bitmap: None,
-                    mode: TableProbeMode::BorrowRows,
-                },
-                ..plan
-            };
-            return self.execute_scan_partner(scan_plan, &driver_cols, &partner_cols, filtered);
+            filtered: partner_filtered,
+        } = probe
+        else {
+            return Ok(());
+        };
+        let scan_plan = EquijoinPlan {
+            driver_side,
+            partner_side,
+            driving_col,
+            driver_checks,
+            partner_checks,
+            cross_checks,
+            driver_prefiltered: None,
+            probe: PartnerProbe::TableIndex {
+                partner_col: driving_col,
+                bitmap: None,
+                mode: TableProbeMode::BorrowRows,
+            },
+            stop,
+            order,
+        };
+        let kept_rows = BandAttempt::from(((inputs, &scan_plan), &mut *self.write))
+            .collect_scan_driver_rows(driver_prefiltered)?;
+        if kept_rows.is_empty() {
+            return Ok(());
         }
+        let driver_index = super::build_local_index(kept_rows.iter().map(|&row| {
+            super::hash_words(driver_cols.iter().map(|column| column.at(row)), None)
+                .map(|key| LocalEntry { key, row })
+        }));
+        if driver_index.rows.is_empty() {
+            return Ok(());
+        }
+        let mut state = ScanPartnerState {
+            matched: if scan_plan.stop == ProbeStop::StopOnFirst {
+                vec![DriverMatch::Unmatched; driver_index.rows.len()]
+            } else {
+                Vec::new()
+            },
+            remaining: Count::from(driver_index.rows.len()),
+            matched_pairs: Vec::new(),
+            semi_pairs: Vec::new(),
+            cur: [RowNumber::from(0); 2],
+        };
+        BandAttempt::from((
+            (inputs, &scan_plan, partner_cols.as_slice()),
+            &mut *self.write,
+        ))
+        .stream_scan_partner_rows(partner_filtered, &driver_index, &mut state)?;
+        drop(driver_index);
+        if scan_plan.stop == ProbeStop::StopOnFirst {
+            state.semi_pairs.sort_unstable_by_key(|pair| pair.driver);
+            for pair in state.semi_pairs {
+                (self.write.emit)([pair.left, pair.right], &mut self.write.eval)?;
+            }
+            Ok(())
+        } else {
+            BandAttempt::from((inputs, self.write)).emit_reordered_pairs(state.matched_pairs)
+        }
+    }
+    /// Drive the chosen `EquijoinPlan` and restore `(lhs, rhs)` encounter order when reversed.
+    fn execute_equijoin_plan(self) -> Result<(), OperatorFault> {
+        if matches!(self.read.1.probe, PartnerProbe::ScanPartner { .. }) {
+            return self.execute_scan_partner();
+        }
+        let (inputs, plan) = self.read;
         let driver_prefiltered = plan.driver_prefiltered;
         let plan = EquijoinPlan {
             driver_prefiltered: None,
             ..plan
         };
-        let driver = self.source(plan.driver_side)?;
+        let driver = BandAttempt::from((inputs, &mut *self.write)).source(plan.driver_side)?;
         let driving_key = driver.column(plan.driving_col);
         let mut match_buf: Vec<RowNumber> = Vec::new();
         let mut state = DriverRunState {
@@ -587,31 +687,29 @@ where
         };
         if let Some(filtered) = driver_prefiltered {
             for d_row in filtered {
-                BandAttempt::from((self.read, &mut *self.write)).visit_equijoin_driver(
-                    &plan,
-                    driving_key,
-                    DriverStep {
-                        row: d_row,
-                        filter: DriverFilter::AlreadyFiltered,
-                    },
-                    &mut match_buf,
-                    &mut state,
-                )?;
+                BandAttempt::from(((inputs, &plan, driving_key), &mut *self.write))
+                    .visit_equijoin_driver(
+                        DriverStep {
+                            row: d_row,
+                            filter: DriverFilter::AlreadyFiltered,
+                        },
+                        &mut match_buf,
+                        &mut state,
+                    )?;
             }
         } else {
             for d_row in RowNumbers::try_from(driver.rows())? {
-                BandAttempt::from((self.read, &mut *self.write)).visit_equijoin_driver(
-                    &plan,
-                    driving_key,
-                    DriverStep {
-                        row: d_row,
-                        filter: DriverFilter::CheckDriver,
-                    },
-                    &mut match_buf,
-                    &mut state,
-                )?;
+                BandAttempt::from(((inputs, &plan, driving_key), &mut *self.write))
+                    .visit_equijoin_driver(
+                        DriverStep {
+                            row: d_row,
+                            filter: DriverFilter::CheckDriver,
+                        },
+                        &mut match_buf,
+                        &mut state,
+                    )?;
             }
         }
-        self.emit_reordered_pairs(state.matched_pairs)
+        BandAttempt::from((inputs, self.write)).emit_reordered_pairs(state.matched_pairs)
     }
 }

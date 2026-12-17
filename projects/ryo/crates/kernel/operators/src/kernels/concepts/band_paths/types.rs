@@ -501,14 +501,14 @@ pub(super) struct BandOutput<E, F> {
 }
 
 /// A single probe can borrow both sides, but only one can publish at a time.
-pub(super) struct BandAttempt<'a, R, W> {
+pub(super) struct BandAttempt<R, W> {
     /// Opened inputs stay shared across probes.
-    pub(super) read: &'a R,
+    pub(super) read: R,
     /// Evaluation and publication are exclusive to this probe.
-    pub(super) write: &'a mut W,
+    pub(super) write: W,
 }
-impl<'a, R, W> From<(&'a R, &'a mut W)> for BandAttempt<'a, R, W> {
-    fn from(parts: (&'a R, &'a mut W)) -> Self {
+impl<R, W> From<(R, W)> for BandAttempt<R, W> {
+    fn from(parts: (R, W)) -> Self {
         Self {
             read: parts.0,
             write: parts.1,

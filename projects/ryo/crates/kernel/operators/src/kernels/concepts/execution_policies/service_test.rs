@@ -43,6 +43,7 @@ use crate::operator_catalog::types::AxisArguments;
 use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, PreparedProgram};
 use crate::prepare::types_test as prepared;
+use crate::run::concepts::native_keyed::interface::NativePartnerProbeServicePort;
 use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_probe::interface::NativeProbeServicePort;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
@@ -81,7 +82,7 @@ use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
 use crate::run::concepts::publication_session::interface::PublicationSessionServicePort as _;
 use crate::run::concepts::worker_output::interface::WorkerOutputServicePort;
 use crate::run::concepts::worker_output::types::WrittenTable;
-use crate::run::concepts::writers::interface::WritersServicePort;
+use crate::run::concepts::writers::interface::{WriterGatherServicePort, WritersServicePort};
 use crate::run::interface::RunServicePort as _;
 use crate::run::service_test::Calls;
 use crate::run::service_test::ScanRecorder;
@@ -117,6 +118,16 @@ impl NativeKeyedServicePort for EmptyNative {
         S: Tables + 'p,
         P: PlanInputsServicePort<S> + 'p,
         R: FileResourcesServicePort + 'p;
+    type PartnerProbe<'a, 'p, 'd, D, S, P, R>
+        = &'a Self
+    where
+        Self: 'a,
+        'p: 'a,
+        'd: 'a,
+        D: 'p,
+        S: Tables + 'p + 'd,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
 }
 impl<'a, 'p, D, S: Tables, P, R> From<(&'a EmptyNative, &'a mut Evaluation<'p, D, S, P, R>)>
     for &'a EmptyNative
@@ -125,12 +136,28 @@ impl<'a, 'p, D, S: Tables, P, R> From<(&'a EmptyNative, &'a mut Evaluation<'p, D
         native
     }
 }
-impl<S: Tables> NativeProbeServicePort<S> for &EmptyNative {
+impl<'a, 'p, 'd, D, S: Tables + 'd, P, R>
+    From<(
+        &'a EmptyNative,
+        &'a mut Evaluation<'p, D, S, P, R>,
+        &'a S::Reader<'d>,
+    )> for &'a EmptyNative
+{
+    fn from(
+        (native, _run, _driving): (
+            &'a EmptyNative,
+            &'a mut Evaluation<'p, D, S, P, R>,
+            &'a S::Reader<'d>,
+        ),
+    ) -> Self {
+        native
+    }
+}
+impl<S: Tables> NativePartnerProbeServicePort<S> for &EmptyNative {
     fn partner<'t>(
         self,
         _condition: BoundCondition<'_>,
         _partner: SourceOrdinal,
-        _driving: &S::Reader<'_>,
         _slot: &'t OnceCell<S::Table>,
     ) -> Result<NativePartner<S::Reader<'t>>, OperatorFault>
     where
@@ -138,6 +165,8 @@ impl<S: Tables> NativeProbeServicePort<S> for &EmptyNative {
     {
         Ok(NativePartner::Declined)
     }
+}
+impl<S: Tables> NativeProbeServicePort<S> for &EmptyNative {
     fn select_bucket<'t>(
         self,
         ordinal: SourceOrdinal,
@@ -693,6 +722,12 @@ impl<W: WritersServicePort> WritersServicePort for CountingOutputs<W> {
     where
         Self: 'a,
         S: Tables + 'a;
+    type Gather<'a, 'r, S>
+        = CountedOutput<W::Gather<'a, 'r, S>>
+    where
+        Self: 'a,
+        S: Tables + 'a + 'r,
+        'r: 'a;
     type Writer<'a, S>
         = CountedOutput<W::Writer<'a, S>>
     where
@@ -709,6 +744,24 @@ impl<'a, W: WritersServicePort, S: Tables>
     fn from((binding, frame): (&'a CountingOutputs<W>, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
         let _prior = binding.sessions.fetch_add(1, Ordering::Relaxed);
         Self(W::Session::from((&binding.inner, frame)))
+    }
+}
+impl<'a, 'r, W: WritersServicePort, S: Tables + 'r>
+    From<(
+        &'a CountingOutputs<W>,
+        FrameLoan<&'a mut FileBuffers<S>>,
+        &'a S::Reader<'r>,
+    )> for CountedOutput<W::Gather<'a, 'r, S>>
+{
+    fn from(
+        (binding, frame, reader): (
+            &'a CountingOutputs<W>,
+            FrameLoan<&'a mut FileBuffers<S>>,
+            &'a S::Reader<'r>,
+        ),
+    ) -> Self {
+        let _prior = binding.sessions.fetch_add(1, Ordering::Relaxed);
+        Self(W::Gather::from((&binding.inner, frame, reader)))
     }
 }
 impl<S: Tables, T: WriterSessionServicePort<S>> WriterSessionServicePort<S> for CountedOutput<T> {
@@ -729,28 +782,27 @@ impl<S: Tables, T: WriterSessionServicePort<S>> WriterSessionServicePort<S> for 
     fn ensure_output_slot(&mut self, writer: WriterSlot, shape: &Shape) -> PreparedShapeId {
         self.0.ensure_output_slot(writer, shape)
     }
+    fn prepared_shape(&self, node: PlanNodeId) -> Result<PreparedShapeId, OperatorFault> {
+        self.0.prepared_shape(node)
+    }
+}
+impl<S: Tables, T: WriterGatherServicePort<S>> WriterGatherServicePort<S> for CountedOutput<T> {
     fn gather_keys(
         &mut self,
         shape: &Shape,
-        read: &S::Reader<'_>,
         column: ColumnNumber,
         keys: S::DistinctKeys,
     ) -> Result<S::Table, OperatorFault> {
-        self.0.gather_keys(shape, read, column, keys)
+        self.0.gather_keys(shape, column, keys)
     }
     fn gather_keys_ordered(
         &mut self,
         shape: &Shape,
-        read: &S::Reader<'_>,
         column: ColumnNumber,
         keys: S::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<S::Table, OperatorFault> {
-        self.0
-            .gather_keys_ordered(shape, read, column, keys, policy)
-    }
-    fn prepared_shape(&self, node: PlanNodeId) -> Result<PreparedShapeId, OperatorFault> {
-        self.0.prepared_shape(node)
+        self.0.gather_keys_ordered(shape, column, keys, policy)
     }
 }
 impl<'a, W: WritersServicePort, S: Tables>
@@ -1347,6 +1399,37 @@ impl<B: OrderedSetsBindingServicePort> OrderedSetsBindingServicePort for TracePo
         'frame: 'scan,
         D: 'frame,
         S: Tables + 'frame,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type PairSession<'scan, 'frame, 'l, 'r, D, S, P, R>
+        = B::PairSession<'scan, 'frame, 'l, 'r, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'l: 'scan,
+        'r: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'l + 'r,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type AlignedSession<'scan, 'frame, 'a, D, S, P, R>
+        = B::AlignedSession<'scan, 'frame, 'a, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'a: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'a,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type AntiOwnedSession<'scan, 'frame, 'l, D, S, P, R>
+        = B::AntiOwnedSession<'scan, 'frame, 'l, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'l: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'l,
         P: PlanInputsServicePort<S> + 'frame,
         R: FileResourcesServicePort + 'frame;
     type UnionSession<'scan, 'frame, 'table, D, S, P, R>

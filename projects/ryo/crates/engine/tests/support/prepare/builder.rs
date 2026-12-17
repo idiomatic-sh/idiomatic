@@ -4,7 +4,7 @@ use super::graph;
 use instrumentation::Instruments;
 use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::kernel_prepare::interface::OperatorShapeServicePort;
-use ops::kernel_prepare::types::PreparedStep;
+use ops::kernel_prepare::types::{CompileScopeId, PreparedStep};
 use ops::kernels::concepts::recipe_binding::interface::RecipeBindingServicePort;
 use ops::prepare::concepts::demands;
 use ops::prepare::concepts::graph_binding;
@@ -42,6 +42,12 @@ impl<R: RecipeBindingServicePort> OperatorShapeServicePort<OperatorCall> for Rec
     }
 }
 impl<R: RecipeBindingServicePort> KernelPrepareServicePort for Recipes<R> {
+    fn begin_compile_scope(&self) -> CompileScopeId {
+        self.0.begin_compile_scope()
+    }
+    fn end_compile_scope(&self, scope: CompileScopeId) {
+        self.0.end_compile_scope(scope);
+    }
     fn prepare(
         &self,
         program: &PreparedProgram,

@@ -6,7 +6,9 @@ use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
 use crate::kernels::types::Evaluation;
 use crate::plan_inputs::interface::PlanInputsServicePort;
-use crate::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use crate::run::concepts::native_keyed::interface::{
+    NativeKeyedServicePort, NativePartnerProbeServicePort as _,
+};
 use crate::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use crate::run::concepts::native_keyed::service::Probe;
 use crate::run::concepts::native_keyed::service::ProbeQuery;
@@ -321,8 +323,9 @@ where
     let partner = OnceCell::new();
     let keys = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[0], &[0]]);
     let join = equal(0, 0, CellKind::Node);
-    let NativePartner::Matched(reader) = N::Probe::from((native, &mut run))
-        .partner((&join).into(), 0.into(), &keys.reader(), &partner)
+    let keys_reader = keys.reader();
+    let NativePartner::Matched(reader) = N::PartnerProbe::from((native, &mut run, &keys_reader))
+        .partner((&join).into(), 0.into(), &partner)
         .unwrap()
     else {
         panic!("both driving keys name the only element");

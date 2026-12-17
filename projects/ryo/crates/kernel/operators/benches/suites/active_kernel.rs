@@ -10,11 +10,11 @@ use op::compare::concepts::binding::interface::BindingServicePort;
 use op::compare::concepts::binding::schema::{BindingReply, SelectBindStep, SelectBinder};
 use op::compare::concepts::binding_words::interface::BindingWordsServicePort;
 use op::file_resources::interface::FileResourcesServicePort;
-use op::frame_owner::types::FrameLoan;
 use op::kernel_prepare::{interface::KernelPrepareServicePort, types::PreparedStep};
 use op::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use op::kernels::concepts::ordered_sets::{interface::OrderedSetsServicePort, types::RightAccess};
 use op::kernels::concepts::ordered_sets_binding::interface::{
+    OrderedAlignedSetsServicePort, OrderedAntiOwnedServicePort, OrderedPairSetsServicePort,
     OrderedSetsBindingServicePort, OrderedUnionServicePort,
 };
 use op::kernels::concepts::partition_binding::interface::PartitionBindingServicePort;
@@ -45,7 +45,9 @@ use op::prepare::concepts::logical_program::interface::LogicalProgramServicePort
 use op::prepare::types::{BoundNode, PreparedProgram};
 use op::run::concepts::input_reader::interface::InputReaderServicePort;
 use op::run::concepts::inputs::{interface::InputsServicePort, types::ResolvedInput};
-use op::run::concepts::native_keyed::interface::NativeKeyedServicePort;
+use op::run::concepts::native_keyed::interface::{
+    NativeKeyedServicePort, NativePartnerProbeServicePort,
+};
 use op::run::concepts::native_keyed::schema::{BucketedScan, NativePartner};
 use op::run::concepts::native_probe::interface::NativeProbeServicePort;
 use op::run::concepts::writers;
@@ -69,11 +71,26 @@ use std::cell::OnceCell;
 
 /// Dispatch timings include nested production work only in workflow replays.
 #[derive(Clone)]
-struct Trace<T> {
-    /// Actual service selected by the composition root.
-    inner: T,
-    /// Ordinary workflow recorder.
-    kit: RecordingKit,
+struct Trace<T>(T, RecordingKit);
+impl<T> Trace<T> {
+    /// Record one policy call under `point`.
+    fn call<R>(&self, point: &'static str, call: impl FnOnce() -> R) -> R {
+        self.1.measure(point.into(), call)
+    }
+}
+/// Record one fallible probe call and classify its outcome label.
+fn trace_outcome<T, E>(
+    kit: &RecordingKit,
+    point: &'static str,
+    call: impl FnOnce() -> Result<T, E>,
+    label: impl FnOnce(&T) -> &'static str,
+) -> Result<T, E> {
+    kit.measure(point.into(), || {
+        let result = call();
+        let outcome = result.as_ref().map_or("Failed", label);
+        kit.outcome(point.into(), outcome.into());
+        result
+    })
 }
 /// Restore the same kernel choices while recording which policies each worker requests.
 fn kernels(
@@ -101,35 +118,32 @@ fn kernels(
     );
     builder::configured_kernels(
         operator_bindings::factory::new(services.clone()),
-        Trace {
-            inner: op::compare::concepts::binding::factory::new(services.clone(), words),
-            kit: kit.clone(),
-        },
+        Trace(
+            op::compare::concepts::binding::factory::new(services.clone(), words),
+            kit.clone(),
+        ),
         services.clone(),
-        Trace {
-            inner: op::kernels::concepts::selection_access::factory::new(services.clone()),
-            kit: kit.clone(),
-        },
-        Trace {
-            inner: op::kernels::concepts::select_uniqueness::factory::new(services),
-            kit: kit.clone(),
-        },
-        Trace {
-            inner: policies,
-            kit,
-        },
+        Trace(
+            op::kernels::concepts::selection_access::factory::new(services.clone()),
+            kit.clone(),
+        ),
+        Trace(
+            op::kernels::concepts::select_uniqueness::factory::new(services),
+            kit.clone(),
+        ),
+        Trace(policies, kit),
     )
 }
 impl<P: ExecutionPoliciesServicePort> ExecutionPoliciesServicePort for Trace<P> {
     type Execution = P::Execution;
     fn execution(&self) -> &Self::Execution {
-        self.inner.execution()
+        self.0.execution()
     }
 }
 impl<P: ExecutionPoliciesServicePort> StepPoliciesServicePort for Trace<P> {
     type Evaluator = P::Evaluator;
     fn evaluator(&self) -> &Self::Evaluator {
-        self.inner.evaluator()
+        self.0.evaluator()
     }
     type Resolver = Self;
     fn resolver(&self) -> &Self::Resolver {
@@ -145,23 +159,23 @@ impl<P: ExecutionPoliciesServicePort> StepPoliciesServicePort for Trace<P> {
     }
     type Activation = P::Activation;
     fn activation(&self) -> &Self::Activation {
-        self.inner.activation()
+        self.0.activation()
     }
     type Standard = P::Standard;
     fn standard_dispatch(&self) -> &Self::Standard {
-        self.inner.standard_dispatch()
+        self.0.standard_dispatch()
     }
     type Restricted = P::Restricted;
     fn restricted(&self) -> &Self::Restricted {
-        self.inner.restricted()
+        self.0.restricted()
     }
     type Paths = P::Paths;
     fn paths(&self) -> &Self::Paths {
-        self.inner.paths()
+        self.0.paths()
     }
     type Seeded = P::Seeded;
     fn seeded(&self) -> &Self::Seeded {
-        self.inner.seeded()
+        self.0.seeded()
     }
 }
 impl<P: ExecutionPoliciesServicePort> PhysicalBindingsServicePort for Trace<P> {
@@ -171,38 +185,33 @@ impl<P: ExecutionPoliciesServicePort> PhysicalBindingsServicePort for Trace<P> {
     }
     type Writers = P::Writers;
     fn writers(&self) -> &Self::Writers {
-        self.kit
-            .measure("operators.policy.writers".into(), || self.inner.writers())
+        self.call("operators.policy.writers", || self.0.writers())
     }
 }
 impl<P: ExecutionPoliciesServicePort> ScanBindingsServicePort for Trace<P> {
     type Ordered = <P::Scans as ScanBindingsServicePort>::Ordered;
     fn ordered(&self) -> &Self::Ordered {
-        self.inner.scans().ordered()
+        self.0.scans().ordered()
     }
     type Worklist = <P::Scans as ScanBindingsServicePort>::Worklist;
     fn worklist(&self) -> &Self::Worklist {
-        self.inner.scans().worklist()
+        self.0.scans().worklist()
     }
     type Axis = <P::Scans as ScanBindingsServicePort>::Axis;
     fn hierarchy(&self) -> &Self::Axis {
-        self.kit.measure("operators.policy.hierarchy".into(), || {
-            self.inner.scans().hierarchy()
-        })
+        self.call("operators.policy.hierarchy", || self.0.scans().hierarchy())
     }
     type Unary = <P::Scans as ScanBindingsServicePort>::Unary;
     fn single_source(&self) -> &Self::Unary {
-        self.kit
-            .measure("operators.policy.single_source".into(), || {
-                self.inner.scans().single_source()
-            })
+        self.call("operators.policy.single_source", || {
+            self.0.scans().single_source()
+        })
     }
     type Paired = <P::Scans as ScanBindingsServicePort>::Paired;
     fn paired_columns(&self) -> &Self::Paired {
-        self.kit
-            .measure("operators.policy.paired_columns".into(), || {
-                self.inner.scans().paired_columns()
-            })
+        self.call("operators.policy.paired_columns", || {
+            self.0.scans().paired_columns()
+        })
     }
     type Sets = Self;
     fn sets(&self) -> &Self::Sets {
@@ -210,7 +219,7 @@ impl<P: ExecutionPoliciesServicePort> ScanBindingsServicePort for Trace<P> {
     }
     type Keyed = <P::Scans as ScanBindingsServicePort>::Keyed;
     fn keyed(&self) -> &Self::Keyed {
-        self.inner.scans().keyed()
+        self.0.scans().keyed()
     }
     type Partitions = Self;
     fn partitions(&self) -> &Self::Partitions {
@@ -218,9 +227,7 @@ impl<P: ExecutionPoliciesServicePort> ScanBindingsServicePort for Trace<P> {
     }
     type Selection = <P::Scans as ScanBindingsServicePort>::Selection;
     fn selection(&self) -> &Self::Selection {
-        self.kit.measure("operators.policy.selection".into(), || {
-            self.inner.scans().selection()
-        })
+        self.call("operators.policy.selection", || self.0.scans().selection())
     }
 }
 
@@ -230,38 +237,39 @@ type Partitions<P> =
 impl<P: ExecutionPoliciesServicePort> PartitionBindingServicePort for Trace<P> {
     type Kit = <Partitions<P> as PartitionBindingServicePort>::Kit;
     fn observer(&self) -> &Self::Kit {
-        self.inner.scans().partitions().observer()
+        self.0.scans().partitions().observer()
     }
     type Probe<'a, S>
         = Trace<<Partitions<P> as PartitionBindingServicePort>::Probe<'a, S>>
     where
         Self: 'a,
         S: Tables + 'a;
-    type Filter<'a, S>
-        = Trace<<Partitions<P> as PartitionBindingServicePort>::Filter<'a, S>>
+    type Filter<'a, 'r, S>
+        = Trace<<Partitions<P> as PartitionBindingServicePort>::Filter<'a, 'r, S>>
     where
         Self: 'a,
-        S: Tables + 'a;
+        S: Tables + 'a + 'r,
+        'r: 'a;
 }
 impl<'a, P: ExecutionPoliciesServicePort, S: Tables> From<(&'a Trace<P>, &'a FileBuffers<S>)>
     for Trace<<Partitions<P> as PartitionBindingServicePort>::Probe<'a, S>>
 {
     fn from((policy, frame): (&'a Trace<P>, &'a FileBuffers<S>)) -> Self {
-        Self {
-            inner: (policy.inner.scans().partitions(), frame).into(),
-            kit: policy.kit.clone(),
-        }
+        Self(
+            (policy.0.scans().partitions(), frame).into(),
+            policy.1.clone(),
+        )
     }
 }
-impl<'a, P: ExecutionPoliciesServicePort, S: Tables>
-    From<(&'a Trace<P>, FrameLoan<&'a mut FileBuffers<S>>)>
-    for Trace<<Partitions<P> as PartitionBindingServicePort>::Filter<'a, S>>
+impl<'a, P: ExecutionPoliciesServicePort, A, B, T> From<(&'a Trace<P>, A, B)> for Trace<T>
+where
+    T: From<(&'a Partitions<P>, A, B)>,
 {
-    fn from((policy, frame): (&'a Trace<P>, FrameLoan<&'a mut FileBuffers<S>>)) -> Self {
-        Self {
-            inner: (policy.inner.scans().partitions(), frame).into(),
-            kit: policy.kit.clone(),
-        }
+    fn from((policy, frame, reader): (&'a Trace<P>, A, B)) -> Self {
+        Self(
+            (policy.0.scans().partitions(), frame, reader).into(),
+            policy.1.clone(),
+        )
     }
 }
 impl<T: PartitionProbeServicePort> PartitionProbeServicePort for Trace<T> {
@@ -273,81 +281,109 @@ impl<T: PartitionProbeServicePort> PartitionProbeServicePort for Trace<T> {
         target_col: ColumnNumber,
         driver_rows: RowCount,
     ) -> PartitionLookup<'a> {
-        self.kit
-            .measure("operators.policy.partition_lookup".into(), || {
-                self.inner
-                    .lookup(program, phase, target_id, target_col, driver_rows)
-            })
+        self.call("operators.policy.partition_lookup", || {
+            self.0
+                .lookup(program, phase, target_id, target_col, driver_rows)
+        })
     }
     fn slots(&self, nodes: &[PlanNodeId]) -> SlotAvailability {
-        self.kit
-            .measure("operators.policy.partition_slots".into(), || {
-                self.inner.slots(nodes)
-            })
+        self.call("operators.policy.partition_slots", || self.0.slots(nodes))
     }
 }
 impl<S: Tables, T: PartitionFilterServicePort<S>> PartitionFilterServicePort<S> for Trace<T> {
     fn restrict_source(
         &mut self,
         entry: &PartitionEntry<'_>,
-        source: &S::Reader<'_>,
         keys: S::DistinctKeys,
         policy: NullKeyPolicy,
     ) -> Result<NodeTable<S::Table>, OperatorFault> {
-        self.kit
+        self.1
             .measure("operators.policy.restrict_source".into(), || {
-                self.inner.restrict_source(entry, source, keys, policy)
+                self.0.restrict_source(entry, keys, policy)
             })
     }
 }
 
 /// Instrument a set session independently of an input resolver borrowing the same frame.
-struct SetTrace<T> {
-    /// Execution supplied by the selected worker.
-    inner: T,
-    /// Recorder chosen by the replay.
-    kit: RecordingKit,
+struct SetTrace<T>(T, RecordingKit);
+impl<T> SetTrace<T> {
+    /// Record one fallible set-session call under `point`.
+    fn run<R, E>(
+        &mut self,
+        point: &'static str,
+        call: impl FnOnce(&mut T) -> Result<R, E>,
+    ) -> Result<R, E> {
+        self.1.measure_result(point.into(), || call(&mut self.0))
+    }
 }
 /// Installed policy for the currently active set session.
 type Sets<P> = <<P as PhysicalBindingsServicePort>::Scans as ScanBindingsServicePort>::Sets;
 impl<P: ExecutionPoliciesServicePort> OrderedSetsBindingServicePort for Trace<P> {
     type Outputs = <Sets<P> as OrderedSetsBindingServicePort>::Outputs;
     fn outputs(&self) -> &Self::Outputs {
-        self.inner.scans().sets().outputs()
+        self.0.scans().sets().outputs()
     }
     type Policy = Self;
     fn set_policy(&self) -> &Self::Policy {
         self
     }
-    type Session<'scan, 'frame, D, S, PIn, R>
-        = SetTrace<<Sets<P> as OrderedSetsBindingServicePort>::Session<'scan, 'frame, D, S, PIn, R>>
+    type Session<'s, 'f, D, S, PIn, R>
+        = SetTrace<<Sets<P> as OrderedSetsBindingServicePort>::Session<'s, 'f, D, S, PIn, R>>
     where
-        Self: 'scan,
-        'frame: 'scan,
-        D: 'frame,
-        S: Tables + 'frame,
-        PIn: PlanInputsServicePort<S> + 'frame,
-        R: FileResourcesServicePort + 'frame;
-    type UnionSession<'scan, 'frame, 'table, D, S, PIn, R>
+        Self: 's,
+        'f: 's,
+        D: 'f,
+        S: Tables + 'f,
+        PIn: PlanInputsServicePort<S> + 'f,
+        R: FileResourcesServicePort + 'f;
+    type PairSession<'s, 'f, 'l, 'r, D, S, PIn, R>
         = SetTrace<
-        <Sets<P> as OrderedSetsBindingServicePort>::UnionSession<
-            'scan,
-            'frame,
-            'table,
-            D,
-            S,
-            PIn,
-            R,
-        >,
+        <Sets<P> as OrderedSetsBindingServicePort>::PairSession<'s, 'f, 'l, 'r, D, S, PIn, R>,
     >
     where
-        Self: 'scan,
-        'table: 'scan,
-        'frame: 'scan,
-        D: 'frame,
-        S: Tables + 'frame + 'table,
-        PIn: PlanInputsServicePort<S> + 'frame,
-        R: FileResourcesServicePort + 'frame;
+        Self: 's,
+        'f: 's,
+        'l: 's,
+        'r: 's,
+        D: 'f,
+        S: Tables + 'f + 'l + 'r,
+        PIn: PlanInputsServicePort<S> + 'f,
+        R: FileResourcesServicePort + 'f;
+    type AlignedSession<'s, 'f, 'a, D, S, PIn, R>
+        = SetTrace<
+        <Sets<P> as OrderedSetsBindingServicePort>::AlignedSession<'s, 'f, 'a, D, S, PIn, R>,
+    >
+    where
+        Self: 's,
+        'f: 's,
+        'a: 's,
+        D: 'f,
+        S: Tables + 'f + 'a,
+        PIn: PlanInputsServicePort<S> + 'f,
+        R: FileResourcesServicePort + 'f;
+    type AntiOwnedSession<'s, 'f, 'l, D, S, PIn, R>
+        = SetTrace<
+        <Sets<P> as OrderedSetsBindingServicePort>::AntiOwnedSession<'s, 'f, 'l, D, S, PIn, R>,
+    >
+    where
+        Self: 's,
+        'f: 's,
+        'l: 's,
+        D: 'f,
+        S: Tables + 'f + 'l,
+        PIn: PlanInputsServicePort<S> + 'f,
+        R: FileResourcesServicePort + 'f;
+    type UnionSession<'s, 'f, 't, D, S, PIn, R>
+        =
+        SetTrace<<Sets<P> as OrderedSetsBindingServicePort>::UnionSession<'s, 'f, 't, D, S, PIn, R>>
+    where
+        Self: 's,
+        't: 's,
+        'f: 's,
+        D: 'f,
+        S: Tables + 'f + 't,
+        PIn: PlanInputsServicePort<S> + 'f,
+        R: FileResourcesServicePort + 'f;
 }
 /// Borrow the same worker policy when opening each session.
 type SetPolicy<P> = <Sets<P> as OrderedSetsBindingServicePort>::Policy;
@@ -356,116 +392,89 @@ where
     T: From<(&'a SetPolicy<P>, F)>,
 {
     fn from((worker, frame): (&'a Trace<P>, F)) -> Self {
-        Self {
-            inner: worker.kit.measure("operators.policy.bind_sets".into(), || {
-                T::from((worker.inner.scans().sets().set_policy(), frame))
+        Self(
+            worker.1.measure("operators.policy.bind_sets".into(), || {
+                T::from((worker.0.scans().sets().set_policy(), frame))
             }),
-            kit: worker.kit.clone(),
-        }
+            worker.1.clone(),
+        )
     }
 }
 
 impl<'scope, 'frame, S: Tables, T: OrderedSetsServicePort<'scope, 'frame, S>>
     OrderedSetsServicePort<'scope, 'frame, S> for SetTrace<T>
 {
+    fn rows(&mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
+        self.run("operators.policy.rows", |inner| inner.rows(step))
+    }
+}
+impl<S: Tables, T: OrderedPairSetsServicePort<S>> OrderedPairSetsServicePort<S> for SetTrace<T> {
     fn finish_antijoin(
         &mut self,
         node: &BoundNode,
         arguments: &AntijoinArguments,
-        left: &S::Reader<'_>,
-        right: &S::Reader<'_>,
         access: RightAccess<'_, S::Table>,
     ) -> Result<(), OperatorFault> {
-        self.kit
-            .measure_result("operators.policy.finish_antijoin".into(), || {
-                self.inner
-                    .finish_antijoin(node, arguments, left, right, access)
-            })
+        self.run("operators.policy.finish_antijoin", |inner| {
+            inner.finish_antijoin(node, arguments, access)
+        })
     }
-    fn membership(
-        &mut self,
-        step: &PreparedStep,
-        left: &S::Reader<'_>,
-        right: &S::Reader<'_>,
-        expected: RowHit,
-    ) -> Result<(), OperatorFault> {
-        self.kit
-            .measure_result("operators.policy.membership".into(), || {
-                self.inner.membership(step, left, right, expected)
-            })
+    fn membership(&mut self, step: &PreparedStep, expected: RowHit) -> Result<(), OperatorFault> {
+        self.run("operators.policy.membership", |inner| {
+            inner.membership(step, expected)
+        })
     }
-    fn run_paired<'a>(
-        &mut self,
-        node: &BoundNode,
-        left: &S::Reader<'a>,
-        right: &S::Reader<'a>,
-    ) -> Result<(), OperatorFault> {
-        self.kit
-            .measure_result("operators.policy.run_paired".into(), || {
-                self.inner.run_paired(node, left, right)
-            })
+}
+impl<S: Tables, T: OrderedAlignedSetsServicePort<S>> OrderedAlignedSetsServicePort<S>
+    for SetTrace<T>
+{
+    fn run_paired(&mut self, node: &BoundNode) -> Result<(), OperatorFault> {
+        self.run("operators.policy.run_paired", |inner| {
+            inner.run_paired(node)
+        })
     }
-    fn as_of<'a>(
-        &mut self,
-        node: &BoundNode,
-        arguments: &AsOfArguments,
-        left: &S::Reader<'a>,
-        right: &S::Reader<'a>,
-    ) -> Result<(), OperatorFault> {
-        self.kit
-            .measure_result("operators.policy.as_of".into(), || {
-                self.inner.as_of(node, arguments, left, right)
-            })
+    fn as_of(&mut self, node: &BoundNode, arguments: &AsOfArguments) -> Result<(), OperatorFault> {
+        self.run("operators.policy.as_of", |inner| {
+            inner.as_of(node, arguments)
+        })
     }
-    fn ordered_match<'a>(
+    fn ordered_match(
         &mut self,
         node: &BoundNode,
         arguments: &OrderedMatchArguments,
-        left: &S::Reader<'a>,
-        right: &S::Reader<'a>,
     ) -> Result<(), OperatorFault> {
-        self.kit
-            .measure_result("operators.policy.ordered_match".into(), || {
-                self.inner.ordered_match(node, arguments, left, right)
-            })
+        self.run("operators.policy.ordered_match", |inner| {
+            inner.ordered_match(node, arguments)
+        })
     }
-    fn rows(&mut self, step: &PreparedStep) -> Result<(), OperatorFault> {
-        self.kit
-            .measure_result("operators.policy.rows".into(), || self.inner.rows(step))
-    }
+}
+impl<S: Tables, T: OrderedAntiOwnedServicePort<S>> OrderedAntiOwnedServicePort<S> for SetTrace<T> {
     fn finish_anti_owned(
         &mut self,
         node: &BoundNode,
         args: &AntijoinArguments,
-        left: &S::Reader<'_>,
         owned: S::Table,
     ) -> Result<(), OperatorFault> {
-        self.kit
-            .measure_result("operators.policy.finish_anti_owned".into(), || {
-                self.inner.finish_anti_owned(node, args, left, owned)
-            })
+        self.run("operators.policy.finish_anti_owned", |inner| {
+            inner.finish_anti_owned(node, args, owned)
+        })
     }
 }
 impl<P: ExecutionPoliciesServicePort> SelectOrderServicePort for Trace<P> {
     fn partner_ordinal(&self, probe: &ProbeMark) -> SourceOrdinal {
-        self.kit
-            .measure("operators.policy.partner_ordinal".into(), || {
-                self.inner.order().partner_ordinal(probe)
-            })
+        self.call("operators.policy.partner_ordinal", || {
+            self.0.order().partner_ordinal(probe)
+        })
     }
     fn kept_ordinal(&self, partner: SourceOrdinal) -> SourceOrdinal {
-        self.kit
-            .measure("operators.policy.kept_ordinal".into(), || {
-                self.inner.order().kept_ordinal(partner)
-            })
+        self.call("operators.policy.kept_ordinal", || {
+            self.0.order().kept_ordinal(partner)
+        })
     }
     fn order_pair_readers<R>(&self, partner: SourceOrdinal, kept: R, matched: R) -> [R; 2] {
-        self.kit
-            .measure("operators.policy.order_pair_readers".into(), || {
-                self.inner
-                    .order()
-                    .order_pair_readers(partner, kept, matched)
-            })
+        self.call("operators.policy.order_pair_readers", || {
+            self.0.order().order_pair_readers(partner, kept, matched)
+        })
     }
     fn choose_pair_partner(
         &self,
@@ -475,12 +484,11 @@ impl<P: ExecutionPoliciesServicePort> SelectOrderServicePort for Trace<P> {
         condition: BoundCondition<'_>,
         probe: &ProbeMark,
     ) -> SourceOrdinal {
-        self.kit
-            .measure("operators.policy.choose_pair_partner".into(), || {
-                self.inner
-                    .order()
-                    .choose_pair_partner(program, node, fills, condition, probe)
-            })
+        self.call("operators.policy.choose_pair_partner", || {
+            self.0
+                .order()
+                .choose_pair_partner(program, node, fills, condition, probe)
+        })
     }
     fn choose_paired_first(
         &self,
@@ -488,10 +496,9 @@ impl<P: ExecutionPoliciesServicePort> SelectOrderServicePort for Trace<P> {
         node: &BoundNode,
         fills: &FxHashSet<RelationInput>,
     ) -> SourceOrdinal {
-        self.kit
-            .measure("operators.policy.choose_paired_first".into(), || {
-                self.inner.order().choose_paired_first(program, node, fills)
-            })
+        self.call("operators.policy.choose_paired_first", || {
+            self.0.order().choose_paired_first(program, node, fills)
+        })
     }
 }
 impl<T: SelectionAccessServicePort> SelectionAccessServicePort for Trace<T> {
@@ -500,18 +507,16 @@ impl<T: SelectionAccessServicePort> SelectionAccessServicePort for Trace<T> {
         source: CandidateSource,
         admission: PredicateAdmission,
     ) -> AccessPath {
-        self.kit
-            .measure("operators.policy.build_selection".into(), || {
-                self.inner.build_selection(source, admission)
-            })
+        self.call("operators.policy.build_selection", || {
+            self.0.build_selection(source, admission)
+        })
     }
 }
 impl<T: SelectUniquenessServicePort> SelectUniquenessServicePort for Trace<T> {
     fn select_multiplicity(&self, facts: ProjectionFacts) -> RowDelivery {
-        self.kit
-            .measure("operators.policy.select_multiplicity".into(), || {
-                self.inner.select_multiplicity(facts)
-            })
+        self.call("operators.policy.select_multiplicity", || {
+            self.0.select_multiplicity(facts)
+        })
     }
 }
 
@@ -607,7 +612,7 @@ impl<
 impl<T: BindingWordsServicePort> BindingWordsServicePort for Trace<T> {
     type Words = T::Words;
     fn literals(&self) -> &Self::Words {
-        self.inner.literals()
+        self.0.literals()
     }
 }
 impl<T: BindingServicePort> BindingServicePort for Trace<T> {
@@ -618,24 +623,19 @@ impl<T: BindingServicePort> BindingServicePort for Trace<T> {
         shapes: &[&Shape],
         symbols: &mut Dictionary,
     ) -> Result<SelectBindStep, OperatorFault> {
-        self.kit
+        self.1
             .measure_result("operators.policy.bind_select_step".into(), || {
-                self.inner.bind_select_step(binder, reply, shapes, symbols)
+                self.0.bind_select_step(binder, reply, shapes, symbols)
             })
     }
 }
 
 /// Record keyed probe operations of the selected native strategy.
-struct TracedProbe<'a, T> {
-    /// Native probe selected by the worker.
-    inner: T,
-    /// Workflow observer retained for this probe.
-    kit: &'a RecordingKit,
-}
+struct TracedProbe<'a, T>(T, &'a RecordingKit);
 impl<W: ExecutionPoliciesServicePort> NativeKeyedServicePort for Trace<W> {
     type Kit = <W::Native as NativeKeyedServicePort>::Kit;
     fn observer(&self) -> &Self::Kit {
-        self.inner.native().observer()
+        self.0.native().observer()
     }
     type Probe<'a, 'p, D, S, P, R>
         = TracedProbe<'a, <W::Native as NativeKeyedServicePort>::Probe<'a, 'p, D, S, P, R>>
@@ -646,23 +646,32 @@ impl<W: ExecutionPoliciesServicePort> NativeKeyedServicePort for Trace<W> {
         S: Tables + 'p,
         P: PlanInputsServicePort<S> + 'p,
         R: FileResourcesServicePort + 'p;
+    type PartnerProbe<'a, 'p, 'd, D, S, P, R>
+        =
+        TracedProbe<'a, <W::Native as NativeKeyedServicePort>::PartnerProbe<'a, 'p, 'd, D, S, P, R>>
+    where
+        Self: 'a,
+        'p: 'a,
+        'd: 'a,
+        D: 'p,
+        S: Tables + 'p + 'd,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
 }
-impl<
-    'a,
-    'p,
-    W: ExecutionPoliciesServicePort,
-    D,
-    S: Tables,
-    P: PlanInputsServicePort<S>,
-    R: FileResourcesServicePort,
-> From<(&'a Trace<W>, &'a mut Evaluation<'p, D, S, P, R>)>
-    for TracedProbe<'a, <W::Native as NativeKeyedServicePort>::Probe<'a, 'p, D, S, P, R>>
+impl<'a, W: ExecutionPoliciesServicePort, A, T> From<(&'a Trace<W>, A)> for TracedProbe<'a, T>
+where
+    T: From<(&'a W::Native, A)>,
 {
-    fn from((worker, run): (&'a Trace<W>, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
-        Self {
-            inner: (worker.inner.native(), run).into(),
-            kit: &worker.kit,
-        }
+    fn from((worker, run): (&'a Trace<W>, A)) -> Self {
+        Self((worker.0.native(), run).into(), &worker.1)
+    }
+}
+impl<'a, W: ExecutionPoliciesServicePort, A, B, T> From<(&'a Trace<W>, A, B)> for TracedProbe<'a, T>
+where
+    T: From<(&'a W::Native, A, B)>,
+{
+    fn from((worker, run, driving): (&'a Trace<W>, A, B)) -> Self {
+        Self((worker.0.native(), run, driving).into(), &worker.1)
     }
 }
 impl<S: Tables, T: NativeProbeServicePort<S>> NativeProbeServicePort<S> for TracedProbe<'_, T> {
@@ -675,47 +684,46 @@ impl<S: Tables, T: NativeProbeServicePort<S>> NativeProbeServicePort<S> for Trac
     where
         S: 't,
     {
-        let point = "operators.policy.select_bucket".into();
-        self.kit.measure(point, || {
-            let result = self.inner.select_bucket(ordinal, condition, slot);
-            let outcome = match &result {
-                Ok(BucketedScan::Matched(_)) => "Matched",
-                Ok(BucketedScan::Empty) => "Empty",
-                Ok(BucketedScan::Declined) => "Declined",
-                Err(_) => "Failed",
-            };
-            self.kit.outcome(point, outcome.into());
-            result
-        })
+        trace_outcome(
+            self.1,
+            "operators.policy.select_bucket",
+            || self.0.select_bucket(ordinal, condition, slot),
+            |value| match value {
+                BucketedScan::Matched(_) => "Matched",
+                BucketedScan::Empty => "Empty",
+                BucketedScan::Declined => "Declined",
+            },
+        )
     }
+}
+impl<S: Tables, T: NativePartnerProbeServicePort<S>> NativePartnerProbeServicePort<S>
+    for TracedProbe<'_, T>
+{
     fn partner<'t>(
         self,
         condition: BoundCondition<'_>,
         partner: SourceOrdinal,
-        driving: &S::Reader<'_>,
         slot: &'t OnceCell<S::Table>,
     ) -> Result<NativePartner<S::Reader<'t>>, OperatorFault>
     where
         S: 't,
     {
-        let point = "operators.policy.partner".into();
-        self.kit.measure(point, || {
-            let result = self.inner.partner(condition, partner, driving, slot);
-            let outcome = match &result {
-                Ok(NativePartner::Matched(_)) => "Matched",
-                Ok(NativePartner::Empty) => "Empty",
-                Ok(NativePartner::Declined) => "Declined",
-                Err(_) => "Failed",
-            };
-            self.kit.outcome(point, outcome.into());
-            result
-        })
+        trace_outcome(
+            self.1,
+            "operators.policy.partner",
+            || self.0.partner(condition, partner, slot),
+            |value| match value {
+                NativePartner::Matched(_) => "Matched",
+                NativePartner::Empty => "Empty",
+                NativePartner::Declined => "Declined",
+            },
+        )
     }
 }
 impl<W: ExecutionPoliciesServicePort> InputsServicePort for Trace<W> {
     type Kit = <W::Resolver as InputsServicePort>::Kit;
     fn observer(&self) -> &Self::Kit {
-        self.inner.resolver().observer()
+        self.0.resolver().observer()
     }
     type Reader<'a, 'p, D, S, P, R>
         = Trace<<W::Resolver as InputsServicePort>::Reader<'a, 'p, D, S, P, R>>
@@ -739,10 +747,7 @@ impl<
     for Trace<<W::Resolver as InputsServicePort>::Reader<'a, 'p, D, S, P, R>>
 {
     fn from((worker, run): (&'a Trace<W>, &'a mut Evaluation<'p, D, S, P, R>)) -> Self {
-        Self {
-            inner: (worker.inner.resolver(), run).into(),
-            kit: worker.kit.clone(),
-        }
+        Self((worker.0.resolver(), run).into(), worker.1.clone())
     }
 }
 impl<'p, S: Tables, T: InputReaderServicePort<'p, S>> InputReaderServicePort<'p, S> for Trace<T> {
@@ -755,18 +760,16 @@ impl<'p, S: Tables, T: InputReaderServicePort<'p, S>> InputReaderServicePort<'p,
     where
         S: 't,
     {
-        let point = "operators.policy.resolve_input".into();
-        self.kit.measure(point, || {
-            let result = self.inner.resolve_input(owner, ordinal, slot);
-            let outcome = match &result {
-                Ok(ResolvedInput::Ready(_)) => "Ready",
-                Ok(ResolvedInput::Node(_)) => "Node",
-                Ok(ResolvedInput::Fact(_)) => "Fact",
-                Err(_) => "Failed",
-            };
-            self.kit.outcome(point, outcome.into());
-            result
-        })
+        trace_outcome(
+            &self.1,
+            "operators.policy.resolve_input",
+            || self.0.resolve_input(owner, ordinal, slot),
+            |value| match value {
+                ResolvedInput::Ready(_) => "Ready",
+                ResolvedInput::Node(_) => "Node",
+                ResolvedInput::Fact(_) => "Fact",
+            },
+        )
     }
     fn open_node_input<'t>(
         &mut self,
@@ -778,18 +781,18 @@ impl<'p, S: Tables, T: InputReaderServicePort<'p, S>> InputReaderServicePort<'p,
     where
         S: 't,
     {
-        self.kit
+        self.1
             .measure_result("operators.policy.open_node_input".into(), || {
-                self.inner.open_node_input(owner, ordinal, producer, slot)
+                self.0.open_node_input(owner, ordinal, producer, slot)
             })
     }
 }
 
 impl<U: OrderedUnionServicePort> OrderedUnionServicePort for SetTrace<U> {
     fn union_many(self, node: &BoundNode, step: &PreparedStep) -> Result<(), OperatorFault> {
-        self.kit
+        self.1
             .measure_result("operators.policy.union_many".into(), || {
-                self.inner.union_many(node, step)
+                self.0.union_many(node, step)
             })
     }
 }

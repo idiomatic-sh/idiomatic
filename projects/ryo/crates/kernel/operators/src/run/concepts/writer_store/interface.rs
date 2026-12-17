@@ -10,10 +10,10 @@ pub(crate) trait WriterStoreServicePort: Tables + Sized {
     #[must_use = "install the published table in the current output slot"]
     fn publish_output(&mut self, value: Option<Self::Table>)
     -> NodeTable<TableHandle<Self::Table>>;
-    /// Return a partial table to its writer's store when the operation refused it.
+    /// Return a finished table to its store when the operation refused it.
     fn finish_output(
         &mut self,
-        writer: Self::Writer,
+        table: Self::Table,
         outcome: Result<(), OperatorFault>,
     ) -> Result<Self::Table, OperatorFault>;
 }

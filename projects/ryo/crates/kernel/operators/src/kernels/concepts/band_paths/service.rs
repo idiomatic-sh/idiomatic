@@ -211,7 +211,7 @@ where
     }
 }
 impl<'scan, 'cols: 'read, 'read: 'scan, S, E, F, P>
-    BandAttempt<'_, BandInputs<'scan, 'read, 'cols, S, P>, BandOutput<E, F>>
+    BandAttempt<&BandInputs<'scan, 'read, 'cols, S, P>, &mut BandOutput<E, F>>
 where
     S: TableRead + 'cols,
     P: FlatCompilerServicePort<'read, S::Cursor<'cols>>,

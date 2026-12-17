@@ -357,9 +357,8 @@ where
         let table = TestTable::from_rows(&key_shape, rows);
         let keys = work.worker.as_ref().each_key(&table, 0.into());
         let reader = work.worker.as_ref().read(source);
-        B::Filter::from((owner, work.worker.frame_owner().lend())).restrict_source(
+        B::Filter::from((owner, work.worker.frame_owner().lend(), &reader)).restrict_source(
             boundary,
-            &reader,
             keys,
             NullKeyPolicy::SkipNull,
         )

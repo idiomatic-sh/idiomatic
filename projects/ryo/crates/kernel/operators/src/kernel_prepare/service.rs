@@ -1,9 +1,9 @@
 //! Route each operation to its selected binder and executor.
-use super::interface::{KernelPrepareServicePort, OperatorShapeServicePort};
 use crate::active_kernel::interface::ActiveKernelSessionServicePort;
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::frame_owner::types::FrameLoan;
-use crate::kernel_prepare::types::PreparedStep;
+use crate::kernel_prepare::interface::{KernelPrepareServicePort, OperatorShapeServicePort};
+use crate::kernel_prepare::types::{CompileScopeId, PreparedStep};
 use crate::kernels::interface::KernelsServicePort;
 use crate::kernels::types::{DispatchFrame, KernelOutcome, KernelRun};
 use crate::operator_catalog::errors::OperatorFault;
@@ -84,6 +84,15 @@ impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
 impl<I: Instruments, K: KernelPrepareServicePort, X: KernelPrepareServicePort>
     KernelPrepareServicePort for KernelPrepareService<Routes<K, X, I>>
 {
+    fn begin_compile_scope(&self) -> CompileScopeId {
+        KernelPrepareServicePort::begin_compile_scope(&self.routes.primary)
+    }
+
+    fn end_compile_scope(&self, scope: CompileScopeId) {
+        KernelPrepareServicePort::end_compile_scope(&self.routes.primary, scope);
+        KernelPrepareServicePort::end_compile_scope(&self.routes.replacement, scope);
+    }
+
     fn prepare(
         &self,
         program: &PreparedProgram,

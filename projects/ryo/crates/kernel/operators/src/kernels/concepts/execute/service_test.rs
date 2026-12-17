@@ -1,16 +1,19 @@
 //! Exercise standard dispatch, input demand and publication through the bound worker.
 use super::interface::{ExecuteServicePort, ExecuteSessionServicePort};
 use super::schema::PullRequest;
+use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::axis::schema::AxisPlan;
-use crate::kernels::concepts::execute_binding::interface::ExecuteBindingServicePort as _;
+use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
+use crate::kernels::concepts::worker_policies::interface::WorkerPoliciesServicePort;
 use crate::kernels::types::Evaluation;
 use crate::kernels::types_test;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{
     AxisArguments, OperatorCall, OperatorName, RenderSyntaxArguments,
 };
+use crate::plan_inputs::interface::PlanInputsServicePort;
 use crate::prepare::types::{BoundNode, StepScope};
 use crate::prepare::types_test as prepared;
 use crate::run::interface::RunServicePort as _;
@@ -23,8 +26,43 @@ use crate::{run::types::FileBuffers, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 use ryo_symbols::intern::interface::InternServicePort as _;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
+use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use std::cell::OnceCell;
+
+fn standard<'a, 'p, 'r, 'frame, W, D, S, P, R>(
+    worker: &'a W,
+    frame: &'a mut Evaluation<'frame, D, S, P, R>,
+    primary: Option<&'a S::Reader<'p>>,
+    extras: [Option<S::Reader<'r>>; 3],
+) -> <<W::Policies as StepPoliciesServicePort>::Standard as ExecuteServicePort>::Session<
+    'a,
+    'p,
+    'r,
+    'frame,
+    W::Policies,
+    D,
+    S,
+    P,
+    R,
+>
+where
+    'frame: 'a,
+    'p: 'a,
+    'r: 'a,
+    W: WorkerPoliciesServicePort + 'a,
+    D: 'frame,
+    S: WorkerTablesServicePort + 'frame + 'p + 'r,
+    P: PlanInputsServicePort<S> + 'frame,
+    R: FileResourcesServicePort + 'frame,
+{
+    <<W::Policies as StepPoliciesServicePort>::Standard as ExecuteServicePort>::Session::from((
+        worker.policies().standard_dispatch().step_policy(),
+        worker.policies(),
+        frame,
+        primary,
+        extras,
+    ))
+}
 
 #[test]
 fn check_step_ready_rejects_unprepared_worker_shape() {
@@ -55,8 +93,7 @@ fn check_step_ready_rejects_unprepared_worker_shape() {
         output: NodeTable::Absent,
     };
     assert_eq!(
-        crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut frame)
-            .standard(None, [None; 3])
+        standard(&kernels, &mut frame, None, [None; 3])
             .check_step_ready(&prepared_step)
             .err(),
         Some(OperatorFault::NotRun)
@@ -95,9 +132,8 @@ fn standard_dispatch_uses_the_bound_recorder_and_preserves_a_missing_primary() {
         output: NodeTable::Absent,
     };
     {
-        let mut execution =
-            crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut frame);
-        check_missing_primary(&mut execution.standard(None, [None; 3]), node, &step);
+        let mut session = standard(&kernels, &mut frame, None, [None; 3]);
+        check_missing_primary(&mut session, node, &step);
     }
     assert!(matches!(frame.output, NodeTable::Absent));
     let snapshot = observer.snapshot().unwrap();
@@ -149,40 +185,28 @@ fn intersection_advances_from_primary_to_secondary_then_stops_pulling() {
         rows_in: 0_u64.into(),
         output: NodeTable::Absent,
     };
-    let mut execution =
-        crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut frame);
     let malformed = malformed_intersection();
     let mut extras = [None; 3];
     assert_eq!(
-        execution
-            .standard(None, extras)
-            .next_pull(AxisPlan::Empty, node),
+        standard(&kernels, &mut frame, None, extras).next_pull(AxisPlan::Empty, node),
         Ok(PullRequest::Primary(0.into()))
     );
     assert_eq!(
-        execution
-            .standard(Some(&primary), extras)
-            .next_pull(AxisPlan::Empty, node),
+        standard(&kernels, &mut frame, Some(&primary), extras).next_pull(AxisPlan::Empty, node),
         Ok(PullRequest::Standard(1.into()))
     );
     extras[0] = Some(readers.read(&right));
     assert_eq!(
-        execution
-            .standard(Some(&primary), extras)
-            .next_pull(AxisPlan::Empty, node),
+        standard(&kernels, &mut frame, Some(&primary), extras).next_pull(AxisPlan::Empty, node),
         Ok(PullRequest::Ready)
     );
     // A new loan starts without either reader. A failed lookup must not retain the previous pair.
     assert_eq!(
-        execution
-            .standard(None, [None; 3])
-            .next_pull(AxisPlan::Empty, &malformed),
+        standard(&kernels, &mut frame, None, [None; 3]).next_pull(AxisPlan::Empty, &malformed),
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(
-        execution
-            .standard(None, [None; 3])
-            .next_pull(AxisPlan::Empty, node),
+        standard(&kernels, &mut frame, None, [None; 3]).next_pull(AxisPlan::Empty, node),
         Ok(PullRequest::Primary(0.into()))
     );
 }
@@ -457,9 +481,7 @@ fn render_preserves_only_rows_with_a_spelling() {
         panic!("expected render")
     };
     assert_eq!(
-        crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut frame)
-            .standard(Some(&source.reader()), [None; 3])
-            .run_render(node, args),
+        standard(&kernels, &mut frame, Some(&source.reader()), [None; 3]).run_render(node, args),
         Ok(())
     );
     let NodeTable::Materialized(TableHandle::Owned(table)) = frame.output else {
@@ -486,12 +508,13 @@ fn filled_axis_appends_each_child_in_source_order() {
         panic!("expected axis")
     };
     assert_eq!(
-        crate::kernels::concepts::kernel_execution::interface_test::open(&kernels, &mut frame)
-            .standard(
-                Some(&tables[0].reader()),
-                [Some(tables[2].reader()), Some(tables[1].reader()), None]
-            )
-            .publish_axis(AxisPlan::Filled, node, args),
+        standard(
+            &kernels,
+            &mut frame,
+            Some(&tables[0].reader()),
+            [Some(tables[2].reader()), Some(tables[1].reader()), None],
+        )
+        .publish_axis(AxisPlan::Filled, node, args),
         Ok(())
     );
     let NodeTable::Materialized(TableHandle::Owned(table)) = frame.output else {

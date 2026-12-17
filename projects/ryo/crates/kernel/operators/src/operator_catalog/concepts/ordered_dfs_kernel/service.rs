@@ -2,16 +2,13 @@
 use super::interface::OrderedDfsKernelServicePort;
 use super::interface::OrderedDfsKernelSessionServicePort;
 use super::schema::{EdgeOrder, EdgeVisit};
-use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::partitions::schema::{PartitionPrefix, PartitionRow};
 use crate::kernels::concepts::traversal_binding::types::OrderedLoan;
 use crate::operator_catalog::collections::operators::ordered_dfs::types::{
     EdgeRange, EdgeRun, VertexHash,
 };
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
-use crate::operator_catalog::concepts::paired_columns::interface::{
-    PairIo, PairedColumnsServicePort,
-};
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
@@ -232,6 +229,32 @@ impl<'a, I: Instruments, C, P: OrderedDfsKernelServicePort<Kit = I>>
     }
 }
 
+/// Pack fixed edge columns and optional partition columns into a stack buffer when small.
+fn pack_edge_columns<'a>(
+    inline: &'a mut [ColumnNumber; 16],
+    overflow: &'a mut Vec<ColumnNumber>,
+    edge_outputs: [ColumnNumber; 3],
+    order_col: ColumnNumber,
+    partitions: &[ColumnNumber],
+) -> &'a [ColumnNumber] {
+    let total = 4 + partitions.len();
+    if let Some(prefix) = inline.get_mut(..total) {
+        if let Some(head) = prefix.get_mut(..3) {
+            head.copy_from_slice(&edge_outputs);
+        }
+        if let Some(tail) = prefix.get_mut(4..) {
+            tail.copy_from_slice(partitions);
+        }
+        prefix
+    } else {
+        overflow.reserve_exact(total);
+        overflow.extend_from_slice(&edge_outputs);
+        overflow.push(order_col);
+        overflow.extend_from_slice(partitions);
+        overflow.as_slice()
+    }
+}
+
 impl<'a, I: Instruments, C> OrderedDfsKernelSessionServicePort<'a>
     for OrderedDfsKernelService<OrderedScan<'a, I, C>>
 where
@@ -251,12 +274,7 @@ where
         self.0.kit.measure(
             concat!(module_path!(), stringify!(::write_ordered_dfs)).into(),
             || {
-                let PairIo {
-                    left: roots,
-                    right: edges,
-                    related: [],
-                    writer: out,
-                } = self.0.loan.columns.active_pair();
+                let (roots, edges, [], out) = self.0.loan.columns.active_pair();
                 let walk = &mut *self.0.loan.walk;
                 bind_partitions(
                     &mut walk.root_columns,
@@ -265,24 +283,30 @@ where
                     root_shape,
                     edge_shape,
                 )?;
-                let mut root_opened = OpenedColumns::default();
-                let bound_roots = roots.bind_columns(&mut root_opened, &walk.root_columns);
+                let bound_roots = roots.bind_columns(&walk.root_columns);
                 let Some((root, root_partitions)) = bound_roots.as_ref().split_last() else {
                     return Err(OperatorFault::ShapeMismatch);
                 };
                 let edge_outputs = edge_fields(arguments, edge_shape)?;
-                let mut edge_opened = OpenedColumns::default();
-                let [source, destination, edge] =
-                    edge_outputs.map(|number| edges.open_column(&mut edge_opened, number));
-                let order = edges.open_column(
-                    &mut edge_opened,
-                    ColumnNumber::from(DeclaredFieldIndex::try_from((
-                        edge_shape,
-                        &arguments.order,
-                    ))?),
+                let order_col = ColumnNumber::from(DeclaredFieldIndex::try_from((
+                    edge_shape,
+                    &arguments.order,
+                ))?);
+                let mut inline = [order_col; 16];
+                let mut overflow = Vec::new();
+                let edge_all = pack_edge_columns(
+                    &mut inline,
+                    &mut overflow,
+                    edge_outputs,
+                    order_col,
+                    &walk.edge_columns,
                 );
-                let bound_edges = edges.bind_columns(&mut edge_opened, &walk.edge_columns);
-                let partitions = bound_edges.as_ref();
+                let bound_edges = edges.bind_columns(edge_all);
+                let [source, destination, edge, order, partitions @ ..] = bound_edges.as_ref()
+                else {
+                    return Err(OperatorFault::ShapeMismatch);
+                };
+                let (source, destination, edge, order) = (*source, *destination, *edge, *order);
                 walk.output_kinds.clear();
                 walk.output_kinds.extend(
                     walk.root_columns

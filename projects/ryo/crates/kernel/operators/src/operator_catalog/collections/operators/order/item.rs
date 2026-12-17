@@ -27,7 +27,7 @@ use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{CellKind, CellWord, Count, RowCount, RowNumber, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_write::interface::TableWriteServicePort;
-use std::cell::{Cell, OnceCell};
+use std::cell::OnceCell;
 use std::cmp::Ordering;
 
 /// The input steps read by this call, in written order.
@@ -98,13 +98,14 @@ fn step_code(order: Ordering) -> CellWord {
 }
 
 /// Assign the final sorted positions while retaining input order for publication.
-fn record_ranks(partition: &[Entry<'_>]) -> Result<(), OperatorFault> {
+fn record_ranks(partition: &[Entry<'_>], ranks: &mut [CellWord]) -> Result<(), OperatorFault> {
     for (rank, entry) in partition.iter().enumerate() {
-        entry.ranking.rank.set(
-            u64::try_from(rank)
-                .map_err(|_overflow| OperatorFault::ShapeMismatch)?
-                .into(),
-        );
+        let index = usize::try_from(u32::from(entry.row))
+            .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+        let slot = ranks.get_mut(index).ok_or(OperatorFault::ShapeMismatch)?;
+        *slot = u64::try_from(rank)
+            .map_err(|_overflow| OperatorFault::ShapeMismatch)?
+            .into();
     }
     Ok(())
 }
@@ -147,23 +148,6 @@ fn compare(left: &Key, right: &Key) -> Ordering {
     }
 }
 
-/// Rank and change from the previous physical position within the same partition.
-struct Ranking {
-    /// Zero-based sort rank.
-    rank: Cell<CellWord>,
-    /// Less, equal or greater encoded as 0, 1 or 2 respectively.
-    step: Cell<CellWord>,
-}
-
-impl Default for Ranking {
-    fn default() -> Self {
-        Self {
-            rank: Cell::new(0_u64.into()),
-            step: Cell::new(2_u64.into()),
-        }
-    }
-}
-
 /// Sort one row using the comparison cache and write ordinal values back to original input order.
 #[derive(Clone, Copy)]
 struct Entry<'a> {
@@ -171,8 +155,6 @@ struct Entry<'a> {
     row: RowNumber,
     /// One lazily resolved operand per comparison column.
     cached: &'a [OnceCell<Key>],
-    /// Destination slots borrowed from the output ranks array.
-    ranking: &'a Ranking,
 }
 
 impl<'scan, Session> OrderKernelServicePort for Session
@@ -185,9 +167,7 @@ where
     fn order(&mut self, arguments: &OrderArguments, shape: &Shape) -> Result<(), OperatorFault> {
         let owner = self.worker();
         let grouping = owner.row_groups();
-        let io = self.active_io();
-        let resources = io.resources;
-        let source = io.source;
+        let (source, resources, writer) = self.active_io();
         // Resolve only non-identical words against this file's symbols and paths.
         let mut prepared = |kind: CellKind, how: OrderKind, word: CellWord| -> Key {
             let number = u64::from(word);
@@ -229,14 +209,14 @@ where
                 let length = usize::from(source.rows());
                 let cached_keys = comparison_cache(source.rows(), comparisons.len().into())?;
                 let mut caches = cached_keys.chunks(comparisons.len().max(1));
-                let rankings = Vec::from_iter(std::iter::repeat_with(Ranking::default).take(length));
+                let mut ranks = vec![CellWord::from(0_u64); length];
+                let mut steps = vec![CellWord::from(2_u64); length];
                 let projected = <<Session::Worker as GroupWorkerServicePort>::Groups as RowGroupsServicePort>::Keys::from((grouping, &keys));
                 let mut partitions = Groups::<Vec<Entry<'_>>>::default();
-                for (row, ranking) in RowNumbers::try_from(source.rows())?.zip(&rankings) {
+                for row in RowNumbers::try_from(source.rows())? {
                     let ordinal = projected.position(&mut partitions, row);
                     grouping.data(&mut partitions, ordinal)?.push(Entry {
                         row,
-                        ranking,
                         cached: caches.next().unwrap_or_default(),
                     });
                 }
@@ -268,17 +248,18 @@ where
                     partition.sort_by_key(|entry| u64::from(position.at(entry.row)).cast_signed());
                     for [previous, current] in partition.array_windows() {
                         let step = step_code(compare_rows(current, previous));
-                        current.ranking.step.set(step);
+                        let index = usize::try_from(u32::from(current.row))
+                            .map_err(|_overflow| OperatorFault::ShapeMismatch)?;
+                        let slot = steps.get_mut(index).ok_or(OperatorFault::ShapeMismatch)?;
+                        *slot = step;
                     }
                     partition.sort_by(&mut compare_rows);
-                    record_ranks(&partition)?;
+                    record_ranks(&partition, &mut ranks)?;
                 }
 
-                RowWriteServicePort::append(io.writer, source.batches(), source.rows());
-                let ranks = rankings.iter().map(|row| row.rank.get()).collect();
-                io.writer.column(ranks);
-                let steps = rankings.into_iter().map(|row| row.step.get()).collect();
-                io.writer.column(steps);
+                RowWriteServicePort::append(writer, source.batches(), source.rows());
+                writer.column(ranks);
+                writer.column(steps);
                 Ok(())
             },
         )

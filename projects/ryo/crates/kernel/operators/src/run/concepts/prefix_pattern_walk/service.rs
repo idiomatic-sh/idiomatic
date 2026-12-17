@@ -1,6 +1,6 @@
 //! Direct `FileTree` CSR walkers for children, siblings, axes, guards, and existential probes.
 use super::interface::PrefixPatternWalkServicePort;
-use super::types::{AxisTarget, PatternEvalCtx, ProbeOutcome, WalkOutcome};
+use super::types::{AxisState, AxisTarget, PatternEvalCtx, ProbeOutcome, WalkOutcome};
 use crate::compare::types::LiteralWord;
 use crate::operands::types::ExistsMark;
 use crate::prefix::types::{MatcherFileState, PrefixEpoch, PrefixKindDispatch, SpanEpochs};
@@ -37,25 +37,37 @@ fn words_match(stored: &[LiteralWord], runtime: &[CellWord]) -> Presence {
     }
 }
 
-/// Measured dispatch and traversal for a worker's selected lookup.
+/// Worker-owned recorder and syntax pass.
 #[derive(Clone)]
-pub(super) struct PrefixPatternWalkService<I, M> {
+pub(super) struct WalkPolicy<I, M> {
     /// Worker recorder.
     instruments: I,
     /// Syntax operations for this worker.
     pass: M,
 }
-impl<I, M> PrefixPatternWalkService<I, M>
+
+/// Active axis walk pairing its owning walker with per-walk state.
+pub(super) struct AxisWalker<'a, 'f, W, C, F> {
+    /// Owning walker performing node checks and child traversal.
+    walker: &'a W,
+    /// Active axis traversal state.
+    state: AxisState<'a, 'f, C, F>,
+}
+
+/// Measured dispatch and traversal for a worker's selected lookup.
+#[derive(Clone)]
+pub(super) struct PrefixPatternWalkService<State>(State);
+impl<I, M> PrefixPatternWalkService<WalkPolicy<I, M>>
 where
     I: Instruments,
 {
     /// Install the recorder and collaborators before any file is scanned.
     pub(super) const fn new(instruments: I, pass: M) -> Self {
-        Self { instruments, pass }
+        Self(WalkPolicy { instruments, pass })
     }
 }
 impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
-    for PrefixPatternWalkService<I, M>
+    for PrefixPatternWalkService<WalkPolicy<I, M>>
 {
     fn resolve_pattern_dispatch<'a>(
         &self,
@@ -63,7 +75,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         kind_words: &[CellWord],
         cache: &'a mut PrefixKindDispatch,
     ) -> &'a PatternKindDispatch {
-        self.instruments.measure(
+        self.0.instruments.measure(
             concat!(module_path!(), stringify!(::resolve_pattern_dispatch)).into(),
             || {
                 if !program.pattern_dispatch.matcher_node_base.is_empty()
@@ -141,12 +153,13 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
     }
     /// Check a candidate against the active predicates.
     fn check(&self, frame: &PatternEvalCtx<'_>, node: &NodeCheck, at: Position) -> EvalOutcome {
-        self.pass
+        self.0
+            .pass
             .eval_node_check(frame.input, node, frame.predicates, at)
     }
     /// Check the current file's kind mask.
     fn presence(&self, frame: &PatternEvalCtx<'_>, kind: KindBits) -> Presence {
-        self.pass.reader().presence_of(frame.input.tree, kind)
+        self.0.pass.reader().presence_of(frame.input.tree, kind)
     }
     /// Check whether any register of `pattern` is proved empty by an empty `seed` or absent kind.
     fn pattern_proved_empty(
@@ -176,7 +189,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
             };
             let reg_codes = self.pattern_node_codes(pat_dispatch, mid, PrefixReg(raw));
             let any_present = reg_codes.iter().any(|&kind| {
-                self.pass.reader().presence_of(frame.input.tree, kind) == Presence::Present
+                self.0.pass.reader().presence_of(frame.input.tree, kind) == Presence::Present
                     && (frame.has_embedded == Presence::Absent
                         || frame.is_own == Presence::Absent
                         || !self
@@ -225,6 +238,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
                             .copied()
                             .unwrap_or(TextCarriage::Omitted);
                         if self
+                            .0
                             .pass
                             .resolve_text(frame.input.tree, frame.input.source, pos, carriage)
                             .is_err()
@@ -254,7 +268,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         if invalid_epoch == frame.file_epoch {
             return WalkOutcome::Fallback;
         }
-        for kind in self.pass.reader().kinds(frame.input.tree) {
+        for kind in self.0.pass.reader().kinds(frame.input.tree) {
             if self.validate_kind_spans(frame, kind, epochs) == WalkOutcome::Fallback {
                 if frame.is_own == Presence::Present {
                     epochs.all_spans_invalid_own = frame.file_epoch;
@@ -276,7 +290,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
     fn count_codes_postings(&self, frame: &PatternEvalCtx<'_>, codes: &[KindBits]) -> Count {
         let mut total = 0_usize;
         for &kind in codes {
-            if self.pass.reader().presence_of(frame.input.tree, kind) == Presence::Absent {
+            if self.0.pass.reader().presence_of(frame.input.tree, kind) == Presence::Absent {
                 continue;
             }
             let slice = self.visible_positions(frame, &frame.input.tree[kind]);
@@ -292,7 +306,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         child_counts: &[ChildCountSpec],
         regs: &[Position; MAX_PATTERN_REGS],
     ) -> EvalOutcome {
-        self.pass.eval_pattern_guards(
+        self.0.pass.eval_pattern_guards(
             &GuardEvalCtx {
                 predicates: frame.predicates,
                 input: frame.input,
@@ -336,18 +350,42 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         exists: ExistsMark,
         desc_stack: &'a mut Vec<Position>,
     ) -> impl Iterator<Item = ControlFlow<WalkOutcome, Position>> + 'a {
-        AxisTraversal::with(
-            self,
-            frame,
-            start,
-            AxisTarget {
-                direction,
-                domain,
-                exists,
-            },
-            desc_stack,
-            Self::children,
+        let target = AxisTarget {
+            direction,
+            domain,
+            exists,
+        };
+        let remaining: Count = match direction {
+            AxisPatternDir::Ancestor | AxisPatternDir::NearestAncestor => {
+                usize::from(FileSummary::from(frame.input.tree).elements).max(1)
+            }
+            AxisPatternDir::Parent
+            | AxisPatternDir::Child
+            | AxisPatternDir::NextSibling
+            | AxisPatternDir::PreviousSibling
+            | AxisPatternDir::Descendant => 1,
+        }
+        .into();
+        let children = matches!(
+            direction,
+            AxisPatternDir::Child | AxisPatternDir::Descendant
         )
+        .then(|| self.children(frame, start));
+        PrefixPatternWalkService(AxisWalker {
+            walker: self,
+            state: AxisState {
+                frame,
+                target,
+                current: start,
+                remaining,
+                children,
+                pending: None,
+                done: Presence::Absent,
+                base: desc_stack.len().into(),
+                stack: desc_stack,
+                open_children: Self::children,
+            },
+        })
     }
     fn children<'a>(
         &'a self,
@@ -357,7 +395,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
         let limit = frame.limit;
         let tree = frame.input.tree;
         let expanded = frame.has_embedded == Presence::Present && frame.is_own == Presence::Absent;
-        let attached = expanded.then(|| self.pass.reader().child_rows(tree, parent));
+        let attached = expanded.then(|| self.0.pass.reader().child_rows(tree, parent));
         let children = if expanded {
             &[][..]
         } else {
@@ -373,7 +411,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkServicePort
     }
 }
 
-impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<I, M> {
+impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<WalkPolicy<I, M>> {
     /// Validate spans for one `KindBits` bucket, caching per `(kind, is_own)` in `epochs`.
     fn validate_kind_spans(
         &self,
@@ -402,6 +440,7 @@ impl<I: Instruments, M: PrefixMatchServicePort> PrefixPatternWalkService<I, M> {
         let slice = self.visible_positions(frame, &frame.input.tree[kind]);
         for &pos in slice {
             if self
+                .0
                 .pass
                 .resolve_text(
                     frame.input.tree,
@@ -627,130 +666,68 @@ fn step_adjacent_sibling(
     children.get(target).copied()
 }
 
-/// Lazy axis iterator with the worker's child lookup and domain check bound for this hop.
-struct AxisTraversal<'a, 'tree, W, C, Open> {
-    /// The same selected walker evaluates each relative and opens its children.
-    walker: &'a W,
-    /// Axis and admission check shared by every relative.
-    target: AxisTarget<'a>,
-    /// Restrict every step to this file's visible positions.
-    frame: &'a PatternEvalCtx<'tree>,
-    /// Current parent, sibling or ancestor.
-    current: Position,
-    /// Schedule descent only after the caller consumes the current child.
-    pending: Option<Position>,
-    /// Prevent yielding more than one witness or fallback.
-    done: Presence,
-    /// Number of pending outer descendants to restore on drop.
-    base: Count,
-    /// Stack shared with nested traversal.
-    desc_stack: &'a mut Vec<Position>,
-    /// Bound parent traversal even with malformed cycles.
-    remaining: Count,
-    /// Children of the current parent.
-    children: Option<C>,
-    /// Reopen a child iterator for the next pending node.
-    open_children: Open,
-}
-
-impl<'a, 'tree, W: 'a, C, Open: Fn(&'a W, &'a PatternEvalCtx<'tree>, Position) -> C>
-    AxisTraversal<'a, 'tree, W, C, Open>
-{
-    /// Bind the worker and its child enumerator to the current walk.
-    pub(super) fn with(
-        walker: &'a W,
-        frame: &'a PatternEvalCtx<'tree>,
-        start: Position,
-        target: AxisTarget<'a>,
-        desc_stack: &'a mut Vec<Position>,
-        open_children: Open,
-    ) -> Self {
-        let direction = target.direction;
-        let tree = frame.input.tree;
-        let remaining = match direction {
-            AxisPatternDir::Ancestor | AxisPatternDir::NearestAncestor => {
-                usize::from(FileSummary::from(tree).elements).max(1)
-            }
-            AxisPatternDir::Parent
-            | AxisPatternDir::Child
-            | AxisPatternDir::NextSibling
-            | AxisPatternDir::PreviousSibling
-            | AxisPatternDir::Descendant => 1,
-        };
-        let children = matches!(
-            direction,
-            AxisPatternDir::Child | AxisPatternDir::Descendant
-        )
-        .then(|| open_children(walker, frame, start));
-
-        Self {
-            frame,
-            current: start,
-            target,
-            pending: None,
-            done: Presence::Absent,
-            base: desc_stack.len().into(),
-            desc_stack,
-            remaining: remaining.into(),
-            children,
-            open_children,
-            walker,
-        }
+/// Dropping a partial walk restores the outer traversal, even on invalid spans.
+impl<C, F> Drop for AxisState<'_, '_, C, F> {
+    fn drop(&mut self) {
+        self.stack.truncate(usize::from(self.base));
     }
 }
 
-impl<
-    'a,
-    'tree,
-    W: PrefixPatternWalkServicePort + 'a,
-    C: Iterator<Item = Position>,
-    Open: Fn(&'a W, &'a PatternEvalCtx<'tree>, Position) -> C,
-> Iterator for AxisTraversal<'a, 'tree, W, C, Open>
+impl<'a, 'f, I, M, C, F> Iterator
+    for PrefixPatternWalkService<
+        AxisWalker<'a, 'f, PrefixPatternWalkService<WalkPolicy<I, M>>, C, F>,
+    >
+where
+    I: Instruments,
+    M: PrefixMatchServicePort,
+    C: Iterator<Item = Position> + 'a,
+    F: Fn(&'a PrefixPatternWalkService<WalkPolicy<I, M>>, &'a PatternEvalCtx<'f>, Position) -> C
+        + 'a,
 {
     type Item = ControlFlow<WalkOutcome, Position>;
-
     fn next(&mut self) -> Option<Self::Item> {
-        let frame = self.frame;
-        let tree = frame.input.tree;
-        while self.done == Presence::Absent {
-            let candidate = match self.target.direction {
+        let walker = self.0.walker;
+        let state = &mut self.0.state;
+        let tree = state.frame.input.tree;
+        while state.done == Presence::Absent {
+            let candidate = match state.target.direction {
                 AxisPatternDir::Parent
                 | AxisPatternDir::Ancestor
                 | AxisPatternDir::NearestAncestor => {
-                    if usize::from(self.remaining) == 0
-                        || u32::from(self.current) == 0
-                        || self.current >= frame.limit
+                    if usize::from(state.remaining) == 0
+                        || u32::from(state.current) == 0
+                        || state.current >= state.frame.limit
                     {
                         return None;
                     }
-                    self.remaining = (usize::from(self.remaining) - 1).into();
-                    let parent = Element::from((tree, self.current)).parent;
-                    if parent == self.current || parent >= frame.limit {
+                    state.remaining = (usize::from(state.remaining) - 1).into();
+                    let parent = Element::from((tree, state.current)).parent;
+                    if parent == state.current || parent >= state.frame.limit {
                         return None;
                     }
-                    self.current = parent;
+                    state.current = parent;
                     parent
                 }
                 AxisPatternDir::NextSibling | AxisPatternDir::PreviousSibling => {
-                    self.done = Presence::Present;
-                    step_adjacent_sibling(frame, self.current, self.target.direction)?
+                    state.done = Presence::Present;
+                    step_adjacent_sibling(state.frame, state.current, state.target.direction)?
                 }
                 AxisPatternDir::Child | AxisPatternDir::Descendant => {
-                    if let Some(previous) = self.pending.take() {
-                        self.desc_stack.push(previous);
+                    if let Some(previous) = state.pending.take() {
+                        state.stack.push(previous);
                     }
-                    if let Some(child) = self.children.as_mut()?.next() {
-                        if self.target.direction == AxisPatternDir::Descendant {
-                            self.pending = Some(child);
+                    if let Some(child) = state.children.as_mut()?.next() {
+                        if state.target.direction == AxisPatternDir::Descendant {
+                            state.pending = Some(child);
                         }
                         child
-                    } else if self.target.direction == AxisPatternDir::Descendant
-                        && self.desc_stack.len() > usize::from(self.base)
+                    } else if state.target.direction == AxisPatternDir::Descendant
+                        && state.stack.len() > usize::from(state.base)
                     {
-                        self.children = Some((self.open_children)(
-                            self.walker,
-                            frame,
-                            self.desc_stack.pop()?,
+                        state.children = Some((state.open_children)(
+                            walker,
+                            state.frame,
+                            state.stack.pop()?,
                         ));
                         continue;
                     } else {
@@ -758,16 +735,16 @@ impl<
                     }
                 }
             };
-            match self.walker.check(frame, self.target.domain, candidate) {
+            match walker.check(state.frame, state.target.domain, candidate) {
                 EvalOutcome::Fallback => {
-                    self.done = Presence::Present;
+                    state.done = Presence::Present;
                     return Some(ControlFlow::Break(WalkOutcome::Fallback));
                 }
                 EvalOutcome::Match => {
-                    if self.target.direction == AxisPatternDir::NearestAncestor
-                        || self.target.exists == ExistsMark::Marked
+                    if state.target.direction == AxisPatternDir::NearestAncestor
+                        || state.target.exists == ExistsMark::Marked
                     {
-                        self.done = Presence::Present;
+                        state.done = Presence::Present;
                     }
                     return Some(ControlFlow::Continue(candidate));
                 }
@@ -775,12 +752,5 @@ impl<
             }
         }
         None
-    }
-}
-
-/// Dropping a partial walk restores the outer traversal, even on invalid spans.
-impl<W, C, Open> Drop for AxisTraversal<'_, '_, W, C, Open> {
-    fn drop(&mut self) {
-        self.desc_stack.truncate(usize::from(self.base));
     }
 }

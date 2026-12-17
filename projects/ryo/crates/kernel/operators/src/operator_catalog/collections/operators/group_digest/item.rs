@@ -2,7 +2,7 @@
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::group_digest_kernel::interface::GroupDigestKernelServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -11,11 +11,12 @@ use crate::operator_catalog::concepts::paired_columns::schema::{
 };
 use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupDigestArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
-use crate::run::concepts::row_groups::schema::{Group, Groups};
+use crate::run::concepts::row_groups::schema::{AggregateCount, Group, Groups};
 use instrumentation::Instruments as _;
 use rustc_hash::{FxHashSet, FxHasher};
 use ryo_relations::row_writer::types::ReportText;
@@ -72,11 +73,7 @@ where
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
         let grouping = owner.row_groups();
-        let UnaryIo {
-            source,
-            resources,
-            writer,
-        } = self.active_io();
+        let (source, resources, writer) = self.active_io();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
@@ -128,13 +125,29 @@ where
                         digest.write_u64(value.0);
                     }
 
-                    writer.project_row(source.with_count(
-                        first,
-                        &columns,
-                        &keys,
-                        Some(digest.finish().into()),
-                        hashes.len().into(),
-                    ));
+                    let digest_word = CellWord::from(digest.finish());
+                    let count_word = CellWord::from(AggregateCount(hashes.len().into()));
+                    let tail_kinds = [CellKind::Number, CellKind::Number];
+                    let tail_values = [digest_word, count_word];
+                    writer.project_row(ProjectedRow {
+                        kinds: (0..columns.len() + tail_kinds.len()).map(|index| {
+                            columns
+                                .get(index)
+                                .map(|&column| source.kind(column))
+                                .or_else(|| {
+                                    tail_kinds.get(index.saturating_sub(columns.len())).copied()
+                                })
+                                .unwrap_or(CellKind::Number)
+                        }),
+                        values: (0..keys.len() + tail_values.len()).map(|index| {
+                            keys.get(index)
+                                .map(|cursor| cursor.at(first))
+                                .or_else(|| {
+                                    tail_values.get(index.saturating_sub(keys.len())).copied()
+                                })
+                                .unwrap_or(count_word)
+                        }),
+                    });
                 }
                 Ok(())
             },

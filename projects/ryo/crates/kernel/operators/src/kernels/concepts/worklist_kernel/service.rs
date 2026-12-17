@@ -3,9 +3,7 @@ use super::interface::WorklistKernelServicePort;
 use super::interface::WorklistKernelSessionServicePort;
 use crate::kernels::concepts::traversal_binding::types::QueueLoan;
 use crate::operator_catalog::collections::operators::worklist::types::WorklistRows;
-use crate::operator_catalog::concepts::paired_columns::interface::{
-    PairIo, PairedColumnsServicePort,
-};
+use crate::operator_catalog::concepts::paired_columns::interface::PairedColumnsServicePort;
 use crate::operator_catalog::concepts::paired_columns::schema::DeclaredFieldIndex;
 use crate::operator_catalog::concepts::paired_columns::schema::RowNumbers;
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
@@ -275,8 +273,8 @@ where
                 let LatticeOrder::Bottom(bottom) =
                     lattice.read_lattice(lower.into(), upper.into())?
                 else {
-                    let pair = self.policy.columns.pair().active_pair();
-                    return empty_lattice(pair.left.rows(), pair.right.rows());
+                    let (roots, edges, _, _) = self.policy.columns.pair().active_pair();
+                    return empty_lattice(roots.rows(), edges.rows());
                 };
                 select_keys(&mut scratch.root_keys, root_shape, &arguments.root_keys)?;
                 select_keys(&mut scratch.edge_keys, edge_shape, &arguments.edge_keys)?;
@@ -287,12 +285,7 @@ where
                     &scratch.root_keys,
                     &scratch.edge_keys,
                 )?;
-                let PairIo {
-                    left: roots,
-                    right: edges,
-                    related: [],
-                    writer: output,
-                } = self.policy.columns.pair().active_pair();
+                let (roots, edges, [], output) = self.policy.columns.pair().active_pair();
                 scratch.root_kinds.clear();
                 scratch
                     .root_kinds

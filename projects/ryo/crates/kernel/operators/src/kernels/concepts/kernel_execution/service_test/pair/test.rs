@@ -260,7 +260,7 @@ fn restricted_join<'scope, 'r>(
                 ..spec
             },
             kept,
-            partner.reader()
+            Some(partner)
         ),
         Err(OperatorFault::InvalidPattern(Box::new(
             InvalidPatternFault {
@@ -270,7 +270,7 @@ fn restricted_join<'scope, 'r>(
         )))
     );
     assert_eq!(
-        service.run_restricted_pair_table(restricted, spec, kept, partner.reader()),
+        service.run_restricted_pair_table(restricted, spec, kept, Some(partner)),
         Ok(expected())
     );
     assert_eq!(
@@ -343,8 +343,9 @@ fn resume<'scope, 'r>(
         Ok(PairProbeOutcome::Fallback)
     );
     state.pair_probe = Some(broken());
+    service.frame().primary_reader = Some(kept.reader());
     assert_eq!(
-        service.resolve_pair_partner(node, select, 1.into(), &kept.reader(), &mut state),
+        service.resolve_pair_partner(node, select, 1.into(), &mut state),
         Err(OperatorFault::MissingInput)
     );
     assert_eq!(state.pair_probe.as_ref().unwrap().stack.len(), 1);
@@ -358,8 +359,9 @@ fn resume<'scope, 'r>(
         }),
         stack: vec![],
     }));
+    service.frame().primary_reader = Some(kept.reader());
     assert_eq!(
-        service.resolve_pair_partner(node, select, 1.into(), &kept.reader(), &mut state),
+        service.resolve_pair_partner(node, select, 1.into(), &mut state),
         Ok(PairPartner::Ready {
             reader: partner.reader(),
             bucket: None

@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the group-count operator.
 use crate::kernels::concepts::group_count_kernel::interface::GroupCountKernelServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::{CountedRows, FileDomain, StepInputs};
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -10,15 +10,17 @@ use crate::operator_catalog::concepts::paired_columns::schema::{
 };
 use crate::operator_catalog::concepts::paired_columns::schema::{InputShapes, RowNumbers};
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort as _;
+use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::GroupCountArguments;
 use crate::run::concepts::group_keys::interface::GroupKeysServicePort as _;
 use crate::run::concepts::row_groups::interface::RowGroupsServicePort;
-use crate::run::concepts::row_groups::schema::{Group, Groups};
+use crate::run::concepts::row_groups::schema::{AggregateCount, Group, Groups};
 use instrumentation::Instruments as _;
+use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, ShapeColumn};
+use ryo_table::table::types::{CellKind, CellWord, ShapeColumn};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 
 /// The input steps read by this call, in written order.
@@ -53,7 +55,7 @@ where
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
         let grouping = owner.row_groups();
-        let UnaryIo { source, writer, .. } = self.active_io();
+        let (source, _, writer) = self.active_io();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),
@@ -112,13 +114,20 @@ where
                     value: count,
                 } in groups
                 {
-                    writer.project_row(source.with_count(
-                        first,
-                        &columns,
-                        &keys,
-                        None,
-                        count.into(),
-                    ));
+                    let count_word = CellWord::from(AggregateCount(count.into()));
+                    let kind_count = columns.len() + 1;
+                    let key_count = keys.len() + 1;
+                    writer.project_row(ProjectedRow {
+                        kinds: (0..kind_count).map(|index| {
+                            columns
+                                .get(index)
+                                .map_or(CellKind::Number, |&column| source.kind(column))
+                        }),
+                        values: (0..key_count).map(|index| {
+                            keys.get(index)
+                                .map_or(count_word, |cursor| cursor.at(first))
+                        }),
+                    });
                 }
                 Ok(())
             },

@@ -8,25 +8,9 @@ use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::RowHit;
 use ryo_table::table_columns::interface::TableColumnsServicePort;
 
-/// Disjoint column and sink reborrows from the same paired step.
-#[derive(Debug)]
-pub struct PairIo<
-    'a,
-    'write,
-    L: TableColumnsServicePort,
-    R: TableColumnsServicePort,
-    W: RowWriteServicePort,
-    const N: usize,
-> {
-    /// Left reader in encounter order.
-    pub left: &'a L,
-    /// Right reader, which may provide an index.
-    pub right: &'a R,
-    /// Additional traversal sources in role order.
-    pub related: [&'a R; N],
-    /// Sink owned by this step.
-    pub writer: &'write mut W,
-}
+/// Disjoint references to the active pair readers, extra lookup readers, and output sink.
+pub type ActivePair<'scan, 'a, L, R, W, const N: usize> =
+    (&'scan L, &'scan R, [&'scan R; N], &'a mut W);
 
 /// Inspect the bound columns, match ordered groups or emit distinct membership results.
 pub trait PairedColumnsServicePort<'scan, const N: usize> {
@@ -49,7 +33,7 @@ pub trait PairedColumnsServicePort<'scan, const N: usize> {
     /// Use the worker's group matcher.
     fn matcher(&self) -> &'scan Self::Matcher;
     /// Lend disjoint access to the inputs and sink as a unit.
-    fn active_pair(&mut self) -> PairIo<'scan, '_, Self::Left, Self::Right, Self::Writer, N>;
+    fn active_pair(&mut self) -> ActivePair<'scan, '_, Self::Left, Self::Right, Self::Writer, N>;
     /// Keep the first left row with the expected membership in the aligned right columns.
     ///
     /// # Errors

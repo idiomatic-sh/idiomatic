@@ -1,7 +1,6 @@
 //! Typed positions and scope in a logical operator graph.
-use crate::compare::schema::PatternCache;
 use crate::compare::types::Function;
-use crate::kernel_prepare::types::PreparedStep;
+use crate::kernel_prepare::types::{CompileScopeId, PreparedStep};
 use crate::operands::types::FileDomain;
 use crate::operator_catalog::errors::OperatorFault;
 use crate::operator_catalog::types::{OperatorCall, SelectArguments};
@@ -14,7 +13,7 @@ use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellWord, Count};
 use std::iter::Zip;
 use std::slice::Iter;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 mod conversions;
 
@@ -486,9 +485,8 @@ pub struct BoundGraph {
     pub(crate) partition_subgraphs: FxHashMap<PartitionTarget, StaticPartitionEntry>,
     /// Compiled CSR single-pass syntax prefix program over `Base(Tree(Elements))` chains.
     pub(crate) prefix: SyntaxPrefixProgram,
-    /// Temporary per-prepare pattern deduplication cache, populated during `bind_steps` and
-    /// cleared to `None` before preparation returns.
-    pub(crate) compile_cache: Option<Mutex<PatternCache>>,
+    /// Active compilation scope identifier while `PrepareService::bind_steps` binds nodes.
+    pub(crate) compile_scope: Option<CompileScopeId>,
 }
 
 /// Whether a subgraph includes an expensive graph or tree traversal operator.

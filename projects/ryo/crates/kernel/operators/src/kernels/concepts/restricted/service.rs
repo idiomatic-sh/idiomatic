@@ -23,8 +23,9 @@ use crate::prepare::types::BoundNode;
 use crate::run::concepts::frame_access::interface::FrameAccessServicePort;
 use crate::run::concepts::frame_accounting::interface::FrameAccountingServicePort as _;
 use crate::run::concepts::writer_store::interface::WriterStoreServicePort as _;
-use crate::run::concepts::writers::interface::WriterSessionServicePort as _;
-use crate::run::concepts::writers::interface::WritersServicePort;
+use crate::run::concepts::writers::interface::{
+    WriterGatherServicePort as _, WriterSessionServicePort as _, WritersServicePort,
+};
 use crate::run::types::{FileBuffers, WriterSlot};
 use crate::steps::types::PlanNodeId;
 use instrumentation::{Instruments, MeasurementCount};
@@ -76,11 +77,12 @@ impl<
         let [left_shape, _] = node.source_shapes.as_slice() else {
             return Err(OperatorFault::MissingInput);
         };
-        let left = <O::Writers as WritersServicePort>::Session::from((
+        let left = <O::Writers as WritersServicePort>::Gather::from((
             self.session.owner.writers(),
             FrameLoan(&mut *self.session.buffers),
+            whole,
         ))
-        .gather_keys(left_shape, whole, column, keys)?;
+        .gather_keys(left_shape, column, keys)?;
         if usize::from(self.session.buffers.store.read(&left).rows()) == 0 {
             self.count_run(id);
             return Ok(AntiPhase::Unwind {
@@ -155,16 +157,18 @@ impl<
         ) else {
             return Err(OperatorFault::ShapeMismatch);
         };
-        let left = <O::Writers as WritersServicePort>::Session::from((
+        let left = <O::Writers as WritersServicePort>::Gather::from((
             self.session.owner.writers(),
             FrameLoan(&mut *self.session.buffers),
+            lhs,
         ))
-        .gather_keys(left_shape, lhs, column, keys.clone())?;
-        let gathered = <O::Writers as WritersServicePort>::Session::from((
+        .gather_keys(left_shape, column, keys.clone())?;
+        let gathered = <O::Writers as WritersServicePort>::Gather::from((
             self.session.owner.writers(),
             FrameLoan(&mut *self.session.buffers),
+            rhs,
         ))
-        .gather_keys(right_shape, rhs, right_column, keys);
+        .gather_keys(right_shape, right_column, keys);
         let result = match gathered {
             Ok(right) => {
                 let slot = <O::Writers as WritersServicePort>::Session::from((
@@ -253,7 +257,10 @@ impl<
                 },
                 domain.into(),
             );
-            self.session.buffers.store.finish_output(writer, outcome)
+            self.session
+                .buffers
+                .store
+                .finish_output(writer.finish(), outcome)
         })();
         self.kit.outcome(
             point,

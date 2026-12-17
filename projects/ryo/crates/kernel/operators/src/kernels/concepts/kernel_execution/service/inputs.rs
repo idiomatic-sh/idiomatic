@@ -1,5 +1,5 @@
 //! Resolve the current node’s inputs and upstream pulls.
-use super::KernelExecutionService;
+use super::{ExecutionRun, KernelExecutionService};
 use crate::fact_reader::interface::FactReaderServicePort as _;
 use crate::fact_selection::interface::FactSelectionServicePort;
 use crate::frame_owner::types::FrameLoan;
@@ -27,16 +27,9 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
-impl<'scope, 'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order>
-    KernelInputsServicePort<'r, Store, I>
+impl<'r, I, O, D, Store, P, R, Eval, Resolver, Native, Order> KernelInputsServicePort<'r, Store, I>
     for KernelExecutionService<
-        &'scope I,
-        &'scope O,
-        &'scope Eval,
-        &'scope Resolver,
-        &'scope Native,
-        &'scope Order,
-        &'scope mut Evaluation<'r, D, Store, P, R>,
+        ExecutionRun<'_, I, O, Eval, Resolver, Native, Order, Evaluation<'r, D, Store, P, R>>,
     >
 where
     D: RunDriverServicePort<Store>,
@@ -51,7 +44,8 @@ where
     R: FileResourcesServicePort,
 {
     fn take_primary(&mut self) -> Result<Store::Reader<'r>, OperatorFault> {
-        self.run
+        self.0
+            .run
             .primary_reader
             .take()
             .ok_or(OperatorFault::MissingInput)
@@ -67,23 +61,23 @@ where
     where
         Store: 't,
     {
-        let resolved = Resolver::Reader::from((self.resolver, &mut *self.run))
+        let resolved = Resolver::Reader::from((self.0.resolver, &mut *self.0.run))
             .resolve_input(owner, ordinal, slot)?;
         match resolved {
             ResolvedInput::Ready(reader) => Ok(reader),
             ResolvedInput::Fact(fact) => {
                 let reader = <D::Facts as FactSelectionServicePort>::Session::from((
-                    self.run.driver.fact_reader(),
-                    FrameLoan(&mut *self.run.buffers),
-                    &mut *self.run.inputs,
-                    &mut *self.run.resources,
+                    self.0.run.driver.fact_reader(),
+                    FrameLoan(&mut *self.0.run.buffers),
+                    &mut *self.0.run.inputs,
+                    &mut *self.0.run.resources,
                 ))
                 .read_fact(fact, slot)?;
-                self.run.rows_in = InputCount::from((self.run.rows_in, reader.rows())).0;
+                self.0.run.rows_in = InputCount::from((self.0.run.rows_in, reader.rows())).0;
                 Ok(reader)
             }
             ResolvedInput::Node(producer) => {
-                Resolver::Reader::from((self.resolver, &mut *self.run))
+                Resolver::Reader::from((self.0.resolver, &mut *self.0.run))
                     .open_node_input(owner, ordinal, producer, slot)
             }
         }
@@ -112,9 +106,9 @@ where
         ordinal: SourceOrdinal,
         state: &mut KernelState<'_, Store, I::Start>,
     ) -> Result<Option<PlanNodeId>, OperatorFault> {
-        if let Some(reader) = self.run.primary_reader.as_ref() {
+        if let Some(reader) = self.0.run.primary_reader.as_ref() {
             if state.primary_counted == PrimaryCount::Pending {
-                self.run.rows_in = InputCount::from((self.run.rows_in, reader.rows())).0;
+                self.0.run.rows_in = InputCount::from((self.0.run.rows_in, reader.rows())).0;
                 state.primary_counted = PrimaryCount::Counted;
             }
             return Ok(None);
@@ -122,8 +116,8 @@ where
         if let Some(id) = self.missing_node(owner, ordinal)? {
             return Ok(Some(id));
         }
-        let slot = &self.run.frame_slots[0];
-        self.run.primary_reader = Some(self.pull_ready(owner, ordinal, slot)?);
+        let slot = &self.0.run.frame_slots[0];
+        self.0.run.primary_reader = Some(self.pull_ready(owner, ordinal, slot)?);
         state.primary_counted = PrimaryCount::Counted;
         Ok(None)
     }
@@ -139,12 +133,13 @@ where
             return Ok(Some(KernelProgress::NeedNode(id)));
         }
         if self
+            .0
             .run
             .primary_reader
             .as_ref()
             .is_some_and(|reader| usize::from(reader.rows()) == 0)
         {
-            self.run.output = NodeTable::Empty;
+            self.0.run.output = NodeTable::Empty;
             return Ok(Some(KernelProgress::Done));
         }
         Ok(None)
@@ -153,7 +148,7 @@ where
     /// Close any open antijoin probe span stored in `state`.
     fn leave_probe(&mut self, state: &mut KernelState<'_, Store, I::Start>) {
         if let Some(span) = state.probe_span.take() {
-            self.kit.leave(span, &[]);
+            self.0.kit.leave(span, &[]);
         }
     }
 }

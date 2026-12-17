@@ -1,5 +1,5 @@
 //! Resolve native tree join keys against the driver's borrowed columns, then project matching tree rows in element order.
-use super::interface::NativeKeyedServicePort;
+use super::interface::{NativeKeyedServicePort, NativePartnerProbeServicePort};
 use super::schema::{BucketedReader, BucketedScan, NativePartner, ResolvedTreeSource, TreeSource};
 use crate::compare::types::{Comparator, Scalar};
 use crate::file_resources::interface::FileResourcesServicePort;
@@ -269,6 +269,19 @@ impl<I: Instruments, T: NativeTablesServicePort> NativeKeyedServicePort
         S: Tables + 'p,
         P: PlanInputsServicePort<S> + 'p,
         R: FileResourcesServicePort + 'p;
+    type PartnerProbe<'a, 'p, 'd, D, S, P, R>
+        = NativeKeyedService<
+        NativeReadPolicy<&'a I, &'a T>,
+        (&'a mut Evaluation<'p, D, S, P, R>, &'a S::Reader<'d>),
+    >
+    where
+        Self: 'a,
+        'p: 'a,
+        'd: 'a,
+        D: 'p,
+        S: Tables + 'p + 'd,
+        P: PlanInputsServicePort<S> + 'p,
+        R: FileResourcesServicePort + 'p;
 }
 impl<
     'a,
@@ -293,8 +306,37 @@ impl<
         }
     }
 }
+impl<
+    'a,
+    'p,
+    'd,
+    I: Instruments,
+    W: NativeKeyedServicePort<Kit = I> + AsRef<T>,
+    T: NativeTablesServicePort,
+    D,
+    S: Tables + 'd,
+    P,
+    R,
+> From<(&'a W, &'a mut Evaluation<'p, D, S, P, R>, &'a S::Reader<'d>)>
+    for NativeKeyedService<
+        NativeReadPolicy<&'a I, &'a T>,
+        (&'a mut Evaluation<'p, D, S, P, R>, &'a S::Reader<'d>),
+    >
+{
+    fn from(
+        (owner, run, driving): (&'a W, &'a mut Evaluation<'p, D, S, P, R>, &'a S::Reader<'d>),
+    ) -> Self {
+        Self {
+            policy: NativeReadPolicy {
+                instruments: owner.observer(),
+                tables: owner.as_ref(),
+            },
+            run: (run, driving),
+        }
+    }
+}
 impl<I: Instruments, T, D, S, P, R>
-    NativeKeyedService<NativeReadPolicy<&I, &T>, &mut Evaluation<'_, D, S, P, R>>
+    NativeKeyedService<NativeReadPolicy<&I, &T>, (&mut Evaluation<'_, D, S, P, R>, &S::Reader<'_>)>
 where
     S: Tables,
     P: PlanInputsServicePort<S>,
@@ -305,11 +347,11 @@ where
     fn positions(
         &self,
         probe: &Probe,
-        driver: &S::Reader<'_>,
         file: CellWord,
         limit: Count,
     ) -> Result<Vec<Position>, OperatorFault> {
-        let inputs = &*self.run.inputs;
+        let (run, driver) = &self.run;
+        let inputs = &*run.inputs;
         let tree = inputs.tree();
         let mut matched = FxHashSet::default();
         let mut visited = FxHashSet::default();
@@ -378,7 +420,16 @@ where
         ordered.sort_unstable();
         Ok(ordered)
     }
+}
 
+impl<I, T, D, S, P, R> NativeKeyedService<NativeReadPolicy<&I, &T>, &mut Evaluation<'_, D, S, P, R>>
+where
+    I: Instruments,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+    T: NativeTablesServicePort,
+{
     /// Read a literal index and hold its table for the lifetime of the caller's slot.
     fn read_bucket<'t>(
         self,
@@ -484,18 +535,31 @@ where
         kit.leave(start, &[]);
         answer
     }
+}
 
+impl<I, T, D, S, P, R> NativePartnerProbeServicePort<S>
+    for NativeKeyedService<
+        NativeReadPolicy<&I, &T>,
+        (&mut Evaluation<'_, D, S, P, R>, &S::Reader<'_>),
+    >
+where
+    I: Instruments,
+    T: NativeTablesServicePort,
+    S: Tables,
+    P: PlanInputsServicePort<S>,
+    R: FileResourcesServicePort,
+{
     fn partner<'t>(
         self,
         condition: BoundCondition<'_>,
         partner: SourceOrdinal,
-        driving: &S::Reader<'_>,
         slot: &'t OnceCell<S::Table>,
     ) -> Result<NativePartner<S::Reader<'t>>, OperatorFault>
     where
         S: 't,
     {
-        let frame = &*self.run;
+        let frame = &*self.run.0;
+        let driving = self.run.1;
         let Some(node) = frame.program.as_ref().nodes.get(
             usize::try_from(u32::from(frame.node)).map_err(|_overflow| OperatorFault::NotRun)?,
         ) else {
@@ -561,8 +625,8 @@ where
             NativeExtent::Whole => FileSummary::from(tree).elements,
             NativeExtent::Filled => return Ok(NativePartner::Declined),
         };
-        let matched = self.positions(&key, driving, file, limit)?;
-        let run = self.run;
+        let matched = self.positions(&key, file, limit)?;
+        let run = self.run.0;
         let projection = NativeProjection {
             writer: WriterSlot::Source,
             shape,

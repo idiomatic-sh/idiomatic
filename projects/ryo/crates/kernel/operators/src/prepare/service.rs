@@ -1,5 +1,6 @@
 //! Bind logical plans to reusable kernel recipes.
-use crate::kernel_prepare::interface::KernelPrepareServicePort as _;
+use super::schema::CompileScopeGuard;
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernel_prepare::types::PreparedStep;
 use crate::kernels::concepts::recipe::types::BoundOperation;
 use crate::operator_catalog::errors::{InvalidPatternFault, OperatorFault};
@@ -23,7 +24,15 @@ use rustc_hash::FxHashMap;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table::types::{CellWord, Count};
 use std::ops::Index;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
+
+impl<K: KernelPrepareServicePort> Drop for CompileScopeGuard<'_, K> {
+    fn drop(&mut self) {
+        if let Some(scope) = self.scope.take() {
+            KernelPrepareServicePort::end_compile_scope(self.kernels, scope);
+        }
+    }
+}
 
 /// Bind an entire logical graph before asking the selected kernels for reusable records.
 #[derive(Clone, Debug)]
@@ -48,7 +57,13 @@ impl<
 > PrepareService<B, M, S, P, I>
 {
     /// Retain the stages selected by the caller.
-    pub(super) fn new(binding: B, stops: M, subgraphs: S, prefixes: P, instruments: I) -> Self {
+    pub(super) const fn new(
+        binding: B,
+        stops: M,
+        subgraphs: S,
+        prefixes: P,
+        instruments: I,
+    ) -> Self {
         Self {
             binding,
             stops,
@@ -84,7 +99,13 @@ impl<
         kind_words: &[CellWord],
         symbols: &mut Dictionary,
     ) -> Result<FxHashMap<PlanNodeId, OperatorFault>, OperatorFault> {
-        PreparingGraph::from(&mut *graph).0.compile_cache = Some(Mutex::default());
+        let kernels = self.binding.kernels();
+        let scope = KernelPrepareServicePort::begin_compile_scope(kernels);
+        let mut scope_guard = CompileScopeGuard {
+            kernels,
+            scope: Some(scope),
+        };
+        PreparingGraph::from(&mut *graph).0.compile_scope = Some(scope);
         let mut faults = FxHashMap::default();
         let outcome = (|| -> Result<(), OperatorFault> {
             for index in 0..graph.as_ref().nodes.len() {
@@ -105,15 +126,15 @@ impl<
                     continue;
                 }
                 let shapes = node.source_shapes.iter().collect::<Vec<_>>();
-                let result = self
-                    .binding
-                    .kernels()
-                    .prepare(graph, id, &shapes, kind_words, symbols);
+                let result = kernels.prepare(graph, id, &shapes, kind_words, symbols);
                 record_step_result(graph, id, result, &mut faults)?;
             }
             Ok(())
         })();
-        PreparingGraph::from(&mut *graph).0.compile_cache = None;
+        PreparingGraph::from(&mut *graph).0.compile_scope = None;
+        if let Some(active) = scope_guard.scope.take() {
+            KernelPrepareServicePort::end_compile_scope(kernels, active);
+        }
         outcome?;
         let nodes = &mut PreparingGraph::from(&mut *graph).0.nodes;
         for index in 0..nodes.len() {

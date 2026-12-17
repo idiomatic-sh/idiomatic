@@ -18,13 +18,20 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::cell::OnceCell;
 
-/// Worker policy for the initial acquisition and subsequent loans.
-pub(super) struct FactSelectionService<I, Loan = ()> {
-    /// Exclusive file state present only during a demand.
-    loan: Loan,
-    /// Recorder shared by all acquisitions.
-    instruments: I,
+/// Active file demand binding worker write policy to one mutable file frame.
+pub(super) struct FactSession<'a, I, B, P, R> {
+    /// Recorder and write policy shared by all acquisitions.
+    instruments: &'a I,
+    /// Retained storage present only during a demand.
+    buffers: &'a mut B,
+    /// Provider that selects the concrete fill implementation.
+    inputs: &'a mut P,
+    /// Current file dictionary.
+    resources: &'a mut R,
 }
+
+/// Worker policy for the initial acquisition and subsequent loans.
+pub(super) struct FactSelectionService<State>(State);
 impl<I: WritePolicyServicePort> FactSelectionService<I> {
     /// Retain this worker’s recorder for the lifetime of the policy.
     pub(super) fn new<K>(instruments: K, select: impl FnOnce(K) -> I) -> Self
@@ -32,39 +39,25 @@ impl<I: WritePolicyServicePort> FactSelectionService<I> {
         K: Instruments,
         I: WritePolicyServicePort<Kit = K>,
     {
-        let instruments = select(instruments);
-        Self {
-            instruments,
-            loan: (),
-        }
+        Self(select(instruments))
     }
 }
 impl<I: WritePolicyServicePort> FactSelectionServicePort for FactSelectionService<I> {
     type Kit = I::Kit;
     type Writes = I;
     fn writes(&self) -> &I {
-        &self.instruments
+        &self.0
     }
     fn observer(&self) -> &I::Kit {
-        self.instruments.observer()
+        self.0.observer()
     }
     type Session<'a, S, P, R>
-        = FactSelectionService<&'a I, FactLoan<'a, S, P, R>>
+        = FactSelectionService<FactSession<'a, I, FileBuffers<S>, P, R>>
     where
         Self: 'a,
         S: Tables + 'a,
         P: PlanInputsServicePort<S> + 'a,
         R: FileResourcesServicePort + 'a;
-}
-/// A single demand over the selected store and file provider.
-#[derive(Debug)]
-pub(super) struct FactLoan<'a, S: Tables, P, R> {
-    /// Retained storage for this invocation.
-    buffers: &'a mut FileBuffers<S>,
-    /// Provider that selects the concrete fill implementation.
-    inputs: &'a mut P,
-    /// Current file dictionary.
-    resources: &'a mut R,
 }
 
 impl<'a, I, S: Tables, P, R, F: FactSelectionServicePort<Writes = I>>
@@ -73,7 +66,7 @@ impl<'a, I, S: Tables, P, R, F: FactSelectionServicePort<Writes = I>>
         FrameLoan<&'a mut FileBuffers<S>>,
         &'a mut P,
         &'a mut R,
-    )> for FactSelectionService<&'a I, FactLoan<'a, S, P, R>>
+    )> for FactSelectionService<FactSession<'a, I, FileBuffers<S>, P, R>>
 {
     fn from(
         (owner, frame, inputs, resources): (
@@ -83,27 +76,25 @@ impl<'a, I, S: Tables, P, R, F: FactSelectionServicePort<Writes = I>>
             &'a mut R,
         ),
     ) -> Self {
-        Self {
+        Self(FactSession {
             instruments: owner.writes(),
-            loan: FactLoan {
-                buffers: frame.0,
-                inputs,
-                resources,
-            },
-        }
+            buffers: frame.0,
+            inputs,
+            resources,
+        })
     }
 }
 impl<I, S: Tables, P, R> FrameAccessServicePort
-    for FactSelectionService<&I, FactLoan<'_, S, P, R>>
+    for FactSelectionService<FactSession<'_, I, FileBuffers<S>, P, R>>
 {
     type Store = S;
     fn frame_state(&mut self) -> &mut FileBuffers<S> {
-        self.loan.buffers
+        self.0.buffers
     }
 }
 
 impl<I, S: Tables, P, R> FillAccountingServicePort
-    for &mut FactSelectionService<&I, FactLoan<'_, S, P, R>>
+    for &mut FactSelectionService<FactSession<'_, I, FileBuffers<S>, P, R>>
 {
     type Store = S;
     fn read_new_fact<'t>(
@@ -115,12 +106,12 @@ impl<I, S: Tables, P, R> FillAccountingServicePort
     where
         S: 't,
     {
-        let state = &mut self.loan.buffers.scratch;
+        let state = &mut self.0.buffers.scratch;
         let newly_filled = state.fills.insert(source.relation);
         // A successful provider fill survives a refused loan. Only the first
         // validated table can establish emptiness for the stop memo.
         let reader = self
-            .loan
+            .0
             .buffers
             .store
             .read_filled_fact(source, slot, facts)
@@ -155,7 +146,7 @@ impl<I, S: Tables, P, R> FillAccountingServicePort
 }
 
 impl<I: WritePolicyServicePort, S: Tables, P: PlanInputsServicePort<S>, R: FileResourcesServicePort>
-    FactReaderServicePort<S> for FactSelectionService<&I, FactLoan<'_, S, P, R>>
+    FactReaderServicePort<S> for FactSelectionService<FactSession<'_, I, FileBuffers<S>, P, R>>
 {
     fn read_fact<'t>(
         mut self,
@@ -166,35 +157,32 @@ impl<I: WritePolicyServicePort, S: Tables, P: PlanInputsServicePort<S>, R: FileR
         S: 't,
     {
         let relation = source.relation;
-        if self.loan.buffers.scratch.fills.contains(&relation) {
-            let facts = self.loan.inputs.facts(relation);
-            if self.loan.buffers.scratch.pending_loans.contains(&relation) {
+        if self.0.buffers.scratch.fills.contains(&relation) {
+            let facts = self.0.inputs.facts(relation);
+            if self.0.buffers.scratch.pending_loans.contains(&relation) {
                 return self.read_new_fact(source, slot, facts);
             }
-            return self
-                .loan
-                .buffers
-                .store
-                .read_filled_fact(source, slot, facts);
+            return self.0.buffers.store.read_filled_fact(source, slot, facts);
         }
         let start = self
+            .0
             .instruments
             .observer()
             .enter(crate::run::constants::FILL.into());
         let filled = P::Fill::from((
-            &mut *self.loan.inputs,
-            I::Writer::from((self.instruments, &mut self.loan.buffers.store)),
-            self.loan.resources.symbols(),
+            &mut *self.0.inputs,
+            I::Writer::from((self.0.instruments, &mut self.0.buffers.store)),
+            self.0.resources.symbols(),
         ))
         .fill(relation, source.into())
         .and_then(|()| {
-            let facts = self.loan.inputs.facts(relation);
+            let facts = self.0.inputs.facts(relation);
             self.read_new_fact(source, slot, facts)
         });
         let rows = filled
             .as_ref()
             .map_or(0, |reader| usize::from(reader.rows()));
-        self.instruments.observer().leave(
+        self.0.instruments.observer().leave(
             start,
             &[MeasurementCount {
                 name: crate::run::constants::ROWS_OUT.into(),

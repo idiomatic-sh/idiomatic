@@ -1,5 +1,5 @@
 //! Match all original native query forms and run projected joins against physical tree data.
-use super::interface::NativeKeyedServicePort;
+use super::interface::{NativeKeyedServicePort, NativePartnerProbeServicePort as _};
 use super::schema::BucketedScan;
 use crate::compare::types::Scalar;
 use crate::kernels::types::Evaluation;
@@ -119,9 +119,10 @@ where
     // A missing plan refuses the partner before any bucket selection is recorded.
     let partner = OnceCell::new();
     let driving = TestTable::from_rows(&crate::test_dispatch::numeric_shape(1), &[&[0]]);
+    let driving_reader = driving.reader();
     assert_eq!(
-        N::Probe::from((native_keyed, &mut run))
-            .partner((&kind(1)).into(), 0.into(), &driving.reader(), &partner)
+        N::PartnerProbe::from((native_keyed, &mut run, &driving_reader))
+            .partner((&kind(1)).into(), 0.into(), &partner)
             .err(),
         Some(OperatorFault::NotRun)
     );

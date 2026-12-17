@@ -8,7 +8,7 @@ use crate::run::types::RunPhase;
 use crate::run::types::{FileBuffers, NodeRows, TableHandle, WorkerStorage};
 use crate::steps::schema::NodeAddress;
 use crate::steps::types::PlanNodeId;
-use ryo_table::stored_read::interface::StoredReadServicePort as _;
+use ryo_table::stored_read::interface::StoredReadServicePort;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 use std::fmt::{Debug, Formatter, Result as FmtResult};
@@ -56,7 +56,7 @@ impl<S: Tables> Debug for FileBuffers<S> {
     }
 }
 
-impl<S: Tables> Debug for NodeRows<'_, S> {
+impl<R: StoredReadServicePort> Debug for NodeRows<R> {
     fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
         match self {
             Self::Absent => f.write_str(stringify!(Absent)),
@@ -106,7 +106,7 @@ impl From<NodePhase<'_>> for StepScope {
     }
 }
 
-impl<'a, S: Tables> From<(&'a FileBuffers<S>, PlanNodeId)> for NodeRows<'a, S> {
+impl<'a, S: Tables> From<(&'a FileBuffers<S>, PlanNodeId)> for NodeRows<S::Reader<'a>> {
     fn from((frame, node): (&'a FileBuffers<S>, PlanNodeId)) -> Self {
         match <&NodeTable<_>>::from((&frame.scratch, node)) {
             NodeTable::Absent => Self::Absent,

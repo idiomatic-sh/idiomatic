@@ -4,7 +4,7 @@ use crate::prefix::types::PrefixEpoch;
 use crate::prepare::concepts::prefix::types::BytePredicate;
 use crate::prepare::concepts::prefix::types::{AxisPatternDir, NodeCheck};
 use crate::run::types::PrefixPassInput;
-use ryo_table::table::types::Position;
+use ryo_table::table::types::{Count, Position};
 use ryo_tree::tree_read::types::Presence;
 
 /// Signal returned from recursive pattern/probe traversal when an invalid span forces fallback.
@@ -53,4 +53,28 @@ pub(super) struct AxisTarget<'a> {
     pub(super) domain: &'a NodeCheck,
     /// Stop after a single witness when marked.
     pub(super) exists: ExistsMark,
+}
+
+/// Active traversal state held by `PrefixPatternWalkService` while iterating one syntax axis.
+pub(super) struct AxisState<'a, 'f, C, F> {
+    /// Active file evaluation context.
+    pub(super) frame: &'a PatternEvalCtx<'f>,
+    /// Authored direction, domain check, and existence stop policy.
+    pub(super) target: AxisTarget<'a>,
+    /// Current node cursor for ancestor, parent, and sibling walks.
+    pub(super) current: Position,
+    /// Remaining ancestor hops before termination.
+    pub(super) remaining: Count,
+    /// Active child iterator for `Child` and `Descendant` walks.
+    pub(super) children: Option<C>,
+    /// Pending descendant pushed onto `stack` before advancing.
+    pub(super) pending: Option<Position>,
+    /// Whether this walk has stopped early.
+    pub(super) done: Presence,
+    /// Stack depth to restore when this walk drops.
+    pub(super) base: Count,
+    /// Reusable descendant stack shared across nested walks.
+    pub(super) stack: &'a mut Vec<Position>,
+    /// Constructor opening a child iterator for each popped descendant.
+    pub(super) open_children: F,
 }

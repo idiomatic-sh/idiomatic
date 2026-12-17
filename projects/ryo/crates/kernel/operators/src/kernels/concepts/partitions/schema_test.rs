@@ -1,6 +1,5 @@
 //! Verify graph partition deduplication, lookup, and partitioned row emission.
 use super::schema::{GraphColumns, PartitionGroup, PartitionHash, Partitions};
-use crate::kernels::concepts::columns::schema::OpenedColumns;
 use crate::kernels::concepts::graph_output::interface::GraphOutputServicePort as _;
 use crate::kernels::concepts::graph_read_binding::types::GraphKeys;
 use crate::kernels::concepts::partitions::schema::{PartitionProbe, PartitionRow};
@@ -27,10 +26,9 @@ fn enters_looks_up_and_emits_partitioned_graph_rows() {
     ]);
     let table = TestTable::from_rows(&shape, &[&[10, 1], &[20, 2], &[10, 3]]);
     let reader = table.reader();
-    let mut opened = OpenedColumns::default();
-    let keys = reader.bind_columns(&mut opened, &[0.into()]);
+    let keys = reader.bind_columns(&[0.into()]);
     let mut partitions = Partitions::default();
-    let empty = reader.bind_columns(&mut opened, &[]);
+    let empty = reader.bind_columns(&[]);
     assert_eq!(
         RowNumber::from(PartitionRow(&mut partitions, empty.as_ref(), 2.into())),
         0.into()
@@ -117,8 +115,7 @@ fn colliding_hashes_still_compare_every_partition_column() {
     for decoy in [[4, 7], [3, 9]] {
         let table = TestTable::from_rows(&shape, &[&decoy, &[4, 9], &[4, 9]]);
         let reader = table.reader();
-        let mut opened = OpenedColumns::default();
-        let keys = reader.bind_columns(&mut opened, &[0.into(), 1.into()]);
+        let keys = reader.bind_columns(&[0.into(), 1.into()]);
         let columns = keys.as_ref();
         let mut partitions = Partitions::default();
         // Put row zero in the incoming key's bucket to force a full hash collision.

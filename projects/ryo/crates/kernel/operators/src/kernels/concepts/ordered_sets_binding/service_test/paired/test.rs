@@ -1,6 +1,8 @@
 //! Ordered joins reject malformed shapes and can continue on their shared output layout.
 use crate::kernels::concepts::kernel_execution::interface::KernelExecutionServicePort;
-use crate::kernels::concepts::ordered_sets::interface::OrderedSetsServicePort as _;
+use crate::kernels::concepts::ordered_sets_binding::interface::{
+    OrderedAlignedSetsServicePort as _, OrderedSetsBindingServicePort,
+};
 use crate::prepare::types::BoundNode;
 use crate::test_tables::{Store, TestTable};
 use crate::{
@@ -26,11 +28,10 @@ fn valid_inputs_can_follow_refused_inputs() {
     );
 }
 
-fn check<'scope, 'frame>(
-    execution: &mut impl KernelExecutionServicePort<'scope, 'frame, Store = Store>,
-    node: &BoundNode,
-    tables: &[TestTable],
-) {
+fn check<'scope, 'frame, E>(execution: &mut E, node: &BoundNode, tables: &[TestTable])
+where
+    E: KernelExecutionServicePort<'scope, 'frame, Store = Store>,
+{
     let mark = execution.frame().buffers.scratch.temporaries.len();
     let unrelated = test_operations::workload(OperatorName::Rows, 4, Off).unwrap();
     let foreign = Index::index(unrelated.plan.as_ref(), unrelated.node);
@@ -48,36 +49,56 @@ fn check<'scope, 'frame>(
         panic!("missing ordered arguments")
     };
     assert_eq!(
-        execution.ordered_sets().as_of(foreign, near, &left, &right),
+        <E::Worker as OrderedSetsBindingServicePort>::AlignedSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left, &right),
+        ))
+        .as_of(foreign, near),
         Err(OperatorFault::ShapeMismatch)
     );
     super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::ShapeMismatch));
     assert_eq!(
-        execution.ordered_sets().as_of(node, near, &left, &right),
+        <E::Worker as OrderedSetsBindingServicePort>::AlignedSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left, &right),
+        ))
+        .as_of(node, near),
         Ok(())
     );
     super::super::verify_output(execution.frame(), mark, &Ok(()));
     assert_eq!(
-        execution.ordered_sets().run_paired(foreign, &left, &right),
+        <E::Worker as OrderedSetsBindingServicePort>::AlignedSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left, &right),
+        ))
+        .run_paired(foreign),
         Err(OperatorFault::WrongOperation)
     );
     super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::WrongOperation));
     assert_eq!(
-        execution.ordered_sets().run_paired(node, &left, &right),
+        <E::Worker as OrderedSetsBindingServicePort>::AlignedSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left, &right),
+        ))
+        .run_paired(node),
         Ok(())
     );
     super::super::verify_output(execution.frame(), mark, &Ok(()));
     assert_eq!(
-        execution
-            .ordered_sets()
-            .ordered_match(foreign, ordered, &left, &right),
+        <E::Worker as OrderedSetsBindingServicePort>::AlignedSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left, &right),
+        ))
+        .ordered_match(foreign, ordered),
         Err(OperatorFault::ShapeMismatch)
     );
     super::super::verify_output(execution.frame(), mark, &Err(OperatorFault::ShapeMismatch));
     assert_eq!(
-        execution
-            .ordered_sets()
-            .ordered_match(pair, ordered, &left, &right),
+        <E::Worker as OrderedSetsBindingServicePort>::AlignedSession::from((
+            execution.worker().set_policy(),
+            (execution.frame(), &left, &right),
+        ))
+        .ordered_match(pair, ordered),
         Ok(())
     );
     super::super::verify_output(execution.frame(), mark, &Ok(()));

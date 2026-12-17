@@ -3,7 +3,7 @@ use crate::compare::concepts::binding_words::interface::BindingWordsServicePort 
 use crate::compare::types::{PlanConstant, PlanNumber};
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::extend_kernel::interface::ExtendKernelServicePort;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::paired_columns::schema::ExtendedFields;
@@ -49,11 +49,7 @@ where
     /// Append authored constants to the existing row columns.
     fn extend(&mut self, arguments: &ExtendArguments) -> Result<(), OperatorFault> {
         let owner = self.worker();
-        let UnaryIo {
-            source,
-            resources,
-            writer,
-        } = self.active_io();
+        let (source, resources, writer) = self.active_io();
         let symbols = resources.symbols();
         let count = source.rows();
 

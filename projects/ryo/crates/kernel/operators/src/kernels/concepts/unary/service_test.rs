@@ -160,7 +160,7 @@ fn check<'scan, W, S>(
     S: TableReadServicePort,
 {
     assert!(ptr::eq(service.worker(), owner));
-    let bound = service.active_io().source;
+    let (bound, _, _) = service.active_io();
     assert!(ptr::eq(bound, source));
     assert_eq!(usize::from(bound.rows()), 3);
     let ctx = UnaryContext {

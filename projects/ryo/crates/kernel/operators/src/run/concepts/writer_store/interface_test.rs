@@ -2,7 +2,7 @@
 use super::interface::WriterStoreServicePort as _;
 use crate::operands::types::NullKeyPolicy;
 use crate::run::concepts::writers::{
-    factory, interface::WriterSessionServicePort as _, service_test,
+    factory, interface::WriterGatherServicePort as _, service_test,
 };
 use crate::run::types::{FileBuffers, NodeTable, TableHandle};
 use crate::test_dispatch;
@@ -47,30 +47,18 @@ fn ordered_gather_restores_source_order_and_applies_the_null_policy() {
     let column = 0.into();
     let reader = buffers.store.read(&source);
     let keys = buffers.store.each_key(&probe, column);
-    let grouped = service_test::session(&writers, &mut buffers)
-        .gather_keys(&shape, &reader, column, keys)
+    let grouped = service_test::gather(&writers, &mut buffers, &reader)
+        .gather_keys(&shape, column, keys)
         .unwrap();
     assert_eq!(grouped.rows_as_words(), [[2], [4], [4], [u64::MAX]]);
     let ordered_keys = buffers.store.each_key(&probe, column);
-    let kept = service_test::session(&writers, &mut buffers)
-        .gather_keys_ordered(
-            &shape,
-            &reader,
-            column,
-            ordered_keys,
-            NullKeyPolicy::KeepNull,
-        )
+    let kept = service_test::gather(&writers, &mut buffers, &reader)
+        .gather_keys_ordered(&shape, column, ordered_keys, NullKeyPolicy::KeepNull)
         .unwrap();
     assert_eq!(kept.rows_as_words(), [[4], [u64::MAX], [2], [4]]);
     let skip_null_probe = buffers.store.each_key(&probe, column);
-    let skipped = service_test::session(&writers, &mut buffers)
-        .gather_keys_ordered(
-            &shape,
-            &reader,
-            column,
-            skip_null_probe,
-            NullKeyPolicy::SkipNull,
-        )
+    let skipped = service_test::gather(&writers, &mut buffers, &reader)
+        .gather_keys_ordered(&shape, column, skip_null_probe, NullKeyPolicy::SkipNull)
         .unwrap();
     assert_eq!(skipped.rows_as_words(), [[4], [2], [4]]);
 }

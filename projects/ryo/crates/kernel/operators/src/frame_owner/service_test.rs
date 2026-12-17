@@ -44,7 +44,7 @@ impl PartialEq<ExpectedNode> for FrameLoan<&mut FileBuffers<Store>> {
 
 /// Compare a borrowed reader to the same independent rows as a retained table.
 /// An empty result and an absent node have different meanings to the planner.
-impl PartialEq<NodeTable<TestTable>> for NodeRows<'_, Store> {
+impl PartialEq<NodeTable<TestTable>> for NodeRows<<Store as WorkerTablesServicePort>::Reader<'_>> {
     fn eq(&self, other: &NodeTable<TestTable>) -> bool {
         match (self, other) {
             (Self::Absent, NodeTable::Absent) | (Self::Empty, NodeTable::Empty) => true,

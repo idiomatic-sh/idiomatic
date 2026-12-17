@@ -21,6 +21,8 @@ use ryo_table::table::schema::Shape;
 /// #     fn shape_of(&self, call: &ryo_operators::operator_catalog::types::OperatorCall, shapes: &[&ryo_table::table::schema::Shape]) -> Result<ryo_table::table::schema::Shape, OperatorFault> { self.0.shape_of(call,shapes) }
 /// # }
 /// # impl<K: KernelPrepareServicePort> KernelPrepareServicePort for MissingKernel<K> {
+/// #     fn begin_compile_scope(&self) -> ryo_operators::kernel_prepare::types::CompileScopeId { self.0.begin_compile_scope() }
+/// #     fn end_compile_scope(&self, scope: ryo_operators::kernel_prepare::types::CompileScopeId) { self.0.end_compile_scope(scope); }
 /// #     fn prepare(&self, p: &PreparedProgram, n: PlanNodeId, shapes: &[&ryo_table::table::schema::Shape],
 /// #         kinds: &[ryo_table::table::types::CellWord], words: &mut ryo_symbols::intern::types::Dictionary)
 /// #         -> Result<PreparedStep, OperatorFault> {
@@ -88,7 +90,7 @@ use ryo_table::table::schema::Shape;
 /// use ryo_operators::run::types::NodeRows;
 /// use ryo_operators::steps::types::PlanNodeId;
 /// use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
-/// fn detached<'a, S: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'a>(store: S, node: PlanNodeId) -> NodeRows<'a, S> {
+/// fn detached<'a, S: ryo_table::worker_tables::interface::WorkerTablesServicePort + 'a>(store: S, node: PlanNodeId) -> NodeRows<S::Reader<'a>> {
 ///     let owner = factory::new(store, instrumentation::Off, ryo_operators::write_policy::factory::new);
 ///     owner.rows(node)
 /// }

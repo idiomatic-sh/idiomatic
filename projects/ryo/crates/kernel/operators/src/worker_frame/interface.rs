@@ -59,7 +59,7 @@ pub trait WorkerFrameServicePort<S: WorkerTablesServicePort> {
     /// The observed worker counters, independent of the installed instruments.
     fn counts(&self) -> RunCounts;
     /// Retrieve the current result with a borrowed view; distinguish zero rows from an unrequested node.
-    fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S>;
+    fn rows(&self, node: PlanNodeId) -> NodeRows<S::Reader<'_>>;
     /// Retain a shared handle to the node without copying cells.
     fn table(&self, node: PlanNodeId) -> NodeTable<S::Table>;
     /// Seed the request's memo before any kernel reads this node.

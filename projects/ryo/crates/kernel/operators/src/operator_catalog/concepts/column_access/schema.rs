@@ -54,20 +54,6 @@ impl<'a, K: ExactSizeIterator<Item = CellKind> + Clone, C: ColumnReadServicePort
         }
     }
 }
-impl<'a, K, C, S, V> From<(&'a WholeColumns<K, C>, RowNumber, ProjectedRow<S, V>)>
-    for ProjectedRow<JoinedFields<K, S>, JoinedFields<RowCells<'a, C>, V>>
-where
-    K: ExactSizeIterator<Item = CellKind> + Clone,
-    C: ColumnReadServicePort,
-    S: ExactSizeIterator<Item = CellKind>,
-    V: ExactSizeIterator<Item = CellWord>,
-{
-    fn from(
-        (columns, row, suffix): (&'a WholeColumns<K, C>, RowNumber, ProjectedRow<S, V>),
-    ) -> Self {
-        Self::from((ProjectedRow::from((columns, row)), suffix))
-    }
-}
 impl<'a, K: ExactSizeIterator<Item = CellKind> + Clone, C: ColumnReadServicePort>
     From<(&'a WholeColumns<K, C>, RowNumber, CellKind, CellWord)>
     for ProjectedRow<JoinedFields<K, Once<CellKind>>, JoinedFields<RowCells<'a, C>, Once<CellWord>>>
@@ -76,8 +62,7 @@ impl<'a, K: ExactSizeIterator<Item = CellKind> + Clone, C: ColumnReadServicePort
         (columns, row, kind, value): (&'a WholeColumns<K, C>, RowNumber, CellKind, CellWord),
     ) -> Self {
         Self::from((
-            columns,
-            row,
+            ProjectedRow::from((columns, row)),
             ProjectedRow {
                 kinds: iter::once(kind),
                 values: iter::once(value),

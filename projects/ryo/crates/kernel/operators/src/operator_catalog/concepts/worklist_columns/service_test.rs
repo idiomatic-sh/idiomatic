@@ -62,12 +62,7 @@ fn check_projection<'scan>(
     edges: &Shape,
 ) {
     assert_eq!(
-        service
-            .pair()
-            .active_pair()
-            .left
-            .column(2.into())
-            .at(0.into()),
+        service.pair().active_pair().0.column(2.into()).at(0.into()),
         7.into()
     );
     let args = item_test::declaration();
@@ -105,12 +100,7 @@ fn check_projection<'scan>(
         })
     );
     assert_eq!(
-        service
-            .pair()
-            .active_pair()
-            .right
-            .column(5.into())
-            .at(0.into()),
+        service.pair().active_pair().1.column(5.into()).at(0.into()),
         8.into()
     );
 }

@@ -3,7 +3,7 @@ use super::types::{RankLayers, RankSpelling};
 use crate::compare::types::PlanConstant;
 use crate::file_resources::interface::FileResourcesServicePort as _;
 use crate::kernels::concepts::rank_kernel::interface::RankKernelServicePort;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -55,11 +55,7 @@ where
         shape: &Shape,
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
-        let UnaryIo {
-            source: input,
-            resources,
-            writer,
-        } = self.active_io();
+        let (input, resources, writer) = self.active_io();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),

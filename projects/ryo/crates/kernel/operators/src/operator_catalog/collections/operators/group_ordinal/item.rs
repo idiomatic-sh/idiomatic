@@ -1,7 +1,7 @@
 //! Catalog and execution behavior for the group-ordinal operator.
 use crate::kernels::concepts::group_ordinal_kernel::interface::GroupOrdinalKernelServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
 use crate::operator_catalog::concepts::column_access::interface::ColumnAccessServicePort as _;
@@ -53,7 +53,7 @@ where
     ) -> Result<(), OperatorFault> {
         let owner = self.worker();
         let grouping = owner.row_groups();
-        let UnaryIo { source, writer, .. } = self.active_io();
+        let (source, _, writer) = self.active_io();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),

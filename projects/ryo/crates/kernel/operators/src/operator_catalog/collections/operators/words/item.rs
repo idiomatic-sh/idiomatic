@@ -1,6 +1,6 @@
 //! Catalog and execution behavior for the words operator.
 use crate::file_resources::interface::FileResourcesServicePort as _;
-use crate::kernels::concepts::unary::interface::{UnaryIo, UnaryServicePort};
+use crate::kernels::concepts::unary::interface::UnaryServicePort;
 use crate::kernels::concepts::words_kernel::interface::WordsKernelServicePort;
 use crate::observation::interface::ObservationServicePort as _;
 use crate::operands::types::StepInputs;
@@ -50,11 +50,7 @@ where
     /// Emit the requested word forms for each text or path in encounter order.
     fn words(&mut self, arguments: &WordsArguments, shape: &Shape) -> Result<(), OperatorFault> {
         let owner = UnaryServicePort::worker(self);
-        let UnaryIo {
-            source: input,
-            resources,
-            writer,
-        } = self.active_io();
+        let (input, resources, writer) = self.active_io();
 
         owner.operation_observer().measure(
             concat!(module_path!(), stringify!(::run)).into(),

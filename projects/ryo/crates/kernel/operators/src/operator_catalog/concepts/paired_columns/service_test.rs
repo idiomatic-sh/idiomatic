@@ -451,9 +451,9 @@ fn check<'m, M>(
             [&related, &lookup],
             &mut rejected,
         );
-        let active = columns.active_pair();
-        assert_eq!(active.related[0].column(1.into()).at(0.into()), 23.into());
-        assert_eq!(active.related[1].column(1.into()).at(0.into()), 7.into());
+        let (_, _, bound_related, _) = columns.active_pair();
+        assert_eq!(bound_related[0].column(1.into()).at(0.into()), 23.into());
+        assert_eq!(bound_related[1].column(1.into()).at(0.into()), 7.into());
         check_columns(
             &mut columns,
             RowHit::Miss,
@@ -486,9 +486,9 @@ fn check_columns<'a, 'm, M, S, const N: usize>(
         RowHit::Hit
     );
     let probes = columns.probes();
-    let active = columns.active_pair();
-    let left = [active.left.column(0.into()), active.left.column(1.into())];
-    let right = [active.right.column(1.into()), active.right.column(0.into())];
+    let (active_left, active_right, _, _) = columns.active_pair();
+    let left = [active_left.column(0.into()), active_left.column(1.into())];
+    let right = [active_right.column(1.into()), active_right.column(0.into())];
     let probe = <S::Probes as CompositeProbeBindingServicePort>::Reader::from((
         probes,
         left.as_slice(),
@@ -503,8 +503,8 @@ fn check_columns<'a, 'm, M, S, const N: usize>(
     ));
     assert_eq!(same.key_match(0.into(), 0.into()), RowHit::Miss);
     assert_eq!(same.key_match(1.into(), 1.into()), RowHit::Hit);
-    assert_eq!(active.left.column(0.into()).at(0.into()), 13.into());
-    assert_eq!(active.right.column(0.into()).at(0.into()), 11.into());
+    assert_eq!(active_left.column(0.into()).at(0.into()), 13.into());
+    assert_eq!(active_right.column(0.into()).at(0.into()), 11.into());
     let _span = columns.recorder().span("columns.contract".into());
     assert_eq!(
         columns.copy_matching(&[1.into(), 0.into()], membership),

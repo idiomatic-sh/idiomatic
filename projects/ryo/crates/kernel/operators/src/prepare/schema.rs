@@ -1,4 +1,6 @@
 //! Inputs for static decisions about bound graphs and their row predicates.
+use crate::kernel_prepare::interface::KernelPrepareServicePort;
+use crate::kernel_prepare::types::CompileScopeId;
 use crate::operator_catalog::collections::operators::select::types::Selection;
 use crate::prepare::concepts::prefix::types::{PrefixDispatchOffset, PrefixMatcherId};
 use crate::prepare::types::{BoundNode, PreparedProgram, StopFlags};
@@ -24,6 +26,14 @@ pub(crate) enum PatternBinding {
     Literal,
     /// A row supplies the text to be compiled.
     PerRow,
+}
+
+/// Releases the active compile scope immediately if `PrepareService::bind_steps` unwinds.
+pub(super) struct CompileScopeGuard<'a, K: KernelPrepareServicePort> {
+    /// Kernel preparation collaborator owning the active compile cache.
+    pub(super) kernels: &'a K,
+    /// Active scope identifier waiting to be released unless disarmed on normal/error exit.
+    pub(super) scope: Option<CompileScopeId>,
 }
 
 /// Reusable CSR storage for the single-node matchers indexed by grammar kind.

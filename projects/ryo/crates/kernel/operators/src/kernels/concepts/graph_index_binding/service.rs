@@ -14,7 +14,7 @@ use crate::kernels::concepts::storage::schema::{
     Components, DirectedEdge, EdgeOffset, GraphFault, NodeSlot, PartitionedVertex, Vertex, Visit,
     VisitMark,
 };
-use crate::kernels::schema::{Adjacency, Destinations, Endpoints, GraphScratch, Search};
+use crate::kernels::schema::{Destinations, Endpoints, GraphScratch, Search};
 
 use crate::operator_catalog::concepts::row_write::interface::RowWriteServicePort;
 use crate::operator_catalog::concepts::row_write::schema::ProjectedRow;
@@ -237,19 +237,30 @@ impl<G: GraphReadBindingServicePort, C: ColumnReadServicePort, F: FnMut(CellWord
             return Ok(());
         }
         let start = scratch.reached_rows.len();
-        DepthFirst::new(
-            kit,
-            &scratch.edges,
-            &mut scratch.walk,
-            to,
-            |word, position| {
-                if let Some(row) = position {
+        let span = kit.enter(concat!(module_path!(), stringify!(::reset_search)).into());
+        let slots = reset_search(&mut scratch.walk);
+        kit.leave(
+            span,
+            &[MeasurementCount {
+                name: stringify!(previous_slots).into(),
+                value: u64::try_from(usize::from(slots)).unwrap_or(u64::MAX).into(),
+            }],
+        );
+        scratch.walk.stack.push(Vertex(origin));
+        while let Some(node) = scratch.walk.stack.pop() {
+            let key = PartitionedVertex(group, node);
+            if let Some(edge_slot) = scratch.edges.starts.get(&key) {
+                for &row in read_slot(&scratch.edges.outgoing, *edge_slot)? {
+                    let next = Vertex(to.at(row));
+                    if meet(&mut scratch.walk, next) == RowHit::Hit {
+                        continue;
+                    }
+                    scratch.walk.stack.push(next);
                     scratch.reached_rows.push(row);
+                    emit(next.0);
                 }
-                emit(word);
-            },
-        )
-        .walk_seeded(group, origin)?;
+            }
+        }
         let _previous = scratch
             .runs
             .insert(slot, start.into()..scratch.reached_rows.len().into());
@@ -257,98 +268,6 @@ impl<G: GraphReadBindingServicePort, C: ColumnReadServicePort, F: FnMut(CellWord
     }
 }
 
-/// Share the same depth-first walk between full publication and seeded projections.
-struct DepthFirst<'a, I, C, F> {
-    /// Observer used when seeded walks reset cached search state.
-    kit: &'a I,
-    /// Indexed edges in their original order.
-    edges: &'a Adjacency,
-    /// Membership and frontier reused across origins.
-    search: &'a mut Search,
-    /// Destination cursor borrowed from the open graph.
-    to: &'a C,
-    /// Receives the word and, when available, its source row.
-    emit: F,
-}
-impl<'a, I: Instruments, C: ColumnReadServicePort, F: FnMut(CellWord, Option<RowNumber>)>
-    DepthFirst<'a, I, C, F>
-{
-    /// Bind the cursor and sink before visiting an origin.
-    pub(super) const fn new(
-        kit: &'a I,
-        edges: &'a Adjacency,
-        search: &'a mut Search,
-        to: &'a C,
-        emit: F,
-    ) -> Self {
-        Self {
-            kit,
-            edges,
-            search,
-            to,
-            emit,
-        }
-    }
-    /// Charge the previous search's reset only on an uncached seed.
-    fn walk_seeded(self, partition: RowNumber, origin: CellWord) -> Result<(), GraphFault> {
-        let span = self
-            .kit
-            .enter(concat!(module_path!(), stringify!(::reset_search)).into());
-        let slots = reset_search(self.search);
-        self.kit.leave(
-            span,
-            &[MeasurementCount {
-                name: stringify!(previous_slots).into(),
-                value: u64::try_from(usize::from(slots)).unwrap_or(u64::MAX).into(),
-            }],
-        );
-        self.walk(partition, origin, Destinations::Reachable)
-    }
-    /// Walk one graph in build-139 discovery order.
-    fn walk(
-        self,
-        partition: RowNumber,
-        origin: CellWord,
-        destinations: Destinations,
-    ) -> Result<(), GraphFault> {
-        let Self {
-            edges,
-            search,
-            to,
-            mut emit,
-            ..
-        } = self;
-        search.stack.push(Vertex(origin));
-        if destinations == Destinations::Fixed {
-            let _first = meet(search, Vertex(origin));
-        }
-        while let Some(node) = search.stack.pop() {
-            let key = PartitionedVertex(partition, node);
-            if destinations == Destinations::Fixed && edges.fixed.contains(&key) {
-                search.found.push(node);
-            }
-            if let Some(slot) = edges.starts.get(&key) {
-                for &row in read_slot(&edges.outgoing, *slot)? {
-                    let next = Vertex(to.at(row));
-                    if meet(search, next) == RowHit::Hit {
-                        continue;
-                    }
-                    search.stack.push(next);
-                    if destinations == Destinations::Reachable {
-                        emit(next.0, Some(row));
-                    }
-                }
-            }
-        }
-        if destinations == Destinations::Fixed {
-            search.found.sort_unstable();
-            for &node in &search.found {
-                emit(node.0, None);
-            }
-        }
-        Ok(())
-    }
-}
 /// Translate graph addressing errors into the public operator refusal.
 impl From<GraphFault> for OperatorFault {
     fn from(fault: GraphFault) -> Self {
@@ -672,12 +591,43 @@ impl<G: GraphReadBindingServicePort, C: ColumnReadServicePort, W: RowWriteServic
             || {
                 for &PartitionedVertex(partition, origin) in &scratch.edges.start_order {
                     let _reset_work = reset_search(&mut scratch.walk);
-                    DepthFirst::new(
-                        kit,
-                        &scratch.edges,
-                        &mut scratch.walk,
-                        &columns.destination,
-                        |word, _position| {
+                    let to = &columns.destination;
+                    scratch.walk.stack.push(origin);
+                    if destinations == Destinations::Fixed {
+                        let _first = meet(&mut scratch.walk, origin);
+                    }
+                    while let Some(node) = scratch.walk.stack.pop() {
+                        let key = PartitionedVertex(partition, node);
+                        if destinations == Destinations::Fixed && scratch.edges.fixed.contains(&key)
+                        {
+                            scratch.walk.found.push(node);
+                        }
+                        if let Some(edge_slot) = scratch.edges.starts.get(&key) {
+                            for &row in read_slot(&scratch.edges.outgoing, *edge_slot)? {
+                                let next = Vertex(to.at(row));
+                                if meet(&mut scratch.walk, next) == RowHit::Hit {
+                                    continue;
+                                }
+                                scratch.walk.stack.push(next);
+                                if destinations == Destinations::Reachable {
+                                    writer.emit_partitioned(
+                                        columns
+                                            .keys
+                                            .as_ref()
+                                            .iter()
+                                            .map(|cursor| cursor.at(partition)),
+                                        &scratch.partition_kinds,
+                                        columns.endpoints,
+                                        origin.0,
+                                        next.0,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    if destinations == Destinations::Fixed {
+                        scratch.walk.found.sort_unstable();
+                        for &node in &scratch.walk.found {
                             writer.emit_partitioned(
                                 columns
                                     .keys
@@ -687,11 +637,10 @@ impl<G: GraphReadBindingServicePort, C: ColumnReadServicePort, W: RowWriteServic
                                 &scratch.partition_kinds,
                                 columns.endpoints,
                                 origin.0,
-                                word,
+                                node.0,
                             );
-                        },
-                    )
-                    .walk(partition, origin.0, destinations)?;
+                        }
+                    }
                 }
                 Ok(())
             },

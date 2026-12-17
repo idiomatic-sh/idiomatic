@@ -164,7 +164,7 @@ impl<D, S: Tables, F: FrameOwnerServicePort<Store = S>, Files, Policy> WorkerFra
     fn counts(&self) -> RunCounts {
         self.frame.counts()
     }
-    fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S> {
+    fn rows(&self, node: PlanNodeId) -> NodeRows<S::Reader<'_>> {
         self.frame.rows(node)
     }
     fn table(&self, node: PlanNodeId) -> NodeTable<S::Table> {

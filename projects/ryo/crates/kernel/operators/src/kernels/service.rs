@@ -1,6 +1,5 @@
 //! Bind a worker to its catalog, selection and execution policies.
 use super::concepts::kernel_execution::interface::KernelExecutionServicePort as _;
-use super::concepts::recipe_binding::interface::RecipeBindingServicePort;
 use super::interface::KernelsServicePort;
 use super::types::{DispatchFrame, KernelOutcome, KernelRun};
 use crate::active_kernel::interface::{ActiveKernelServicePort, ActiveKernelSessionServicePort};
@@ -13,6 +12,7 @@ use crate::kernel_prepare::interface::KernelPrepareServicePort;
 use crate::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use crate::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use crate::kernels::concepts::group_worker::interface::GroupWorkerServicePort;
+use crate::kernels::concepts::recipe_binding::interface::RecipeBindingServicePort;
 use crate::kernels::concepts::scan_bindings::interface::ScanBindingsServicePort;
 use crate::kernels::concepts::step_policies::interface::StepPoliciesServicePort;
 
@@ -26,7 +26,7 @@ use crate::steps::schema::NodeAddress;
 
 use crate::file_resources::interface::FileResourcesServicePort;
 use crate::kernel_prepare::interface::OperatorShapeServicePort;
-use crate::kernel_prepare::types::PreparedStep;
+use crate::kernel_prepare::types::{CompileScopeId, PreparedStep};
 use crate::kernels::concepts::ordered_sets_binding::interface::OrderedSetsBindingServicePort;
 use crate::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use crate::kernels::concepts::selection_worker::interface::SelectionWorkerServicePort;
@@ -90,6 +90,14 @@ impl<I, Recipes: RecipeBindingServicePort, Policies> OperatorShapeServicePort<Op
 impl<I: Instruments, Recipes: RecipeBindingServicePort, Policies: ExecutionPoliciesServicePort>
     KernelPrepareServicePort for KernelsService<KernelPolicies<I, Recipes, Policies>>
 {
+    fn begin_compile_scope(&self) -> CompileScopeId {
+        RecipeBindingServicePort::begin_compile_scope(&self.worker.recipes)
+    }
+
+    fn end_compile_scope(&self, scope: CompileScopeId) {
+        RecipeBindingServicePort::end_compile_scope(&self.worker.recipes, scope);
+    }
+
     fn prepare(
         &self,
         program: &PreparedProgram,
@@ -191,15 +199,47 @@ impl<I, Recipes, Policies: ExecutionPoliciesServicePort> OrderedSetsBindingServi
     fn set_policy(&self) -> &Self::Policy {
         self.worker.policies.scans().sets().set_policy()
     }
-    type Session<'scan,'frame,D,S,P,R>=<<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::Session<'scan,'frame,D,S,P,R>
+    type Session<'scan, 'frame, D, S, P, R>
+        = <<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::Session<'scan, 'frame, D, S, P, R>
     where
-    Self: 'scan,
-    'frame:'scan,
-    D:'frame,
-    S: Tables + 'frame,
-    P: PlanInputsServicePort<S>+'frame,
-    R: FileResourcesServicePort+'frame;
-    type UnionSession<'scan,'frame,'table,D,S,P,R>=<<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::UnionSession<'scan,'frame,'table,D,S,P,R>
+        Self: 'scan,
+        'frame: 'scan,
+        D: 'frame,
+        S: Tables + 'frame,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type PairSession<'scan, 'frame, 'l, 'r, D, S, P, R>
+        = <<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::PairSession<'scan, 'frame, 'l, 'r, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'l: 'scan,
+        'r: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'l + 'r,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type AlignedSession<'scan, 'frame, 'a, D, S, P, R>
+        = <<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::AlignedSession<'scan, 'frame, 'a, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'a: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'a,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type AntiOwnedSession<'scan, 'frame, 'l, D, S, P, R>
+        = <<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::AntiOwnedSession<'scan, 'frame, 'l, D, S, P, R>
+    where
+        Self: 'scan,
+        'frame: 'scan,
+        'l: 'scan,
+        D: 'frame,
+        S: Tables + 'frame + 'l,
+        P: PlanInputsServicePort<S> + 'frame,
+        R: FileResourcesServicePort + 'frame;
+    type UnionSession<'scan, 'frame, 'table, D, S, P, R>=<<Policies::Scans as ScanBindingsServicePort>::Sets as OrderedSetsBindingServicePort>::UnionSession<'scan,'frame,'table,D,S,P,R>
     where
     Self:'scan,
     'frame:'scan,
