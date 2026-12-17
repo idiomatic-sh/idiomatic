@@ -8,7 +8,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
 use ryo_language::Mapping;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::RelationsItem;
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct MappingItem<I, V, W> {
@@ -31,35 +31,20 @@ impl<I, V, W> MappingItem<I, V, W> {
     }
 }
 
-impl<I, V, W> FillItem for MappingItem<I, V, W>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    W: WalkedValuesServicePort<I>,
-{
-    type Instruments = I;
-    type Relation = Mapping;
-    type File<'a> = JsonFile<'a>;
-
-    ryo_language::fills! {
-        method MappingItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            /// One row of the relation.
-            type Row = <Mapping as RelationsItem>::Row;
-            let ModelledFile { model, syntax } = self.values.modelled(file);
-            for &id in &syntax.table[ryo_language::KindBits::from(Kind::Node(Node::Object))] {
-                rows.write(Row {
-                    id: self.view.node_cell(&syntax, self.values.mapping_id(&syntax, id)),
-                    kind: self.values.mapping_kind(&syntax, id),
-                    ordinal: self.values.mapping_ordinal(&syntax, model, id),
-                    owner: self.view.node_cell(&syntax, self.values.holder(&syntax, id)),
-                    file: syntax.file,
-                });
-            }
+ryo_language::fills! {
+    MappingItem<I, V: FileViewServicePort<Instruments = I>, W: WalkedValuesServicePort<I>> => Mapping,
+    file<'f>(JsonFile<'f>) |file, _words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <Mapping as RelationsItem>::Row;
+        let ModelledFile { model, syntax } = owner.values.modelled(file);
+        for &id in &syntax.table[ryo_language::KindBits::from(Kind::Node(Node::Object))] {
+            rows.write(Row {
+                id: owner.view.node_cell(&syntax, owner.values.mapping_id(&syntax, id)),
+                kind: owner.values.mapping_kind(&syntax, id),
+                ordinal: owner.values.mapping_ordinal(&syntax, model, id),
+                owner: owner.view.node_cell(&syntax, owner.values.holder(&syntax, id)),
+                file: syntax.file,
+            });
         }
     }
 }

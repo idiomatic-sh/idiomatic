@@ -7,8 +7,9 @@ use crate::domain::file_view::types::{JsonFile, ModelledFile};
 use crate::domain::syntax::types::{Keyness, Kind};
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{Entry, Symbol};
+use ryo_language::Entry;
+use ryo_language::RelationsItem;
+use ryo_language::Symbol;
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct EntryItem<I, V, W> {
@@ -31,55 +32,40 @@ impl<I, V, W> EntryItem<I, V, W> {
     }
 }
 
-impl<I, V, W> FillItem for EntryItem<I, V, W>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    W: WalkedValuesServicePort<I>,
-{
-    type Instruments = I;
-    type Relation = Entry;
-    type File<'a> = JsonFile<'a>;
-
-    ryo_language::fills! {
-        method EntryItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            /// One row of the relation.
-            type Row = <Entry as RelationsItem>::Row;
-            let ModelledFile { model, syntax } = self.values.modelled(file);
-            for &at in &syntax.table[ryo_language::KindBits::from(Kind::Token(Token::String))] {
-                if self.values.keyness(&syntax, at) != Keyness::Key {
-                    continue;
-                }
-                let member = self.view.parent(&syntax, at);
-                let Some(value) = self.values.value_of(&syntax, member) else {
-                    continue;
-                };
-                let Some(kind) = self.values.value_kind(&syntax, value) else {
-                    continue;
-                };
-                let object = self.view.parent(&syntax, member);
-                rows.write(Row {
-                    decoded: self.values.said(&syntax, words, value),
-                    key: self.values.decoded_name(&syntax, words, at),
-                    kind,
-                    occurrence: self.view.node_cell(&syntax, at),
-                    ordinal: self.values.place(model, member),
-                    owner: self.view.node_cell(&syntax, self.values.mapping_id(&syntax, object)),
-                    file: syntax.file,
-                    span: self.view.span_at(&syntax, at),
-                    text: self.values.spanned(&syntax, words, value),
-                    boolean: self.values.boolean(&syntax, value),
-                    integer: self.values.integer(&syntax, value),
-                    float: self.values.float(&syntax, words, value),
-                    datetime: Symbol::NO_SYMBOL,
-                    radix: self.values.radix(&syntax, value),
-                });
+ryo_language::fills! {
+    EntryItem<I, V: FileViewServicePort<Instruments = I>, W: WalkedValuesServicePort<I>> => Entry,
+    file<'f>(JsonFile<'f>) |file, words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <Entry as RelationsItem>::Row;
+        let ModelledFile { model, syntax } = owner.values.modelled(file);
+        for &at in &syntax.table[ryo_language::KindBits::from(Kind::Token(Token::String))] {
+            if owner.values.keyness(&syntax, at) != Keyness::Key {
+                continue;
             }
+            let member = owner.view.parent(&syntax, at);
+            let Some(value) = owner.values.value_of(&syntax, member) else {
+                continue;
+            };
+            let Some(kind) = owner.values.value_kind(&syntax, value) else {
+                continue;
+            };
+            let object = owner.view.parent(&syntax, member);
+            rows.write(Row {
+                decoded: owner.values.said(&syntax, words, value),
+                key: owner.values.decoded_name(&syntax, words, at),
+                kind,
+                occurrence: owner.view.node_cell(&syntax, at),
+                ordinal: owner.values.place(model, member),
+                owner: owner.view.node_cell(&syntax, owner.values.mapping_id(&syntax, object)),
+                file: syntax.file,
+                span: owner.view.span_at(&syntax, at),
+                text: owner.values.spanned(&syntax, words, value),
+                boolean: owner.values.boolean(&syntax, value),
+                integer: owner.values.integer(&syntax, value),
+                float: owner.values.float(&syntax, words, value),
+                datetime: Symbol::NO_SYMBOL,
+                radix: owner.values.radix(&syntax, value),
+            });
         }
     }
 }

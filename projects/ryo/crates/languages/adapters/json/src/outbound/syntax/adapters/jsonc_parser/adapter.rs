@@ -27,11 +27,20 @@ use jsonc_parser::tokens::{Token as Scanned, TokenAndRange};
 use jsonc_parser::{
     CollectOptions, CommentCollectionStrategy, ParseOptions, ParseResult, Scanner, ScannerOptions,
 };
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    Count, FieldCode, Instruments, KindBits, NameText, Offset, PointName, SyntaxAcceptance,
-    TreeRead, Trees, WalkError, WalkRequest,
-};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::Instruments;
+use ryo_language::KindBits;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// The `jsonc_parser` syntax adapter.
 #[derive(Debug)]
@@ -99,9 +108,12 @@ const fn scanning() -> ScannerOptions {
 }
 
 impl<I: Instruments, T: Trees + Send + Sync + 'static, V: FileViewServicePort<Instruments = I>>
-    SyntaxOutboundPort<I> for SyntaxJsoncParserAdapter<I, T, V>
+    SyntaxReadServicePort<I> for SyntaxJsoncParserAdapter<I, T, V>
 {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch {
+        ParserScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxJsoncParserReader<'a, Tree, I, T, V>;
 }
 
@@ -142,7 +154,7 @@ impl<
     I: Instruments,
     T: Trees + Send + Sync,
     V: FileViewServicePort<Instruments = I>,
-> SyntaxReadServicePort for SyntaxJsoncParserReader<'_, Tree, I, T, V>
+> BoundSyntaxServicePort for SyntaxJsoncParserReader<'_, Tree, I, T, V>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let model = &mut *self.scratch;

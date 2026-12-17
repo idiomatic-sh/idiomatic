@@ -3,8 +3,11 @@ use super::constants::{
     COMMENTED_DOTFILES, COMMENTED_EXTENSION, EXTENSION, MANIFEST_EXTENSION, WORKSPACE_EXTENSION,
 };
 use super::types::FileName;
-use ryo_language::walk::interface::LanguageServicePort;
-use ryo_language::{Instruments, PointName, Recognition, SourcePath};
+use ryo_language::Instruments;
+use ryo_language::PointName;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::Recognition;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 
 /// Whether `path` names a json file: one ending in `.json`, `.jsonc`, `.code-workspace` or `.webmanifest`, or one of the
 /// configurations named without an extension (`.babelrc`, `.eslintrc`, `.swcrc`).

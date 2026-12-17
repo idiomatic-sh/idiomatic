@@ -7,8 +7,9 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{SequenceElement, Symbol};
+use ryo_language::RelationsItem;
+use ryo_language::SequenceElement;
+use ryo_language::Symbol;
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct SequenceElementItem<I, V, W> {
@@ -31,59 +32,44 @@ impl<I, V, W> SequenceElementItem<I, V, W> {
     }
 }
 
-impl<I, V, W> FillItem for SequenceElementItem<I, V, W>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    W: WalkedValuesServicePort<I>,
-{
-    type Instruments = I;
-    type Relation = SequenceElement;
-    type File<'a> = JsonFile<'a>;
-
-    ryo_language::fills! {
-        method SequenceElementItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            /// One row of the relation.
-            type Row = <SequenceElement as RelationsItem>::Row;
-            let ModelledFile { model, syntax } = self.values.modelled(file);
-            for element in [
-                Kind::Token(Token::String),
-                Kind::Token(Token::Number),
-                Kind::Token(Token::True),
-                Kind::Token(Token::False),
-                Kind::Token(Token::Null),
-                Kind::Node(Node::Object),
-                Kind::Node(Node::Array),
-            ] {
-                for &at in &syntax.table[ryo_language::KindBits::from(element)] {
-                    let container = self.view.parent(&syntax, at);
-                    if self.view.kind(&syntax, container) != Kind::Node(Node::Array) {
-                        continue;
-                    }
-                    let Some(kind) = self.values.value_kind(&syntax, at) else {
-                        continue;
-                    };
-                    rows.write(Row {
-                        decoded: self.values.said(&syntax, words, at),
-                        kind,
-                        occurrence: self.view.node_cell(&syntax, at),
-                        ordinal: self.values.place(model, at),
-                        owner: self.view.node_cell(&syntax, self.values.holder(&syntax, container)),
-                        file: syntax.file,
-                        span: self.view.span_at(&syntax, at),
-                        text: self.values.spanned(&syntax, words, at),
-                        boolean: self.values.boolean(&syntax, at),
-                        integer: self.values.integer(&syntax, at),
-                        float: self.values.float(&syntax, words, at),
-                        datetime: Symbol::NO_SYMBOL,
-                        radix: self.values.radix(&syntax, at),
-                    });
+ryo_language::fills! {
+    SequenceElementItem<I, V: FileViewServicePort<Instruments = I>, W: WalkedValuesServicePort<I>> => SequenceElement,
+    file<'f>(JsonFile<'f>) |file, words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <SequenceElement as RelationsItem>::Row;
+        let ModelledFile { model, syntax } = owner.values.modelled(file);
+        for element in [
+            Kind::Token(Token::String),
+            Kind::Token(Token::Number),
+            Kind::Token(Token::True),
+            Kind::Token(Token::False),
+            Kind::Token(Token::Null),
+            Kind::Node(Node::Object),
+            Kind::Node(Node::Array),
+        ] {
+            for &at in &syntax.table[ryo_language::KindBits::from(element)] {
+                let container = owner.view.parent(&syntax, at);
+                if owner.view.kind(&syntax, container) != Kind::Node(Node::Array) {
+                    continue;
                 }
+                let Some(kind) = owner.values.value_kind(&syntax, at) else {
+                    continue;
+                };
+                rows.write(Row {
+                    decoded: owner.values.said(&syntax, words, at),
+                    kind,
+                    occurrence: owner.view.node_cell(&syntax, at),
+                    ordinal: owner.values.place(model, at),
+                    owner: owner.view.node_cell(&syntax, owner.values.holder(&syntax, container)),
+                    file: syntax.file,
+                    span: owner.view.span_at(&syntax, at),
+                    text: owner.values.spanned(&syntax, words, at),
+                    boolean: owner.values.boolean(&syntax, at),
+                    integer: owner.values.integer(&syntax, at),
+                    float: owner.values.float(&syntax, words, at),
+                    datetime: Symbol::NO_SYMBOL,
+                    radix: owner.values.radix(&syntax, at),
+                });
             }
         }
     }

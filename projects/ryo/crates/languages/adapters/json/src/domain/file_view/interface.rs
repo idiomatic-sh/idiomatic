@@ -1,9 +1,15 @@
 //! Contract for inspecting a walked JSON file's syntax tree, source text, and decoded strings.
 use super::types::{DecodedString, Decodings, ElementText, JsonFile, JsonScratch, JsonSyntax};
 use crate::domain::syntax::types::Kind;
-use ryo_language::{
-    ByteSpan, Dictionary, FileColumns, Instruments, NodeId, Offset, Position, Symbol, WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Dictionary;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::connection::types::WalkRequest;
 
 /// Operations over a walked JSON file view.
 pub(crate) trait FileViewServicePort: Clone + Send + Sync + 'static {

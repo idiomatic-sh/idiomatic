@@ -6,8 +6,9 @@ use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::JsonFile;
 use crate::domain::syntax::types::Kind;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
-use ryo_language::{Comment, Flag};
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::Comment;
+use ryo_language::Flag;
+use ryo_language::RelationsItem;
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct CommentItem<I, V, W> {
@@ -30,36 +31,21 @@ impl<I, V, W> CommentItem<I, V, W> {
     }
 }
 
-impl<I, V, W> FillItem for CommentItem<I, V, W>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    W: WalkedValuesServicePort<I>,
-{
-    type Instruments = I;
-    type Relation = Comment;
-    type File<'a> = JsonFile<'a>;
-
-    ryo_language::fills! {
-        method CommentItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            /// One row of the relation.
-            type Row = <Comment as RelationsItem>::Row;
-            let syntax = file.syntax;
-            for extra in [Extra::LineComment, Extra::BlockComment] {
-                for &id in &syntax.table[ryo_language::KindBits::from(Kind::Extra(extra))] {
-                    rows.write(Row {
-                        id: self.view.node_cell(&syntax, id),
-                        text: self.values.comment_text(&syntax, words, id),
-                        file: syntax.file,
-                        span: self.view.span_at(&syntax, id),
-                        doc: Flag::Lowered,
-                    });
-                }
+ryo_language::fills! {
+    CommentItem<I, V: FileViewServicePort<Instruments = I>, W: WalkedValuesServicePort<I>> => Comment,
+    file<'f>(JsonFile<'f>) |file, words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <Comment as RelationsItem>::Row;
+        let syntax = file.syntax;
+        for extra in [Extra::LineComment, Extra::BlockComment] {
+            for &id in &syntax.table[ryo_language::KindBits::from(Kind::Extra(extra))] {
+                rows.write(Row {
+                    id: owner.view.node_cell(&syntax, id),
+                    text: owner.values.comment_text(&syntax, words, id),
+                    file: syntax.file,
+                    span: owner.view.span_at(&syntax, id),
+                    doc: Flag::Lowered,
+                });
             }
         }
     }

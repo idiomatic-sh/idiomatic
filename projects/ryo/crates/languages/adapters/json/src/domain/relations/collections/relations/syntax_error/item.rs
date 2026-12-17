@@ -1,20 +1,16 @@
-//! The `syntax_error` relation of the language: every diagnostic of the parser, kept beside the
-//! recovered tree.
+//! Project the parser diagnostics recorded alongside the recovered JSON tree.
 use crate::domain::file_view::types::JsonFile;
-use ryo_language::{
-    DiagnosticRows, Dictionary, FillItem, Instruments, RelationsItem, Rows, SyntaxError,
-};
-
-/// The item the engine's fill of the relation is registered on.
+use ryo_language::SyntaxError;
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
+/// The reader the `walk` use case hands the `syntax_error` relation to, which reads its rows from a file's tree.
 pub(super) struct SyntaxErrorItem<I, D> {
-    /// Measuring kit bound once for this worker.
+    /// Worker recorder.
     instruments: I,
     /// Projects diagnostics using this worker’s dictionary service.
     diagnostics: D,
 }
-
 impl<I, D> SyntaxErrorItem<I, D> {
-    /// Bind the measuring kit selected by the provider.
+    /// Bind the worker inputs.
     pub(super) const fn new(instruments: I, diagnostics: D) -> Self {
         Self {
             instruments,
@@ -23,22 +19,12 @@ impl<I, D> SyntaxErrorItem<I, D> {
     }
 }
 
-impl<I, D: DiagnosticRows> FillItem for SyntaxErrorItem<I, D>
-where
-    I: Instruments,
-{
-    type Instruments = I;
-    type Relation = SyntaxError;
-    type File<'a> = JsonFile<'a>;
-
-    ryo_language::fills! {
-        method SyntaxErrorItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            self.diagnostics.write_diagnostics(ryo_language::FileDiagnostics::from(file.syntax.table), file.syntax.file, words, rows);
+ryo_language::fills! {
+    SyntaxErrorItem<I, D: DiagnosticsServicePort> => SyntaxError,
+    file<'f>(JsonFile<'f>) |file, words, rows, _kit, owner| {
+        let diagnostics = ryo_language::DiagnosticRows::from(file.syntax.table);
+        for row in owner.diagnostics.write_diagnostics(diagnostics, file.syntax.file, words) {
+            rows.write(row);
         }
     }
 }

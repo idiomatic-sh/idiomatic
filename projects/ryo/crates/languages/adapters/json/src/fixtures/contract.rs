@@ -1,9 +1,16 @@
 //! Local fixture contract types owned by `idiomatic-sh-ryo-json` unit tests.
 
-use ryo_language::{
-    CellWord, Instruments, Integer, KindBits, MeasurementCount, Offset, OutcomeName, PointName,
-    Position, Relation, TableFill,
-};
+use ryo_language::CellWord;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::KindBits;
+use ryo_language::MeasurementCount;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::TableFillServicePort as TableFill;
 
 /// In-memory columnar sink counting pushed columns and row lengths for unit tests.
 #[derive(Debug, Default)]

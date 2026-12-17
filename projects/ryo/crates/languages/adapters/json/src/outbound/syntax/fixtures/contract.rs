@@ -6,11 +6,22 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort as _};
-use ryo_language::{
-    ByteSlice, Count, Element, FieldRequest, FileColumns, FileId, FileSummary, FileTrees,
-    Instruments, Position, SourcePath, SyntaxAcceptance, TreeRead, WalkRequest,
-};
+use ryo_language::Count;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::Position;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 
 /// Match the dialect using the same path rules as the production walk.
 pub(crate) fn request(source: &[u8], dialect: Dialect) -> WalkRequest<'_> {
@@ -33,7 +44,7 @@ pub(crate) fn read<I, S>(
     scratch: &mut JsonScratch,
 ) where
     I: Instruments,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = ParserScratch>,
 {
     S::Reader::from((parser, writer, &mut scratch.parser))
         .read(request)
@@ -101,7 +112,7 @@ fn well_formed(table: &FileColumns) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
     for dialect in [Dialect::Strict, Dialect::Jsonc] {
         cases::run(CASES, Word::Succeeds, |text| {
             Ok(with_table(QuietKit, adapter, text, dialect, well_formed))
@@ -135,7 +146,7 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = Parser
 /// What `look` says of the file tree the adapter walks `text` into.
 fn with_table<T, I>(
     kit: I,
-    adapter: &impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<I, Scratch = ParserScratch>,
     text: &str,
     dialect: Dialect,
     look: impl FnOnce(&FileColumns) -> T,
@@ -143,7 +154,7 @@ fn with_table<T, I>(
 where
     I: Instruments,
 {
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(kit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(kit));
     let builder = TreeRead::writer(&mut tree, Count::from(64_usize));
     read(
         adapter,
@@ -159,7 +170,7 @@ where
 #[must_use = "returns the pre-order sequence of syntax kinds and spanned text"]
 pub(crate) fn elements_of<I>(
     kit: I,
-    adapter: &impl SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<I, Scratch = ParserScratch>,
     source: &str,
     dialect: Dialect,
 ) -> Vec<(Kind, String)>
@@ -184,9 +195,9 @@ where
 }
 
 /// The same worker can read, recover and read again without retaining earlier strings.
-fn check_reuse(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
+fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
     let mut scratch = JsonScratch::default();
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     for (source, decoded, count) in [
         (
             r#""a\nb""#,

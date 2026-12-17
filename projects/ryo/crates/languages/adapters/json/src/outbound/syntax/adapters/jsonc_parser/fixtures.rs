@@ -3,7 +3,10 @@
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
-use ryo_language::{Element, FileColumns, NameText, Position};
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::NameText;
+use ryo_language::Position;
 
 pub(crate) mod oracle;
 pub(crate) mod walk;

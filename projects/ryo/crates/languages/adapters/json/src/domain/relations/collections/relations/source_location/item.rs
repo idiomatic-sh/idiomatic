@@ -3,8 +3,12 @@
 
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::JsonFile;
-use ryo_language::{ByteSlice, Integer, Offset, Position, SourceLocation};
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
+use ryo_language::Integer;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::RelationsItem;
+use ryo_language::SourceLocation;
+use ryo_language::author::types::ByteSlice;
 
 /// Fills the `source_location` rows of one JSON file from its finished tree.
 pub(super) struct SourceLocationItem<I, V> {
@@ -59,47 +63,33 @@ fn place(starts: &[Offset], offset: Offset) -> LinePlace {
     }
 }
 
-impl<I, V> FillItem for SourceLocationItem<I, V>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-{
-    type Instruments = I;
-    type Relation = SourceLocation;
-    type File<'a> = JsonFile<'a>;
-
-    ryo_language::fills! {
-        method SourceLocationItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            /// One row of the relation.
-            type Row = <SourceLocation as RelationsItem>::Row;
-            let syntax = file.syntax;
-            if file.model.line_starts.is_empty() {
-                fill_line_starts(syntax.text, &mut file.model.line_starts);
-            }
-            let starts = &file.model.line_starts;
-            let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
-            for raw in 0..count {
-                let id = Position::from(raw);
-                let span = self.view.span_at(&syntax, id);
-                let begin = place(starts, span.start);
-                let finish = place(starts, span.end);
-                rows.write(Row {
-                    id: self.view.node_cell(&syntax, id),
-                    file: syntax.file,
-                    span,
-                    start_line: begin.line,
-                    end_line: finish.line,
-                    start_byte: Integer::from(i64::from(u32::from(span.start))),
-                    end_byte: Integer::from(i64::from(u32::from(span.end))),
-                    start_column: begin.column,
-                    end_column: finish.column,
-                });
-            }
+ryo_language::fills! {
+    SourceLocationItem<I, V: FileViewServicePort<Instruments = I>> => SourceLocation,
+    file<'f>(JsonFile<'f>) |file, _words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <SourceLocation as RelationsItem>::Row;
+        let syntax = file.syntax;
+        if file.model.line_starts.is_empty() {
+            fill_line_starts(syntax.text, &mut file.model.line_starts);
+        }
+        let starts = &file.model.line_starts;
+        let count = u32::try_from(usize::from(ryo_language::FileSummary::from(syntax.table).elements)).unwrap_or(u32::MAX);
+        for raw in 0..count {
+            let id = Position::from(raw);
+            let span = owner.view.span_at(&syntax, id);
+            let begin = place(starts, span.start);
+            let finish = place(starts, span.end);
+            rows.write(Row {
+                id: owner.view.node_cell(&syntax, id),
+                file: syntax.file,
+                span,
+                start_line: begin.line,
+                end_line: finish.line,
+                start_byte: Integer::from(i64::from(u32::from(span.start))),
+                end_byte: Integer::from(i64::from(u32::from(span.end))),
+                start_column: begin.column,
+                end_column: finish.column,
+            });
         }
     }
 }

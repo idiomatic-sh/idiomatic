@@ -10,10 +10,19 @@ use crate::domain::syntax::constants::{
 };
 use crate::domain::syntax::types::{Keyness, Kind, Valueness};
 use crate::domain::tokens::types::Token;
-use ryo_language::{
-    Decoded, Dictionary, FileSummary, Flag, FloatBits, FloatBuffer, Instruments, Integer,
-    MappingKind, PointName, Position, Symbol, ValueKind,
-};
+use ryo_language::Dictionary;
+use ryo_language::FileSummary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::MappingKind;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::ValueKind;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::author::concepts::decoded::types::FloatBits;
+use ryo_language::author::concepts::decoded::types::FloatBuffer;
 
 /// Interprets JSON values and builds container ordinals on demand.
 #[derive(Clone, Debug)]

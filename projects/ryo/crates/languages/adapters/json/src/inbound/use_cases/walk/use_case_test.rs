@@ -4,28 +4,52 @@ use super::fixtures;
 use super::fixtures::{
     FillProbe, FillSummary, OrdinalPasses, OrdinalVisitor, UnsupportedNamedVisitor,
 };
-use super::use_case::{
-    SOFT_CAP_DECODED_BYTES, SOFT_CAP_DECODINGS, SOFT_CAP_MODEL_ITEMS, SOFT_CAP_OPEN,
-};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::JsonScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkScratch as _, WalkUseCase as _};
-use ryo_language::{
-    AbsenceCause, ByteSlice, Count, Coverage, Demand, FactAnswer, FieldCode, FieldRequest, FileId,
-    FileRelation, FileTrees, FillExtent, Fillers, Flag, KindBits, LanguageNaming, NameRef,
-    NameText, NoteRequest, Recognition, Relation, SourcePath, Symbols, TextCarriage, TreeRead,
-    VisitRequest, WalkError, WalkRequest, WalkVocabulary, WordRequest,
-};
+use crate::lib_test::observe::Observe as _;
+use ryo_language::AbsenceCause;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::KindBits;
+use ryo_language::NameRef;
+use ryo_language::NameText;
+use ryo_language::Relation;
+use ryo_language::TextCarriage;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FactAnswer;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FillExtent;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as _;
 use strum::IntoEnumIterator as _;
 
-/// Scenarios exercised against JSON's `WalkUseCase` and `Fillers`.
+/// Scenarios exercised against JSON's `WalkUseCase` and `FillersServicePort`.
 #[derive(Clone, Copy)]
 enum Given {
     /// The caller can select a file that the native language would skip.
@@ -145,26 +169,26 @@ where
     usize::from(W::KIND_COUNT)
 }
 
-/// Reads `vocabulary()` for a concrete `Fillers`.
+/// Reads `vocabulary()` for a concrete `FillersServicePort`.
 fn vocabulary_of<W>(walk: &W) -> WalkVocabulary
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     walk.vocabulary()
 }
 
-/// Reads `spells()` for a concrete `Fillers`.
+/// Reads `spells()` for a concrete `FillersServicePort`.
 fn spells_of<W>(walk: &W, kind: KindBits) -> TextCarriage
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     walk.spells(kind)
 }
 
-/// Reads `coverage()` for a concrete `Fillers`.
+/// Reads `coverage()` for a concrete `FillersServicePort`.
 fn coverage_of<W>(walk: &W, relation: Relation) -> Coverage
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     walk.coverage(relation)
 }
@@ -184,7 +208,7 @@ fn classify_entry_fill(summary: &FillSummary) -> &'static str {
 /// Probes `FactSource::named` for an unsupported named relation.
 fn probe_unsupported_named<W>(instance: &W) -> Result<&'static str, WalkError>
 where
-    W: WalkProviderServicePort<Instruments = QuietKit, Scratch = JsonScratch>,
+    W: WalkProviderServicePort<Instruments = QuietKit>,
 {
     let request = WalkRequest {
         path: SourcePath::from("sample.json"),
@@ -192,8 +216,8 @@ where
         source: ByteSlice::from(b"{\"a\": 1}".as_slice()),
         fields: FieldRequest::Wanted,
     };
-    let mut scratch = JsonScratch::default();
-    let mut file_tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut scratch = instance.parser_scratch();
+    let mut file_tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let tree = TreeRead::writer(&mut file_tree, W::KIND_COUNT);
     let mut visitor = UnsupportedNamedVisitor {
         worker: instance,
@@ -203,7 +227,7 @@ where
         },
         unsupported: Flag::Lowered,
     };
-    ryo_language::walk::factory::new(instance, tree, &mut scratch, &mut visitor).walk(request)?;
+    W::UseCase::from((instance, tree, &mut scratch, &mut visitor)).walk(request)?;
     Ok(if visitor.unsupported == Flag::Raised {
         "unsupported"
     } else {
@@ -214,7 +238,7 @@ where
 /// Checks vocabulary alignment, spelling, recognition, and absent coverage on `instance`.
 fn check_metadata<W>(instance: &W, given: Given) -> &'static str
 where
-    W: WalkProviderServicePort<Instruments = QuietKit> + Fillers,
+    W: WalkProviderServicePort<Instruments = QuietKit> + FillersServicePort,
 {
     match given {
         Given::KindCount => {
@@ -342,13 +366,13 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
         }
         Given::LinkedNumbered => {
             let linked = contracts::linked().map_err(|_fixed| WalkError::Library)?;
-            let _reader = linked.walk().open();
+            let _reader = linked.as_ref().walk.as_ref().open();
             Ok("opened")
         }
         Given::UnsupportedNamed => probe_unsupported_named(&instance),
         Given::DeclinesNonJson => {
             let linked = contracts::linked().map_err(|_fixed| WalkError::Library)?;
-            let mut reader = linked.walk().open();
+            let mut reader = linked.as_ref().walk.as_ref().open();
             let mut symbols = Symbols::default();
             reader.visit(
                 VisitRequest {
@@ -372,7 +396,6 @@ fn subject(given: Given) -> Result<&'static str, WalkError> {
 
 #[test]
 fn succeeds() {
-    check_worker_capacity_after_reset();
     cases::run(CASES, Word::Succeeds, subject);
 }
 
@@ -384,8 +407,8 @@ fn refuses() {
 fn lazy_places() -> Result<&'static str, WalkError> {
     let visits = OrdinalPasses::default();
     let walk = contracts::worker(visits.clone(), visits.clone());
-    let mut scratch = JsonScratch::default();
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(visits.clone()));
+    let mut scratch = walk.parser_scratch();
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(visits.clone()));
     for source in [br#"{"a":[0]}"#.as_slice(), br#"{"a":1,"b":[2]}"#.as_slice()] {
         let request = WalkRequest {
             path: SourcePath::from("sample.json"),
@@ -394,7 +417,7 @@ fn lazy_places() -> Result<&'static str, WalkError> {
             fields: FieldRequest::Wanted,
         };
         let writer = TreeRead::writer(&mut tree, Count::from(kind_count_of(&walk)));
-        ryo_language::walk::factory::new(
+        invoke(
             &walk,
             writer,
             &mut scratch,
@@ -402,41 +425,23 @@ fn lazy_places() -> Result<&'static str, WalkError> {
                 worker: &walk,
                 probe: &visits,
             },
-        )
-        .walk(request)?;
+            request,
+        )?;
     }
     Ok("one pass per file")
 }
 
-/// Bound the storage retained by the entire worker after an unusually large file.
-fn check_worker_capacity_after_reset() {
-    let mut scratch = JsonScratch::default();
-    scratch
-        .parser
-        .decodings
-        .places
-        .reserve(SOFT_CAP_DECODINGS * 8);
-    scratch
-        .parser
-        .decodings
-        .text
-        .0
-        .reserve(SOFT_CAP_DECODED_BYTES * 4);
-    scratch.parser.open.reserve(SOFT_CAP_OPEN * 8);
-    scratch.model.places.reserve(SOFT_CAP_MODEL_ITEMS * 4);
-    scratch.model.line_starts.reserve(SOFT_CAP_MODEL_ITEMS * 4);
-    let old_capacity = scratch.parser.decodings.places.capacity();
-    scratch.parser.decodings.text.0.push_str("leftover");
-    scratch.reset_after_file();
-    assert_eq!(
-        scratch.parser.decodings,
-        crate::domain::file_view::types::Decodings::default()
-    );
-    assert_eq!(scratch.parser.open.len(), 0);
-    // Hash table capacity rounds up to a bucket count.
-    assert!(scratch.parser.decodings.places.capacity() < old_capacity);
-    assert!(scratch.parser.decodings.text.0.capacity() <= SOFT_CAP_DECODED_BYTES);
-    assert!(scratch.parser.open.capacity() <= SOFT_CAP_OPEN);
-    assert!(scratch.model.places.capacity() <= SOFT_CAP_MODEL_ITEMS);
-    assert!(scratch.model.line_starts.capacity() <= SOFT_CAP_MODEL_ITEMS);
+fn invoke<W, T, V>(
+    walk: &W,
+    tree: &mut T,
+    scratch: &mut W::Scratch,
+    visit: &mut V,
+    request: WalkRequest<'_>,
+) -> Result<(), WalkError>
+where
+    W: WalkProviderServicePort,
+    T: TreeRead,
+    V: ParsedVisitServicePort<W>,
+{
+    W::UseCase::from((walk, tree, scratch, visit)).walk(request)
 }

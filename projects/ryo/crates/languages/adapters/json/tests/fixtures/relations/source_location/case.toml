@@ -38,3 +38,10 @@ operation = "model.clear_lines"
 point = "ryo_json::domain::model::service::ModelService.clear"
 calls = 1
 counts = { had_places = 0, had_lines = 1, remaining_places = 0, remaining_lines = 0 }
+
+[[points]]
+# Each independently expected row passes through the selected encoder once.
+operation = "fill.source_location"
+point = "relations.cells.encode-row"
+calls = 13
+counts = {}

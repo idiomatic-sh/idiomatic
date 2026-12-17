@@ -1,6 +1,6 @@
 //! Path components shared by JSON recognition and dialect selection.
 
-use ryo_language::SourcePath;
+use ryo_language::author::types::SourcePath;
 
 /// Final component of a repository-relative source path.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

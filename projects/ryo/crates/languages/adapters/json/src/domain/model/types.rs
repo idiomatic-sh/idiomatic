@@ -1,6 +1,7 @@
 //! The `model` concept's types: what a file keeps for its readers, and what a container counts.
 
-use ryo_language::{Integer, Offset};
+use ryo_language::Integer;
+use ryo_language::Offset;
 
 /// What is worked out of a file once, when it is walked: the place of every member among the
 /// members of its object and of every value among the values of its array, plus the byte offsets

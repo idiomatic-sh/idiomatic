@@ -5,11 +5,23 @@ use super::types::{
     TextSliceBounds, ViewPorts,
 };
 use crate::domain::syntax::types::Kind;
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{
-    ByteSpan, Count, Dictionaries, Dictionary, Element, FileColumns, Instruments, NodeId, Offset,
-    PointName, Position, Symbol, TextBytes, WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::author::concepts::symbol_table::types::SymbolText;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 
 /// Opens the finished syntax tree and resolves its source text and relation cells.
 #[derive(Clone, Debug)]
@@ -58,7 +70,11 @@ where
     }
 
     fn between<'f>(&self, syntax: &JsonSyntax<'f>, start: Offset, end: Offset) -> ElementText<'f> {
-        ElementText(<&str>::from(syntax.text.row_text(start, end)))
+        ElementText(<&str>::from(NameText::from(SymbolText::from((
+            syntax.text,
+            start,
+            end,
+        )))))
     }
 
     fn written<'f>(&self, syntax: &JsonSyntax<'f>, at: Position) -> ElementText<'f> {

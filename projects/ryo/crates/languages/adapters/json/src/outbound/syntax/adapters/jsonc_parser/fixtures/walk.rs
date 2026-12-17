@@ -7,7 +7,8 @@ use crate::fixtures::contract::{Leafness, Walked};
 
 use jsonc_parser::ast::Value;
 use jsonc_parser::{CollectOptions, CommentCollectionStrategy, ParseOptions};
-use ryo_language::{KindBits, Offset};
+use ryo_language::KindBits;
+use ryo_language::Offset;
 
 /// Converts a byte index to a `ryo_language::Offset`.
 fn offset(index: usize) -> Offset {

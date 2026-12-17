@@ -4,7 +4,11 @@
 
 use crate::domain::model::types::JsonModel;
 use crate::domain::syntax::types::Kind;
-use ryo_language::{ByteSlice, Count, FileColumns, FileId, Offset};
+use ryo_language::Count;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Offset;
+use ryo_language::author::types::ByteSlice;
 use std::collections::HashMap;
 
 /// Text slice belonging to one syntax element or source span.

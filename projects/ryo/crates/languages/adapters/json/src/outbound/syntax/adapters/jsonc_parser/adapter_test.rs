@@ -12,14 +12,38 @@ use crate::domain::file_view::types::{
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::fixtures::contract::QuietKit;
 use crate::fixtures::contracts;
+use crate::lib_test::wiring;
 
-use ryo_language::{
-    ByteSpan, CellsService, Count, DiagnosticRows, DiagnosticRowsService, Dictionaries, Dictionary,
-    Element, FileColumns, FileDiagnostics, FileId, FileSummary, FileTrees, FrozenDictionary,
-    Instruments, LosslessTreesService, MeasurementCount, Missing, NameText, NodeId, Offset,
-    OutcomeName, PointName, Position, ReportText, Rows, SourcePath, SourceTextService, Symbol,
-    SyntaxErrorRow, TextBytes, TextId, TreeRead, WalkRequest,
-};
+use ryo_language::ByteSpan;
+use ryo_language::Count;
+use ryo_language::DiagnosticRows as FileDiagnostics;
+use ryo_language::Dictionary;
+use ryo_language::Element;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::FileSummary;
+use ryo_language::FrozenDictionary;
+use ryo_language::Instruments;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::MeasurementCount;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Offset;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::Position;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::Symbol;
+use ryo_language::SyntaxErrorRow;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort as DiagnosticRows;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::WalkRequest;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -148,7 +172,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 
 /// The file tree the adapter walks `bytes` into, as a file read in `dialect`.
 fn read(bytes: &[u8], dialect: Dialect) -> impl TreeRead {
-    let mut table = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let builder = TreeRead::writer(&mut table, Count::from(64_usize));
     crate::outbound::syntax::fixtures::contract::read(
         &contracts::syntax(),
@@ -236,20 +260,22 @@ impl Rows<SyntaxErrorRow> for Kept {
 fn reports(text: &str, dialect: Dialect) -> String {
     let table = read(text.as_bytes(), dialect);
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let mut kept = Kept(Vec::new());
-    DiagnosticRows::write_diagnostics(
-        &DiagnosticRowsService::new(
+    for row in DiagnosticRows::write_diagnostics(
+        &ryo_language::author::concepts::diagnostics::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
+            ryo_provider_fixtures::cells(QuietKit),
         ),
         FileDiagnostics::from(table.as_ref()),
         FileId::from(0_u32),
         &mut words,
-        &mut kept,
-    );
+    ) {
+        kept.write(row);
+    }
     let lookup = &words;
     kept.0
         .iter()
@@ -360,14 +386,14 @@ fn check_source_reader() {
     let source = r#"{"café":[true,1]}"#;
     let view = crate::domain::file_view::factory::new(
         parser.clone(),
-        ryo_language::testing::dictionaries::factory::new(parser.clone()),
+        ryo_provider_fixtures::dictionaries(parser.clone()),
         crate::domain::syntax::factory::new(
             parser.clone(),
-            CellsService,
-            FileTrees::lookup(&ryo_language::testing::trees::factory::new(parser.clone())).clone(),
+            ryo_provider_fixtures::cells(QuietKit),
+            FileTrees::lookup(&ryo_provider_fixtures::trees(parser.clone())).clone(),
         ),
     );
-    let plain = super::factory::new(parser.clone(), view.clone(), LosslessTreesService);
+    let plain = super::factory::new(parser.clone(), view.clone(), wiring::source(QuietKit));
     let expected = fixtures::unicode_member();
     assert_eq!(
         crate::outbound::syntax::fixtures::contract::elements_of(
@@ -380,11 +406,7 @@ fn check_source_reader() {
     );
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 
-    let measured = super::factory::new(
-        parser.clone(),
-        view,
-        SourceTextService::owned(reader.clone()),
-    );
+    let measured = super::factory::new(parser.clone(), view, wiring::source(reader.clone()));
     let actual = crate::outbound::syntax::fixtures::contract::elements_of(
         parser.clone(),
         &measured,
@@ -495,14 +517,14 @@ fn check_recording_view() {
     let source = r#"{"k":"a\nb","n":7}"#;
     let view = crate::domain::file_view::factory::new(
         kit,
-        ryo_language::testing::dictionaries::factory::new(kit),
+        ryo_provider_fixtures::dictionaries(kit),
         crate::domain::syntax::factory::new(
             kit,
-            CellsService,
-            FileTrees::lookup(&ryo_language::testing::trees::factory::new(kit)).clone(),
+            ryo_provider_fixtures::cells(QuietKit),
+            FileTrees::lookup(&ryo_provider_fixtures::trees(kit)).clone(),
         ),
     );
-    let plain = super::factory::new(kit, view.clone(), LosslessTreesService);
+    let plain = super::factory::new(kit, view.clone(), wiring::source(QuietKit));
     let expected = fixtures::escaped_value();
     assert_eq!(
         crate::outbound::syntax::fixtures::contract::elements_of(
@@ -520,7 +542,7 @@ fn check_recording_view() {
             inner: view,
             records: Arc::clone(&records),
         },
-        LosslessTreesService,
+        wiring::source(QuietKit),
     );
     assert_eq!(
         crate::outbound::syntax::fixtures::contract::elements_of(

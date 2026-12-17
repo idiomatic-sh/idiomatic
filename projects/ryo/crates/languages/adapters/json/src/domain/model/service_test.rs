@@ -4,7 +4,8 @@ use super::types::JsonModel;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::fixtures::contract::QuietKit;
-use ryo_language::{Integer, Offset};
+use ryo_language::Integer;
+use ryo_language::Offset;
 use ryo_replay::PointProbe;
 
 /// Input count of pre-populated entries.

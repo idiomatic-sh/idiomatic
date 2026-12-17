@@ -38,3 +38,10 @@ operation = "fill.sequence_element"
 point = "symbols.intern"
 calls = 12
 counts = {}
+
+[[points]]
+# Each independently expected row passes through the selected encoder once.
+operation = "fill.sequence_element"
+point = "relations.cells.encode-row"
+calls = 10
+counts = {}

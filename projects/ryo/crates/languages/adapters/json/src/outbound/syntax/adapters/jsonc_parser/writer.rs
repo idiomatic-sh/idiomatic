@@ -10,7 +10,11 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind, Valueness};
 use crate::domain::tokens::types::Token;
 use jsonc_parser::tokens::{Token as Scanned, TokenAndRange};
-use ryo_language::{FieldCode, KindBits, NameText, Offset, TreeRead};
+use ryo_language::FieldCode;
+use ryo_language::KindBits;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::TreeReadServicePort as TreeRead;
 
 /// The tree written into the builder of a file's tree, and where its last token ends.
 pub(super) struct Numbered<'b, 't, 'd, 'o, Tree, V> {

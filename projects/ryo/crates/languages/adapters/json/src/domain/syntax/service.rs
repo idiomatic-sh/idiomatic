@@ -1,11 +1,21 @@
 //! Assemble the JSON vocabulary and convert between grammar and tree codes.
 
 use super::types::{self, Field};
-use ryo_language::walk::interface::SyntaxServicePort;
-use ryo_language::{
-    ByteSlice, Cells, Element, ElementForm, FieldNames, FileColumns, FileId, FixedNames,
-    Instruments, NameText, NodeId, Position, TreeLookup, WalkVocabulary,
-};
+use ryo_language::CellsServicePort as Cells;
+use ryo_language::Element;
+use ryo_language::ElementForm;
+use ryo_language::FileColumns;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::NameText;
+use ryo_language::NodeId;
+use ryo_language::Position;
+use ryo_language::TreeLookupServicePort as TreeLookup;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::FixedNames;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use strum::IntoEnumIterator as _;
 
 ryo_language::kinds!(@names pub(super), types);

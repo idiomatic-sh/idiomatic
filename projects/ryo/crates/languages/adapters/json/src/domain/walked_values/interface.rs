@@ -2,9 +2,14 @@
 use crate::domain::file_view::types::{JsonFile, JsonSyntax, ModelledFile};
 use crate::domain::model::types::JsonModel;
 use crate::domain::syntax::types::Keyness;
-use ryo_language::{
-    Dictionary, Flag, Instruments, Integer, MappingKind, Position, Symbol, ValueKind,
-};
+use ryo_language::Dictionary;
+use ryo_language::Flag;
+use ryo_language::Instruments;
+use ryo_language::Integer;
+use ryo_language::MappingKind;
+use ryo_language::Position;
+use ryo_language::Symbol;
+use ryo_language::ValueKind;
 
 /// Value, container, and ordinal queries over a walked JSON syntax tree.
 pub(crate) trait WalkedValuesServicePort<I: Instruments>:

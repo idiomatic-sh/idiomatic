@@ -2,10 +2,22 @@
 //! every JSON point in strict LIFO pairs, including on
 //! declined paths.
 
-use ryo_language::{
-    ByteSlice, FieldRequest, FileId, Instruments, LanguageNaming, MeasurementCount, NoteRequest,
-    OutcomeName, PointName, SourcePath, Symbols, VisitRequest, WalkRequest, WordRequest,
-};
+use super::observe::Observe as _;
+use ryo_language::FileId;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::OutcomeName;
+use ryo_language::PointName;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::walk_engine::interface::WalkEngineServicePort as _;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::VisitRequest;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::WordRequest;
 use std::sync::{Arc, Mutex};
 
 /// File views must open inside the worker's publication span.
@@ -115,7 +127,7 @@ pub(super) fn run(_manifest_dir: &str) -> Result<(), String> {
     let log = PointLog::default();
     let linked = super::contract::provider(log.clone())
         .map_err(|err| format!("ryo_json::factory::new failed: {err}"))?;
-    let mut reader = linked.walk().open();
+    let mut reader = linked.as_ref().walk.as_ref().open();
 
     let mut symbols = Symbols::default();
 

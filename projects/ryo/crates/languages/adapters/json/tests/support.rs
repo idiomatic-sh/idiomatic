@@ -2,7 +2,7 @@
 
 mod allocation;
 mod conformance;
-mod contract;
+pub(crate) mod contract;
 mod numbered;
 mod points;
 pub(crate) mod relations;
@@ -30,3 +30,9 @@ pub(crate) fn run(target: &str, manifest_dir: ManifestDir) -> Result<(), String>
         other => Err(format!("unknown integration test target: {other}")),
     }
 }
+
+#[path = "support/provider/builder.rs"]
+mod wiring;
+
+#[path = "support/provider/fixtures.rs"]
+pub(crate) mod observe;

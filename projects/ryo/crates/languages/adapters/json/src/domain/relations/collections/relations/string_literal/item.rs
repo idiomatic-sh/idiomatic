@@ -7,8 +7,11 @@ use crate::domain::syntax::constants::UNDECODED;
 use crate::domain::syntax::types::{Keyness, Kind};
 use crate::domain::tokens::types::Token;
 use crate::domain::walked_values::interface::WalkedValuesServicePort;
-use ryo_language::{Dictionary, FillItem, Instruments, RelationsItem, Rows};
-use ryo_language::{Flag, Missing, ReportText, StringLiteral};
+use ryo_language::Flag;
+use ryo_language::Missing;
+use ryo_language::RelationsItem;
+use ryo_language::ReportText;
+use ryo_language::StringLiteral;
 
 /// The item the engine's fill of the relation is registered on.
 pub(super) struct StringLiteralItem<I, V, W> {
@@ -31,41 +34,26 @@ impl<I, V, W> StringLiteralItem<I, V, W> {
     }
 }
 
-impl<I, V, W> FillItem for StringLiteralItem<I, V, W>
-where
-    I: Instruments,
-    V: FileViewServicePort<Instruments = I>,
-    W: WalkedValuesServicePort<I>,
-{
-    type Instruments = I;
-    type Relation = StringLiteral;
-    type File<'a> = JsonFile<'a>;
-
-    ryo_language::fills! {
-        method StringLiteralItem, self, kit = &self.instruments;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<<Self::Relation as RelationsItem>::Row>,
-        ) {
-            /// One row of the relation.
-            type Row = <StringLiteral as RelationsItem>::Row;
-            let syntax = file.syntax;
-            for &id in &syntax.table[ryo_language::KindBits::from(Kind::Token(Token::String))] {
-                if self.values.keyness(&syntax, id) != Keyness::Other {
-                    continue;
-                }
-                match self.view.decoded(&syntax, id) {
-                    Some(value) => rows.write(Row {
-                        occurrence: self.view.node_cell(&syntax, id),
-                        owner: self.view.node_cell(&syntax, self.view.parent(&syntax, id)),
-                        value: self.view.word(words, ElementText(value.0)),
-                        file: syntax.file,
-                        span: self.view.span_at(&syntax, id),
-                        import: Flag::Lowered,
-                    }),
-                    None => rows.partial(ReportText::from(UNDECODED), Missing::Any),
-                }
+ryo_language::fills! {
+    StringLiteralItem<I, V: FileViewServicePort<Instruments = I>, W: WalkedValuesServicePort<I>> => StringLiteral,
+    file<'f>(JsonFile<'f>) |file, words, rows, _kit, owner| {
+        /// One row of the relation.
+        type Row = <StringLiteral as RelationsItem>::Row;
+        let syntax = file.syntax;
+        for &id in &syntax.table[ryo_language::KindBits::from(Kind::Token(Token::String))] {
+            if owner.values.keyness(&syntax, id) != Keyness::Other {
+                continue;
+            }
+            match owner.view.decoded(&syntax, id) {
+                Some(value) => rows.write(Row {
+                    occurrence: owner.view.node_cell(&syntax, id),
+                    owner: owner.view.node_cell(&syntax, owner.view.parent(&syntax, id)),
+                    value: owner.view.word(words, ElementText(value.0)),
+                    file: syntax.file,
+                    span: owner.view.span_at(&syntax, id),
+                    import: Flag::Lowered,
+                }),
+                None => rows.partial(ReportText::from(UNDECODED), Missing::Any),
             }
         }
     }

@@ -9,14 +9,37 @@ use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Keyness, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
+use crate::lib_test::wiring;
 use crate::outbound::syntax::fixtures::contract;
-use ryo_language::{
-    ByteSlice, CellsService, Count, Decoded, DecodedText, Dictionaries, Elements, FieldCode,
-    FieldRequest, FileId, FileTrees, Flag, FloatBits, FloatBuffer, FrozenDictionary, Integer,
-    KindBits, MappingKind, NameText, Offset, Position, ProjectInputsServicePort as _, PropertyId,
-    SourcePath, SourceTextService, Symbol, TextBytes, TextId, TreeRead, TreeWrite as _, ValueKind,
-    WalkRequest,
-};
+use ryo_language::Count;
+use ryo_language::FieldCode;
+use ryo_language::FileId;
+use ryo_language::Flag;
+use ryo_language::FrozenDictionary;
+use ryo_language::Integer;
+use ryo_language::InternServicePort as Dictionaries;
+use ryo_language::KindBits;
+use ryo_language::MappingKind;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::Position;
+use ryo_language::PropertyId;
+use ryo_language::Symbol;
+use ryo_language::TextBytes;
+use ryo_language::TextId;
+use ryo_language::TreeEventsServicePort as _;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::TreesServicePort as FileTrees;
+use ryo_language::ValueKind;
+use ryo_language::author::concepts::decoded::interface::DecodedServicePort as Decoded;
+use ryo_language::author::concepts::decoded::types::DecodedText;
+use ryo_language::author::concepts::decoded::types::FloatBits;
+use ryo_language::author::concepts::decoded::types::FloatBuffer;
+use ryo_language::author::concepts::element_reads::types::Elements;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::types::FieldRequest;
+use ryo_language::connection::types::WalkRequest;
 use ryo_replay::PointProbe;
 use std::borrow::Cow;
 use std::sync::Arc;
@@ -81,16 +104,16 @@ fn subject((token_kind, raw): Input) -> Value {
         QuietKit,
         crate::domain::file_view::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
             crate::domain::syntax::factory::new(
                 QuietKit,
-                CellsService,
-                FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+                ryo_provider_fixtures::cells(QuietKit),
+                FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
             ),
         ),
-        ryo_language::factory::new(QuietKit).decoded(),
+        ryo_language::author::concepts::decoded::factory::new(QuietKit),
     );
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
     let sink = TreeRead::writer(&mut tree, Count::from(19_usize));
     sink.enter_node(
@@ -115,7 +138,7 @@ fn subject((token_kind, raw): Input) -> Value {
         decodings: &decodings,
     };
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     let pos = Position::from(1_u32);
@@ -158,22 +181,22 @@ impl PartialEq<Ordinals> for ModelledFile<'_> {
 /// Verify the parser's nested container and scalar columns.
 fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     let source = br#"{"a":[7,{},true,"x",1e3/*ok*/]}"#;
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(QuietKit));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let sink = TreeRead::writer(&mut tree, Count::from(19_usize));
     let mut scratch = JsonScratch::default();
     let view = crate::domain::file_view::factory::new(
         QuietKit,
-        ryo_language::testing::dictionaries::factory::new(QuietKit),
+        ryo_provider_fixtures::dictionaries(QuietKit),
         crate::domain::syntax::factory::new(
             QuietKit,
-            CellsService,
-            FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+            ryo_provider_fixtures::cells(QuietKit),
+            FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
         ),
     );
     let parser = crate::outbound::syntax::adapters::jsonc_parser::factory::new(
         QuietKit,
         view.clone(),
-        SourceTextService::owned(QuietKit),
+        wiring::source(QuietKit),
     );
 
     let request = WalkRequest {
@@ -212,13 +235,13 @@ fn check(service: &impl WalkedValuesServicePort<QuietKit>) {
     assert_eq!(service.radix(syntax, integer), Integer::from(10_i64));
     assert_eq!(service.boolean(syntax, boolean), Flag::Raised);
     let mut words = Dictionaries::layer(
-        &ryo_language::testing::dictionaries::factory::new(QuietKit),
+        &ryo_provider_fixtures::dictionaries(QuietKit),
         &FrozenDictionary::default(),
     );
     assert_eq!(service.said(syntax, &mut words, boolean), Symbol::NO_SYMBOL);
     let expected = |spelling: &str| {
         Symbol::from(u32::from(Dictionaries::intern(
-            &ryo_language::testing::dictionaries::factory::new(QuietKit),
+            &ryo_provider_fixtures::dictionaries(QuietKit),
             &mut words,
             TextBytes::from(spelling.as_bytes()),
         )))
@@ -254,14 +277,14 @@ fn succeeds() {
         QuietKit,
         crate::domain::file_view::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
             crate::domain::syntax::factory::new(
                 QuietKit,
-                CellsService,
-                FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+                ryo_provider_fixtures::cells(QuietKit),
+                FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
             ),
         ),
-        ryo_language::factory::new(QuietKit).decoded(),
+        ryo_language::author::concepts::decoded::factory::new(QuietKit),
     ));
     cases::run(CASES, Word::Succeeds, |input| Ok(subject(input)));
 }
@@ -300,17 +323,17 @@ impl<D: Decoded> Decoded for ObservedDecoder<D> {
 fn uses_the_selected_decoder() {
     let decoder = ObservedDecoder {
         calls: Arc::default(),
-        decoder: ryo_language::factory::new(QuietKit).decoded(),
+        decoder: ryo_language::author::concepts::decoded::factory::new(QuietKit),
     };
     check(&super::factory::new(
         QuietKit,
         crate::domain::file_view::factory::new(
             QuietKit,
-            ryo_language::testing::dictionaries::factory::new(QuietKit),
+            ryo_provider_fixtures::dictionaries(QuietKit),
             crate::domain::syntax::factory::new(
                 QuietKit,
-                CellsService,
-                FileTrees::lookup(&ryo_language::testing::trees::factory::new(QuietKit)).clone(),
+                ryo_provider_fixtures::cells(QuietKit),
+                FileTrees::lookup(&ryo_provider_fixtures::trees(QuietKit)).clone(),
             ),
         ),
         decoder.clone(),
@@ -323,24 +346,24 @@ fn measured_places() {
     let point = PointProbe::new("ryo_json::domain::walked_values::service::FileViews.places");
     let view = crate::domain::file_view::factory::new(
         point.storage(),
-        ryo_language::testing::dictionaries::factory::new(point.storage()),
+        ryo_provider_fixtures::dictionaries(point.storage()),
         crate::domain::syntax::factory::new(
             point.storage(),
-            CellsService,
-            FileTrees::lookup(&ryo_language::testing::trees::factory::new(point.storage())).clone(),
+            ryo_provider_fixtures::cells(QuietKit),
+            FileTrees::lookup(&ryo_provider_fixtures::trees(point.storage())).clone(),
         ),
     );
     let service = super::factory::new(
         point.worker(),
         view.clone(),
-        ryo_language::factory::new(point.worker()).decoded(),
+        ryo_language::author::concepts::decoded::factory::new(point.worker()),
     );
     let parser = crate::outbound::syntax::adapters::jsonc_parser::factory::new(
         point.storage(),
         view.clone(),
-        SourceTextService::owned(point.storage()),
+        wiring::source(point.storage()),
     );
-    let mut tree = FileTrees::empty(&ryo_language::testing::trees::factory::new(point.storage()));
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(point.storage()));
     let mut scratch = JsonScratch::default();
     for (source, ordinal) in [
         (b"[1,2]".as_slice(), 1_i64),

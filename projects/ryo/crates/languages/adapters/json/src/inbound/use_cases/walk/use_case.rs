@@ -1,36 +1,72 @@
 //! The provider recognizes JSON and JSONC files. The walk use case builds the syntax tree
 //! and lends the parsed file to `ParsedVisitServicePort`.
 use super::readers::fills::interface::FillsServicePort;
+use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{FileViewReadServicePort as _, FileViewServicePort};
 use crate::domain::file_view::types::{JsonFile, JsonScratch, ParserScratch};
 use crate::domain::language::constants::SKIPS;
 use crate::domain::model::interface::ModelServicePort;
+use crate::domain::model::types::JsonModel;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
 use crate::types::JsonPoint;
-use ryo_language::walk::interface::{
-    LanguageServicePort, SyntaxOutboundPort, SyntaxReadServicePort as _, SyntaxServicePort,
-    WalkProviderServicePort, WalkScratch, WalkUseCase,
-};
-use ryo_language::{
-    AbsenceCause, Count, Coverage, Demand, Dictionary, Expansions, FileCompleteness, FileNotes,
-    FileRelation, FileSummary, Fill, FillCompleteness, Fillers, Instruments, KindBits, NamedFills,
-    NoSyntaxRenderer, OptionalCapability, ParseConfigurationIdentity, ParsedFile,
-    ParsedVisitServicePort, PointName, ProjectUse, Recognition, Relation, RelationsItem, Rows,
-    SkippedDirectory, SourcePath, SourceWords, SyntaxCompleteness, TableFill, TextCarriage,
-    TreeRead, UnknownName, WalkError, WalkRequest, WalkVocabulary,
-};
+use ryo_language::AbsenceCause;
+use ryo_language::Count;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Expansions;
+use ryo_language::FileSummary;
+use ryo_language::Instruments;
+use ryo_language::KindBits;
+use ryo_language::OptionalCapability;
+use ryo_language::PointName;
+use ryo_language::Relation;
+use ryo_language::RelationsItem;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::TextCarriage;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::UnknownName;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::fillers::interface::FileNotes;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
+use ryo_language::connection::concepts::fillers::interface::NamedFills;
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::Fill;
+use ryo_language::connection::types::FillCompleteness;
+use ryo_language::connection::types::ProjectUse;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::language::interface::LanguageServicePort;
+use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use strum::EnumCount as _;
 
 /// Collaborators injected into the JSON walk use case.
 #[derive(Debug)]
-pub(super) struct WalkPorts<S, I, L, M, R, F, G>
+pub(super) struct WalkPorts<S, I, L, M, R, F, G, B>
 where
     I: Instruments,
 {
+    /// Reusable storage owned by this reader.
+    pub(super) buffers: B,
     /// Native file recognition, bound at provider construction.
     pub(super) language: L,
     /// Grammar names in storage order.
@@ -61,53 +97,8 @@ impl<P> WalkProviderService<P> {
     }
 }
 
-/// Maximum decoded-token map capacity retained in `JsonScratch` across files.
-pub(super) const SOFT_CAP_DECODINGS: usize = 2_048;
-
-/// Maximum decoded-text byte capacity retained in `JsonScratch` across files (`16 KiB`).
-pub(super) const SOFT_CAP_DECODED_BYTES: usize = 16 * 1024;
-
-/// Maximum model vector capacity retained in `JsonScratch` across files.
-pub(super) const SOFT_CAP_MODEL_ITEMS: usize = 4_096;
-
-/// Maximum open-construct stack capacity retained in `JsonScratch` across files.
-pub(super) const SOFT_CAP_OPEN: usize = 512;
-
-/// Clears `vec` and shrinks it back to `cap` when oversized.
-#[inline]
-fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
-    let limit = usize::from(cap);
-    vec.clear();
-    if vec.capacity() > limit {
-        vec.shrink_to(limit);
-    }
-}
-
-impl WalkScratch for JsonScratch {
-    fn reset_after_file(&mut self) {
-        self.parser.decodings.places.clear();
-        if self.parser.decodings.places.capacity() > SOFT_CAP_DECODINGS {
-            self.parser.decodings.places.shrink_to(SOFT_CAP_DECODINGS);
-        }
-        self.parser.decodings.text.0.clear();
-        if self.parser.decodings.text.0.capacity() > SOFT_CAP_DECODED_BYTES {
-            self.parser
-                .decodings
-                .text
-                .0
-                .shrink_to(SOFT_CAP_DECODED_BYTES);
-        }
-        clear_and_shrink_vec(&mut self.parser.open, Count::from(SOFT_CAP_OPEN));
-        clear_and_shrink_vec(&mut self.model.places, Count::from(SOFT_CAP_MODEL_ITEMS));
-        clear_and_shrink_vec(
-            &mut self.model.line_starts,
-            Count::from(SOFT_CAP_MODEL_ITEMS),
-        );
-    }
-}
-
-impl<S, I, L, M, R, F, G> WalkProviderServicePort
-    for WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>
+impl<S, I, L, M, R, F, G, B, Q> WalkProviderServicePort
+    for WalkProviderService<WalkPorts<S, I, L, M, R, F, G, B>>
 where
     F: FileViewServicePort<Instruments = I>,
     R: FillsServicePort<I>,
@@ -115,9 +106,20 @@ where
     M: ModelServicePort,
     G: SyntaxServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    Q: BuffersServicePort,
+    B: Fn(I, JsonScratch) -> Q + Send + Sync + 'static,
     I: Instruments,
 {
-    type Scratch = JsonScratch;
+    type Scratch = Q;
+    fn parser_scratch(&self) -> Self::Scratch {
+        (self.ports.buffers)(
+            self.ports.instruments.clone(),
+            JsonScratch {
+                parser: self.ports.syntax.scratch(),
+                model: JsonModel::default(),
+            },
+        )
+    }
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<'a, Tree, Self, V>;
 
@@ -270,8 +272,8 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, M, R, F, G, V, Tree> WalkUseCase
-    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>, V>
+impl<S, I, L, M, R, F, G, B, Q, V, Tree> WalkUseCase
+    for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, M, R, F, G, B>>, V>
 where
     Tree: TreeRead,
     F: FileViewServicePort<Instruments = I>,
@@ -280,13 +282,15 @@ where
     M: ModelServicePort,
     G: SyntaxServicePort + Send + Sync + 'static,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    Q: BuffersServicePort,
+    B: Fn(I, JsonScratch) -> Q + Send + Sync + 'static,
     I: Instruments,
-    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>>,
+    V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, M, R, F, G, B>>>,
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let provider = self.provider;
         let tree = &mut *self.tree;
-        let scratch = &mut *self.scratch;
+        let scratch = self.scratch.state();
         {
             let start = provider
                 .ports
@@ -329,8 +333,8 @@ macro_rules! forward {
                 file: &mut Self::File<'_>,
                 words: &mut ryo_language::Dictionary,
                 demand: &ryo_language::Demand,
-                rows: &mut impl ryo_language::Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
-            ) -> ryo_language::Fill {
+                rows: &mut impl Rows<<ryo_language::$relation as ryo_language::RelationsItem>::Row>,
+            ) -> Fill {
                 self.ports.fills.$module(file, words, demand, rows)
             }
         )*
@@ -354,10 +358,13 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, M, R, F, G> Fillers for WalkProviderService<WalkPorts<S, I, L, M, R, F, G>>
+impl<S, I, L, M, R, F, G, B, Q> FillersServicePort
+    for WalkProviderService<WalkPorts<S, I, L, M, R, F, G, B>>
 where
     I: Instruments,
     S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
+    Q: BuffersServicePort,
+    B: Fn(I, JsonScratch) -> Q + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     M: ModelServicePort,
     G: SyntaxServicePort + Send + Sync + 'static,
@@ -451,7 +458,7 @@ where
         workspace_member: WorkspaceMember => NotYetRead;
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         let whole = if usize::from(FileSummary::from(file.syntax.table).errors) == 0 {
             SyntaxCompleteness::Complete
         } else {
@@ -467,22 +474,22 @@ where
         self.ports.fills.coverage(relation)
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
-        if Self::completeness(file).syntax == SyntaxCompleteness::Complete {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
+        if self.completeness(file).syntax == SyntaxCompleteness::Complete {
             FillCompleteness::Complete
         } else {
             FillCompleteness::Incomplete
         }
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
 

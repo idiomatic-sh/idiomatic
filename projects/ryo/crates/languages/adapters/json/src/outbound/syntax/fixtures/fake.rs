@@ -4,10 +4,15 @@ use crate::domain::file_view::types::{ByteBounds, ParserScratch, TextSliceBounds
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::interface::{SyntaxOutboundPort, SyntaxReadServicePort};
-use ryo_language::{
-    Count, Instruments, Offset, SyntaxAcceptance, TreeRead, WalkError, WalkRequest,
-};
+use ryo_language::Count;
+use ryo_language::Instruments;
+use ryo_language::Offset;
+use ryo_language::SyntaxAcceptance;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as BoundSyntaxServicePort;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
 use serde_json::Value;
 
 /// Select the fixture parser in place of the library parser.
@@ -20,8 +25,11 @@ impl SyntaxFake {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch {
+        ParserScratch::default()
+    }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree>;
 }
 
@@ -50,7 +58,7 @@ impl<'a, Tree> From<(&'a SyntaxFake, &'a mut Tree, &'a mut ParserScratch)>
     }
 }
 
-impl<Tree: TreeRead> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree> {
+impl<Tree: TreeRead> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let model = &mut *self.scratch;
         model.open.clear();

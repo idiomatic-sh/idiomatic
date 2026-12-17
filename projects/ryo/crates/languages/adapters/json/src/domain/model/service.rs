@@ -3,7 +3,10 @@
 use super::constants::{HAD_LINES, HAD_PLACES, REMAINING_LINES, REMAINING_PLACES};
 use super::interface::ModelServicePort;
 use super::types::JsonModel;
-use ryo_language::{CountName, Instruments, MeasurementCount, PointName};
+use ryo_language::CountName;
+use ryo_language::Instruments;
+use ryo_language::MeasurementCount;
+use ryo_language::PointName;
 
 /// Resets the model without releasing reusable capacity.
 #[derive(Debug)]
