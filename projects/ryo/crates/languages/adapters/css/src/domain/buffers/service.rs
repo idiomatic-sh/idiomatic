@@ -1,41 +1,36 @@
-//! Clear parser state after every file while retaining ordinary capacities.
+//! Clear domain scratch state after every file while retaining ordinary capacities.
 use super::interface::BuffersServicePort;
-use crate::domain::file_view::types::CssScratch;
+use crate::domain::file_view::types::WorkerScratch;
 use ryo_language::walk::concepts::walk_provider::interface::WalkScratchServicePort;
 use ryo_language::{Count, CountName, Instruments, MeasurementCount, PointName};
 
-/// Reusable parser state selected by the worker.
-pub(super) struct BuffersService<I> {
+/// Reusable domain and parser storage selected by the worker.
+pub(super) struct BuffersService<I, P = ()> {
     /// Measure each reset on the worker's recorder.
     instruments: I,
     /// Worker-local storage.
-    state: CssScratch,
+    state: WorkerScratch<P>,
 }
-impl<I: Instruments> BuffersService<I> {
+impl<I: Instruments, P> BuffersService<I, P> {
     /// Bind the reader and recorder once.
-    pub(super) const fn new(instruments: I, state: CssScratch) -> Self {
+    pub(super) const fn new(instruments: I, state: WorkerScratch<P>) -> Self {
         Self { instruments, state }
     }
 }
-impl<I: Instruments> BuffersServicePort for BuffersService<I> {
-    fn state(&mut self) -> &mut CssScratch {
+impl<I: Instruments, P: Send + 'static> BuffersServicePort<P> for BuffersService<I, P> {
+    fn state(&mut self) -> &mut WorkerScratch<P> {
         &mut self.state
     }
 }
+
 /// Maximum line-start offset capacity retained in `CssScratch` across files.
 const SOFT_CAP_LINE_STARTS: usize = 4_096;
 
-/// Maximum decoded-token map capacity retained in `CssScratch` across files.
+/// Maximum decoded-token map capacity retained in `ParserScratch` across files.
 const SOFT_CAP_DECODINGS: usize = 2_048;
 
-/// Maximum decoded-text byte capacity retained in `CssScratch` across files (`16 KiB`).
+/// Maximum decoded-text byte capacity retained in `ParserScratch` across files (`16 KiB`).
 const SOFT_CAP_DECODED_BYTES: usize = 16 * 1024;
-
-/// Maximum parser worklist vector capacity retained in `CssScratch` across files.
-const SOFT_CAP_PARSE_ITEMS: usize = 1_024;
-
-/// Maximum parser text scratch capacity retained in `CssScratch` across files (`4 KiB`).
-const SOFT_CAP_PARSE_TEXT_BYTES: usize = 4 * 1024;
 
 /// Clears `vec` and shrinks it back to `cap` when oversized.
 #[inline]
@@ -47,7 +42,7 @@ fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, cap: Count) {
     }
 }
 
-impl<I: Instruments> WalkScratchServicePort for BuffersService<I> {
+impl<I: Instruments, P: Send + 'static> WalkScratchServicePort for BuffersService<I, P> {
     fn reset_after_file(&mut self) {
         let start = self.instruments.enter(PointName::from(concat!(
             module_path!(),
@@ -68,35 +63,9 @@ impl<I: Instruments> WalkScratchServicePort for BuffersService<I> {
                 .0
                 .shrink_to(SOFT_CAP_DECODED_BYTES);
         }
-        clear_and_shrink_vec(&mut state.line_starts, Count::from(SOFT_CAP_LINE_STARTS));
-        clear_and_shrink_vec(&mut state.parser.open, Count::from(SOFT_CAP_PARSE_ITEMS));
-        for buf in [
-            &mut state.parser.error_text.0,
-            &mut state.parser.url_text.0,
-            &mut state.parser.resolved_text.0,
-            &mut state.parser.joined_text.0,
-            &mut state.parser.held_text.0,
-        ] {
-            buf.clear();
-            if buf.capacity() > SOFT_CAP_PARSE_TEXT_BYTES {
-                buf.shrink_to(SOFT_CAP_PARSE_TEXT_BYTES);
-            }
-        }
         clear_and_shrink_vec(
-            &mut state.parser.path_parts,
-            Count::from(SOFT_CAP_PARSE_ITEMS),
-        );
-        clear_and_shrink_vec(
-            &mut state.parser.held_ops,
-            Count::from(SOFT_CAP_PARSE_ITEMS),
-        );
-        clear_and_shrink_vec(
-            &mut state.parser.decl_parts,
-            Count::from(SOFT_CAP_PARSE_ITEMS),
-        );
-        clear_and_shrink_vec(
-            &mut state.parser.decl_roles,
-            Count::from(SOFT_CAP_PARSE_ITEMS),
+            &mut state.view.line_starts,
+            Count::from(SOFT_CAP_LINE_STARTS),
         );
 
         self.instruments.leave(

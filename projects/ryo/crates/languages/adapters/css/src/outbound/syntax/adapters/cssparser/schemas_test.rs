@@ -305,7 +305,9 @@ fn subject(given: Input) -> Value {
         Given::InvalidRule => {
             let kind = ParseErrorKind::<()>::Basic(BasicParseErrorKind::QualifiedRuleInvalid);
             let mut text = TextBuffer::default();
-            super::error_message(&kind, &mut text);
+            let range = super::append_error_message(&kind, &mut text);
+            assert_eq!(range.start.0, 0);
+            assert_eq!(range.end.0, text.0.len());
             Seen::Message(Box::leak(text.0.into_boxed_str()))
         }
         Given::Every => Seen::Accounted(library_kinds().into_iter().all(accounted)),

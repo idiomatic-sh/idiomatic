@@ -4,7 +4,7 @@ use super::readers::fills::interface::FillsServicePort;
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::extras::types::Extra;
 use crate::domain::file_view::interface::{FileViewReadServicePort as _, FileViewServicePort};
-use crate::domain::file_view::types::{CssFile, CssScratch, ParserScratch};
+use crate::domain::file_view::types::{CssFile, CssScratch, ParserScratch, WorkerScratch};
 use crate::domain::language::constants::{SKIPS, UNKNOWN_REASONS};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::NO_CONFIGURATION;
@@ -94,25 +94,26 @@ impl<P> WalkProviderService<P> {
     }
 }
 
-impl<S, I, L, G, R, F, B, Q> WalkProviderServicePort
+impl<S, I, L, G, R, F, B, Q, P> WalkProviderServicePort
     for WalkProviderService<WalkPorts<S, I, L, G, R, F, B>>
 where
     R: FillsServicePort<I>,
     F: FileViewServicePort<Instruments = I>,
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
-    Q: BuffersServicePort,
-    B: Fn(I, CssScratch) -> Q + Send + Sync + 'static,
+    P: Send + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch<P>>,
+    Q: BuffersServicePort<P>,
+    B: Fn(I, WorkerScratch<P>) -> Q + Send + Sync + 'static,
     I: Instruments,
 {
     type Scratch = Q;
     fn parser_scratch(&self) -> Self::Scratch {
         (self.ports.buffers)(
             self.ports.instruments.clone(),
-            CssScratch {
+            WorkerScratch {
+                view: CssScratch::default(),
                 parser: self.ports.syntax.scratch(),
-                line_starts: Vec::new(),
             },
         )
     }
@@ -268,7 +269,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
     }
 }
 
-impl<S, I, L, G, R, F, B, Q, V, Tree> WalkUseCase
+impl<S, I, L, G, R, F, B, Q, P, V, Tree> WalkUseCase
     for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, G, R, F, B>>, V>
 where
     Tree: TreeRead,
@@ -276,9 +277,10 @@ where
     F: FileViewServicePort<Instruments = I>,
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Send + Sync + 'static,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
-    Q: BuffersServicePort,
-    B: Fn(I, CssScratch) -> Q + Send + Sync + 'static,
+    P: Send + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch<P>>,
+    Q: BuffersServicePort<P>,
+    B: Fn(I, WorkerScratch<P>) -> Q + Send + Sync + 'static,
     I: Instruments,
     V: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, G, R, F, B>>>,
 {
@@ -301,8 +303,11 @@ where
                 .ports
                 .instruments
                 .span(PointName::from(CssPoint::WalkFinished));
-            F::Reader::from((&provider.ports.views, scratch))
-                .open(tree.finished().as_ref(), &request)
+            F::Reader::from((&provider.ports.views, &mut scratch.view)).open(
+                tree.finished().as_ref(),
+                &scratch.parser.decodings,
+                &request,
+            )
         };
         let finished_tree = file.syntax.table;
         self.visit.visit(ParsedFile {
@@ -348,13 +353,14 @@ macro_rules! absent {
     };
 }
 
-impl<S, I, L, G, R, F, B, Q> FillersServicePort
+impl<S, I, L, G, R, F, B, Q, P> FillersServicePort
     for WalkProviderService<WalkPorts<S, I, L, G, R, F, B>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
-    Q: BuffersServicePort,
-    B: Fn(I, CssScratch) -> Q + Send + Sync + 'static,
+    P: Send + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch<P>>,
+    Q: BuffersServicePort<P>,
+    B: Fn(I, WorkerScratch<P>) -> Q + Send + Sync + 'static,
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Send + Sync + 'static,
     R: FillsServicePort<I>,

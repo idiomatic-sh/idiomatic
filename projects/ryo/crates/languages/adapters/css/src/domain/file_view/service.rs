@@ -139,7 +139,12 @@ impl<'worker, 'f, I, D, C>
 impl<'f, I: Instruments> FileViewReadServicePort<'f, I>
     for FileViewService<&I, &'f mut CssScratch>
 {
-    fn open(self, table: &'f FileColumns, request: &WalkRequest<'f>) -> CssFile<'f> {
+    fn open(
+        self,
+        table: &'f FileColumns,
+        decodings: &'f Decodings,
+        request: &WalkRequest<'f>,
+    ) -> CssFile<'f> {
         let Self {
             instruments,
             state: scratch,
@@ -154,7 +159,7 @@ impl<'f, I: Instruments> FileViewReadServicePort<'f, I>
                 table,
                 text: request.source,
                 file: request.file,
-                decodings: &scratch.parser.decodings,
+                decodings,
             },
             line_starts: &mut scratch.line_starts,
         }

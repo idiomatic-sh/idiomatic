@@ -3,7 +3,7 @@ use super::readers::fills::interface::FillsServicePort;
 use super::use_case::{WalkPorts, WalkProviderService};
 use crate::domain::buffers::interface::BuffersServicePort;
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::{CssScratch, ParserScratch};
+use crate::domain::file_view::types::{ParserScratch, WorkerScratch};
 use crate::domain::nodes::interface::NodesServicePort;
 use crate::domain::tokens::interface::TokensServicePort;
 use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
@@ -50,6 +50,7 @@ pub(crate) fn new<
     Policy,
     Constructors,
     Q,
+    P,
     BindBuffers,
 >(
     instruments: I,
@@ -57,10 +58,11 @@ pub(crate) fn new<
 ) -> impl WalkProviderServicePort<Instruments = I, Scratch = Q>
 where
     I: Instruments,
-    Q: BuffersServicePort,
-    BindBuffers: Fn(I, CssScratch) -> Q + Send + Sync + 'static,
+    P: Send + 'static,
+    S: SyntaxOutboundPort<I, Scratch = ParserScratch<P>>,
+    Q: BuffersServicePort<P>,
+    BindBuffers: Fn(I, WorkerScratch<P>) -> Q + Send + Sync + 'static,
     Policy: Into<TargetRoles<Targets, Encode>>,
-    S: SyntaxOutboundPort<I, Scratch = ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     G: SyntaxServicePort + Clone + Send + Sync + 'static,
     R: FillsServicePort<I>,

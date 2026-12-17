@@ -2,7 +2,7 @@
 use super::interface::WalkedTargetsServicePort;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
-use crate::domain::file_view::types::{ParserScratch, Syntax, TextBuffer};
+use crate::domain::file_view::types::{Decodings, Syntax, TextBuffer};
 use crate::fixtures::contract::QuietKit;
 use crate::lib_test::wiring;
 use crate::outbound::syntax::fixtures::contract;
@@ -157,7 +157,7 @@ fn check_counts(probe: &Probe, expected: usize) {
 fn parser(
     storage: Probe,
     parser_probe: Probe,
-) -> impl SyntaxOutboundPort<Probe, Scratch = ParserScratch> {
+) -> impl SyntaxOutboundPort<Probe, Scratch: AsRef<Decodings>> {
     let view = crate::fixtures::contracts::view(
         storage.clone(),
         ryo_provider_fixtures::dictionaries(storage.clone()),
@@ -201,7 +201,7 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
     let parser_probe = Probe::default();
     let adapter = parser(storage.clone(), parser_probe.clone());
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(storage.clone()));
-    let mut scratch = ParserScratch::default();
+    let mut scratch = adapter.scratch();
     let source = br#"@import "a.css"; @namespace url(http://example.com);
         a { background: url(bg.png), url("overlay.png"); }"#;
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
@@ -216,7 +216,7 @@ fn check(service: &impl WalkedTargetsServicePort<Probe>, probe: &Probe) {
         table: TreeRead::finished(sink).as_ref(),
         text: ByteSlice::from(source.as_slice()),
         file: FileId::from(0_u32),
-        decodings: &scratch.decodings,
+        decodings: scratch.as_ref(),
     };
     let mut words = Dictionaries::layer(
         &ryo_provider_fixtures::dictionaries(storage),

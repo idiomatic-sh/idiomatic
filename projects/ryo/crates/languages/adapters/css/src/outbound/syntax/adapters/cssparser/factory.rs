@@ -1,5 +1,6 @@
 //! Bind the selected inputs to the `cssparser` syntax adapter.
 use super::adapter::SyntaxCssparserAdapter;
+use super::types::CssparserScratch;
 use crate::domain::file_view::interface::FileViewServicePort;
 use crate::domain::file_view::types::ParserScratch;
 use crate::domain::tokens::interface::TokensServicePort;
@@ -16,7 +17,7 @@ pub(crate) fn new<I, T>(
     view: impl FileViewServicePort<Instruments = I>,
     targets: impl WalkedTargetsServicePort<I>,
     tokens: impl TokensServicePort,
-) -> impl SyntaxReadServicePort<I, Scratch = ParserScratch>
+) -> impl SyntaxReadServicePort<I, Scratch = ParserScratch<CssparserScratch>>
 where
     I: Instruments,
     T: Trees + Send + Sync + 'static,

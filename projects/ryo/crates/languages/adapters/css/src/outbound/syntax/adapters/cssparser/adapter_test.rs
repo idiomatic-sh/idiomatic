@@ -4,25 +4,29 @@ use super::fixtures::oracle::Shape;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::ParserScratch;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
-use crate::domain::syntax::types::Kind;
+use crate::domain::syntax::types::{Field, Kind};
 use crate::domain::tokens::types::Token;
 use crate::fixtures::contract::QuietKit;
 use crate::lib_test::wiring;
 
 use ryo_language::Count;
+use ryo_language::DiagnosticRows;
 use ryo_language::Element;
+use ryo_language::FieldCode;
 use ryo_language::FileColumns;
+use ryo_language::FileSummary;
 use ryo_language::Instruments;
 use ryo_language::MeasurementCount;
 use ryo_language::OutcomeName;
 use ryo_language::PointName;
 use ryo_language::Position;
+use ryo_language::SyntaxAcceptance;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
 use ryo_language::author::types::SourcePath;
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as _;
 use std::borrow::Cow;
 use std::path::Path;
 use std::sync::Arc;
@@ -299,10 +303,11 @@ fn project(elements: &FileColumns, text: &str, at: Position, out: &mut Vec<Shape
 /// Our tree of `text` in the standard's terms.
 fn projected(text: &str) -> Option<Shape> {
     let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
-    let mut scratch = ParserScratch::default();
+    let parser = crate::fixtures::contracts::syntax();
+    let mut scratch = parser.scratch();
     let builder = TreeRead::writer(&mut table, Count::from(64_usize));
     crate::outbound::syntax::fixtures::contract::read(
-        &crate::fixtures::contracts::syntax(),
+        &parser,
         &mut *builder,
         &crate::outbound::syntax::fixtures::contract::request(
             text.as_bytes(),
@@ -486,10 +491,136 @@ fn check_source_reader() {
     assert_eq!(parser.0.load(Ordering::Relaxed), 0);
 }
 
+/// Verify diagnostics, tree structure, field roles, and scratch reuse on mixed malformed input:
+/// BOM + nested-block error + rule-body recovery + stylesheet recovery + at-rule after recovery + non-UTF-8 tail.
+fn check_mixed_malformed_replay() {
+    let mut source = Vec::new();
+    source.extend_from_slice("\u{feff}".as_bytes());
+    let bracket_offset = source.len() + "a { width: calc(1px ".len();
+    source.extend_from_slice(b"a { width: calc(1px ]); bad; }\n");
+    let bad_offset = source.len() - "bad; }\n".len();
+    let charset_offset = source.len();
+    source.extend_from_slice(b"@charset \"utf-8\";\n");
+    let media_offset = source.len();
+    source.extend_from_slice(b"@media screen { b { color: red !important; } }\n");
+    let tail_offset = source.len();
+    source.extend_from_slice(&[0xff, 0xfe]);
+
+    let parser = crate::fixtures::contracts::syntax();
+    let mut scratch = parser.scratch();
+    let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
+    let mixed_writer = TreeRead::writer(&mut tree, Count::from(64_usize));
+    crate::outbound::syntax::fixtures::contract::read(
+        &parser,
+        &mut *mixed_writer,
+        &crate::outbound::syntax::fixtures::contract::request(&source, SourcePath::from("mix.css")),
+        &mut scratch,
+    );
+    let table = TreeRead::finished(mixed_writer).as_ref();
+    assert_eq!(
+        FileSummary::from(table).acceptance,
+        SyntaxAcceptance::Rejected
+    );
+    let diagnostics: Vec<(usize, usize, String)> = DiagnosticRows::from(table)
+        .map(|diag| {
+            (
+                usize::try_from(u32::from(diag.start)).unwrap_or(0),
+                usize::try_from(u32::from(diag.end)).unwrap_or(0),
+                <&str>::from(diag.message).to_owned(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        diagnostics,
+        vec![
+            (
+                bracket_offset,
+                bracket_offset + 1,
+                super::constants::UNMATCHED_BRACKET.to_owned(),
+            ),
+            (
+                bad_offset,
+                bad_offset + "bad;".len(),
+                "unexpected end of input".to_owned(),
+            ),
+            (
+                charset_offset,
+                charset_offset + "@charset \"utf-8\"".len(),
+                "invalid @ rule encountered".to_owned(),
+            ),
+            (
+                tail_offset,
+                source.len(),
+                super::constants::NOT_UTF8.to_owned(),
+            ),
+        ]
+    );
+    assert_mixed_elements(table, &source, media_offset, tail_offset);
+
+    // Reusing the same scratch on clean input must leave no residual diagnostics or state.
+    let clean_writer = TreeRead::writer(&mut tree, Count::from(64_usize));
+    crate::outbound::syntax::fixtures::contract::read(
+        &parser,
+        &mut *clean_writer,
+        &crate::outbound::syntax::fixtures::contract::request(
+            b"a { color: blue; }",
+            SourcePath::from("clean.css"),
+        ),
+        &mut scratch,
+    );
+    let clean = FileSummary::from(TreeRead::finished(clean_writer).as_ref());
+    assert_eq!(clean.acceptance, SyntaxAcceptance::Accepted);
+    assert_eq!(usize::from(clean.errors), 0);
+}
+
+/// Asserts BOM, recovered at-rule, declaration field roles, and non-UTF-8 error token spans.
+fn assert_mixed_elements(
+    table: &FileColumns,
+    source: &[u8],
+    media_offset: usize,
+    tail_offset: usize,
+) {
+    let count = u32::try_from(usize::from(FileSummary::from(table).elements)).unwrap_or(0);
+    let elements: Vec<(Kind, FieldCode, usize, usize)> = (0..count)
+        .map(|idx| {
+            let elem = Element::from((table, Position::from(idx)));
+            (
+                syntax_types::kind_of(elem.kind),
+                elem.field,
+                usize::try_from(u32::from(elem.span.start)).unwrap_or(0),
+                usize::try_from(u32::from(elem.span.end)).unwrap_or(0),
+            )
+        })
+        .collect();
+    assert!(elements.iter().any(|(kind, _, start, end)| {
+        *kind == Kind::Extra(Extra::ByteOrderMark) && *start == 0 && *end == 3
+    }));
+    assert!(
+        elements
+            .iter()
+            .any(|(kind, _, start, _)| *kind == Kind::Node(Node::AtRule) && *start == media_offset)
+    );
+    assert!(elements.iter().any(|(kind, _, start, end)| {
+        *kind == Kind::Extra(Extra::Error) && *start == tail_offset && *end == source.len()
+    }));
+    for (field, spelled) in [
+        (Field::Name, b"color".as_slice()),
+        (Field::Value, b"red".as_slice()),
+        (Field::Important, b"important".as_slice()),
+    ] {
+        assert!(elements.iter().any(|(kind, code, start, end)| {
+            *kind == Kind::Token(Token::Ident)
+                && *code == FieldCode::from(field)
+                && source.get(*start..*end) == Some(spelled)
+        }));
+    }
+}
+
 #[test]
 fn succeeds() {
     check_incomplete_standard();
     check_source_reader();
+    check_mixed_malformed_replay();
     crate::outbound::syntax::fixtures::contract::check(&crate::fixtures::contracts::syntax());
     cases::run(CASES, Word::Succeeds, subject);
 }

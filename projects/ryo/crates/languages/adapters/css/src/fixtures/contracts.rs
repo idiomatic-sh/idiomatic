@@ -1,6 +1,6 @@
 //! The contracts of the language over its own ports, for this crate's unit tests.
 use crate::domain::file_view::interface::FileViewServicePort;
-use crate::domain::file_view::types::ParserScratch;
+use crate::domain::file_view::types::Decodings;
 use crate::domain::tokens::interface::TokensServicePort;
 use crate::domain::walked_targets::interface::WalkedTargetsServicePort;
 use crate::fixtures::contract::QuietKit;
@@ -141,7 +141,7 @@ where
     WalkFactoryServicePort::worker(&crate::factory::build_walk(kit, selected))
 }
 /// The same parser used by the production worker.
-pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch> {
+pub(crate) fn syntax() -> impl SyntaxOutboundPort<QuietKit, Scratch: AsRef<Decodings>> {
     let view = view(QuietKit, ryo_provider_fixtures::dictionaries(QuietKit));
     let tokens = crate::domain::tokens::factory::new(QuietKit);
     let targets = targets(QuietKit, view.clone(), tokens.clone());

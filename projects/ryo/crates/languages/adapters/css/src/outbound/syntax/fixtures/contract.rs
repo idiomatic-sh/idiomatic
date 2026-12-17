@@ -2,7 +2,7 @@
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::extras::types::Extra;
-use crate::domain::file_view::types::{ParserScratch, TextIndex, TextRange};
+use crate::domain::file_view::types::{Decodings, TextIndex, TextRange};
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::syntax::types::Kind;
@@ -66,7 +66,7 @@ fn well_formed(table: &FileColumns) -> bool {
 /// # Panics
 ///
 /// When the implementation breaks the contract.
-pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch: AsRef<Decodings>>) {
     cases::run(CASES, Word::Succeeds, |text| {
         Ok(with_table(QuietKit, adapter, text, well_formed))
     });
@@ -77,7 +77,7 @@ pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = Par
 /// What `look` says of the file tree the adapter walks `text` into.
 fn with_table<T, I>(
     kit: I,
-    adapter: &impl SyntaxReadServicePort<I, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<I>,
     text: &str,
     look: impl FnOnce(&FileColumns) -> T,
 ) -> T
@@ -85,7 +85,7 @@ where
     I: Instruments,
 {
     let mut table = FileTrees::empty(&ryo_provider_fixtures::trees(kit));
-    let mut scratch = ParserScratch::default();
+    let mut scratch = adapter.scratch();
     let builder = TreeRead::writer(&mut table, Count::from(64_usize));
     read(
         adapter,
@@ -100,7 +100,7 @@ where
 #[must_use = "discarding the collected elements drops test assertions"]
 pub(crate) fn elements_of<I>(
     kit: I,
-    adapter: &impl SyntaxReadServicePort<I, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<I>,
     source: &str,
 ) -> Vec<(Kind, String)>
 where
@@ -138,10 +138,10 @@ pub(crate) fn read<I, S>(
     parser: &S,
     builder: &mut impl TreeRead,
     request: &WalkRequest<'_>,
-    scratch: &mut ParserScratch,
+    scratch: &mut S::Scratch,
 ) where
     I: Instruments,
-    S: SyntaxReadServicePort<I, Scratch = ParserScratch>,
+    S: SyntaxReadServicePort<I>,
 {
     S::Reader::from((parser, builder, scratch))
         .read(request)
@@ -149,8 +149,8 @@ pub(crate) fn read<I, S>(
 }
 
 /// A malformed file clears previous comments and cannot taint the next file.
-fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
-    let mut scratch = ParserScratch::default();
+fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch: AsRef<Decodings>>) {
+    let mut scratch = adapter.scratch();
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     for (source, extra, decoded, acceptance, errors) in [
         (
@@ -196,11 +196,9 @@ fn check_reuse(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserSc
             start: TextIndex(0),
             end: TextIndex(decoded.len()),
         });
-        assert_eq!(scratch.decodings.places.get(&span).copied(), expected);
-        assert_eq!(scratch.decodings.text.0, decoded);
-        assert_eq!(
-            scratch.decodings.places.len(),
-            usize::from(!decoded.is_empty())
-        );
+        let decodings = scratch.as_ref();
+        assert_eq!(decodings.places.get(&span).copied(), expected);
+        assert_eq!(decodings.text.0, decoded);
+        assert_eq!(decodings.places.len(), usize::from(!decoded.is_empty()));
     }
 }

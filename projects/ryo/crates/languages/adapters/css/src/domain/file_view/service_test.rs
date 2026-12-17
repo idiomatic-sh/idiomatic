@@ -1,6 +1,8 @@
 //! Unit tests for `FileViewService`.
 use super::interface::{FileViewReadServicePort as _, FileViewServicePort};
-use super::types::{CssScratch, Decodings, Syntax, TextBuffer, TextIndex, TextRange};
+use super::types::{
+    Decodings, ParserScratch, Syntax, TextBuffer, TextIndex, TextRange, WorkerScratch,
+};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::buffers::interface::BuffersServicePort as _;
@@ -81,7 +83,7 @@ where
 {
     let text = b"/* hi */";
     let mut tree = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
-    let mut scratch = CssScratch::default();
+    let mut scratch = WorkerScratch::default();
     let sink = TreeRead::writer(&mut tree, Count::from(64_usize));
     let none = FieldCode::from(Field::None);
     sink.enter_node(
@@ -110,15 +112,21 @@ where
         NameText::from(" hi "),
     );
     assert_eq!(decoded, expected);
-    scratch.parser.decodings = decoded;
+    scratch.parser = ParserScratch {
+        decodings: decoded,
+        adapter: (),
+    };
     let request = WalkRequest {
         path: SourcePath::from("style.css"),
         fields: FieldRequest::Wanted,
         source: ByteSlice::from(text.as_slice()),
         file: FileId::from(0_u32),
     };
-    let file =
-        V::Reader::from((view, &mut scratch)).open(TreeRead::finished(sink).as_ref(), &request);
+    let file = V::Reader::from((view, &mut scratch.view)).open(
+        TreeRead::finished(sink).as_ref(),
+        &scratch.parser.decodings,
+        &request,
+    );
     let syntax = file.syntax;
     assert_eq!(syntax.file, FileId::from(0_u32));
     assert_eq!(<&[u8]>::from(syntax.text), text);
@@ -136,7 +144,20 @@ where
     assert_eq!(view.written(&syntax, child), NameText::from("/* hi */"));
     assert_eq!(view.decoded(&syntax, child), Some(NameText::from(" hi ")));
     assert_eq!(view.span_at(&syntax, child), span);
-    // Opening the next file must take its identity from that request.
+    check_reopen_after_reset(view, scratch, span, request);
+}
+
+/// Opening subsequent files after a scratch reset reflects the new file identity and cleared decodings.
+fn check_reopen_after_reset<V>(
+    view: &V,
+    scratch: WorkerScratch,
+    span: ByteSpan,
+    request: WalkRequest<'_>,
+) where
+    V: FileViewServicePort<Instruments = QuietKit>,
+{
+    let root = Position::from(0_u32);
+    let none = FieldCode::from(Field::None);
     let mut next = FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit));
     let writer = TreeRead::writer(&mut next, Count::from(64_usize));
     writer.enter_node(
@@ -153,9 +174,10 @@ where
     let mut buffers = crate::domain::buffers::factory::new(QuietKit, scratch);
     WalkScratch::reset_after_file(&mut buffers);
 
+    let first_state = buffers.state();
     assert_eq!(
-        V::Reader::from((view, buffers.state()))
-            .open(table, &another)
+        V::Reader::from((view, &mut first_state.view))
+            .open(table, &first_state.parser.decodings, &another)
             .syntax
             .file,
         FileId::from(27_u32)
@@ -164,7 +186,12 @@ where
         file: FileId::from(41_u32),
         ..another
     };
-    let reopened = V::Reader::from((view, buffers.state())).open(table, &third);
+    let second_state = buffers.state();
+    let reopened = V::Reader::from((view, &mut second_state.view)).open(
+        table,
+        &second_state.parser.decodings,
+        &third,
+    );
     assert_eq!(reopened.syntax.file, FileId::from(41_u32));
     assert!(std::ptr::eq(reopened.syntax.table, table));
     assert_eq!(reopened.syntax.decodings, &Decodings::default());
