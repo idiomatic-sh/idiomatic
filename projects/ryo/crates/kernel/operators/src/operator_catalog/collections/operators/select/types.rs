@@ -7,7 +7,7 @@ use ryo_table::table::types::CellWord;
 use std::sync::Arc;
 
 /// An original column identified by its source in the recipe.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct ProjectedColumn {
     /// Input in the authored source list.
     pub source: SourceOrdinal,

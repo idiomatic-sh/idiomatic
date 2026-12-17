@@ -33,7 +33,7 @@ fn binding_resolves_qualified_names_and_preserves_literal_ids() {
     assert_ne!(known, local);
     let mut words = dictionaries.layer(&frozen);
     let mut second = dictionaries.layer(&frozen);
-    let kernels = crate::test_kernels::worker(dictionaries.clone(), Off);
+    let binder = super::super::PureBinder::new(dictionaries.clone(), Off);
     let args = SelectArguments {
         sources: vec![],
         columns: SelectedColumns::All,
@@ -41,7 +41,7 @@ fn binding_resolves_qualified_names_and_preserves_literal_ids() {
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     };
-    check(&kernels, &mut words, known, local);
+    check(&binder, &mut words, known, local);
     let resolver = super::super::super::factory::new(Off, dictionaries);
     check(&resolver, &mut second, known, local);
     check_traversal(&resolver, &mut second, known, &args);

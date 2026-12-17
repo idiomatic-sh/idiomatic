@@ -24,7 +24,7 @@ use std::ptr;
 fn independent_policy_sets_keep_their_own_installations_and_probes() {
     let first = Recorder::default();
     let second = Recorder::default();
-    let tables = native_tables::factory::new(Off, crate::run::concepts::writers::factory::new(Off));
+    let tables = native_tables::factory::new(Off, writers::factory::new(Off));
     let first_scans = builder::execution(
         ScanRecorder {
             scope: "first",
@@ -42,11 +42,7 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
     let left = factory::new(
         Off,
         builder::evaluator(first.clone()),
-        inputs::factory::new(
-            Off,
-            tables.clone(),
-            crate::run::concepts::writers::factory::new(Off),
-        ),
+        inputs::factory::new(Off, tables.clone(), writers::factory::new(Off)),
         native_keyed::factory::new(Off, tables.clone()),
         DispatchPolicies {
             activation: crate::active_kernel::factory::new(Off),
@@ -62,11 +58,7 @@ fn independent_policy_sets_keep_their_own_installations_and_probes() {
     let right = factory::new(
         Off,
         builder::evaluator(second.clone()),
-        inputs::factory::new(
-            Off,
-            tables.clone(),
-            crate::run::concepts::writers::factory::new(Off),
-        ),
+        inputs::factory::new(Off, tables.clone(), writers::factory::new(Off)),
         native_keyed::factory::new(Off, tables),
         DispatchPolicies {
             activation: crate::active_kernel::factory::new(Off),

@@ -88,6 +88,7 @@ fn traversal_and_membership_use_their_own_selected_readers() {
             },
             nested,
             CountingOutputs {
+                sessions: Default::default(),
                 inner: crate::run::concepts::writers::factory::new(Off),
                 calls: Arc::clone(&outputs),
             },

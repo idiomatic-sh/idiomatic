@@ -17,7 +17,7 @@ pub enum ProbePlan<T> {
 }
 
 /// A supported way to evaluate a producer for the requested keys.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Form<'a> {
     /// Evaluate a mapped projection over one restricted source.
     Select(SelectedKey<'a>),
@@ -28,7 +28,7 @@ pub enum Form<'a> {
 }
 
 /// A key read pushed through the original projection into a single input column.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub struct SelectedKey<'a> {
     /// The primary selection, still responsible for its complete predicate and emitted rows.
     pub arguments: &'a SelectArguments,
@@ -37,6 +37,7 @@ pub struct SelectedKey<'a> {
 }
 
 /// Eligible single-consumer right producer for a keyed antijoin probe.
+#[derive(Debug)]
 pub struct ProbeTarget<'a, S>
 where
     S: Tables,
@@ -117,6 +118,7 @@ pub enum ProbeEligibility {
 }
 
 /// Eligible single-consumer derived node targeted by two-source `Select` keyed pushdown.
+#[derive(Debug)]
 pub struct PairTarget<'a> {
     /// Plan node of the eligible derived producer.
     pub id: PlanNodeId,

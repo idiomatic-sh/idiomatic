@@ -356,7 +356,7 @@ where
 
     /// Write projected rows in the order selected by the full reader or index.
     fn write(
-        self,
+        mut self,
         projection: NativeProjection<'_>,
         file: CellWord,
         positions: impl ExactSizeIterator<Item = Result<Position, OperatorFault>>,

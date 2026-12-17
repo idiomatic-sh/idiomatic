@@ -23,6 +23,7 @@ use crate::test_tables::{Store, TestTable};
 use crate::{run::types::FileBuffers, test_operations};
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 use std::cell::OnceCell;
 
