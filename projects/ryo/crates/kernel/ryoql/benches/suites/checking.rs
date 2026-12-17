@@ -1,9 +1,8 @@
 //! Original checking phase observations reached through the public checker.
 use super::check;
 use super::check::Input;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
@@ -15,7 +14,7 @@ use ryo_ryoql::ryo_ql_syntax::types::ModuleText;
 
 /// Replay the authenticated checked fragment output columns expectation.
 pub(crate) struct CheckingReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CheckingReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for CheckingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.checking");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -128,7 +127,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CheckingRepl
 
 /// Price the declaration checks on the catalog with a duplicate output column.
 pub(crate) struct SignatureReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SignatureReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for SignatureReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.fragment-signature");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -137,7 +136,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SignatureRep
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let mut data = CheckingReplay::prepare(capture, kit)?;
+        let mut data = <CheckingReplay as ReplayCase<K, _>>::prepare(capture, kit)?;
         let changed = data
             .prepared
             .requests

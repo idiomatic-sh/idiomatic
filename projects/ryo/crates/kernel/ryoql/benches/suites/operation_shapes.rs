@@ -1,11 +1,10 @@
 //! Compare the authentic first-use operator vocabulary for each fully linked program.
 use super::check;
 use super::check::Input;
+use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as _;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::QuerySummary;
@@ -13,7 +12,7 @@ use ryo_ryoql::query_tokens::types::QuerySourceId;
 
 /// Replay public operator names obtained from the linked operation descriptors.
 pub(crate) struct OperationShapesReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for OperationShapesReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for OperationShapesReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.operation_shapes");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -65,7 +64,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for OperationSha
 
 /// Time the first-use walk over one complete linked program.
 pub(crate) struct FirstUseReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for FirstUseReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for FirstUseReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.first-use");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -77,12 +76,12 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for FirstUseRepl
         check::primary(capture, kit, "operation_shapes")
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        <OperationShapesReplay as ReplayCase<RecordingKit, I>>::run(state)
+        <OperationShapesReplay as ReplayCase<K, I>>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where
         Self::Prepared: 'a,
     {
-        <OperationShapesReplay as ReplayCase<RecordingKit, I>>::verify(expected, actual, checks);
+        <OperationShapesReplay as ReplayCase<K, I>>::verify(expected, actual, checks);
     }
 }

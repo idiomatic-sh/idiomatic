@@ -2,9 +2,8 @@
 use super::check;
 use super::check::Input;
 use super::ryo_ql_syntax::{ReadInput, ReadReplay};
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
@@ -16,7 +15,7 @@ use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 
 /// Replay the authenticated root select and call expressions expectation.
 pub(crate) struct QuerySyntaxReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for QuerySyntaxReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for QuerySyntaxReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.query_syntax");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -66,7 +65,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for QuerySyntaxR
 
 /// Read exactly one call expression and compare all written arguments and offsets.
 pub(crate) struct ExpressionReplay;
-impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for ExpressionReplay {
+impl<K: Instruments, I: RyoQlSyntaxServicePort + 'static> ReplayCase<K, I> for ExpressionReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.expression");
     type Prepared = ReadInput<I>;
     type Expected = Vec<String>;
@@ -78,7 +77,7 @@ impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for Expres
         super::ryo_ql_syntax::written_call(capture, kit)
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        <ReadReplay as ReplayCase<RecordingKit, I>>::run(state)
+        <ReadReplay as ReplayCase<K, I>>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

@@ -1,11 +1,10 @@
 //! Replay a truncated assignment refusal and compare checked syntax paths with pinned linked plans.
 use super::check;
+use instrumentation::Instruments;
 
 use crate::fixtures;
 use ryo_operators::compare::types::SourceAlias;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::{CheckedQuery, QueryRequest};
@@ -29,7 +28,7 @@ pub(crate) struct Truncated<I: RyoQlSyntaxServicePort> {
 }
 /// Replay the authenticated truncated-statement error.
 pub(crate) struct ProgramTextReplay;
-impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for ProgramTextReplay {
+impl<K: Instruments, I: RyoQlSyntaxServicePort + 'static> ReplayCase<K, I> for ProgramTextReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.program_text");
     type Prepared = Truncated<I>;
     type Expected = String;
@@ -235,7 +234,7 @@ fn verify_plan(
 
 /// Four checked roots share three pinned answers. The first pair must agree on the full expansion.
 pub(crate) struct SyntaxPathReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SyntaxPathReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for SyntaxPathReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.syntax_path");
     type Prepared = (I, [QueryRequest; 4]);
     type Expected = [String; 3];
@@ -253,7 +252,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SyntaxPathRe
                     roots.len()
                 ))
             })?;
-        if capture.operation_count(<Self as ReplayCase<RecordingKit, I>>::OPERATION)? != 4 {
+        if capture.operation_count(<Self as ReplayCase<K, I>>::OPERATION)? != 4 {
             return Err(ReplayError::new(
                 "syntax path operation count must match the four captured roots",
             ));
@@ -302,7 +301,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SyntaxPathRe
 
 /// Isolate the written program parser before syntax desugaring.
 pub(crate) struct ProgramReplay;
-impl<I: ProgramTextServicePort + 'static> ReplayCase<RecordingKit, I> for ProgramReplay {
+impl<K: Instruments, I: ProgramTextServicePort + 'static> ReplayCase<K, I> for ProgramReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.root-program");
     type Prepared = RootInput<I>;
     type Expected = (Vec<String>, Vec<String>);
@@ -354,7 +353,7 @@ pub(crate) struct ModuleInput<I> {
     /// Reader selecting just the fragment entry clock.
     reader: I,
 }
-impl<I: ProgramTextServicePort + 'static> ReplayCase<RecordingKit, I> for ModuleReplay {
+impl<K: Instruments, I: ProgramTextServicePort + 'static> ReplayCase<K, I> for ModuleReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.module-program");
     type Prepared = ModuleInput<I>;
     type Expected = (String, String);

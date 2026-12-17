@@ -1,6 +1,6 @@
 //! Validate fragment signatures, import targets and cycles in catalog order.
-use crate::checking::types::FragmentChecks;
-use crate::checking::types::ImportIndex;
+use crate::checking::types::{CheckedImports, ImportGraph};
+
 use crate::linking::errors::LinkingError;
 use crate::program::types::FragmentProgram;
 use crate::program::types::WrittenProgram;
@@ -10,22 +10,15 @@ use std::collections::BTreeMap;
 
 /// Validate fragment signatures, import targets and cycles in catalog order.
 pub trait CheckingServicePort: Send + Sync {
-    /// The checks of a catalog's fragments, in the order a link makes them: each fragment's step names, signature and
-    /// aliases, stopping at the first refused; then each fragment's import targets against the bundle's modules; then the
-    /// import cycles among the fragments.
+    /// Validate declarations, module targets and cycles together for this bundle and root.
+    ///
+    /// # Errors
+    /// Reports the first structural or import error in diagnostic order.
     fn fragments_checked(
         &self,
         bundle: &RyoQlQuery,
-        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
-    ) -> FragmentChecks;
-    /// Validate the root against previously checked fragments.
-    ///
-    /// # Errors
-    /// Reports the first invalid declaration or call with its source location.
-    fn validate_root(
-        &self,
-        bundle: &RyoQlQuery,
         root: &WrittenProgram,
-        checks: &FragmentChecks,
-    ) -> Result<ImportIndex, LinkingError>;
+        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+        imports: ImportGraph,
+    ) -> Result<CheckedImports, LinkingError>;
 }

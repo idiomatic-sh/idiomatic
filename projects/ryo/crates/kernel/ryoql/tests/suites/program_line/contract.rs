@@ -1,7 +1,7 @@
 //! Exercise program line on a checked query fixture.
 use instrumentation::Off;
 use ryo_ryoql::program_line::interface::ProgramLineServicePort as _;
-use ryo_ryoql::query_tokens::types::QueryCursor;
+use ryo_ryoql::query_tokens::schema::QueryCursor;
 
 #[test]
 fn public_contract() {

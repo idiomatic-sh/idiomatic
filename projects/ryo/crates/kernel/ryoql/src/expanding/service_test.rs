@@ -3,9 +3,11 @@ use super::interface::ExpandingServicePort as _;
 use crate::cases_test as cases;
 use crate::check::errors::CheckError;
 use crate::check::interface::CheckServicePort as _;
-use crate::checking::types::FragmentChecks;
+use crate::checking::interface::CheckingServicePort as _;
 use crate::checking::types::ImportAlias;
+use crate::checking::types::ImportGraph;
 use crate::linking::errors::LinkingError;
+use crate::linking::interface::LinkingServicePort as _;
 use crate::program::types::FragmentProgram;
 use crate::program::types::FragmentReturn;
 use crate::program::types::RelationSignature;
@@ -130,16 +132,31 @@ fn root_link_checks_once_on_success_and_once_on_an_absent_import() {
 fn root_imports_preserve_the_alias_and_reserve_the_first_unused_identity() {
     let modules = cases::catalog(&[("fragment", cases::FRAGMENT)]);
     let bundle = cases::request(cases::IMPORT, &modules).text;
-    let mut root = cases::parser()
+    let root = cases::parser()
         .read(QueryView::from(&bundle))
         .expect("valid root");
+    let linker = crate::linking::factory::new(Off);
+    let graph = ImportGraph {
+        root: root
+            .imports
+            .iter()
+            .map(|import| linker.resolve_import(&bundle.root.id, import))
+            .collect(),
+        fragments: Default::default(),
+    };
+    let checks = crate::checking::factory::new(Off).fragments_checked(
+        &bundle,
+        &root,
+        &Default::default(),
+        graph,
+    );
     let prepared = cases::expansion(Off)
-        .prepare_root_link(&bundle, &mut root, &FragmentChecks::default())
+        .prepare_root_link(&bundle, &root, checks)
         .expect("resolved root import");
     assert_eq!(prepared.next, StepIdentity::from(1));
     assert_eq!(prepared.root_imports.0.len(), 1);
     assert_eq!(
         prepared.root_imports.0[&ImportAlias("pick".into())],
-        root.imports[0]
+        linker.resolve_import(&bundle.root.id, &root.imports[0])
     );
 }

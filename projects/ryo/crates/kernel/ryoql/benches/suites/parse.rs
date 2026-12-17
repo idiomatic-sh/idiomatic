@@ -2,10 +2,9 @@
 use super::{check, ryo_ql_syntax};
 use crate::fixtures;
 use divan::Bencher;
+use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::types::QueryRequest;
 use ryo_ryoql::parse::interface::ParseServicePort;
 use ryo_ryoql::parse::types::{ParsedModules, RuleProgram, RuleText, UnreadFragment};
@@ -22,7 +21,7 @@ pub(crate) struct Catalogs<P> {
     /// Original queries in capture order.
     requests: Vec<QueryRequest>,
 }
-impl<P: ParseServicePort + 'static> ReplayCase<RecordingKit, P> for ParseReplay {
+impl<K: Instruments, P: ParseServicePort + 'static> ReplayCase<K, P> for ParseReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.parse.modules");
     type Prepared = Catalogs<P>;
     type Expected = Vec<String>;
@@ -120,7 +119,7 @@ pub(crate) struct RulesInput<P> {
 
 /// Time one batch parse and check both programs against their written declarations.
 pub(crate) struct RulesReplay;
-impl<P: ParseServicePort + 'static> ReplayCase<RecordingKit, P> for RulesReplay {
+impl<K: Instruments, P: ParseServicePort + 'static> ReplayCase<K, P> for RulesReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.parse.rules");
     type Prepared = RulesInput<P>;
     type Expected = (Vec<String>, Vec<String>);

@@ -15,7 +15,12 @@ fn public_contract() {
         .expect("root");
     let answer = {
         service
-            .link_call(&id, &root.imports[0], root.steps[0].span, &[])
+            .link_call(
+                &id,
+                &service.resolve_import(&id, &root.imports[0]),
+                root.steps[0].span,
+                &[],
+            )
             .expect("named")
     };
     assert_eq!(answer.target.as_ref(), "module");

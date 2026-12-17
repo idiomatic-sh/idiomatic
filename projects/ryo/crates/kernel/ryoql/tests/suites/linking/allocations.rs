@@ -23,7 +23,12 @@ fn allocation_budget() {
     {
         let _answer = std::hint::black_box({
             service
-                .link_call(&id, &root.imports[0], root.steps[0].span, &[])
+                .link_call(
+                    &id,
+                    &service.resolve_import(&id, &root.imports[0]),
+                    root.steps[0].span,
+                    &[],
+                )
                 .expect("named")
         });
     }

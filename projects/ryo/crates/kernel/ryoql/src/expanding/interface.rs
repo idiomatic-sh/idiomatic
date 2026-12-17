@@ -1,7 +1,7 @@
-//! Validate root step names, imports, and acyclic target bindings before fragment expansion.
+//! Reserve fresh identities and retain checked imports for expansion.
 use super::types::PreparedRootLink;
 use crate::binding::types::Bindings;
-use crate::checking::types::FragmentChecks;
+use crate::checking::types::CheckedImports;
 use crate::linking::errors::LinkingError;
 use crate::program::types::FragmentContract;
 use crate::program::types::FragmentProgram;
@@ -16,20 +16,17 @@ use crate::query_tokens::types::StepName;
 use crate::ryo_ql_syntax::schema::RyoQlQuery;
 use std::collections::BTreeMap;
 
-///
-/// # Errors
-/// Returns the located diagnostic for an invalid invocation.
-/// Validate root step names, imports, and acyclic target bindings before fragment expansion.
+/// Reserve fresh identities and retain checked imports for expansion.
 pub trait ExpandingServicePort: Send + Sync {
-    /// Validate root step names, imports, and acyclic target bindings before fragment expansion.
+    /// Reserve fresh identities and retain checked imports for expansion.
     ///
     /// # Errors
     /// Returns the located diagnostic for an invalid invocation.
     fn prepare_root_link(
         &self,
         bundle: &RyoQlQuery,
-        root: &mut WrittenProgram,
-        checks: &FragmentChecks,
+        root: &WrittenProgram,
+        checks: Result<CheckedImports, LinkingError>,
     ) -> Result<PreparedRootLink, LinkingError>;
 
     /// Replace source-local identities, preserving the result identity visible at the call.

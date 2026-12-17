@@ -4,8 +4,6 @@ use crate::check::types::BoundObservationInput;
 use crate::check::types::ObservationBindingName;
 use crate::checking::types::ImportIndex;
 use crate::linking::errors::LinkingError;
-use crate::linking::schema::ResolvedImport;
-use crate::linking::types::ImportSource;
 use crate::linking::types::Refusal;
 use crate::operation_shapes::types::ArgumentRole;
 use crate::operation_shapes::types::OperationShape;
@@ -180,6 +178,9 @@ impl<O: OperatorCatalogServicePort + Send + Sync, I: Instruments> RootingService
             return Ok(());
         }
         check_declared_step_conflicts(root, &names, source)?;
+        for import in imports.0.values() {
+            let _target = import.target.as_ref().map_err(Clone::clone)?;
+        }
         for step in &mut root.steps {
             match &mut step.expression {
                 Expression::Select(select) => {
@@ -195,9 +196,9 @@ impl<O: OperatorCatalogServicePort + Send + Sync, I: Instruments> RootingService
                     let fragment = imports
                         .0
                         .get(call.name.as_ref())
-                        .map(|import| ResolvedImport::try_from(ImportSource { source, import }))
+                        .map(|import| import.target.as_ref().map_err(Clone::clone))
                         .transpose()?
-                        .and_then(|id| fragments.get(&id.0));
+                        .and_then(|id| fragments.get(id));
                     rewrite_call_declared_arguments(call, shape, fragment, &names);
                 }
             }

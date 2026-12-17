@@ -1,9 +1,8 @@
 //! Original linking phase observations reached through the public checker.
 use super::check;
 use super::check::Input;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
@@ -11,7 +10,7 @@ use ryo_ryoql::query_tokens::types::QueryTraceSite;
 
 /// Replay the authenticated linked origin and trace depth expectation.
 pub(crate) struct LinkingReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for LinkingReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for LinkingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.linking");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -53,7 +52,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for LinkingRepla
 
 /// Check the original import and invocation byte ranges on the expanded result.
 pub(crate) struct CallLinkReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CallLinkReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for CallLinkReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.call-link");
     type Prepared = Input<I>;
     type Expected = Vec<String>;

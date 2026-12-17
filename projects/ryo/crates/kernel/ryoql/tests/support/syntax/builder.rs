@@ -63,11 +63,7 @@ pub(crate) fn expansion<I>(kit: I) -> impl ExpandingServicePort
 where
     I: Instruments,
 {
-    ryo_ryoql::expanding::factory::new(
-        ryo_ryoql::rooting::factory::new(operators(kit.clone()), kit.clone()),
-        ryo_ryoql::checking::factory::new(kit.clone()),
-        kit,
-    )
+    ryo_ryoql::expanding::factory::new(kit)
 }
 /// Build a checker using the selected instruments throughout.
 pub(crate) fn checker<I>(kit: I) -> impl CheckServicePort

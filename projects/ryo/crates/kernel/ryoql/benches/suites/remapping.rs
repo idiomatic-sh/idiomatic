@@ -1,10 +1,9 @@
 //! Original remapping phase observations reached through the public checker.
-use super::binding::ArgumentsReplay;
+use super::binding;
 use super::check;
 use super::check::Input;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
@@ -12,7 +11,7 @@ use ryo_ryoql::query_tokens::types::StepIdentified;
 
 /// Replay the authenticated hygienic step identities expectation.
 pub(crate) struct RemappingReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for RemappingReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for RemappingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.remapping");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -53,7 +52,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for RemappingRep
 
 /// Exercise a single remapped select, checking the source and its substituted filter value.
 pub(crate) struct RemapReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for RemapReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for RemapReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.select-remap");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -71,6 +70,6 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for RemapReplay 
     where
         Self::Prepared: 'a,
     {
-        <ArgumentsReplay as ReplayCase<RecordingKit, I>>::verify(expected, actual, checks);
+        binding::verify_bound(expected, actual, checks);
     }
 }

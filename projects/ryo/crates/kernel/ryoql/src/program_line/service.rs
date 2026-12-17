@@ -7,13 +7,14 @@ use crate::program::types::{
 use crate::program_line::types::{FragmentLine, ProgramLine};
 use crate::query_syntax::interface::QuerySyntaxServicePort;
 use crate::query_tokens::interface::QueryTokensServicePort;
+use crate::query_tokens::schema::QueryCursor;
 use crate::query_tokens::types::BareWord;
+use crate::query_tokens::types::GrammarFault;
 use crate::query_tokens::types::WrittenLiteral;
 use crate::query_tokens::types::{
     Attribution, Keyword, ObservationName, SourceExtent, StepIdentified, StepName, StepSpelling,
     TypeName, WrittenName, WrittenParameter,
 };
-use crate::query_tokens::types::{GrammarFault, QueryCursor};
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
 use instrumentation::Instruments;
 use ryo_table::table::types::ColumnName;
@@ -62,12 +63,12 @@ impl<
     for ProgramLineService<ProgramLineReaders<Expressions, Tokens, I>>
 {
     fn line(&self, input: &mut QueryCursor<'i>) -> Result<ProgramLine, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.line(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
     fn fragment_line(&self, input: &mut QueryCursor<'i>) -> Result<FragmentLine, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.fragment_line(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }

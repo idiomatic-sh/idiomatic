@@ -3,7 +3,7 @@ use dhat::HeapStats;
 use dhat::Profiler;
 use instrumentation::Off;
 use ryo_ryoql::query_tokens::interface::QueryTokensServicePort as _;
-use ryo_ryoql::query_tokens::types::QueryCursor;
+use ryo_ryoql::query_tokens::schema::QueryCursor;
 
 #[test]
 fn allocation_budget() {

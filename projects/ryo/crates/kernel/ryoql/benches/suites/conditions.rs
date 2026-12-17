@@ -1,10 +1,9 @@
 //! Attribute real captured filter words, including ambiguous matches across fragment calls.
 use super::check;
 use super::check::Input;
+use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
@@ -21,7 +20,7 @@ pub(crate) struct ConditionInput<I: CheckServicePort> {
 }
 /// Replay checked comparison locations in original product order.
 pub(crate) struct ConditionsReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ConditionsReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for ConditionsReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.conditions");
     type Prepared = ConditionInput<I>;
     type Expected = ([String; 4], Vec<String>);
@@ -101,7 +100,7 @@ pub(crate) struct LocationInput<I: CheckServicePort> {
 
 /// Measure a unique kind comparison's source attribution.
 pub(crate) struct LocationReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for LocationReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for LocationReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.locate");
     type Prepared = LocationInput<I>;
     type Output<'a> = Attribution;
@@ -166,7 +165,7 @@ pub(crate) fn verify_conditions(
 /// Directly measure attribution on the already checked program. The existing
 /// location replay keeps the checker path and its original clock.
 pub(crate) struct SiteReplay;
-impl<I: ConditionsServicePort + 'static> ReplayCase<RecordingKit, I> for SiteReplay {
+impl<K: Instruments, I: ConditionsServicePort + 'static> ReplayCase<K, I> for SiteReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.condition-site");
     type Prepared = (I, WrittenProgram, String);
     type Output<'a> = Attribution;
@@ -175,7 +174,7 @@ impl<I: ConditionsServicePort + 'static> ReplayCase<RecordingKit, I> for SiteRep
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = LocationReplay::prepare(capture, check::checker(Off))?;
+        let data = <LocationReplay as ReplayCase<K, _>>::prepare(capture, check::checker(Off))?;
         Ok(Preparation {
             prepared: (kit, data.prepared.query.linked, data.prepared.word),
             expected: data.expected,

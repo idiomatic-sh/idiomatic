@@ -21,6 +21,15 @@ pub(crate) enum LinkFault {
     /// An import alias is declared more than once.
     #[error("an import alias is declared more than once")]
     DuplicateImportAlias,
+    /// Resolution does not match a written import.
+    #[error("missing resolution for import")]
+    MissingResolution,
+    /// Extra results cannot be assigned to this source.
+    #[error("unexpected import resolution")]
+    ExtraResolution,
+    /// Changing a validated edge could introduce an unchecked cycle.
+    #[error("invocation target differs from resolved import")]
+    ChangedTarget,
     /// Fragment expands to no step definitions.
     #[error("fragment expands to no step definitions")]
     EmptyFragment,

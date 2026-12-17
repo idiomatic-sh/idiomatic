@@ -2,6 +2,7 @@
 use crate::check::interface::CheckServicePort;
 use crate::check::types::QueryRequest;
 use crate::expanding::interface::ExpandingServicePort;
+use crate::linking::interface::LinkingServicePort;
 use crate::program_text::interface::ProgramTextServicePort;
 use crate::query_tokens::types::QueryView;
 use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
@@ -52,16 +53,18 @@ pub(crate) fn expansion<I>(kit: I) -> impl ExpandingServicePort
 where
     I: Instruments,
 {
-    crate::expanding::factory::new(
-        crate::rooting::factory::new(operators(kit.clone()), kit.clone()),
-        crate::checking::factory::new(kit.clone()),
-        kit,
-    )
+    crate::expanding::factory::new(kit)
 }
 pub(crate) fn checker<I>(kit: I) -> impl CheckServicePort
 where
     I: Instruments,
 {
+    checker_with_linker(kit.clone(), crate::linking::factory::new(kit))
+}
+pub(crate) fn checker_with_linker<I: Instruments>(
+    kit: I,
+    linker: impl LinkingServicePort,
+) -> impl CheckServicePort {
     crate::check::factory::new(
         crate::ryo_ql_syntax::factory::new(grammar(kit.clone()), kit.clone()),
         relations(kit.clone()),
@@ -76,7 +79,7 @@ where
         crate::binding::factory::new(kit.clone()),
         crate::checking::factory::new(kit.clone()),
         expansion(kit.clone()),
-        crate::linking::factory::new(kit.clone()),
+        linker,
         crate::operation_shapes::factory::new(operators(kit.clone()), kit.clone()),
         crate::remapping::factory::new(kit.clone()),
         crate::rooting::factory::new(operators(kit.clone()), kit.clone()),

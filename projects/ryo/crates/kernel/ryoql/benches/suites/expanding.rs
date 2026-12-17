@@ -2,9 +2,8 @@
 use super::check;
 use super::check::Input;
 use super::linking::LinkingReplay;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
@@ -12,7 +11,7 @@ use ryo_ryoql::query_tokens::types::QuerySourceId;
 
 /// Replay the authenticated ordered expanded step names expectation.
 pub(crate) struct ExpandingReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ExpandingReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for ExpandingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.expanding");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -50,7 +49,7 @@ fn step_names(query: &CheckedQuery, rows: &mut Vec<String>) {
 
 /// Verify the prepared import table and identity range through expanded steps and their origins.
 pub(crate) struct RootLinkReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for RootLinkReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for RootLinkReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.root-link");
     type Prepared = Input<I>;
     type Expected = (Vec<String>, Vec<String>);
@@ -89,6 +88,6 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for RootLinkRepl
             step_names(query, &mut rows);
         }
         check::matches_rows(checks, "ordered-expanded-step-names", &expected.0, &rows);
-        <LinkingReplay as ReplayCase<RecordingKit, I>>::verify(&expected.1, actual, checks);
+        <LinkingReplay as ReplayCase<K, I>>::verify(&expected.1, actual, checks);
     }
 }

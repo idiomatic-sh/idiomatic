@@ -318,15 +318,6 @@ pub enum Mark {
     AtLeast,
 }
 
-/// A position within the original source. The suffix always ends at the end of the source.
-#[derive(Clone, Copy, Debug)]
-pub struct QueryCursor<'i> {
-    /// Complete source text used to compute offsets.
-    pub(crate) original: QueryView<'i>,
-    /// Unconsumed suffix of that source.
-    pub(crate) remaining: QueryView<'i>,
-}
-
 /// Whether another grammar alternative can be attempted on complete source text.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GrammarFault {

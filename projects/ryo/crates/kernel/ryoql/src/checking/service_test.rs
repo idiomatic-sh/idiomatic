@@ -4,8 +4,9 @@ use crate::cases_test as cases;
 use crate::cases_test::IMPORT;
 use crate::check::errors::CheckError;
 use crate::check::interface::CheckServicePort as _;
-use crate::checking::types::FragmentChecks;
+use crate::checking::types::ImportGraph;
 use crate::linking::errors::LinkingError;
+use crate::linking::interface::LinkingServicePort as _;
 use crate::program::types::ImportDeclaration;
 use crate::program::types::LetStep;
 use crate::query_syntax::types::Columns;
@@ -86,8 +87,17 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
         Scenario::RepeatedStep => root.steps = vec![step("one"), step("one")],
         Scenario::RepeatedAlias => root.imports = vec![import("one"), import("two")],
     }
+    let linker = crate::linking::factory::new(Off);
+    let graph = ImportGraph {
+        root: root
+            .imports
+            .iter()
+            .map(|import| linker.resolve_import(&req.text.root.id, import))
+            .collect(),
+        fragments: Default::default(),
+    };
     super::factory::new(Off)
-        .validate_root(&req.text, &root, &FragmentChecks::default())
+        .fragments_checked(&req.text, &root, &Default::default(), graph)
         .map(|_| ())
 }
 

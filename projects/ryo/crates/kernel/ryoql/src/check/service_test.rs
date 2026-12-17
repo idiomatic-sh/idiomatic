@@ -9,9 +9,14 @@ use crate::check::types::BoundObservationInput;
 use crate::check::types::NamedRelationSchema;
 use crate::check::types::RefusedQuery;
 use crate::conditions::interface::ConditionsServicePort;
+use crate::linking::errors::LinkingError;
+use crate::linking::interface::LinkingServicePort;
+use crate::linking::types::{ImportTarget, LinkedCall};
 use crate::parse::interface::ParseServicePort as _;
 use crate::parse::types::RuleText;
-use crate::program::types::WrittenProgram;
+use crate::program::types::{ImportDeclaration, WrittenProgram};
+use crate::query_tokens::types::{QuerySourceId, QuerySpan, QueryTraceSite};
+
 use crate::query_syntax::types::Expression;
 use crate::query_tokens::types::Attribution;
 use crate::query_tokens::types::QueryView;
@@ -535,5 +540,88 @@ fn checker_uses_the_selected_locator_input_and_validation_services() {
     assert_eq!(
         points["ryo_ryoql::validation::service::check_program_outputs"].calls,
         1
+    );
+}
+
+struct Redirect<L>(L, RedirectPhase);
+enum RedirectPhase {
+    Resolution,
+    Invocation,
+}
+impl<L: LinkingServicePort> LinkingServicePort for Redirect<L> {
+    fn resolve_import(&self, source: &QuerySourceId, import: &ImportDeclaration) -> ImportTarget {
+        if matches!(self.1, RedirectPhase::Resolution) && import.module.as_ref() == "fragment" {
+            ImportTarget {
+                span: import.span,
+                target: Ok(QuerySourceId::from(QueryView::from("replacement"))),
+            }
+        } else {
+            self.0.resolve_import(source, import)
+        }
+    }
+    fn link_call(
+        &self,
+        source: &QuerySourceId,
+        import: &ImportTarget,
+        span: QuerySpan,
+        parents: &[QueryTraceSite],
+    ) -> Result<LinkedCall, LinkingError> {
+        let mut linked = self.0.link_call(source, import, span, parents)?;
+        if matches!(self.1, RedirectPhase::Invocation) {
+            linked.target = QuerySourceId::from(QueryView::from("replacement"));
+        }
+        Ok(linked)
+    }
+}
+#[test]
+fn selected_linker_routes_validation_expansion_and_cycle_detection() {
+    let catalog = cases::catalog(&[("replacement", FRAGMENT)]);
+    let normal = cases::checker(Off);
+    let failure = normal
+        .check(cases::request(IMPORT, &catalog))
+        .expect_err("original id absent");
+    assert!(failure.to_string().contains("fragment"));
+    let redirected = cases::checker_with_linker(
+        Off,
+        Redirect(crate::linking::factory::new(Off), RedirectPhase::Resolution),
+    );
+    let linked = redirected
+        .check(cases::request(IMPORT, &catalog))
+        .expect("caller selected target");
+    let origin = linked
+        .linked
+        .step_origins
+        .values()
+        .next()
+        .expect("fragment step");
+    assert_eq!(origin.source_id.as_ref(), "replacement");
+    let cycle = cases::catalog(&[(
+        "replacement",
+        &format!("import recursive from \"fragment\"; {FRAGMENT}"),
+    )]);
+    let error = redirected
+        .check(cases::request(IMPORT, &cycle))
+        .expect_err("redirected cycle");
+    assert!(error.to_string().contains("cycle"));
+    let missing = redirected
+        .check(cases::request(IMPORT, &cases::catalog(&[])))
+        .expect_err("new bundle has no replacement");
+    assert!(missing.to_string().contains("replacement"));
+}
+
+#[test]
+fn invocation_cannot_switch_to_an_unchecked_module_after_validation() {
+    let catalog = cases::catalog(&[("fragment", FRAGMENT), ("replacement", FRAGMENT)]);
+    let checker = cases::checker_with_linker(
+        Off,
+        Redirect(crate::linking::factory::new(Off), RedirectPhase::Invocation),
+    );
+    let error = checker
+        .check(cases::request(IMPORT, &catalog))
+        .expect_err("target was changed after validation");
+    assert!(
+        error
+            .to_string()
+            .contains("invocation target differs from resolved import")
     );
 }

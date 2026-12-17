@@ -2,9 +2,8 @@
 use super::check;
 use super::check::Input;
 use super::ryo_ql_syntax::{ReadInput, ReadReplay};
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
@@ -16,7 +15,7 @@ use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 
 /// Replay the authenticated fragment identity boundaries expectation.
 pub(crate) struct ProgramReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ProgramReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for ProgramReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.program");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -56,7 +55,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ProgramRepla
 
 /// Check declaration order and every identity bound to a source, emit or observation.
 pub(crate) struct IdentityReplay;
-impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for IdentityReplay {
+impl<K: Instruments, I: RyoQlSyntaxServicePort + 'static> ReplayCase<K, I> for IdentityReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.identities");
     type Prepared = ReadInput<I>;
     type Expected = Vec<String>;
@@ -65,7 +64,7 @@ impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for Identi
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = ReadReplay::prepare(capture, kit)?;
+        let data = <ReadReplay as ReplayCase<K, _>>::prepare(capture, kit)?;
         let root = data
             .expected
             .0
@@ -107,7 +106,7 @@ impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for Identi
         })
     }
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
-        <ReadReplay as ReplayCase<RecordingKit, I>>::run(state)
+        <ReadReplay as ReplayCase<K, I>>::run(state)
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>, checks: &mut OracleChecks)
     where

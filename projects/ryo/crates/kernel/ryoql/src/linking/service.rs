@@ -1,7 +1,7 @@
 //! Resolve imported calls and retain their source trace in linked programs and diagnostics.
 use super::errors::LinkingError;
 use super::interface::LinkingServicePort;
-use super::types::LinkedCall;
+use super::types::{ImportTarget, LinkedCall};
 use crate::linking::schema::ResolvedImport;
 use crate::linking::types::ImportSource;
 use crate::linking::types::Refusal;
@@ -26,17 +26,25 @@ impl<I: Instruments> LinkingService<I> {
     }
 }
 impl<I: Instruments> LinkingServicePort for LinkingService<I> {
-    /// Resolve the target once and append the import and call in traversal order.
+    /// Resolve an import once for all validation, binding and expansion phases.
+    fn resolve_import(&self, source: &QuerySourceId, import: &ImportDeclaration) -> ImportTarget {
+        ImportTarget {
+            span: import.span,
+            target: ResolvedImport::try_from(ImportSource { source, import })
+                .map(|target| target.0),
+        }
+    }
+    /// Append the resolved import and call in traversal order.
     fn link_call(
         &self,
         source: &QuerySourceId,
-        import: &ImportDeclaration,
+        import: &ImportTarget,
         span: QuerySpan,
         parents: &[QueryTraceSite],
     ) -> Result<LinkedCall, LinkingError> {
         let point = concat!(module_path!(), stringify!(::link_call)).into();
         self.instruments.measure(point, || {
-            let ResolvedImport(target) = ResolvedImport::try_from(ImportSource { source, import })?;
+            let target = import.target.clone()?;
             let sites = [
                 trace_site(source, &target, import.span),
                 trace_site(source, &target, span),

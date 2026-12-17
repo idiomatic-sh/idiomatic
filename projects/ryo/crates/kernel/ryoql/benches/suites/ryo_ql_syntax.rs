@@ -3,9 +3,8 @@ use super::check;
 use super::check::BASE_INPUTS;
 use crate::fixtures;
 use divan::Bencher;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::types::QueryRequest;
 use ryo_ryoql::program::types::WrittenProgram;
 use ryo_ryoql::query_tokens::types::{QuerySourceId, QueryView};
@@ -35,7 +34,7 @@ pub(crate) fn expected(capture: &Capture, prefix: &str) -> Result<Vec<String>, R
     }
     Ok(rows)
 }
-impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for SyntaxReplay {
+impl<K: Instruments, I: RyoQlSyntaxServicePort + 'static> ReplayCase<K, I> for SyntaxReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.syntax.root");
     type Prepared = Roots<I>;
     type Expected = RootRows;
@@ -191,7 +190,7 @@ pub(crate) struct ReadInput<I: RyoQlSyntaxServicePort> {
 
 /// Measure one complete parse of the first captured root.
 pub(crate) struct ReadReplay;
-impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for ReadReplay {
+impl<K: Instruments, I: RyoQlSyntaxServicePort + 'static> ReplayCase<K, I> for ReadReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.syntax.read");
     type Prepared = ReadInput<I>;
     type Output<'a> = (&'a QuerySourceId, Result<WrittenProgram, SyntaxError>);
@@ -223,7 +222,7 @@ impl<I: RyoQlSyntaxServicePort + 'static> ReplayCase<RecordingKit, I> for ReadRe
     where
         Self::Prepared: 'a,
     {
-        <SyntaxReplay as ReplayCase<RecordingKit, I>>::verify(expected, vec![actual], checks);
+        <SyntaxReplay as ReplayCase<K, I>>::verify(expected, vec![actual], checks);
     }
 }
 

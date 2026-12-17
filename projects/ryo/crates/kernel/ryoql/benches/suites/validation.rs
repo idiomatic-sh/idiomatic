@@ -1,10 +1,9 @@
 //! Original validation phase observations reached through the public checker.
 use super::check::Input;
 use super::{check, ryo_ql_syntax as syntax_suite};
+use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::{CheckedQuery, PlanParameter, QueryRequest};
@@ -16,7 +15,7 @@ use ryo_ryoql::validation::interface::ValidationServicePort;
 
 /// Replay the authenticated reject unregistered source expectation.
 pub(crate) struct ValidationReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ValidationReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for ValidationReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.validation");
     type Prepared = Input<I>;
     type Expected = (String, Vec<String>);
@@ -74,7 +73,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ValidationRe
 
 /// Verify an unresolved emit using the independently recorded span of the original emit.
 pub(crate) struct EmitReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for EmitReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for EmitReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.missing-emit");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -182,7 +181,7 @@ fn linked_expected(capture: &Capture, id: &str) -> Result<usize, ReplayError> {
 
 /// Run the full validation operation independently of parsing and linking.
 pub(crate) struct LinkedReplay;
-impl<I: ValidationServicePort + 'static> ReplayCase<RecordingKit, I> for LinkedReplay {
+impl<K: Instruments, I: ValidationServicePort + 'static> ReplayCase<K, I> for LinkedReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.validate-linked");
     type Prepared = LinkedInput<I>;
     type Expected = usize;

@@ -2,8 +2,7 @@
 use super::interface::ExpandingServicePort;
 use super::types::PreparedRootLink;
 use crate::binding::types::Bindings;
-use crate::checking::interface::CheckingServicePort;
-use crate::checking::types::FragmentChecks;
+use crate::checking::types::CheckedImports;
 use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
 use crate::linking::types::Refusal;
@@ -19,47 +18,37 @@ use crate::query_tokens::types::QueryTrace;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::StepIdentity;
 use crate::query_tokens::types::StepName;
-use crate::rooting::interface::RootingServicePort;
 use crate::ryo_ql_syntax::schema::RyoQlQuery;
 use instrumentation::Instruments;
 use std::collections::BTreeMap;
 
-/// Validate root imports and reserve fresh identities for fragment expansion.
+/// Retain validated imports and reserve fresh identities for fragment expansion.
 #[derive(Debug)]
-pub(super) struct ExpandingService<R, C, I> {
-    /// Instruments supplied by the checker.
-    /// Selected by the caller.
-    checking: C,
-    /// Selected by the caller.
-    rooting: R,
+pub(super) struct ExpandingService<I> {
     /// Record calls for the selected instrumentation kit.
     instruments: I,
 }
-impl<R: RootingServicePort, C: CheckingServicePort, I: Instruments> ExpandingService<R, C, I> {
+impl<I: Instruments> ExpandingService<I> {
     /// Bind the checker instrumentation before any query is admitted.
-    pub(super) const fn new(rooting: R, checking: C, instruments: I) -> Self {
-        Self {
-            checking,
-            rooting,
-            instruments,
-        }
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
 }
-impl<R: RootingServicePort, C: CheckingServicePort, I: Instruments> ExpandingServicePort
-    for ExpandingService<R, C, I>
-{
-    /// Validate root step names, imports, and acyclic target bindings before fragment expansion.
+impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
+    /// Reserve fresh identities and retain checked imports for expansion.
     fn prepare_root_link(
         &self,
         bundle: &RyoQlQuery,
-        root: &mut WrittenProgram,
-        checks: &FragmentChecks,
+        root: &WrittenProgram,
+        checks: Result<CheckedImports, LinkingError>,
     ) -> Result<PreparedRootLink, LinkingError> {
         let point = concat!(module_path!(), stringify!(::prepare_root_link)).into();
         self.instruments.measure(point, || {
             let root_id = bundle.root.id.clone();
-            self.rooting.assign_root_identities(root);
-            let root_imports = self.checking.validate_root(bundle, root, checks)?;
+            let CheckedImports {
+                root: root_imports,
+                fragments: fragment_imports,
+            } = checks?;
             let next = StepIdentity::from(
                 root.steps
                     .iter()
@@ -71,6 +60,7 @@ impl<R: RootingServicePort, C: CheckingServicePort, I: Instruments> ExpandingSer
             Ok(PreparedRootLink {
                 root_id,
                 root_imports,
+                fragment_imports,
                 next,
             })
         })

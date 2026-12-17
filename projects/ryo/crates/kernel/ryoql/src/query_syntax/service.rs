@@ -8,9 +8,10 @@ use crate::query_syntax::types::{
     SelectColumn, SelectedValue, SourceReference, WrittenOperand, WrittenTest,
 };
 use crate::query_tokens::interface::QueryTokensServicePort;
+use crate::query_tokens::schema::QueryCursor;
 use crate::query_tokens::types::BareWord;
+use crate::query_tokens::types::GrammarFault;
 use crate::query_tokens::types::WrittenLiteral;
-use crate::query_tokens::types::{GrammarFault, QueryCursor};
 use crate::query_tokens::types::{
     Keyword, Mark, SourceExtent, StepIdentified, StepName, StepSpelling, WrittenRelation,
 };
@@ -64,7 +65,7 @@ impl<'i, Tokens: for<'s> QueryTokensServicePort<'s, QueryCursor<'s>, GrammarFaul
     for QuerySyntaxService<QuerySyntaxReaders<Tokens, I>>
 {
     fn expression(&self, input: &mut QueryCursor<'i>) -> Result<Expression, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.expression(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }

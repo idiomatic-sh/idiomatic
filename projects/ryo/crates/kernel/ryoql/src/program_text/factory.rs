@@ -4,7 +4,8 @@ use super::interface::ProgramTextServicePort;
 use super::service::ProgramTextService;
 use crate::program::interface::ProgramServicePort;
 use crate::program_line::interface::ProgramLineServicePort;
-use crate::query_tokens::types::{GrammarFault, QueryCursor};
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
 use instrumentation::Instruments;
 /// Bind the selected collaborators for all requests.
 #[must_use = "use this service to process queries"]

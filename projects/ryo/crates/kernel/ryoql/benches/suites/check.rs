@@ -4,9 +4,7 @@ use divan::Bencher;
 use instrumentation::{Instruments, Off};
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::{CheckedQuery, QueryRequest, QuerySummary};
@@ -63,7 +61,7 @@ pub(crate) struct Answer {
     /// Public first-use relations and operators.
     summary: QuerySummary,
 }
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CheckReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for CheckReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.check");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -74,7 +72,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for CheckReplay 
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let requests = fixtures::documents(capture)?;
         if u64::try_from(requests.len()).ok()
-            != Some(capture.operation_count(<Self as ReplayCase<RecordingKit, I>>::OPERATION)?)
+            != Some(capture.operation_count(<Self as ReplayCase<K, I>>::OPERATION)?)
         {
             return Err(ReplayError::new("input root count differs from capture"));
         }
@@ -356,7 +354,7 @@ pub(crate) struct SummaryInput<I> {
 
 /// Price relation and operator first-use collection on an already linked document.
 pub(crate) struct SummaryReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for SummaryReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for SummaryReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.summary");
     type Prepared = SummaryInput<I>;
     type Output<'a> = (&'a QuerySourceId, QuerySummary);
@@ -525,11 +523,7 @@ pub(crate) fn expansion<I>(kit: I) -> impl ExpandingServicePort
 where
     I: Instruments,
 {
-    ryo_ryoql::expanding::factory::new(
-        ryo_ryoql::rooting::factory::new(operators(kit.clone()), kit.clone()),
-        ryo_ryoql::checking::factory::new(kit.clone()),
-        kit,
-    )
+    ryo_ryoql::expanding::factory::new(kit)
 }
 /// Build a checker using the selected instruments throughout.
 pub(crate) fn checker<I>(kit: I) -> impl CheckServicePort

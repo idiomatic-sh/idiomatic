@@ -67,6 +67,8 @@ pub struct PreparedRootLink {
     pub root_id: QuerySourceId,
     /// Root import alias table.
     pub root_imports: ImportIndex,
+    /// Checked aliases for each fragment.
+    pub fragment_imports: BTreeMap<QuerySourceId, ImportIndex>,
     /// First unused hygienic step identity.
     pub next: StepIdentity,
 }

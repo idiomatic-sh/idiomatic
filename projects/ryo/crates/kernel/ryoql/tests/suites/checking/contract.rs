@@ -3,7 +3,7 @@ use crate::support::syntax::builder;
 use instrumentation::Off;
 use ryo_ryoql::check::types::QueryRequest;
 use ryo_ryoql::checking::interface::CheckingServicePort as _;
-use ryo_ryoql::checking::types::FragmentChecks;
+use ryo_ryoql::checking::types::ImportGraph;
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
@@ -21,8 +21,13 @@ fn public_contract() {
     let program = builder::reader(Off).read(ROOT.into()).expect("root");
     let answer = {
         service
-            .validate_root(&request.text, &program, &FragmentChecks::default())
+            .fragments_checked(
+                &request.text,
+                &program,
+                &Default::default(),
+                ImportGraph::default(),
+            )
             .expect("valid")
     };
-    assert!(answer.0.is_empty());
+    assert!(answer.root.0.is_empty());
 }

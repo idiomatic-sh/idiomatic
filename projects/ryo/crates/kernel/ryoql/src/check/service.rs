@@ -9,15 +9,16 @@ use crate::check::types::NamedRelationSchema;
 use crate::check::types::QueryRequest;
 use crate::check::types::QuerySummary;
 use crate::checking::interface::CheckingServicePort;
-use crate::checking::types::FragmentChecks;
+use crate::checking::types::ImportGraph;
 use crate::conditions::interface::ConditionsServicePort;
 use crate::expanding::interface::ExpandingServicePort;
 use crate::expanding::types::ExpansionState;
 use crate::expanding::types::FragmentInvocation;
 use crate::expanding::types::PreparedRootLink;
 use crate::expanding::types::RemapContext;
-use crate::linking::errors::LinkingError;
+use crate::linking::errors::{LinkFault, LinkingError};
 use crate::linking::interface::LinkingServicePort;
+use crate::linking::types::ImportTarget;
 use crate::linking::types::LinkedCall;
 use crate::linking::types::Refusal;
 use crate::observation_inputs::errors::ObservationInputsError;
@@ -30,6 +31,7 @@ use crate::parse::types::ParsedModules;
 use crate::parse::types::RyoqlOutcome;
 use crate::parse::types::RyoqlPoint;
 use crate::program::types::FragmentProgram;
+use crate::program::types::ImportDeclaration;
 use crate::program::types::LetStep;
 use crate::program::types::WrittenProgram;
 use crate::query_syntax::types::ArgumentValue;
@@ -41,12 +43,12 @@ use crate::query_tokens::types::Attribution;
 use crate::query_tokens::types::Linking;
 use crate::query_tokens::types::OperationName;
 use crate::query_tokens::types::QueryOrigin;
-use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryTrace;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::query_tokens::types::QueryView;
 use crate::query_tokens::types::StepIdentified;
 use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::{QuerySourceId, QuerySpan};
 use crate::remapping::interface::RemappingServicePort;
 use crate::remapping::types::ParameterCheck;
 use crate::rooting::interface::RootingServicePort;
@@ -306,34 +308,65 @@ impl<
         )
     }
 
-    /// Link a root query with its parsed fragments and bound observation inputs.
-    fn link_with_observations(
+    /// Resolve targets once while retaining any diagnostic until declarations are validated.
+    fn imports_for(
         &self,
-        bundle: &RyoQlQuery,
-        root: WrittenProgram,
-        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
-        observations: &[BoundObservationInput],
-    ) -> Result<WrittenProgram, LinkingError> {
-        let checks = self.checking.fragments_checked(bundle, fragments);
-        self.link_checked(bundle, root, fragments, observations, &checks)
+        source: &QuerySourceId,
+        imports: &[ImportDeclaration],
+    ) -> Vec<ImportTarget> {
+        imports
+            .iter()
+            .map(|import| self.linking.resolve_import(source, import))
+            .collect()
     }
 
-    /// Link a root query against pre-checked fragments.
-    fn link_checked(
+    /// Expansion must follow the same edge whose target and cycles were checked.
+    fn link_checked_call(
+        &self,
+        source: &QuerySourceId,
+        import: &ImportTarget,
+        span: QuerySpan,
+        parents: &[QueryTraceSite],
+    ) -> Result<LinkedCall, LinkingError> {
+        let target = import.target.as_ref().map_err(Clone::clone)?;
+        let linked = self.linking.link_call(source, import, span, parents)?;
+        if linked.target != *target {
+            return Err(LinkingError::from(Refusal {
+                source_id: source,
+                span,
+                trace: parents,
+                message: LinkFault::ChangedTarget,
+            }));
+        }
+        Ok(linked)
+    }
+
+    /// Link a root query with its parsed fragments and bound observation inputs.
+    fn link_with_observations(
         &self,
         bundle: &RyoQlQuery,
         mut root: WrittenProgram,
         fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
         observations: &[BoundObservationInput],
-        checks: &FragmentChecks,
     ) -> Result<WrittenProgram, LinkingError> {
+        self.rooting.assign_root_identities(&mut root);
+        let graph = ImportGraph {
+            root: self.imports_for(&bundle.root.id, &root.imports),
+            fragments: fragments
+                .iter()
+                .filter(|(_, fragment)| !fragment.imports.is_empty())
+                .map(|(id, fragment)| (id.clone(), self.imports_for(id, &fragment.imports)))
+                .collect(),
+        };
+        let checks = self
+            .checking
+            .fragments_checked(bundle, &root, fragments, graph);
         let PreparedRootLink {
             root_id,
             root_imports,
+            fragment_imports,
             mut next,
-        } = self
-            .expanding
-            .prepare_root_link(bundle, &mut root, checks)?;
+        } = self.expanding.prepare_root_link(bundle, &root, checks)?;
         let mut linked = Vec::new();
         let mut root_visible = Vec::new();
         let mut contracts = Vec::new();
@@ -346,7 +379,7 @@ impl<
         )?;
         let mut expansion = ExpansionState {
             fragments,
-            imports: &checks.imports,
+            imports: &fragment_imports,
             root_parameters: &root.parameters,
             next: &mut next,
             origins: &mut root.origins,
@@ -359,7 +392,7 @@ impl<
                 && let Some(import) = root_imports.0.get(call.name.as_ref())
             {
                 let LinkedCall { target, trace } =
-                    self.linking.link_call(&root_id, import, call.span, &[])?;
+                    self.link_checked_call(&root_id, import, call.span, &[])?;
                 let expanded = self.expand_fragment(
                     &mut expansion,
                     &FragmentInvocation {
@@ -470,7 +503,7 @@ impl<
                 let LinkedCall {
                     target,
                     trace: step_trace,
-                } = self.linking.link_call(source, import, inner.span, trace)?;
+                } = self.link_checked_call(source, import, inner.span, trace)?;
                 expanded.extend(self.expand_fragment(
                     state,
                     &FragmentInvocation {

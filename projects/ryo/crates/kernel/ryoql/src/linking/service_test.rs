@@ -100,12 +100,17 @@ fn nested_calls_append_both_sites_and_balance_failed_resolution() {
     let links = crate::linking::factory::new(kit.clone());
     let root = QuerySourceId::from(QueryView::from("root"));
     let parent = links
-        .link_call(&root, &import("parent"), crate::cases::span(15, 20), &[])
+        .link_call(
+            &root,
+            &links.resolve_import(&root, &import("parent")),
+            crate::cases::span(15, 20),
+            &[],
+        )
         .expect("root import");
     let child = links
         .link_call(
             &parent.target,
-            &import("child"),
+            &links.resolve_import(&parent.target, &import("child")),
             crate::cases::span(24, 27),
             &parent.trace,
         )
@@ -133,7 +138,12 @@ fn nested_calls_append_both_sites_and_balance_failed_resolution() {
         AsRef::<[QueryTraceSite]>::as_ref(&copy.trace)
     ));
     assert!(matches!(
-        links.link_call(&root, &import(" "), fixture_span(), &[]),
+        links.link_call(
+            &root,
+            &links.resolve_import(&root, &import(" ")),
+            fixture_span(),
+            &[]
+        ),
         Err(LinkingError::Located { .. })
     ));
     let snapshot = kit.snapshot().expect("balanced imported calls");
@@ -145,13 +155,23 @@ fn nested_calls_append_both_sites_and_balance_failed_resolution() {
 fn check(service: &impl LinkingServicePort) {
     let id = QuerySourceId::from(QueryView::from("origin"));
     let answer = service
-        .link_call(&id, &import("dest"), fixture_span(), &[])
+        .link_call(
+            &id,
+            &service.resolve_import(&id, &import("dest")),
+            fixture_span(),
+            &[],
+        )
         .expect("named import");
     assert_eq!(answer.target.as_ref(), "dest");
     assert_eq!(answer.trace.len(), 2);
     assert_eq!(
         service
-            .link_call(&id, &import(" "), fixture_span(), &[])
+            .link_call(
+                &id,
+                &service.resolve_import(&id, &import(" ")),
+                fixture_span(),
+                &[]
+            )
             .expect_err("blank target")
             .to_string(),
         "invalid module id: query source id is blank"

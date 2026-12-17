@@ -5,7 +5,7 @@ use dhat::Profiler;
 use instrumentation::Off;
 use ryo_ryoql::check::types::QueryRequest;
 use ryo_ryoql::checking::interface::CheckingServicePort as _;
-use ryo_ryoql::checking::types::FragmentChecks;
+use ryo_ryoql::checking::types::ImportGraph;
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use ryo_ryoql::ryo_ql_syntax::schema::RyoQlQuery;
@@ -29,7 +29,12 @@ fn allocation_budget() {
     {
         let _answer = std::hint::black_box({
             service
-                .validate_root(&request.text, &program, &FragmentChecks::default())
+                .fragments_checked(
+                    &request.text,
+                    &program,
+                    &Default::default(),
+                    ImportGraph::default(),
+                )
                 .expect("valid")
         });
     }

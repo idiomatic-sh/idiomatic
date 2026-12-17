@@ -1,7 +1,7 @@
 //! Exercise query syntax on a checked query fixture.
 use instrumentation::Off;
 use ryo_ryoql::query_syntax::interface::QuerySyntaxServicePort as _;
-use ryo_ryoql::query_tokens::types::QueryCursor;
+use ryo_ryoql::query_tokens::schema::QueryCursor;
 
 #[test]
 fn public_contract() {

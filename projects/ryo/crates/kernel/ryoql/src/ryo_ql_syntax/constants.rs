@@ -1,12 +1,13 @@
 //! The names of the winnow adapter: the words and marks RyoQL is written with. Text enters the
 //! engine here; the parsers match on these variants, never on text of their own.
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
 use crate::query_tokens::types::Keyword;
 use crate::query_tokens::types::Mark;
 use crate::query_tokens::types::QueryView;
-use crate::query_tokens::types::{GrammarFault, QueryCursor};
 use winnow::ModalResult;
 use winnow::error::{ContextError, ErrMode};
-use winnow::stream::{LocatingSlice, Stream as _};
+use winnow::stream::{LocatingSlice, Location as _, Stream as _};
 
 /// The text of a keyword.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
@@ -182,21 +183,25 @@ pub(crate) fn syntax_path_column_text(column: SyntaxPathColumn) -> &'static str 
     }
 }
 
-impl<'i> From<QueryCursor<'i>> for LocatingSlice<&'i str> {
-    fn from(cursor: QueryCursor<'i>) -> Self {
-        let original = <&str>::from(cursor.original);
-        let mut input = Self::new(original);
-        let _prefix = input.next_slice(original.len() - <&str>::from(cursor).len());
-        input
+/// Restore the absolute input offset only at a valid UTF-8 boundary.
+pub(crate) fn stream(cursor: QueryCursor<'_>) -> Result<LocatingSlice<&str>, GrammarFault> {
+    let original = <&str>::from(cursor.original);
+    let offset = usize::from(cursor.position);
+    if !original.is_char_boundary(offset) {
+        return Err(GrammarFault::Cut);
     }
+    let mut input = LocatingSlice::new(original);
+    let _prefix = input.next_slice(offset);
+    Ok(input)
 }
+
 impl<'i> From<LocatingSlice<&'i str>> for QueryCursor<'i> {
     fn from(mut input: LocatingSlice<&'i str>) -> Self {
-        let remaining = (*input).into();
+        let position = input.current_token_start().into();
         input.reset_to_start();
         Self {
             original: (*input).into(),
-            remaining,
+            position,
         }
     }
 }
@@ -206,7 +211,7 @@ pub(crate) fn finish<'i, T>(
     input: LocatingSlice<&'i str>,
     answer: ModalResult<T>,
 ) -> Result<T, GrammarFault> {
-    cursor.remaining = (*input).into();
+    *cursor = input.into();
     answer.map_err(|error| match error {
         ErrMode::Backtrack(_) => GrammarFault::Backtrack,
         ErrMode::Cut(_) | ErrMode::Incomplete(_) => GrammarFault::Cut,
@@ -218,7 +223,9 @@ pub(crate) fn advance<'i, T>(
     cursor: QueryCursor<'i>,
     answer: Result<T, GrammarFault>,
 ) -> ModalResult<T> {
-    let rest = <&str>::from(cursor);
+    let rest = <&str>::from(cursor.original)
+        .get(usize::from(cursor.position)..)
+        .ok_or_else(|| ErrMode::Cut(ContextError::new()))?;
     let Some(consumed) = input
         .len()
         .checked_sub(rest.len())

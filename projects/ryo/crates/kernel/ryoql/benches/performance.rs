@@ -1,6 +1,6 @@
 //! Replay native Ruff admission and measure each signed public method at both input sizes.
 use divan::Divan;
-use instrumentation::Instruments;
+use instrumentation::{Instruments, Off};
 use ryo_replay::{Capture, ReplayError, Suite};
 
 use ryo_ryoql::parse::interface::ParseServicePort;
@@ -90,6 +90,33 @@ where
     ryo_ryoql::factory::new(reader, kit)
 }
 
+/// Compose independent control readers outside the timed checker.
+fn verify_binding(capture: &Capture, expected: &[String]) -> Result<(), ReplayError> {
+    suites::binding::verify_invocation(
+        capture,
+        expected,
+        suites::check::reader(Off),
+        ryo_ryoql::program::factory::new(Off),
+        ryo_ryoql::checking::factory::new(Off),
+        ryo_ryoql::rooting::factory::new(suites::check::operators(Off), Off),
+        suites::check::expansion(Off),
+        ryo_ryoql::linking::factory::new(Off),
+        ryo_ryoql::binding::factory::new(Off),
+        ryo_ryoql::remapping::factory::new(Off),
+    )
+}
+/// Exercise the control document using the selected lexical and statement readers.
+fn verify_tokens(capture: &Capture) -> Result<(), ReplayError> {
+    let tokens = || ryo_ryoql::query_tokens::factory::new(Off);
+    let syntax = || ryo_ryoql::query_syntax::factory::new(tokens(), Off);
+    suites::query_tokens::verify_grammar(
+        capture,
+        tokens(),
+        syntax(),
+        ryo_ryoql::program_line::factory::new(syntax(), tokens(), Off),
+    )
+}
+
 /// Run the selected package replay cases across the standard four-corpus matrix.
 fn replay() -> Result<(), ReplayError> {
     let subject_dir = fixtures::subject_dir();
@@ -141,7 +168,10 @@ fn replay() -> Result<(), ReplayError> {
         suites::check::checker(kit.at_point("ryo_ryoql::linking::service::link_call"))
     })?;
     suite.run_corpus_matrix_with::<ArgumentsReplay, _>(&subject_dir, |kit| {
-        suites::check::checker(kit.at_point("ryo_ryoql::binding::service::bind_arguments"))
+        (
+            suites::check::checker(kit.at_point("ryo_ryoql::binding::service::bind_arguments")),
+            verify_binding,
+        )
     })?;
     suite.run_corpus_matrix_with::<RemapReplay, _>(&subject_dir, |kit| {
         suites::check::checker(kit.at_point("ryo_ryoql::remapping::service::remap_select"))
@@ -162,7 +192,10 @@ fn replay() -> Result<(), ReplayError> {
         suites::check::reader(kit.at_point("ryo_ryoql::query_syntax::service::expression"))
     })?;
     suite.run_corpus_matrix_with::<CallReplay, _>(&subject_dir, |kit| {
-        suites::check::reader(kit.at_point("ryo_ryoql::query_tokens::service::call"))
+        (
+            suites::check::reader(kit.at_point("ryo_ryoql::query_tokens::service::call")),
+            verify_tokens,
+        )
     })?;
     suite.run_corpus_matrix_with::<LocationReplay, _>(&subject_dir, suites::check::checker)?;
     suite.run_corpus_matrix_with::<ConditionsReplay, _>(&subject_dir, suites::check::checker)?;

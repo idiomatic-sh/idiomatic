@@ -3,9 +3,10 @@ use crate::program_line::interface::ProgramLineServicePort as _;
 use crate::program_text::interface::ProgramTextServicePort as _;
 use crate::query_syntax::interface::QuerySyntaxServicePort as _;
 use crate::query_tokens::interface::QueryTokensServicePort as _;
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
 use crate::query_tokens::types::Keyword;
 use crate::query_tokens::types::Mark;
-use crate::query_tokens::types::{GrammarFault, QueryCursor};
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
 use crate::ryo_ql_syntax::service_test::GRAMMAR;
 use instrumentation::Off;
@@ -184,7 +185,7 @@ pub(crate) fn read<'i, T>(
     cursor: &mut QueryCursor<'i>,
     mut production: impl FnMut(&mut LocatingSlice<&'i str>) -> ModalResult<T>,
 ) -> Result<T, GrammarFault> {
-    let mut input = LocatingSlice::from(*cursor);
+    let mut input = ryo_ql_syntax_constants::stream(*cursor)?;
     let result = production(&mut input);
     ryo_ql_syntax_constants::finish(cursor, input, result)
 }

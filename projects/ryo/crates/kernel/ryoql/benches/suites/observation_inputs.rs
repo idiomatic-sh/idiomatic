@@ -1,11 +1,10 @@
 //! Original observation inputs phase observations reached through the public checker.
 use super::check;
 use super::check::Input;
+use instrumentation::Instruments;
 use instrumentation::Off;
 use ryo_operators::prepare::types::StepScope;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::{
@@ -19,7 +18,7 @@ use std::collections::BTreeSet;
 
 /// Replay the authenticated reject shadowed observation source expectation.
 pub(crate) struct ObservationInputsReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ObservationInputsReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for ObservationInputsReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.observation_inputs");
     type Prepared = Input<I>;
     type Expected = (String, Vec<String>);
@@ -72,7 +71,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ObservationI
 
 /// Verify the local duplicate column refusal after the catalog admits a fresh name.
 pub(crate) struct ColumnsReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ColumnsReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for ColumnsReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.input-columns");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -127,7 +126,7 @@ fn duplicate_column() -> BoundObservationInput {
 
 /// Measure the local admission policy before the checker projects its diagnostic.
 pub(crate) struct LocalReplay;
-impl<I: ObservationInputsServicePort + 'static> ReplayCase<RecordingKit, I> for LocalReplay {
+impl<K: Instruments, I: ObservationInputsServicePort + 'static> ReplayCase<K, I> for LocalReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.local-input");
     type Prepared = (I, QueryRequest, BoundObservationInput);
     type Expected = String;

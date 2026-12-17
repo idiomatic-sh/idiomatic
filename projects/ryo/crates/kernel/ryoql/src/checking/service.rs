@@ -4,10 +4,10 @@ use crate::checking::types::FragmentChecks;
 use crate::checking::types::ImportAlias;
 use crate::checking::types::ImportIndex;
 use crate::checking::types::RefusedImport;
+use crate::checking::types::{CheckedImports, ImportGraph};
 use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
-use crate::linking::schema::ResolvedImport;
-use crate::linking::types::ImportSource;
+use crate::linking::types::ImportTarget;
 use crate::linking::types::Refusal;
 use crate::operation_shapes::constants as operation_shapes_constants;
 use crate::program::types::FragmentProgram;
@@ -34,15 +34,15 @@ impl<I: Instruments> CheckingService<I> {
     pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
-}
-impl<I: Instruments> CheckingServicePort for CheckingService<I> {
+
     /// The checks of a catalog's fragments, in the order a link makes them: each fragment's step names, signature and
     /// aliases, stopping at the first refused; then each fragment's import targets against the bundle's modules; then the
     /// import cycles among the fragments.
-    fn fragments_checked(
+    fn check_fragments(
         &self,
         bundle: &RyoQlQuery,
         fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+        mut resolved: BTreeMap<QuerySourceId, Vec<ImportTarget>>,
     ) -> FragmentChecks {
         if fragments.is_empty() {
             return FragmentChecks::default();
@@ -53,7 +53,13 @@ impl<I: Instruments> CheckingServicePort for CheckingService<I> {
             for (id, fragment) in fragments {
                 let indexed = validate_step_names(id, &fragment.steps)
                     .and_then(|()| validate_fragment_signature(id, fragment))
-                    .and_then(|()| imports_for(id, &fragment.imports));
+                    .and_then(|()| {
+                        imports_for(
+                            id,
+                            &fragment.imports,
+                            resolved.remove(id).unwrap_or_default(),
+                        )
+                    });
                 match indexed {
                     Ok(indexed) => {
                         let _first = checks.imports.insert(id.clone(), indexed);
@@ -86,14 +92,14 @@ impl<I: Instruments> CheckingServicePort for CheckingService<I> {
     }
     /// Validate the root against previously checked fragments.
     fn validate_root(
-        &self,
+        resolved: Vec<ImportTarget>,
         bundle: &RyoQlQuery,
         root: &WrittenProgram,
         checks: &FragmentChecks,
     ) -> Result<ImportIndex, LinkingError> {
         let root_id = bundle.root.id.clone();
         validate_step_names(&root_id, &root.steps)?;
-        let root_imports = imports_for(&root_id, &root.imports)?;
+        let root_imports = imports_for(&root_id, &root.imports, resolved)?;
         if let Some(refused) = &checks.refused {
             return Err(refused.clone());
         }
@@ -113,6 +119,64 @@ impl<I: Instruments> CheckingServicePort for CheckingService<I> {
         }
         Ok(root_imports)
     }
+}
+
+impl<I: Instruments> CheckingServicePort for CheckingService<I> {
+    fn fragments_checked(
+        &self,
+        bundle: &RyoQlQuery,
+        root: &WrittenProgram,
+        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
+        imports: ImportGraph,
+    ) -> Result<CheckedImports, LinkingError> {
+        let checks = self.check_fragments(bundle, fragments, imports.fragments);
+        let root = Self::validate_root(imports.root, bundle, root, &checks)?;
+        Ok(CheckedImports {
+            root,
+            fragments: checks.imports,
+        })
+    }
+}
+
+/// Index exactly the declarations in this document and reject duplicate aliases.
+fn imports_for(
+    source: &QuerySourceId,
+    imports: &[ImportDeclaration],
+    targets: Vec<ImportTarget>,
+) -> Result<ImportIndex, LinkingError> {
+    let mut indexed = ImportIndex::default();
+    let mut targets = targets.into_iter();
+    for import in imports {
+        let Some(target) = targets.next().filter(|target| target.span == import.span) else {
+            return Err(LinkingError::from(Refusal {
+                source_id: source,
+                span: import.span,
+                trace: &[],
+                message: LinkFault::MissingResolution,
+            }));
+        };
+        if indexed
+            .0
+            .insert(ImportAlias(import.alias.as_ref().into()), target)
+            .is_some()
+        {
+            return Err(LinkingError::from(Refusal {
+                source_id: source,
+                span: import.span,
+                trace: &[],
+                message: LinkFault::DuplicateImportAlias,
+            }));
+        }
+    }
+    if let Some(extra) = targets.next() {
+        return Err(LinkingError::from(Refusal {
+            source_id: source,
+            span: extra.span,
+            trace: &[],
+            message: LinkFault::ExtraResolution,
+        }));
+    }
+    Ok(indexed)
 }
 
 /// Rejects repeated step names within one source module.
@@ -212,29 +276,6 @@ fn validate_relation_signature(
     Ok(())
 }
 
-/// Indexes module imports by local alias and rejects duplicate aliases.
-fn imports_for(
-    source: &QuerySourceId,
-    imports: &[ImportDeclaration],
-) -> Result<ImportIndex, LinkingError> {
-    let mut indexed = ImportIndex::default();
-    for import in imports {
-        if indexed
-            .0
-            .insert(ImportAlias(import.alias.as_ref().into()), import.clone())
-            .is_some()
-        {
-            return Err(LinkingError::from(Refusal {
-                source_id: source,
-                span: import.span,
-                trace: &[],
-                message: LinkFault::DuplicateImportAlias,
-            }));
-        }
-    }
-    Ok(indexed)
-}
-
 /// Rejects imports whose target module is absent from the immutable bundle.
 fn validate_import_targets(
     bundle: &RyoQlQuery,
@@ -242,7 +283,7 @@ fn validate_import_targets(
 ) -> Result<(), LinkingError> {
     for (source, aliases) in imports {
         for import in aliases.0.values() {
-            let ResolvedImport(target) = ResolvedImport::try_from(ImportSource { source, import })?;
+            let target = import.target.clone()?;
             if !bundle.modules.index.modules.contains_key(&target) {
                 return Err(LinkingError::from(Refusal {
                     source_id: source,
@@ -276,7 +317,7 @@ fn visit(
         .into_iter()
         .flat_map(|index| index.0.values())
     {
-        let ResolvedImport(target) = ResolvedImport::try_from(ImportSource { source, import })?;
+        let target = import.target.clone()?;
         let edge = QueryTraceSite {
             source_id: source.clone(),
             target_id: target.clone(),
@@ -310,10 +351,7 @@ fn reject_root_cycles(
     let mut colors = BTreeSet::from([root.clone()]);
     let mut path = Vec::new();
     for import in own.0.values() {
-        let ResolvedImport(target) = ResolvedImport::try_from(ImportSource {
-            source: root,
-            import,
-        })?;
+        let target = import.target.clone()?;
         let edge = QueryTraceSite {
             source_id: root.clone(),
             target_id: target.clone(),

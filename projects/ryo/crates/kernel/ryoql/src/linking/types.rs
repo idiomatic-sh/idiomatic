@@ -1,9 +1,19 @@
 //! Runtime data for module expansion.
+use super::errors::LinkingError;
 use crate::program::types::ImportDeclaration;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryTraceSite;
 use std::sync::Arc;
+
+/// Source span and module selected by the linker, deferring invalid targets until alias checking.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImportTarget {
+    /// Import span in the declaring source.
+    pub span: QuerySpan,
+    /// Target module or the original resolution failure.
+    pub target: Result<QuerySourceId, LinkingError>,
+}
 /// Target and complete trace for a call crossing a module boundary.
 #[derive(Debug)]
 pub struct LinkedCall {

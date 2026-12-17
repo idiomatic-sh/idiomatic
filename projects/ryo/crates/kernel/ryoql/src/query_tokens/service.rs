@@ -1,6 +1,7 @@
 //! Read arguments, operands, calls, literals and punctuation.
 use super::interface::QueryTokensServicePort;
-use crate::query_tokens::types::{GrammarFault, QueryCursor};
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::{ByteOffset, GrammarFault};
 
 use crate::query_syntax::types::Argument;
 use crate::query_syntax::types::ArgumentValue;
@@ -62,12 +63,12 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFaul
     for QueryTokensService<I>
 {
     fn operand(&self, input: &mut QueryCursor<'i>) -> Result<WrittenOperand, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.operand(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
     fn function(&self, input: &mut QueryCursor<'i>) -> Result<WrittenApplied, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.function(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
@@ -75,37 +76,37 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFaul
         &self,
         input: &mut QueryCursor<'i>,
     ) -> Result<ColumnReference, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.column_reference(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
     fn call(&self, input: &mut QueryCursor<'i>) -> Result<Call, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.call(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
     fn number(&self, input: &mut QueryCursor<'i>) -> Result<Integer, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.number(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
     fn name_or_string(&self, input: &mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.name_or_string(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
     fn quoted(&self, input: &mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.quoted(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
     fn string(&self, input: &mut QueryCursor<'i>) -> Result<WrittenLiteral, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.string(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
     fn word(&self, input: &mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
-        let mut stream = LocatingSlice::from(*input);
+        let mut stream = ryo_ql_syntax_constants::stream(*input)?;
         let result = self.word(&mut stream);
         ryo_ql_syntax_constants::finish(input, stream, result)
     }
@@ -115,7 +116,7 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFaul
     ) -> impl FnMut(&mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
         let mut parser = self.keyword(expected);
         move |input| {
-            let mut stream = LocatingSlice::from(*input);
+            let mut stream = ryo_ql_syntax_constants::stream(*input)?;
             let result = parser(&mut stream);
             ryo_ql_syntax_constants::finish(input, stream, result)
         }
@@ -126,7 +127,7 @@ impl<'i, I: Instruments> QueryTokensServicePort<'i, QueryCursor<'i>, GrammarFaul
     ) -> impl FnMut(&mut QueryCursor<'i>) -> Result<BareWord<'i>, GrammarFault> {
         let mut parser = self.mark(expected);
         move |input| {
-            let mut stream = LocatingSlice::from(*input);
+            let mut stream = ryo_ql_syntax_constants::stream(*input)?;
             let result = parser(&mut stream);
             ryo_ql_syntax_constants::finish(input, stream, result)
         }
@@ -351,12 +352,20 @@ impl<'i> From<&'i str> for QueryCursor<'i> {
     fn from(original: &'i str) -> Self {
         Self {
             original: original.into(),
-            remaining: original.into(),
+            position: 0.into(),
         }
     }
 }
 impl<'i> From<QueryCursor<'i>> for &'i str {
     fn from(cursor: QueryCursor<'i>) -> Self {
-        cursor.remaining.into()
+        <&str>::from(cursor.original)
+            .get(usize::from(cursor.position)..)
+            .unwrap_or_default()
+    }
+}
+
+impl From<QueryCursor<'_>> for ByteOffset {
+    fn from(cursor: QueryCursor<'_>) -> Self {
+        cursor.position
     }
 }

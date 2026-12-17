@@ -1,16 +1,15 @@
 //! Original program line phase observations reached through the public checker.
 use super::check;
 use super::check::Input;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
 
 /// Replay the authenticated written emit subject key range expectation.
 pub(crate) struct ProgramLineReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ProgramLineReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for ProgramLineReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.program_line");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -57,7 +56,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for ProgramLineR
 
 /// Read the measured root's emit and verify its written step, subject, ordered keys and span.
 pub(crate) struct EmitReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for EmitReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for EmitReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.emit-line");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -75,6 +74,6 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for EmitReplay {
     where
         Self::Prepared: 'a,
     {
-        <ProgramLineReplay as ReplayCase<RecordingKit, I>>::verify(expected, actual, checks);
+        <ProgramLineReplay as ReplayCase<K, I>>::verify(expected, actual, checks);
     }
 }

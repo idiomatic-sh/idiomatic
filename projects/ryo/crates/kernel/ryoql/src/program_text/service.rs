@@ -9,11 +9,12 @@ use crate::query_syntax::types::{
     Joining, QuerySource, Renaming, Select, SelectColumn, SelectedValue, SourceReference,
     WrittenOperand, WrittenTest,
 };
+use crate::query_tokens::schema::QueryCursor;
+use crate::query_tokens::types::GrammarFault;
 use crate::query_tokens::types::{
     Attribution, ByteOffset, Linking, QuerySpan, QueryView, StepIdentified, StepName, StepSpelling,
     WrittenLiteral, WrittenRelation,
 };
-use crate::query_tokens::types::{GrammarFault, QueryCursor};
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
 use crate::ryo_ql_syntax::constants::{
     SYNTAX_CHILD_RELATION, SYNTAX_PATH_STEP_PREFIX, SYNTAX_PATH_STEP_SEP, SYNTAX_TREE_RELATION,

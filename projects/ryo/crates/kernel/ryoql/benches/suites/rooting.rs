@@ -2,9 +2,8 @@
 use super::check;
 use super::check::Input;
 use super::linking::LinkingReplay;
-use ryo_replay::{
-    Capture, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase, ReplayError,
-};
+use instrumentation::Instruments;
+use ryo_replay::{Capture, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError};
 use ryo_ryoql::check::errors::CheckError;
 use ryo_ryoql::check::interface::CheckServicePort;
 use ryo_ryoql::check::types::CheckedQuery;
@@ -12,7 +11,7 @@ use ryo_ryoql::query_tokens::types::{Attribution, QuerySourceId};
 
 /// Replay the authenticated root emit attribution expectation.
 pub(crate) struct RootingReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for RootingReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for RootingReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.rooting");
     type Prepared = Input<I>;
     type Expected = Vec<String>;
@@ -42,7 +41,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for RootingRepla
 
 /// Attribute all linked step sites while preserving the root emit's own span.
 pub(crate) struct AttributionReplay;
-impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for AttributionReplay {
+impl<K: Instruments, I: CheckServicePort + 'static> ReplayCase<K, I> for AttributionReplay {
     const OPERATION: OperationId = OperationId::new("ryoql.root-sites");
     type Prepared = Input<I>;
     type Expected = (Vec<String>, Vec<String>);
@@ -81,7 +80,7 @@ impl<I: CheckServicePort + 'static> ReplayCase<RecordingKit, I> for AttributionR
             _ => String::from("expected one admitted root"),
         };
         check::matches_rows(checks, "root-emit-attribution", &expected.0, &[row]);
-        <LinkingReplay as ReplayCase<RecordingKit, I>>::verify(&expected.1, actual, checks);
+        <LinkingReplay as ReplayCase<K, I>>::verify(&expected.1, actual, checks);
     }
 }
 

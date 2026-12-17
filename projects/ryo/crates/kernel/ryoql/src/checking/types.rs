@@ -1,6 +1,6 @@
 //! The types of the `checking` concept: plain data, public fields and derives.
 use crate::linking::errors::LinkingError;
-use crate::program::types::ImportDeclaration;
+use crate::linking::types::ImportTarget;
 use crate::query_tokens::types::QuerySourceId;
 use std::collections::BTreeMap;
 
@@ -10,26 +10,43 @@ pub struct ImportAlias(pub Box<str>);
 
 /// Imported aliases visible from one source document.
 #[derive(Clone, Debug, Default)]
-pub struct ImportIndex(pub BTreeMap<ImportAlias, ImportDeclaration>);
+pub struct ImportIndex(pub BTreeMap<ImportAlias, ImportTarget>);
 
+/// Import tables from the caller-selected linker, with errors retained in declaration order.
+#[derive(Clone, Debug, Default)]
+pub struct ImportGraph {
+    /// Resolved targets in the order of the written root imports.
+    pub root: Vec<ImportTarget>,
+    /// Target lists indexed by the fragment declaring them.
+    pub fragments: BTreeMap<QuerySourceId, Vec<ImportTarget>>,
+}
+
+/// The import graph that passed validation for this query.
+#[derive(Clone, Debug, Default)]
+pub struct CheckedImports {
+    /// Imports visible to root steps.
+    pub root: ImportIndex,
+    /// Imports visible to each fragment.
+    pub fragments: BTreeMap<QuerySourceId, ImportIndex>,
+}
 /// What the checks of a catalog's fragments answered, made once for the catalog and read by every rule linked over it: a
 /// fragment's names, signature, aliases, import targets and import cycles are the same whichever rule imports it.
 #[derive(Clone, Debug, Default)]
-pub struct FragmentChecks {
+pub(super) struct FragmentChecks {
     /// Each fragment's imports by alias.
     pub imports: BTreeMap<QuerySourceId, ImportIndex>,
     /// The first fragment, in the catalog's order, whose step names, signature or aliases are refused; the checks after
     /// it were not made.
-    pub(crate) refused: Option<LinkingError>,
+    pub refused: Option<LinkingError>,
     /// The first fragment, in the catalog's order, that imports a module the bundle does not hold, with why.
-    pub(crate) target: Option<RefusedImport>,
+    pub target: Option<RefusedImport>,
     /// The import cycle among the fragments, when there is one.
-    pub(crate) cycle: Option<LinkingError>,
+    pub cycle: Option<LinkingError>,
 }
 
 /// One missing import and the source whose ordered validation produced it.
 #[derive(Clone, Debug)]
-pub struct RefusedImport {
+pub(super) struct RefusedImport {
     /// The source whose imports were checked.
     pub source: QuerySourceId,
     /// The exact refusal for this source.
