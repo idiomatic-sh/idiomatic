@@ -6,8 +6,8 @@ use crate::domain::file_view::types::WalkedTree;
 use crate::domain::string_token::interface::StringTokenServicePort;
 use crate::domain::syntax::types::Text;
 use crate::fixtures::contract::QuietKit;
+use crate::fixtures::reading;
 use crate::inbound::use_cases::walk::fixtures;
-use crate::inbound::use_cases::walk::fixtures::Reader;
 use ryo_language::Assigns;
 use ryo_language::Count;
 use ryo_language::Position;
@@ -59,16 +59,8 @@ fn subject(source: Input) -> Value {
         |kit| RawStrings(crate::domain::string_token::factory::new(kit)),
         QuietKit,
     );
-    let ordinary = Reader::new(
-        ryo_provider_fixtures::dictionaries(QuietKit),
-        ordinary,
-        ryo_provider_fixtures::trees(QuietKit),
-    );
-    let raw = Reader::new(
-        ryo_provider_fixtures::dictionaries(QuietKit),
-        raw,
-        ryo_provider_fixtures::trees(QuietKit),
-    );
+    let ordinary = reading::with_worker(ordinary, QuietKit);
+    let raw = reading::with_worker(raw, QuietKit);
     [
         (Relation::Assigns, Assigns::TYPED_COLUMNS.len()),
         (Relation::StringLiteral, StringLiteral::TYPED_COLUMNS.len()),

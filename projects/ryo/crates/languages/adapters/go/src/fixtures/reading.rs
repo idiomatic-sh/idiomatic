@@ -44,9 +44,17 @@ pub(crate) fn new<I>(
 where
     I: Instruments,
 {
+    with_worker(contracts::walk_with(worker), storage)
+}
+
+/// Bind a selected worker to the same storage used by production-path checks.
+pub(crate) fn with_worker<W: WalkProviderServicePort>(
+    worker: W,
+    storage: impl Instruments,
+) -> Reader<W, impl Dictionaries, impl FileTrees> {
     Reader::new(
         ryo_provider_fixtures::dictionaries(storage.clone()),
-        contracts::walk_with(worker),
+        worker,
         ryo_provider_fixtures::trees(storage),
     )
 }
