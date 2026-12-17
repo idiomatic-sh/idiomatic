@@ -276,12 +276,20 @@ impl<T: BindTarget, B: BindServicePort + 'static> ReplayCase<RecordingKit, B> fo
                         .map(|need| format_tree_need(*need))
                         .collect::<Vec<_>>()
                         .join(",");
-                    let rule_emit = BoundEmitView::from((&actual, worker.binding)).0;
+
+                    let (Ok(cut), Ok(rule_emit), Ok(crossings)) = (
+                        BoundCutView::from((&actual, worker.binding)).0,
+                        BoundEmitView::from((&actual, worker.binding)).0,
+                        BoundCrossingsView::from((&actual, worker.binding)).0,
+                    ) else {
+                        rules_found.push(format!("missing bind metadata for {name}"));
+                        continue;
+                    };
                     rules_found.push(format!(
                         "BIND_RULE\t{index}\t{name}\tcut={}\tfilled={filled}\tdeclared={declared}\ttree={tree}\thosted={}\tcrossings={}\temit_col={}",
-                        format_cut(BoundCutView::from((&actual, worker.binding)).0),
+                        format_cut(cut),
                         rule_reads.hosted.len(),
-                        BoundCrossingsView::from((&actual, worker.binding)).0.len(),
+                        crossings.len(),
                         u32::from(rule_emit.subject),
                     ));
                 }

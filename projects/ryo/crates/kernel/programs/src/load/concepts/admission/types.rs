@@ -33,3 +33,24 @@ pub struct ClassifiedCandidates {
     /// Worker descriptors passed to a single shared `Lower::logical` + `Prepare::prepare` call.
     pub workers: Vec<WorkerRule>,
 }
+
+/// Reverse reachability and absence-sensitive paths for one planned step.
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) struct Reachability {
+    /// Reachable from the written emit.
+    pub(super) reached: PathMark,
+    /// Reached through a file-local negative dependency.
+    pub(super) negative_file: PathMark,
+    /// Reached through a project-wide negative dependency.
+    pub(super) negative_project: PathMark,
+}
+
+/// Reachability bit propagated from an emit or a negative operand.
+#[derive(Debug, Default, Clone, Copy, Eq, PartialEq)]
+pub(super) enum PathMark {
+    /// No known path.
+    #[default]
+    Absent,
+    /// The reverse walk reached this input.
+    Present,
+}

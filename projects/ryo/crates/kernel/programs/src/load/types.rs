@@ -219,6 +219,8 @@ pub enum LayoutUse {
 /// Internal storage for an admitted rule sharing a single prepared graph across a load.
 #[derive(Debug)]
 pub(crate) struct AdmittedRecord {
+    /// Source of this graph when rebuilding a plan pool.
+    pub origin: PlanOrigin,
     /// Shared prepared graph prepared against this load dictionary.
     pub plan: Arc<PreparedProgram>,
     /// Base occurrences keeping their prepared-plan node addresses.
@@ -260,7 +262,7 @@ pub struct LoadEntry {
 ///
 /// Seed worker dictionaries from the immutable load dictionary.
 ///
-/// ```rust
+/// ```
 /// use ryo_programs::load::types::{Programs, ProgramParts, ProgramSymbolsView, ProgramAbsentWordView};
 /// use ryo_symbols::intern::interface::InternServicePort as _;
 /// use ryo_symbols::lookup::types::FrozenDictionary;
@@ -299,7 +301,7 @@ pub(crate) struct SharedPrograms(pub Arc<ProgramsState>);
 
 /// Load-time merged binding and dense rule ordinal for one original rule.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LoadedRuleBinding {
+pub(crate) struct LoadedRuleBinding {
     /// Load-time dense binding number in the shared prepared graph.
     pub binding: BindingNumber,
     /// Load-time dense rule ordinal in the shared prepared graph.
@@ -308,7 +310,7 @@ pub struct LoadedRuleBinding {
 
 /// Reusable load-time merged prepared graph and rule-to-binding map for zero-copy `Bind::bind` reuse.
 #[derive(Debug)]
-pub struct SharedLoadedPlan {
+pub(crate) struct SharedLoadedPlan {
     /// Merged prepared operator graph built once during `LoadServicePort::load`.
     pub plan: Arc<PreparedProgram>,
     /// Step-to-node mapping indexed by load-time dense `BindingNumber`.
@@ -479,66 +481,61 @@ pub struct ProgramAbsentWordView(pub TextId);
 
 /// Lends the rule's own prepared graph prepared against the load dictionary.
 ///
-/// # Panics
-///
-/// Panics if `rule` was not admitted in `programs`.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `rule` was not admitted in `programs`.
 #[must_use = "Inspect the program plan returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct ProgramPlanView<'a>(pub &'a PreparedProgram);
+pub struct ProgramPlanView<'a>(pub Result<&'a PreparedProgram, &'a RuleRefusal>);
 
 /// Lends the rule's lowered base occurrences for closed execution to select relations and seed inputs.
 ///
-/// # Panics
-///
-/// Panics if `rule` was not admitted in `programs`.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `rule` was not admitted in `programs`.
 #[must_use = "Inspect the program bases returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct ProgramBasesView<'a>(pub &'a [ProgramBase]);
+pub struct ProgramBasesView<'a>(pub Result<&'a [ProgramBase], &'a RuleRefusal>);
 
 /// Lends the rule's referenced host declaration indices.
 ///
-/// # Panics
-///
-/// Panics if `rule` was not admitted in `programs`.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `rule` was not admitted in `programs`.
 #[must_use = "Inspect the program hosted returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct ProgramHostedView<'a>(pub &'a [HostedNumber]);
+pub struct ProgramHostedView<'a>(pub Result<&'a [HostedNumber], &'a RuleRefusal>);
 
 /// Lends the rule's load-time admission flags.
 ///
-/// # Panics
-///
-/// Panics if `rule` was not admitted in `programs`.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `rule` was not admitted in `programs`.
 #[must_use = "Inspect the program admission returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct ProgramAdmissionView<'a>(pub &'a Admission);
+pub struct ProgramAdmissionView<'a>(pub Result<&'a Admission, &'a RuleRefusal>);
 
 /// Lends the rule's coverage for the selected binding slice.
 ///
-/// # Panics
-///
-/// Panics if `rule` has no coverage recorded for `slice`.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `rule` has no coverage recorded for `slice`.
 #[must_use = "Inspect the program coverage returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct ProgramCoverageView<'a>(pub &'a RuleCoverage);
+pub struct ProgramCoverageView<'a>(pub Result<&'a RuleCoverage, &'a RuleRefusal>);
 
 /// Lends the rule's emit descriptor from its lowered plan.
 ///
-/// # Panics
-///
-/// Panics if `rule` has no written emit descriptor in `programs`.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `rule` has no written emit descriptor in `programs`.
 #[must_use = "Inspect the program emit returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct ProgramEmitView<'a>(pub &'a PlanEmit);
+pub struct ProgramEmitView<'a>(pub Result<&'a PlanEmit, &'a RuleRefusal>);
 
 /// Lends the rule's original lowered cut.
 ///
-/// # Panics
-///
-/// Panics if `rule` is not present in `programs`.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `rule` is not present in `programs`.
 #[must_use = "Inspect the program cut returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct ProgramCutView<'a>(pub &'a RuleCut);
+pub struct ProgramCutView<'a>(pub Result<&'a RuleCut, &'a RuleRefusal>);
 
 /// A compacted plan lookup can miss an unplanned or refused rule.
 pub(crate) struct PlanLookup<'a>(pub Option<PlannedEntry<'a>>);
+
+/// Identity assigned at graph construction or validated snapshot restoration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PlanOrigin {
+    /// Prepared with the shared build.
+    Shared,
+    /// An independent rule graph.
+    Individual,
+}

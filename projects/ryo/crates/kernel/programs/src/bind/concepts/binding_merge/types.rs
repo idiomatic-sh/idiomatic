@@ -59,16 +59,16 @@ pub enum BindingSlot {
 #[derive(Debug)]
 pub struct MergedBuild {
     /// Result of preparing (or reusing) the merged logical graph.
-    pub prepared: Result<Arc<PreparedProgram>, OperatorFault>,
+    pub(crate) prepared: Result<Arc<PreparedProgram>, OperatorFault>,
     /// Mapping from `(BindingNumber, StepNumber)` to merged `PlanNodeId`.
-    pub nodes: StepNodes,
+    pub(crate) nodes: StepNodes,
     /// How the merged graph maps back to admitted rules.
-    pub reuse: GraphReuse,
+    pub(crate) reuse: GraphReuse,
 }
 
 /// Dense ordinal mapping and retained owner of a reused prepared graph.
 #[derive(Debug)]
-pub enum GraphReuse {
+pub(crate) enum GraphReuse {
     /// Newly merged graph in request order.
     Fresh,
     /// Load graph in load-time order.
@@ -89,15 +89,6 @@ pub enum PublishedReads {
 /// Deterministic 128-bit content hasher (two independent 64-bit mixing lanes) avoiding pointer
 /// identity when keying shared `FileSlice` prepared graphs.
 pub(crate) struct FingerprintHasher(pub [u64; 2]);
-
-/// Whether a worker dictionary preserves the load-time seed prefix.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SeedMatch {
-    /// All load-time seed words match in place.
-    Matches,
-    /// The worker dictionary diverges from the load-time seed.
-    Differs,
-}
 
 /// Whether a worker binding's `given` aliases override any base relation read by the rule.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -159,3 +150,16 @@ pub struct PublishedEntry {
 
 /// Cut after selecting the complete or file-only slice.
 pub(crate) struct EffectiveCut(pub RuleCut);
+
+/// Read the preparation answer without exposing the cache owner.
+impl AsRef<Result<Arc<PreparedProgram>, OperatorFault>> for MergedBuild {
+    fn as_ref(&self) -> &Result<Arc<PreparedProgram>, OperatorFault> {
+        &self.prepared
+    }
+}
+/// Resolve each accepted binding's steps to graph nodes.
+impl AsRef<StepNodes> for MergedBuild {
+    fn as_ref(&self) -> &StepNodes {
+        &self.nodes
+    }
+}

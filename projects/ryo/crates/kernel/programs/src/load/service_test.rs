@@ -3,6 +3,7 @@ use super::concepts::admission;
 use super::concepts::assembly;
 use super::concepts::catalog_parse;
 use super::interface::LoadServicePort;
+use super::types::LoadedRules;
 use crate::bind::types::BoundReadsView;
 use crate::load::types::ProgramAbsentWordView;
 use crate::load::types::ProgramAdmissionView;
@@ -202,11 +203,15 @@ fn distinct_rules_compile() {
     );
     assert!(loaded.refused.is_empty());
     assert!(matches!(
-        ProgramCutView::from((&loaded.programs, ords[0])).0,
+        ProgramCutView::from((&loaded.programs, ords[0]))
+            .0
+            .expect("recorded program metadata"),
         RuleCut::FileLocal
     ));
     assert!(matches!(
-        ProgramCutView::from((&loaded.programs, ords[1])).0,
+        ProgramCutView::from((&loaded.programs, ords[1]))
+            .0
+            .expect("recorded program metadata"),
         RuleCut::FileLocal
     ));
 }
@@ -303,8 +308,13 @@ fn nothing_changes_after_load() {
     let before = (
         TextCount::from(ProgramSymbolsView::from(&loaded.programs).0),
         ProgramAbsentWordView::from(&loaded.programs).0,
-        *ProgramAdmissionView::from((&loaded.programs, ord)).0,
-        ProgramBasesView::from((&loaded.programs, ord)).0.to_vec(),
+        *ProgramAdmissionView::from((&loaded.programs, ord))
+            .0
+            .expect("recorded program metadata"),
+        ProgramBasesView::from((&loaded.programs, ord))
+            .0
+            .expect("recorded program metadata")
+            .to_vec(),
     );
     let binder = crate::composition::bind(BindParts {
         lower,
@@ -336,17 +346,22 @@ fn nothing_changes_after_load() {
         (
             TextCount::from(ProgramSymbolsView::from(&loaded.programs).0),
             ProgramAbsentWordView::from(&loaded.programs).0,
-            *ProgramAdmissionView::from((&loaded.programs, ord)).0
+            *ProgramAdmissionView::from((&loaded.programs, ord))
+                .0
+                .expect("recorded program metadata")
         ),
         (before.0, before.1, before.2)
     );
     assert_eq!(
-        ProgramBasesView::from((&loaded.programs, ord)).0,
+        ProgramBasesView::from((&loaded.programs, ord))
+            .0
+            .expect("recorded program metadata"),
         before.3.as_slice()
     );
     assert_eq!(
         ProgramCoverageView::from((&loaded.programs, ord, BindingSlice::Ordinary))
             .0
+            .expect("recorded program metadata")
             .emit,
         StepScope::PerFile
     );
@@ -506,8 +521,16 @@ fn keyless_join_loads() {
     );
     let loaded = cases::load_pack(&svc, &["keyless-join"], &[ord], &[]);
     assert!(loaded.refused.is_empty());
-    assert_eq!(ProgramBasesView::from((&loaded.programs, ord)).0.len(), 2);
-    let _p = ProgramPlanView::from((&loaded.programs, ord)).0;
+    assert_eq!(
+        ProgramBasesView::from((&loaded.programs, ord))
+            .0
+            .expect("recorded program metadata")
+            .len(),
+        2
+    );
+    let _p = ProgramPlanView::from((&loaded.programs, ord))
+        .0
+        .expect("recorded program metadata");
 }
 
 #[test]
@@ -532,7 +555,9 @@ fn definition_of_65_columns_loads() {
     let loaded = lower_fixture::load_plan(plan_data, &[ord], &[]);
     assert!(loaded.refused.is_empty());
     assert_eq!(
-        ProgramBasesView::from((&loaded.programs, ord)).0[0]
+        ProgramBasesView::from((&loaded.programs, ord))
+            .0
+            .expect("recorded program metadata")[0]
             .name
             .as_ref(),
         "wide-def"
@@ -570,12 +595,16 @@ fn multi_rule_pack_preserves_pack_wide_relation_input_on_program_base() {
     let loaded = lower_fixture::load_plan(plan_data, &[ord0, ord1], &[]);
     assert!(loaded.refused.is_empty());
 
-    let bases0 = ProgramBasesView::from((&loaded.programs, ord0)).0;
+    let bases0 = ProgramBasesView::from((&loaded.programs, ord0))
+        .0
+        .expect("recorded program metadata");
     assert_eq!(bases0.len(), 2);
     assert_eq!(bases0[0].input, RelationInput::from(0_u32));
     assert_eq!(bases0[1].input, RelationInput::from(1_u32));
 
-    let bases1 = ProgramBasesView::from((&loaded.programs, ord1)).0;
+    let bases1 = ProgramBasesView::from((&loaded.programs, ord1))
+        .0
+        .expect("recorded program metadata");
     assert_eq!(bases1.len(), 1);
     assert_eq!(bases1[0].name.as_ref(), "manifest-diagnostic");
     assert_eq!(
@@ -746,14 +775,20 @@ return projected;";
 
 /// Verify each rule's projection and subject independently of the compiler's step numbering.
 fn assert_shared_emit_shapes(programs: &Programs, ordinals: &[RuleOrdinal]) {
-    let first_plan = ProgramPlanView::from((programs, ordinals[0])).0;
+    let first_plan = ProgramPlanView::from((programs, ordinals[0]))
+        .0
+        .expect("recorded program metadata");
     let mut emit_nodes = Vec::new();
     for (index, &ord) in ordinals.iter().enumerate() {
         assert!(std::ptr::eq(
             first_plan,
-            ProgramPlanView::from((programs, ord)).0
+            ProgramPlanView::from((programs, ord))
+                .0
+                .expect("recorded program metadata")
         ));
-        let em = ProgramEmitView::from((programs, ord)).0;
+        let em = ProgramEmitView::from((programs, ord))
+            .0
+            .expect("recorded program metadata");
         let emit_node = PlanNodeId::from(u32::try_from(usize::from(em.step)).unwrap_or(u32::MAX));
         let shape = PreparedNode::from((first_plan, emit_node)).shape;
         let columns = shape
@@ -840,8 +875,7 @@ fn simple_rule_source<'a>(
     }
 }
 
-#[test]
-fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule() {
+fn shared_load([r_file, r_proj, r_split]: [RuleOrdinal; 3]) -> LoadedRules {
     let catalog = build_catalog(&[]);
     let hosted_decls = caller_allowlist();
     let texts = [
@@ -851,7 +885,6 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
     ]
     .map(|src| RuleText::Written(QueryText::from(src.to_owned())));
     let ids = ["file-local", "project-only", "split-cross-file"].map(cases::rule_id);
-    let [r_file, r_proj, r_split] = [0_u32, 1, 2].map(RuleOrdinal::from);
     let sources = [
         simple_rule_source(&ids[0], RuleRole::Emits, &texts[0], &[], r_file),
         simple_rule_source(&ids[1], RuleRole::Emits, &texts[1], &[], r_proj),
@@ -870,23 +903,43 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
     assert!(loaded.refused.is_empty(), "refused: {:?}", loaded.refused);
     assert_eq!(recorded_prepare_nodes(&kit).0, 1);
 
-    let shared_plan = ProgramPlanView::from((&loaded.programs, r_file)).0;
-    let project_plan = ProgramPlanView::from((&loaded.programs, r_proj)).0;
+    loaded
+}
+
+#[test]
+fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule() {
+    let [r_file, r_proj, r_split] = [0_u32, 1, 2].map(RuleOrdinal::from);
+    let loaded = shared_load([r_file, r_proj, r_split]);
+    let shared_plan = ProgramPlanView::from((&loaded.programs, r_file))
+        .0
+        .expect("recorded program metadata");
+    let project_plan = ProgramPlanView::from((&loaded.programs, r_proj))
+        .0
+        .expect("recorded program metadata");
     assert!(std::ptr::eq(shared_plan, project_plan));
     assert!(std::ptr::eq(
         shared_plan,
-        ProgramPlanView::from((&loaded.programs, r_split)).0
+        ProgramPlanView::from((&loaded.programs, r_split))
+            .0
+            .expect("recorded program metadata")
     ));
 
     assert!(matches!(
-        ProgramCutView::from((&loaded.programs, r_file)).0,
+        ProgramCutView::from((&loaded.programs, r_file))
+            .0
+            .expect("recorded program metadata"),
         RuleCut::FileLocal
     ));
     assert!(matches!(
-        ProgramCutView::from((&loaded.programs, r_proj)).0,
+        ProgramCutView::from((&loaded.programs, r_proj))
+            .0
+            .expect("recorded program metadata"),
         RuleCut::ProjectOnly
     ));
-    let RuleCut::Split(split_cut) = ProgramCutView::from((&loaded.programs, r_split)).0 else {
+    let RuleCut::Split(split_cut) = ProgramCutView::from((&loaded.programs, r_split))
+        .0
+        .expect("recorded program metadata")
+    else {
         panic!("expected split rule to keep RuleCut::Split");
     };
     assert_ne!(split_cut.crossing.as_slice(), []);
@@ -901,6 +954,7 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
     let base_names = |ord| {
         let mut names: Vec<&str> = ProgramBasesView::from((&loaded.programs, ord))
             .0
+            .expect("recorded program metadata")
             .iter()
             .map(|entry| entry.name.as_ref())
             .collect();
@@ -911,15 +965,28 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
     assert_eq!(base_names(r_proj), vec!["manifest-diagnostic"]);
     assert_eq!(base_names(r_split), vec!["function", "package-dependency"]);
     assert_eq!(
-        ProgramHostedView::from((&loaded.programs, r_file)).0,
+        ProgramHostedView::from((&loaded.programs, r_file))
+            .0
+            .expect("recorded program metadata"),
         &[HostedNumber::from(0_u32)]
     );
-    assert_eq!(ProgramHostedView::from((&loaded.programs, r_proj)).0, &[]);
-    assert_eq!(ProgramHostedView::from((&loaded.programs, r_split)).0, &[]);
+    assert_eq!(
+        ProgramHostedView::from((&loaded.programs, r_proj))
+            .0
+            .expect("recorded program metadata"),
+        &[]
+    );
+    assert_eq!(
+        ProgramHostedView::from((&loaded.programs, r_split))
+            .0
+            .expect("recorded program metadata"),
+        &[]
+    );
 
     assert_eq!(
         ProgramCoverageView::from((&loaded.programs, r_file, BindingSlice::Ordinary))
             .0
+            .expect("recorded program metadata")
             .reads
             .as_ref(),
         &[RelationName::from("function".to_owned())]
@@ -927,6 +994,7 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
     assert_eq!(
         ProgramCoverageView::from((&loaded.programs, r_proj, BindingSlice::Ordinary))
             .0
+            .expect("recorded program metadata")
             .reads
             .as_ref(),
         &[RelationName::from("manifest-diagnostic".to_owned())]
@@ -934,6 +1002,7 @@ fn shared_prepared_program_keeps_bases_hosted_coverage_and_cut_strictly_per_rule
     assert_eq!(
         ProgramCoverageView::from((&loaded.programs, r_split, BindingSlice::Ordinary))
             .0
+            .expect("recorded program metadata")
             .reads
             .as_ref(),
         &[
@@ -990,13 +1059,19 @@ fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules(
     assert!(loaded.refused.is_empty(), "refused: {:?}", loaded.refused);
     assert_eq!(recorded_prepare_nodes(&kit).0, 1);
 
-    let shared_plan = ProgramPlanView::from((&loaded.programs, r_cons)).0;
+    let shared_plan = ProgramPlanView::from((&loaded.programs, r_cons))
+        .0
+        .expect("recorded program metadata");
     assert!(std::ptr::eq(
         shared_plan,
-        ProgramPlanView::from((&loaded.programs, r_split)).0
+        ProgramPlanView::from((&loaded.programs, r_split))
+            .0
+            .expect("recorded program metadata")
     ));
 
-    let cons_emit = ProgramEmitView::from((&loaded.programs, r_cons)).0;
+    let cons_emit = ProgramEmitView::from((&loaded.programs, r_cons))
+        .0
+        .expect("recorded program metadata");
     let cons_node =
         PlanNodeId::from(u32::try_from(usize::from(cons_emit.step)).unwrap_or(u32::MAX));
     assert_eq!(
@@ -1007,10 +1082,15 @@ fn shared_prepared_program_preserves_observed_producer_consumer_and_split_rules(
         2
     );
     assert!(matches!(
-        ProgramCutView::from((&loaded.programs, r_cons)).0,
+        ProgramCutView::from((&loaded.programs, r_cons))
+            .0
+            .expect("recorded program metadata"),
         RuleCut::FileLocal
     ));
-    let RuleCut::Split(split_cut) = ProgramCutView::from((&loaded.programs, r_split)).0 else {
+    let RuleCut::Split(split_cut) = ProgramCutView::from((&loaded.programs, r_split))
+        .0
+        .expect("recorded program metadata")
+    else {
         panic!("expected split peer to keep RuleCut::Split");
     };
     assert_ne!(split_cut.crossing.as_slice(), []);

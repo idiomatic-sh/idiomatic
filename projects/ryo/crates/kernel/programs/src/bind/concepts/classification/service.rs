@@ -786,7 +786,8 @@ impl<C: Catalog + Send + Sync, I: Instruments, D: Intern> ClassificationServiceP
                 }
 
                 ClassifiedBindings {
-                    accum,
+                    merge_plan: accum.merge_plan,
+                    inputs: accum.inputs,
                     slots,
                     attempts,
                     merge_rules,

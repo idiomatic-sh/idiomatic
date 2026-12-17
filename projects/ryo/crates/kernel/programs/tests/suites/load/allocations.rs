@@ -36,7 +36,9 @@ fn measure_load(service: &impl LoadServicePort) -> u64 {
             output.refused[0].refusal,
             RuleRefusal::Plan(PlanError::MissingEmit)
         ));
-        let plan = ProgramPlanView::from((&output.programs, 0_u32.into())).0;
+        let plan = ProgramPlanView::from((&output.programs, 0_u32.into()))
+            .0
+            .expect("recorded program metadata");
         assert_eq!(usize::from(PreparedOverview::from(plan).node_count), 1);
         assert!(matches!(
             PreparedNode::from((plan, PlanNodeId::from(0_u32))).call,

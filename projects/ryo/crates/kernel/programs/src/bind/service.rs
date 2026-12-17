@@ -20,11 +20,12 @@ use crate::bind::concepts::binding_merge::types::GivenOverlap;
 use crate::bind::concepts::binding_merge::types::GraphReuse;
 use crate::bind::concepts::binding_merge::types::PublishedReads;
 use crate::bind::concepts::binding_merge::types::{
-    MergedBuild, PublishedEntry, SeedMatch, SliceCacheHit, SlicePlanEligibility, SliceWorkers,
+    MergedBuild, PublishedEntry, SliceCacheHit, SlicePlanEligibility, SliceWorkers,
 };
 use crate::bind::concepts::classification::interface::ClassificationServicePort;
 use crate::bind::concepts::classification::types::ClassifiedBindings;
 use crate::bind::concepts::classification::types::MergeSource;
+use crate::load::errors::RuleRefusal;
 use crate::load::types::CompactCatalog;
 use crate::load::types::PlanLookup;
 use crate::load::types::Programs;
@@ -51,8 +52,8 @@ use ryo_plan::lower::types::{BindingNodes, BindingSlice};
 use ryo_plan::partition::types::RuleSlice;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::types::BodyMatch;
 use ryo_symbols::lookup::types::TextCount;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::types::CellWord;
 use ryo_table::table::types::Count;
 use std::collections::BTreeMap;
@@ -154,16 +155,12 @@ impl<
         programs: &Programs,
         compact: &CompactCatalog,
         merge_rules: &[WorkerRule],
-        words: &Dictionary,
     ) -> Option<MergedBuild> {
         if merge_rules.is_empty() {
             return None;
         }
         let shared: &SharedLoadedPlan = programs.as_ref().shared_build.as_ref()?;
         if usize::from(PreparedOverview::from(shared.plan.as_ref()).node_count) == 0_usize {
-            return None;
-        }
-        if words_match_seed(&programs.as_ref().symbols, words) != SeedMatch::Matches {
             return None;
         }
         if bindings_eligible_for_slice_plan(programs, shared, merge_rules)
@@ -258,7 +255,8 @@ impl<
     ) -> BoundPrograms {
         let bind_start = self.instruments.enter(ProgramsPoint::Bind.into());
         let ClassifiedBindings {
-            accum,
+            merge_plan,
+            inputs,
             slots,
             attempts,
             merge_rules,
@@ -268,15 +266,27 @@ impl<
             BindLanguage::Claimed(_) => request.kind_words,
             BindLanguage::Unclaimed => &[],
         };
-        let build = if let Some(reused) = try_reuse_shared_plan(programs, &merge_rules, words) {
+        // A loaded graph was prepared without language words and against this precise
+        // frozen dictionary. Matching endpoint spellings cannot prove seed identity.
+        let seed = &programs.as_ref().symbols;
+        let reusable = kind_words.is_empty()
+            && !merge_rules.is_empty()
+            && programs.as_ref().shared_build.is_some()
+            && (BodyMatch::from((seed, self.dictionaries.base(words))) == BodyMatch::Shared
+                || (TextCount::from(&*words) == TextCount::from(seed)
+                    && BodyMatch::from((seed, &self.dictionaries.share(words)))
+                        == BodyMatch::Shared));
+        let build = if reusable && let Some(reused) = try_reuse_shared_plan(programs, &merge_rules)
+        {
             reused
-        } else if let MergeSource::Catalog(compact) = accum.merge_plan
+        } else if reusable
+            && let MergeSource::Catalog(compact) = merge_plan
             && let Some(reused_slice) =
-                self.try_reuse_or_build_slice_plan(programs, compact, &merge_rules, words)
+                self.try_reuse_or_build_slice_plan(programs, compact, &merge_rules)
         {
             reused_slice
         } else {
-            match accum.merge_plan {
+            match merge_plan {
                 MergeSource::Catalog(compact) if !merge_rules.is_empty() => {
                     self.build_merged_program(compact, &merge_rules, kind_words, words)
                 }
@@ -309,7 +319,7 @@ impl<
             (Ok(plan), GraphReuse::Fresh | GraphReuse::Loaded(_)) => BoundPlan::Direct(plan),
             (Err(_), _) => BoundPlan::Direct(Arc::new(PreparedProgram::default())),
         };
-        let bound = bound_programs_shared(final_plan, build.nodes, accum.inputs, published);
+        let bound = bound_programs_shared(final_plan, build.nodes, inputs, published);
         self.instruments.leave(
             bind_start,
             &RowCounts::from((Count::from(request.bindings.len()), accepted_count)).0,
@@ -391,15 +401,22 @@ fn bound_programs_shared(
     })
 }
 
-/// Borrow the successful [`BoundRule`] recorded for a binding number.
-///
-/// # Panics
-///
-/// Panics if `binding` is unknown or was refused.
-fn bound_rule(bound_programs: &BoundPrograms, binding: BindingNumber) -> &BoundRule {
-    let state = bound_programs.as_ref();
-    let position = Index::index(&state.bound_index, &binding);
-    Index::index(&state.bound_rules, usize::from(*position))
+/// Keep the original refusal for failed bindings and distinguish an unknown binding.
+fn bound_rule(
+    programs: &BoundPrograms,
+    binding: BindingNumber,
+) -> Result<&BoundRule, &RuleRefusal> {
+    let state = programs.as_ref();
+    state
+        .bound_index
+        .get(&binding)
+        .and_then(|pos| state.bound_rules.get(usize::from(*pos)))
+        .ok_or_else(|| {
+            state
+                .refusals
+                .get(&binding)
+                .unwrap_or(&RuleRefusal::MissingRecord)
+        })
 }
 
 /// Looks up `fingerprint` in `entries`, pruning expired weak entries in place.
@@ -457,27 +474,6 @@ fn record_slice_cache(
         fingerprint,
         outcome,
     });
-}
-
-/// Checks in O(1) without mutating `words` whether `words` was seeded from `seed`.
-fn words_match_seed(seed: &FrozenDictionary, words: &Dictionary) -> SeedMatch {
-    let seed_count = u64::from(TextCount::from(seed));
-    if seed_count == 0_u64 {
-        return SeedMatch::Matches;
-    }
-    if u64::from(TextCount::from(words)) < seed_count {
-        return SeedMatch::Differs;
-    }
-    let Ok(last) = u32::try_from(seed_count - 1_u64) else {
-        return SeedMatch::Differs;
-    };
-    for raw in [0_u32, last] {
-        let id = TextId::from(raw);
-        if seed[id] != words[id] {
-            return SeedMatch::Differs;
-        }
-    }
-    SeedMatch::Matches
 }
 
 /// Reports whether `worker.given` overrides any base relation read by `worker.rule`.
@@ -597,19 +593,12 @@ fn build_slice_workers(
 
 /// Reuses `LoadService`'s shared `PreparedProgram` via `Arc::clone` when every surviving binding
 /// uses an ordinary unparameterized slice over a distinct load-admitted rule and shares the load dictionary.
-fn try_reuse_shared_plan(
-    programs: &Programs,
-    merge_rules: &[WorkerRule],
-    words: &Dictionary,
-) -> Option<MergedBuild> {
+fn try_reuse_shared_plan(programs: &Programs, merge_rules: &[WorkerRule]) -> Option<MergedBuild> {
     if merge_rules.is_empty() {
         return None;
     }
     let shared: &SharedLoadedPlan = programs.as_ref().shared_build.as_ref()?;
     if usize::from(PreparedOverview::from(shared.plan.as_ref()).node_count) == 0_usize {
-        return None;
-    }
-    if words_match_seed(&programs.as_ref().symbols, words) != SeedMatch::Matches {
         return None;
     }
     let mut seen_rules = HashSet::with_capacity(merge_rules.len());
@@ -658,28 +647,31 @@ impl<'a> From<&'a BoundPrograms> for BoundPlanView<'a> {
 }
 impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundCutView<'a> {
     fn from((programs, binding): (&'a BoundPrograms, BindingNumber)) -> Self {
-        Self(&bound_rule(programs, binding).cut)
+        Self(bound_rule(programs, binding).map(|record| &record.cut))
     }
 }
-impl<'a> From<(&'a BoundPrograms, BindingNumber, StepNumber)> for BoundNodeView {
+impl<'a> From<(&'a BoundPrograms, BindingNumber, StepNumber)> for BoundNodeView<'a> {
     fn from((programs, binding, step): (&'a BoundPrograms, BindingNumber, StepNumber)) -> Self {
-        Self(programs.as_ref().nodes[(binding, step)])
+        Self(bound_rule(programs, binding).and_then(|_| {
+            programs
+                .as_ref()
+                .nodes
+                .as_ref()
+                .get(&binding)
+                .and_then(|steps| steps.get(usize::from(step)))
+                .copied()
+                .ok_or(&RuleRefusal::MissingRecord)
+        }))
     }
 }
 impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundEmitView<'a> {
     fn from((programs, binding): (&'a BoundPrograms, BindingNumber)) -> Self {
-        Self(&bound_rule(programs, binding).emit)
+        Self(bound_rule(programs, binding).map(|record| &record.emit))
     }
 }
 impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundReadsView<'a> {
     fn from((programs, binding): (&'a BoundPrograms, BindingNumber)) -> Self {
-        let state = programs.as_ref();
-        if let Some(&position) = state.bound_index.get(&binding) {
-            return Self(Ok(
-                &Index::index(&state.bound_rules, usize::from(position)).reads
-            ));
-        }
-        Self(Err(Index::index(&state.refusals, &binding)))
+        Self(bound_rule(programs, binding).map(|record| &record.reads))
     }
 }
 impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundGateReadsView<'a> {
@@ -706,7 +698,10 @@ impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundGateReadsView<'a> {
                 tail_tree: &[],
             }));
         }
-        Self(Err(Index::index(&state.refusals, &binding)))
+        Self(Err(state
+            .refusals
+            .get(&binding)
+            .unwrap_or(&RuleRefusal::MissingRecord)))
     }
 }
 impl<'a> From<(&'a BoundPrograms, RelationInput)> for BoundInputView {
@@ -723,7 +718,7 @@ impl<'a> From<(&'a BoundPrograms, RelationInput)> for BoundInputView {
 }
 impl<'a> From<(&'a BoundPrograms, BindingNumber)> for BoundCrossingsView<'a> {
     fn from((programs, binding): (&'a BoundPrograms, BindingNumber)) -> Self {
-        Self(&bound_rule(programs, binding).crossings)
+        Self(bound_rule(programs, binding).map(|record| record.crossings.as_ref()))
     }
 }
 impl<'a> From<(&'a BoundPrograms, RuleOrdinal)> for BoundBindingsView<'a> {

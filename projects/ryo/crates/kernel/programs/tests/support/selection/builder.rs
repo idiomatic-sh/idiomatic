@@ -10,6 +10,7 @@ use ryo_programs::bind::concepts::classification;
 use ryo_programs::bind::interface::BindServicePort;
 use ryo_programs::load;
 use ryo_programs::load::concepts::admission;
+use ryo_programs::load::concepts::admission::interface::AdmissionServicePort;
 use ryo_programs::load::concepts::assembly;
 use ryo_programs::load::concepts::catalog_parse;
 use ryo_programs::load::interface::LoadServicePort;
@@ -96,6 +97,23 @@ where
     D: InternServicePort<Instruments = I>,
     I: Instruments,
 {
+    load_with(admission::factory::new, inputs)
+}
+/// Construct the same graph with an explicit admission policy for stage verification.
+pub(crate) fn load_with<A, R, L, P, V, C, D, I>(
+    select: impl FnOnce(C, I) -> A,
+    inputs: LoadParts<R, L, P, V, C, D, I>,
+) -> impl SelectionServicePort<Output: LoadServicePort>
+where
+    A: AdmissionServicePort,
+    R: ParseServicePort,
+    L: LowerServicePort,
+    P: Prepare + Send,
+    V: Terms + Send + Sync,
+    C: Catalog + Send + Sync,
+    D: InternServicePort<Instruments = I>,
+    I: Instruments,
+{
     let kit = inputs.instruments.clone();
     ryo_programs::factory::new(kit, move || {
         let LoadParts {
@@ -108,7 +126,7 @@ where
             instruments,
         } = inputs;
         let parser = catalog_parse::factory::new(parse, instruments.clone());
-        let admission = admission::factory::new(catalog, instruments.clone());
+        let admission = select(catalog, instruments.clone());
         let assembly = assembly::factory::new(
             lower,
             ryo_operators::prepare::concepts::logical_program::factory::new(instruments.clone()),

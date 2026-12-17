@@ -266,26 +266,22 @@ pub struct BoundPlanView<'a>(pub &'a PreparedProgram);
 
 /// Effective cut for this binding, used by screen to choose roots.
 ///
-/// # Panics
-///
-/// Panics if `binding` is unknown or was refused.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `binding` is unknown or was refused.
 #[must_use = "Inspect the bound cut returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct BoundCutView<'a>(pub &'a RuleCut);
+pub struct BoundCutView<'a>(pub Result<&'a RuleCut, &'a RuleRefusal>);
 
 /// Maps a step of the original rule through its actual binding.
 #[must_use = "Inspect the bound node returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct BoundNodeView(pub PlanNodeId);
+pub struct BoundNodeView<'a>(pub Result<PlanNodeId, &'a RuleRefusal>);
 
 /// Lends a successful binding's output.
 ///
-/// # Panics
-///
-/// Panics if `binding` is unknown or was refused.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `binding` is unknown or was refused.
 #[must_use = "Inspect the bound emit returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct BoundEmitView<'a>(pub &'a BoundEmit);
+pub struct BoundEmitView<'a>(pub Result<&'a BoundEmit, &'a RuleRefusal>);
 
 /// Lends the binding's selected file reads or its retained refusal.
 ///
@@ -293,9 +289,7 @@ pub struct BoundEmitView<'a>(pub &'a BoundEmit);
 ///
 /// Returns the retained [`RuleRefusal`] when this binding was refused at load or bind time.
 ///
-/// # Panics
-///
-/// Panics if `binding` was not part of `bound_programs`.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `binding` was not part of `bound_programs`.
 #[must_use = "Inspect the bound reads returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
 pub struct BoundReadsView<'a>(pub Result<&'a RuleReads, &'a RuleRefusal>);
@@ -306,9 +300,7 @@ pub struct BoundReadsView<'a>(pub Result<&'a RuleReads, &'a RuleRefusal>);
 ///
 /// Returns the retained [`RuleRefusal`] when this binding was refused at load or bind time.
 ///
-/// # Panics
-///
-/// Panics if `binding` was not part of `bound_programs`.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `binding` was not part of `bound_programs`.
 #[must_use = "Inspect the bound gate reads returned by this lookup."]
 #[derive(Debug)]
 pub struct BoundGateReadsView<'a>(pub Result<GateReads<'a>, &'a RuleRefusal>);
@@ -320,12 +312,10 @@ pub struct BoundInputView(pub InputSource);
 
 /// Lends the key filters for the binding's crossings.
 ///
-/// # Panics
-///
-/// Panics if `binding` is unknown or was refused.
+/// Returns the retained refusal or [`RuleRefusal::MissingRecord`] if `binding` is unknown or was refused.
 #[must_use = "Inspect the bound crossings returned by this lookup."]
 #[derive(Clone, Copy, Debug)]
-pub struct BoundCrossingsView<'a>(pub &'a [BoundCrossing]);
+pub struct BoundCrossingsView<'a>(pub Result<&'a [BoundCrossing], &'a RuleRefusal>);
 
 /// Lists successful bindings of this load ordinal in call order.
 #[must_use = "Inspect the bound bindings returned by this lookup."]

@@ -1,7 +1,6 @@
 //! Compose the grammar and semantic checks with the caller-selected recorder.
 
 use instrumentation::Instruments;
-use instrumentation::Off;
 use ryo_operators::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use ryo_operators::compare::interface::CompareServicePort;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
@@ -16,11 +15,11 @@ use ryo_plan::expansion::interface::ExpansionServicePort;
 use ryo_plan::kind_check::interface::KindCheckServicePort;
 use ryo_plan::lower::concepts as low;
 use ryo_plan::lower::concepts::canonical::interface::CanonicalServicePort;
-use ryo_plan::lower::concepts::intern::interface::InternServicePort;
 use ryo_plan::lower::concepts::judge::interface::JudgeServicePort;
 use ryo_plan::lower::concepts::merge::interface::MergePasses;
 use ryo_plan::lower::concepts::merge::interface::MergeServicePort;
 use ryo_plan::lower::concepts::split::interface::SplitServicePort;
+use ryo_plan::lower::concepts::step_intern::interface::StepInternServicePort;
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::interface::LowerStages;
 use ryo_plan::lower::types::LowerParts;
@@ -344,9 +343,9 @@ pub(crate) fn merge(
     low::merge::factory::new(
         ex::state::factory::new(kit.clone()),
         MergePasses {
-            bases: low::bases::factory::new(catalog, kit.clone()),
+            bases: low::projection_bases::factory::new(catalog, kit.clone()),
             widening: low::cse::factory::new(kit.clone(), normalization.clone()),
-            interner: low::intern::factory::new(kit.clone(), normalization),
+            interner: low::step_intern::factory::new(kit.clone(), normalization),
             projections: low::unfold::factory::new(kit.clone(), projections),
             split: split(kit.clone()),
         },
@@ -363,14 +362,14 @@ pub(crate) fn stages(
     impl PushdownServicePort,
     impl SplitServicePort + Send + Sync,
     impl JudgeServicePort + Send + Sync,
-    impl InternServicePort + Send + Sync,
+    impl StepInternServicePort + Send + Sync,
     impl LogicalProgramServicePort + Send + Sync,
 > {
     LowerStages {
         cut_filters: pushdown(kit.clone()),
         reachability: split(kit.clone()),
         query_packs: low::judge::factory::new(kit.clone()),
-        interner: low::intern::factory::new(kit.clone(), normalization),
+        interner: low::step_intern::factory::new(kit.clone(), normalization),
         programs: ryo_operators::prepare::concepts::logical_program::factory::new(kit),
     }
 }
@@ -394,8 +393,12 @@ where
 {
     LowerParts {
         merge,
-        expand: expansion(relations(Off), operators(Off), kit.clone()),
-        kind_check: ryo_plan::kind_check::factory::new(relations(Off), compare(Off), kit.clone()),
+        expand: expansion(relations(kit.clone()), operators(kit.clone()), kit.clone()),
+        kind_check: ryo_plan::kind_check::factory::new(
+            relations(kit.clone()),
+            compare(kit.clone()),
+            kit.clone(),
+        ),
         typing: typing(relations(kit.clone()), sessions(kit)),
         passes,
         partition,
@@ -409,8 +412,8 @@ pub(crate) fn lower_with(
     partition: impl PartitionServicePort,
 ) -> impl LowerServicePort {
     let merge = merge(
-        relations(Off),
-        operators(Off),
+        relations(kit.clone()),
+        operators(kit.clone()),
         kit.clone(),
         normalization.clone(),
     );

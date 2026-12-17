@@ -124,13 +124,13 @@ fn injected_components_receive_every_attempt() {
     let parse = Traced {
         events,
         inner: catalog_parse::factory::new(
-            ryo_ryoql::factory::new(crate::graph::reader(Off), kit.clone()),
+            ryo_ryoql::factory::new(crate::graph::reader(kit.clone()), kit.clone()),
             kit.clone(),
         ),
     };
     let admission = Traced {
         events,
-        inner: admission::factory::new(crate::graph::relations(Off), kit.clone()),
+        inner: admission::factory::new(crate::graph::relations(kit.clone()), kit.clone()),
     };
     let assembly = Traced {
         events,
@@ -141,7 +141,7 @@ fn injected_components_receive_every_attempt() {
                 MockPrepare::default(),
                 crate::composition::symbols(kit.clone()),
             ),
-            crate::graph::terms(Off),
+            crate::graph::terms(kit.clone()),
             crate::composition::symbols(kit.clone()),
             admission,
             kit.clone(),

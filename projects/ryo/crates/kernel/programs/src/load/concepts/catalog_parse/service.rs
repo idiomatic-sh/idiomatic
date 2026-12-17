@@ -18,7 +18,6 @@ use ryo_plan::lower::types::PackPrograms;
 use ryo_plan::lower::types::PackRule;
 use ryo_plan::lower::types::RuleContext;
 use ryo_ryoql::parse::interface::ParseServicePort;
-use ryo_ryoql::parse::types::ParsedModules;
 use ryo_ryoql::parse::types::RuleProgram;
 use ryo_ryoql::parse::types::RuleText;
 use ryo_ryoql::parse::types::UnreadFragment;
@@ -27,7 +26,9 @@ use ryo_ryoql::query_tokens::types::QuerySourceId;
 use ryo_ryoql::query_tokens::types::QueryView;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
 use ryo_table::table::types::Count;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 
 /// Whether a rule's source text carries a non-blank query body.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,14 +37,6 @@ enum RuleTextState {
     Blank,
     /// Non-empty written query text.
     Written,
-}
-
-/// Non-blank rules extracted from one pack ready for a single batched `ParseServicePort::rules` call.
-struct RulesToParse<'a> {
-    /// Source descriptors in request order.
-    rules: Vec<&'a RuleSource<'a>>,
-    /// Borrowed texts matching `rules` one-for-one.
-    texts: Vec<&'a RuleText>,
 }
 
 /// Check whether a rule's source text is missing or blank.
@@ -73,7 +66,11 @@ fn rule_context(source: &RuleSource<'_>) -> RuleContext {
         .iter()
         .map(|parameter| (parameter.name.clone(), parameter.value.clone()))
         .collect();
-    let _previous = parameters.insert(source.rule.clone(), bound);
+    // Missing parameters are represented by an empty context. Avoid duplicating the id
+    // and allocating a tree node for a rule with no arguments.
+    if !bound.is_empty() {
+        let _previous = parameters.insert(source.rule.clone(), bound);
+    }
     RuleContext {
         parameters,
         tables: source.tables.to_vec(),
@@ -82,17 +79,33 @@ fn rule_context(source: &RuleSource<'_>) -> RuleContext {
 }
 
 /// Build a [`PackRule`] from a rule source and its parsed or unread program.
-fn pack_rule(source: &RuleSource<'_>, program: RuleProgram) -> PackRule {
-    let rule_text = source.rule.to_string();
-    let source_id = QuerySourceId::from(QueryView::from(rule_text.as_str()));
-    PackRule {
-        rule: source.rule.clone(),
-        source: source_id,
-        program,
-        role: source.role,
-        ordinal: source.ordinal,
-        context: rule_context(source),
+fn rule_builder() -> impl FnMut(&RuleSource<'_>, RuleProgram) -> PackRule {
+    // RuleId provides Display. Reuse the formatting allocation across the pack.
+    let mut rule_text = String::new();
+    move |source, program| {
+        rule_text.clear();
+        assert!(
+            write!(rule_text, "{}", source.rule).is_ok(),
+            "format rule identifier"
+        );
+        let source_id = QuerySourceId::from(QueryView::from(rule_text.as_str()));
+        PackRule {
+            rule: source.rule.clone(),
+            source: source_id,
+            program,
+            role: source.role,
+            ordinal: source.ordinal,
+            context: rule_context(source),
+        }
     }
+}
+
+/// Lazily index observed sources only after a missing or unread query.
+struct ProducerIndex<'a> {
+    /// Packs in this load.
+    request: &'a LoadRequest<'a>,
+    /// Ordinals required by consumers, computed at most once.
+    ordinals: OnceCell<HashSet<RuleOrdinal>>,
 }
 
 /// Collect ordinals referenced as observation producers anywhere in the load.
@@ -113,18 +126,22 @@ fn observed_producers(request: &LoadRequest<'_>) -> HashSet<RuleOrdinal> {
 /// Separate blank rules (pre-refused immediately) from non-blank rules requiring parsing.
 fn partition_pack_rules<'a>(
     rules: &'a [RuleSource<'a>],
-    producers: &HashSet<RuleOrdinal>,
+    producers: &ProducerIndex<'_>,
     target: &mut PackPrograms,
     pre_refused: &mut HashMap<RuleOrdinal, RuleRefusal>,
-) -> RulesToParse<'a> {
-    let mut to_parse_rules = Vec::new();
+) -> Vec<&'a RuleText> {
+    let mut pack_rule = rule_builder();
     let mut to_parse_texts = Vec::new();
     for rule in rules {
         match classify_rule_text(rule.text) {
             RuleTextState::Blank => {
                 let refusal = unread_refusal(WrittenText::from(MISSING_QUERY_MESSAGE.to_owned()));
                 let _prev = pre_refused.insert(rule.ordinal, refusal);
-                if producers.contains(&rule.ordinal) {
+                if producers
+                    .ordinals
+                    .get_or_init(|| observed_producers(producers.request))
+                    .contains(&rule.ordinal)
+                {
                     target.rules.push(pack_rule(
                         rule,
                         RuleProgram::Unread(UnreadQuery::from(MISSING_QUERY_MESSAGE.to_owned())),
@@ -132,28 +149,28 @@ fn partition_pack_rules<'a>(
                 }
             }
             RuleTextState::Written => {
-                to_parse_rules.push(rule);
                 to_parse_texts.push(rule.text);
             }
         }
     }
-    RulesToParse {
-        rules: to_parse_rules,
-        texts: to_parse_texts,
-    }
+    to_parse_texts
 }
 
 /// Record parsed and unread rule programs returned by `ParseServicePort::rules` into `target` and `pre_refused`.
 fn record_parsed_rules(
-    rules: &[&RuleSource<'_>],
+    rules: &[RuleSource<'_>],
     programs: Vec<RuleProgram>,
-    producers: &HashSet<RuleOrdinal>,
+    producers: &ProducerIndex<'_>,
     target: &mut PackPrograms,
     pre_refused: &mut HashMap<RuleOrdinal, RuleRefusal>,
 ) -> Count {
+    let mut pack_rule = rule_builder();
     let mut parsed_count = 0_usize;
     let mut iter = programs.into_iter();
-    for &rule in rules {
+    for rule in rules
+        .iter()
+        .filter(|rule| classify_rule_text(rule.text) == RuleTextState::Written)
+    {
         let program = iter.next().unwrap_or_else(|| {
             RuleProgram::Unread(UnreadQuery::from(MISSING_QUERY_MESSAGE.to_owned()))
         });
@@ -167,7 +184,11 @@ fn record_parsed_rules(
             RuleProgram::Unread(unread) => {
                 let message = WrittenText::from(String::from(unread.clone()));
                 let _prev = pre_refused.insert(rule.ordinal, unread_refusal(message));
-                if producers.contains(&rule.ordinal) {
+                if producers
+                    .ordinals
+                    .get_or_init(|| observed_producers(producers.request))
+                    .contains(&rule.ordinal)
+                {
                     target
                         .rules
                         .push(pack_rule(rule, RuleProgram::Unread(unread)));
@@ -196,12 +217,15 @@ impl<P: ParseServicePort, I: Instruments> CatalogParseServicePort for CatalogPar
     /// Parse each distinct catalog once and each non-blank rule once, grouping by compatible catalog.
     fn parse_packs(&self, request: &LoadRequest<'_>) -> ParsedLoad {
         let start = self.instruments.enter(ProgramsPoint::LoadParse.into());
-        let producers = observed_producers(request);
+        // Only unread rules need to look up observation producers.
+        let producers = ProducerIndex {
+            request,
+            ordinals: OnceCell::new(),
+        };
         let mut order = Vec::new();
         let mut pre_refused: HashMap<RuleOrdinal, RuleRefusal> = HashMap::new();
-        let mut catalog_cache: HashMap<&QueryModuleCatalog, Result<ParsedModules, UnreadFragment>> =
+        let mut positions: HashMap<&QueryModuleCatalog, Result<Count, UnreadFragment>> =
             HashMap::new();
-        let mut catalog_positions: HashMap<&QueryModuleCatalog, Count> = HashMap::new();
         let mut packs: Vec<PackPrograms> = Vec::new();
         let mut parsed_count = 0_usize;
 
@@ -215,15 +239,20 @@ impl<P: ParseServicePort, I: Instruments> CatalogParseServicePort for CatalogPar
             if pack.rules.is_empty() {
                 continue;
             }
-            let fragments = if let Some(cached) = catalog_cache.get(pack.modules) {
-                cached.clone()
-            } else {
-                let parsed = self.parse.modules(pack.modules);
-                let _prev = catalog_cache.insert(pack.modules, parsed.clone());
-                parsed
-            };
-            let parsed_modules = match fragments {
-                Ok(modules) => modules,
+            // Each parsed catalog lives in its final pack. Subsequent uses need only the
+            // position, including when there are no readable rules in the first batch.
+            let position = positions.entry(pack.modules).or_insert_with(|| {
+                self.parse.modules(pack.modules).map(|fragments| {
+                    let index = Count::from(packs.len());
+                    packs.push(PackPrograms {
+                        rules: Vec::new(),
+                        fragments,
+                    });
+                    index
+                })
+            });
+            let pack_index = match position {
+                Ok(index) => *index,
                 Err(unread) => {
                     for rule in pack.rules {
                         let _prev =
@@ -232,24 +261,13 @@ impl<P: ParseServicePort, I: Instruments> CatalogParseServicePort for CatalogPar
                     continue;
                 }
             };
-            let pack_index = if let Some(existing) = catalog_positions.get(pack.modules).copied() {
-                existing
-            } else {
-                let index = Count::from(packs.len());
-                packs.push(PackPrograms {
-                    rules: Vec::new(),
-                    fragments: parsed_modules,
-                });
-                let _prev = catalog_positions.insert(pack.modules, index);
-                index
-            };
             if let Some(target) = packs.get_mut(usize::from(pack_index)) {
                 let to_parse =
                     partition_pack_rules(pack.rules, &producers, target, &mut pre_refused);
-                if !to_parse.texts.is_empty() {
-                    let parsed_programs = self.parse.rules(&to_parse.texts);
+                if !to_parse.is_empty() {
+                    let parsed_programs = self.parse.rules(&to_parse);
                     let added = record_parsed_rules(
-                        &to_parse.rules,
+                        pack.rules,
                         parsed_programs,
                         &producers,
                         target,

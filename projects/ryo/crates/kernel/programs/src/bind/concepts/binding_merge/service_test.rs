@@ -9,6 +9,7 @@ use crate::bind::types::BoundCutView;
 use crate::bind::types::BoundEmitView;
 use crate::bind::types::BoundNodeView;
 use crate::bind::types::BoundReadsView;
+use crate::load::types::Programs;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 
@@ -156,9 +157,7 @@ fn filesystem_relations_have_engine_supply() {
     );
 }
 
-#[test]
-fn crossings_equal_tip() {
-    let [ord0, ord1] = [0_u32, 1].map(RuleOrdinal::from);
+fn crossing_programs(ord0: RuleOrdinal, ord1: RuleOrdinal) -> Programs {
     let cut0 = single_crossing_cut(
         0,
         vec![
@@ -184,7 +183,13 @@ fn crossings_equal_tip() {
     r0.cut = cut0;
     let mut r1 = cases::local_rule(ord1, vec![OperatorCall::Base(input)], 0);
     r1.cut = cut1;
-    let loaded = lower_fixture::build_programs(vec![catalog_rel(Relation::Function)], vec![r0, r1]);
+    lower_fixture::build_programs(vec![catalog_rel(Relation::Function)], vec![r0, r1])
+}
+
+#[test]
+fn crossings_equal_tip() {
+    let [ord0, ord1] = [0_u32, 1].map(RuleOrdinal::from);
+    let loaded = crossing_programs(ord0, ord1);
     let [b0, b1] = [0_usize, 1].map(|i| BindingNumber(Count::from(i)));
     let lang = cases::sample_language();
     let workers = [
@@ -238,25 +243,40 @@ fn crossings_equal_tip() {
             },
         ]),
     }];
-    assert_eq!(BoundCrossingsView::from((&bound, b0)).0, expected);
     assert_eq!(
-        BoundCrossingsView::from((&bound, b0)).0[0].keys[0].word,
+        BoundCrossingsView::from((&bound, b0))
+            .0
+            .expect("recorded program metadata"),
+        expected
+    );
+    assert_eq!(
+        BoundCrossingsView::from((&bound, b0))
+            .0
+            .expect("recorded program metadata")[0]
+            .keys[0]
+            .word,
         alpha_id
     );
     assert_eq!(
-        BoundCrossingsView::from((&bound, b0)).0[0].keys[1].word,
+        BoundCrossingsView::from((&bound, b0))
+            .0
+            .expect("recorded program metadata")[0]
+            .keys[1]
+            .word,
         beta_id
     );
     assert_eq!(
-        BoundCrossingsView::from((&bound, b1)).0[0].keys[0].word,
+        BoundCrossingsView::from((&bound, b1))
+            .0
+            .expect("recorded program metadata")[0]
+            .keys[0]
+            .word,
         alpha_id
     );
 }
 
-#[test]
-fn a_failed_prepare_refuses_the_binding() {
-    let [ord_bad, ord_miss, ord_ok] = [0_u32, 1, 2].map(RuleOrdinal::from);
-    let loaded = lower_fixture::load_plan(
+fn partial_programs(ord_bad: RuleOrdinal, ord_miss: RuleOrdinal, ord_ok: RuleOrdinal) -> Programs {
+    lower_fixture::load_plan(
         cases::make_plan(
             vec![
                 catalog_rel(Relation::Function),
@@ -282,7 +302,13 @@ fn a_failed_prepare_refuses_the_binding() {
         &[ord_bad, ord_miss, ord_ok],
         &[],
     )
-    .programs;
+    .programs
+}
+
+#[test]
+fn a_failed_prepare_refuses_the_binding() {
+    let [ord_bad, ord_miss, ord_ok] = [0_u32, 1, 2].map(RuleOrdinal::from);
+    let loaded = partial_programs(ord_bad, ord_miss, ord_ok);
     let [b_bad, b_miss, b_a0, b_a1] = [0_usize, 1, 2, 3].map(|i| BindingNumber(Count::from(i)));
     let workers = [
         cases::ordinary_worker(ord_bad, b_bad),
@@ -343,10 +369,18 @@ fn a_failed_prepare_refuses_the_binding() {
         .unwrap_or_else(|err| panic!("{err}"));
     assert_eq!(ok_reads.filled[0].relation, Relation::Function);
     assert_eq!(
-        BoundEmitView::from((&bound_partial, b_a0)).0.node,
+        BoundEmitView::from((&bound_partial, b_a0))
+            .0
+            .expect("recorded program metadata")
+            .node,
         PlanNodeId::from(0_u32)
     );
-    assert_eq!(BoundCrossingsView::from((&bound_partial, b_a0)).0, []);
+    assert_eq!(
+        BoundCrossingsView::from((&bound_partial, b_a0))
+            .0
+            .expect("recorded program metadata"),
+        []
+    );
     assert!(matches!(
         BoundReadsView::from((&bound_partial, b_a1)).0,
         Err(RuleRefusal::Operator(_))
@@ -399,9 +433,7 @@ fn compact_planned_rule_slice_phases() {
     );
 }
 
-#[test]
-fn bound_plan_shares_equal_steps() {
-    let ord = RuleOrdinal::from(0_u32);
+fn sliced_programs(ord: RuleOrdinal) -> Programs {
     let split_cut = single_crossing_cut(
         0,
         vec![CrossingKey {
@@ -421,13 +453,19 @@ fn bound_plan_shares_equal_steps() {
         slice: file_slice,
         scopes: vec![StepScope::PerFile, StepScope::CrossFile],
     };
-    let loaded = lower_fixture::build_programs(
+    lower_fixture::build_programs(
         vec![
             catalog_rel(Relation::Function),
             catalog_rel(Relation::PackageDependency),
         ],
         vec![planned],
-    );
+    )
+}
+
+#[test]
+fn bound_plan_shares_equal_steps() {
+    let ord = RuleOrdinal::from(0_u32);
+    let loaded = sliced_programs(ord);
     let lower = MockLower::empty(lower_fixture::real_lower());
     let [b_ord, b_lay] = [0_usize, 1].map(|idx| BindingNumber(Count::from(idx)));
     let lang = cases::sample_language();
@@ -464,24 +502,51 @@ fn bound_plan_shares_equal_steps() {
     let (s0, s1) = (StepNumber::from(0_usize), StepNumber::from(1_usize));
     assert_eq!(BoundBindingsView::from((&bound, ord)).0, &[b_ord, b_lay]);
     assert_eq!(
-        BoundNodeView::from((&bound, b_ord, s0)).0,
-        BoundNodeView::from((&bound, b_lay, s0)).0
+        BoundNodeView::from((&bound, b_ord, s0))
+            .0
+            .expect("recorded program metadata"),
+        BoundNodeView::from((&bound, b_lay, s0))
+            .0
+            .expect("recorded program metadata")
     );
     assert_ne!(
-        BoundNodeView::from((&bound, b_ord, s1)).0,
-        BoundNodeView::from((&bound, b_lay, s1)).0
+        BoundNodeView::from((&bound, b_ord, s1))
+            .0
+            .expect("recorded program metadata"),
+        BoundNodeView::from((&bound, b_lay, s1))
+            .0
+            .expect("recorded program metadata")
     );
     assert!(
-        matches!(BoundCutView::from((&bound, b_ord)).0, RuleCut::Split(_))
-            && !BoundCrossingsView::from((&bound, b_ord)).0.is_empty()
+        matches!(
+            BoundCutView::from((&bound, b_ord))
+                .0
+                .expect("recorded program metadata"),
+            RuleCut::Split(_)
+        ) && !BoundCrossingsView::from((&bound, b_ord))
+            .0
+            .expect("recorded program metadata")
+            .is_empty()
     );
     assert!(
-        matches!(BoundCutView::from((&bound, b_lay)).0, RuleCut::FileLocal)
-            && BoundCrossingsView::from((&bound, b_lay)).0.is_empty()
+        matches!(
+            BoundCutView::from((&bound, b_lay))
+                .0
+                .expect("recorded program metadata"),
+            RuleCut::FileLocal
+        ) && BoundCrossingsView::from((&bound, b_lay))
+            .0
+            .expect("recorded program metadata")
+            .is_empty()
     );
     assert_eq!(
-        BoundEmitView::from((&bound, b_lay)).0.node,
-        BoundNodeView::from((&bound, b_lay, s1)).0
+        BoundEmitView::from((&bound, b_lay))
+            .0
+            .expect("recorded program metadata")
+            .node,
+        BoundNodeView::from((&bound, b_lay, s1))
+            .0
+            .expect("recorded program metadata")
     );
     assert_eq!(
         cases::lock(&lower.trace().workers)[0][1].given[0].alias,

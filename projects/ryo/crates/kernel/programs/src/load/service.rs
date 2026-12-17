@@ -24,6 +24,8 @@ use super::types::{PlannedEntry, RowCounts, WorkerPlan};
 use crate::bind::constants::{BIND_POINT_NAME, BIND_RULE_POINT_NAME};
 use crate::load::concepts::assembly::interface::AssemblyServicePort;
 use crate::load::concepts::catalog_parse::interface::CatalogParseServicePort;
+use crate::load::errors::RuleRefusal;
+use crate::load::types::PlanOrigin;
 use instrumentation::{
     CountAmount, CountName, Instruments, MeasurementCount, OutcomeName, PointName,
 };
@@ -36,7 +38,6 @@ use ryo_plan::lower::types::PlannedRule;
 use ryo_plan::lower::types::WorkerRule;
 use ryo_table::table::types::Count;
 use std::collections::{BTreeMap, HashMap};
-use std::ops::Index;
 use std::sync::Arc;
 
 /// Load compatible packs in a single parse and assembly session.
@@ -233,6 +234,7 @@ impl From<ProgramParts> for Programs {
                     }
                     let pos = Count::from(admitted.len());
                     admitted.push(AdmittedRecord {
+                        origin: PlanOrigin::Individual,
                         plan: Arc::new(admitted_rule.plan),
                         bases: admitted_rule.bases,
                         hosted: admitted_rule.hosted,
@@ -265,15 +267,23 @@ impl From<ProgramParts> for Programs {
     }
 }
 
-/// Borrow the admitted rule data for an admitted ordinal.
-///
-/// # Panics
-///
-/// Panics if `rule` was not admitted in `programs`.
-fn admitted_rule(programs: &Programs, rule: RuleOrdinal) -> &AdmittedRecord {
+/// Use the retained refusal whenever the caller asks about a failed rule.
+fn missing_record(programs: &Programs, rule: RuleOrdinal) -> &RuleRefusal {
+    programs
+        .as_ref()
+        .refusals
+        .get(&rule)
+        .unwrap_or(&RuleRefusal::MissingRecord)
+}
+
+/// Borrow an admitted rule, retaining the reason a request was refused.
+fn admitted_rule(programs: &Programs, rule: RuleOrdinal) -> Result<&AdmittedRecord, &RuleRefusal> {
     let state = programs.as_ref();
-    let position = Index::index(&state.admitted_index, &rule);
-    Index::index(&state.admitted, usize::from(*position))
+    state
+        .admitted_index
+        .get(&rule)
+        .and_then(|position| state.admitted.get(usize::from(*position)))
+        .ok_or_else(|| missing_record(programs, rule))
 }
 
 impl From<Plan> for CompactCatalog {
@@ -284,17 +294,23 @@ impl From<Plan> for CompactCatalog {
         let mut pool_index: HashMap<OperatorCall, PoolStepIndex> = HashMap::new();
         let mut compact_rules = Vec::with_capacity(plan.rules.len());
         for planned in plan.rules {
-            let mut indices = Vec::with_capacity(planned.steps.len());
-            for call in planned.steps {
-                let id = if let Some(&existing) = pool_index.get(&call) {
-                    existing
-                } else {
-                    let next_id = PoolStepIndex(u32::try_from(step_pool.len()).unwrap_or(u32::MAX));
-                    let _prev = pool_index.insert(call.clone(), next_id);
-                    step_pool.push(call);
-                    next_id
-                };
-                indices.push(id);
+            // Preserve first-seen order while reusing the rule's owned call storage.
+            let mut unique = planned.steps;
+            let mut indices = Vec::with_capacity(unique.len());
+            unique.retain(|call| {
+                if let Some(&existing) = pool_index.get(call) {
+                    indices.push(existing);
+                    return false;
+                }
+                let next = PoolStepIndex(u32::try_from(pool_index.len()).unwrap_or(u32::MAX));
+                let _prev = pool_index.insert(call.clone(), next);
+                indices.push(next);
+                true
+            });
+            if step_pool.is_empty() {
+                step_pool = unique;
+            } else {
+                step_pool.append(&mut unique);
             }
             compact_rules.push(CompactPlannedRule {
                 rule: planned.rule,
@@ -328,22 +344,22 @@ impl<'a> From<&'a Programs> for ProgramAbsentWordView {
 }
 impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramPlanView<'a> {
     fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
-        Self(&admitted_rule(programs, rule).plan)
+        Self(admitted_rule(programs, rule).map(|record| record.plan.as_ref()))
     }
 }
 impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramBasesView<'a> {
     fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
-        Self(&admitted_rule(programs, rule).bases)
+        Self(admitted_rule(programs, rule).map(|record| record.bases.as_ref()))
     }
 }
 impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramHostedView<'a> {
     fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
-        Self(&admitted_rule(programs, rule).hosted)
+        Self(admitted_rule(programs, rule).map(|record| record.hosted.as_ref()))
     }
 }
 impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramAdmissionView<'a> {
     fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
-        Self(&admitted_rule(programs, rule).admission)
+        Self(admitted_rule(programs, rule).map(|record| &record.admission))
     }
 }
 impl<'a> From<(&'a Programs, RuleOrdinal, BindingSlice)> for ProgramCoverageView<'a> {
@@ -353,29 +369,39 @@ impl<'a> From<(&'a Programs, RuleOrdinal, BindingSlice)> for ProgramCoverageView
             BindingSlice::Ordinary => &state.ordinary_coverage,
             BindingSlice::FileSlice => &state.slice_coverage,
         };
-        let position = Index::index(table, &rule);
-        Self(Index::index(&state.coverages, usize::from(*position)))
+        Self(
+            table
+                .get(&rule)
+                .and_then(|position| state.coverages.get(usize::from(*position)))
+                .ok_or_else(|| missing_record(programs, rule)),
+        )
     }
 }
 impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramEmitView<'a> {
     fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
         let state = programs.as_ref();
-        let position = Index::index(&state.emit_index, &rule);
-        Self(Index::index(&state.emits, usize::from(*position)))
+        Self(
+            state
+                .emit_index
+                .get(&rule)
+                .and_then(|position| state.emits.get(usize::from(*position)))
+                .ok_or_else(|| missing_record(programs, rule)),
+        )
     }
 }
 impl<'a> From<(&'a Programs, RuleOrdinal)> for ProgramCutView<'a> {
     fn from((programs, rule): (&'a Programs, RuleOrdinal)) -> Self {
-        let state = programs.as_ref();
-        if let Some(&position) = state.admitted_index.get(&rule)
-            && let Some(remapped) = &Index::index(&state.admitted, usize::from(position)).cut
+        if let Ok(record) = admitted_rule(programs, rule)
+            && let Some(cut) = &record.cut
         {
-            return Self(remapped);
+            return Self(Ok(cut));
         }
-        let location = Index::index(&state.plan_index, &rule);
-        let catalog = Index::index(&state.catalogs, usize::from(location.catalog));
-        let planned = Index::index(&catalog.rules, usize::from(location.planned));
-        Self(&planned.cut)
+        Self(
+            PlanLookup::from((programs, rule))
+                .0
+                .map(|entry| &entry.rule.cut)
+                .ok_or_else(|| missing_record(programs, rule)),
+        )
     }
 }
 

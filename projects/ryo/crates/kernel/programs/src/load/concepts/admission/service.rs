@@ -1,7 +1,10 @@
 //! Admission flags and reverse reachability coverage derived from lowered plans.
 use super::interface::AdmissionServicePort;
+use super::types::PathMark;
+use super::types::Reachability;
 use super::types::{CandidateSlot, ClassifiedCandidates};
 use crate::load::concepts::catalog_parse::types::RuleOrderEntry;
+use crate::load::constants::{ADMISSION_POINT, COVERAGE_POINT};
 use crate::load::errors::RuleRefusal;
 use crate::load::types::Admission;
 use crate::load::types::CompactCatalog;
@@ -212,50 +215,53 @@ impl<C: Catalog + Send + Sync, I: Instruments> AdmissionServicePort for Admissio
         referenced_hosts: &[HostedNumber],
         hosted: &[HostedRelation],
     ) -> Admission {
-        let file_cells = if referenced_hosts
-            .iter()
-            .any(|&number| host_file_keying(hosted, number) == HostFiles::Keyed)
-        {
-            HostFiles::Keyed
-        } else {
-            HostFiles::Unkeyed
-        };
-        let sliced_host = match file_cells {
-            HostFiles::Unkeyed => HostSlicing::Unsliced,
-            HostFiles::Keyed => host_slicing_for(catalog, planned, hosted, &planned.scopes),
-        };
-        let reads_inventory = planned.step_indices.iter().any(|&pool_idx| {
-            if let Some(OperatorCall::Base(input)) = catalog.step_pool.get(usize::from(pool_idx))
-                && let Some(relation) = catalog
-                    .relations
-                    .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
+        self.instruments.measure(ADMISSION_POINT.into(), || {
+            let file_cells = if referenced_hosts
+                .iter()
+                .any(|&number| host_file_keying(hosted, number) == HostFiles::Keyed)
             {
-                return relation.source == RelationSource::Catalog(Relation::FilesystemFile)
-                    || relation.name.as_ref()
-                        == <&str>::from(self.catalog.name(Relation::FilesystemFile));
-            }
-            false
-        });
-        let file_inventory = if reads_inventory {
-            InventoryNeed::Needed
-        } else {
-            InventoryNeed::Unneeded
-        };
-        let layout = match &planned.slice {
-            RuleSlice::Unsliced => LayoutUse::Unproved,
-            RuleSlice::Sliced(slice) => {
-                match host_slicing_for(catalog, planned, hosted, &slice.steps) {
-                    HostSlicing::Sliced => LayoutUse::Proved,
-                    HostSlicing::Unsliced => LayoutUse::Unproved,
+                HostFiles::Keyed
+            } else {
+                HostFiles::Unkeyed
+            };
+            let sliced_host = match file_cells {
+                HostFiles::Unkeyed => HostSlicing::Unsliced,
+                HostFiles::Keyed => host_slicing_for(catalog, planned, hosted, &planned.scopes),
+            };
+            let reads_inventory = planned.step_indices.iter().any(|&pool_idx| {
+                if let Some(OperatorCall::Base(input)) =
+                    catalog.step_pool.get(usize::from(pool_idx))
+                    && let Some(relation) = catalog
+                        .relations
+                        .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
+                {
+                    return relation.source == RelationSource::Catalog(Relation::FilesystemFile)
+                        || relation.name.as_ref()
+                            == <&str>::from(self.catalog.name(Relation::FilesystemFile));
                 }
+                false
+            });
+            let file_inventory = if reads_inventory {
+                InventoryNeed::Needed
+            } else {
+                InventoryNeed::Unneeded
+            };
+            let layout = match &planned.slice {
+                RuleSlice::Unsliced => LayoutUse::Unproved,
+                RuleSlice::Sliced(slice) => {
+                    match host_slicing_for(catalog, planned, hosted, &slice.steps) {
+                        HostSlicing::Sliced => LayoutUse::Proved,
+                        HostSlicing::Unsliced => LayoutUse::Unproved,
+                    }
+                }
+            };
+            Admission {
+                file_cells,
+                sliced_host,
+                file_inventory,
+                layout,
             }
-        };
-        Admission {
-            file_cells,
-            sliced_host,
-            file_inventory,
-            layout,
-        }
+        })
     }
 
     /// Derive reverse reachability and negative dependency coverage for one step-scope assignment.
@@ -266,95 +272,98 @@ impl<C: Catalog + Send + Sync, I: Instruments> AdmissionServicePort for Admissio
         emit_info: &PlanEmit,
         scopes: &[StepScope],
     ) -> RuleCoverage {
-        let step_count = planned.step_indices.len();
-        let mut reached = vec![false; step_count];
-        let mut negative_file = vec![false; step_count];
-        let mut negative_project = vec![false; step_count];
-        let emit_index = usize::from(emit_info.step);
-        if let Some(flag) = reached.get_mut(emit_index) {
-            *flag = true;
-        }
-        let emit_scope = scopes
-            .get(emit_index)
-            .copied()
-            .unwrap_or(StepScope::PerFile);
-        let mut frontiers: BTreeSet<StepNumber> = BTreeSet::new();
-        let mut operands = Vec::new();
-
-        for step_index in (0..step_count).rev() {
-            if !reached.get(step_index).copied().unwrap_or(false) {
-                continue;
+        self.instruments.measure(COVERAGE_POINT.into(), || {
+            let step_count = planned.step_indices.len();
+            let mut marks = vec![Reachability::default(); step_count];
+            let emit_index = usize::from(emit_info.step);
+            if let Some(mark) = marks.get_mut(emit_index) {
+                mark.reached = PathMark::Present;
             }
-            let Some(call) = rule_step(catalog, planned, StepNumber::from(step_index)) else {
-                continue;
-            };
-            let step_scope = scopes
-                .get(step_index)
+            let emit_scope = scopes
+                .get(emit_index)
                 .copied()
                 .unwrap_or(StepScope::PerFile);
-            if let Some(sensitive) = absence_sensitive_operand(call) {
-                let source_index = usize::from(sensitive);
-                let target = match step_scope {
-                    StepScope::PerFile => &mut negative_file,
-                    StepScope::CrossFile => &mut negative_project,
+            let mut frontiers: BTreeSet<StepNumber> = BTreeSet::new();
+            let mut operands = Vec::new();
+
+            for step_index in (0..step_count).rev() {
+                if !marks
+                    .get(step_index)
+                    .is_some_and(|mark| mark.reached == PathMark::Present)
+                {
+                    continue;
+                }
+                let Some(call) = rule_step(catalog, planned, StepNumber::from(step_index)) else {
+                    continue;
                 };
-                if let Some(flag) = target.get_mut(source_index) {
-                    *flag = true;
-                }
-            }
-            let here_neg_file = negative_file.get(step_index).copied().unwrap_or(false);
-            let here_neg_project = negative_project.get(step_index).copied().unwrap_or(false);
-            step_operands(call, &mut operands);
-            for &operand in &operands {
-                let operand_index = usize::from(operand);
-                if let Some(flag) = reached.get_mut(operand_index) {
-                    *flag = true;
-                }
-                if here_neg_file && let Some(flag) = negative_file.get_mut(operand_index) {
-                    *flag = true;
-                }
-                if here_neg_project && let Some(flag) = negative_project.get_mut(operand_index) {
-                    *flag = true;
-                }
-                let operand_scope = scopes
-                    .get(operand_index)
+                let step_scope = scopes
+                    .get(step_index)
                     .copied()
                     .unwrap_or(StepScope::PerFile);
-                if step_scope == StepScope::CrossFile && operand_scope == StepScope::PerFile {
-                    let _inserted = frontiers.insert(operand);
+                if let Some(sensitive) = absence_sensitive_operand(call) {
+                    let source_index = usize::from(sensitive);
+                    if let Some(mark) = marks.get_mut(source_index) {
+                        match step_scope {
+                            StepScope::PerFile => mark.negative_file = PathMark::Present,
+                            StepScope::CrossFile => mark.negative_project = PathMark::Present,
+                        }
+                    }
+                }
+                let here = marks.get(step_index).copied().unwrap_or_default();
+                step_operands(call, &mut operands);
+                for &operand in &operands {
+                    let operand_index = usize::from(operand);
+                    if let Some(mark) = marks.get_mut(operand_index) {
+                        mark.reached = PathMark::Present;
+                        if here.negative_file == PathMark::Present {
+                            mark.negative_file = PathMark::Present;
+                        }
+                        if here.negative_project == PathMark::Present {
+                            mark.negative_project = PathMark::Present;
+                        }
+                    }
+                    let operand_scope = scopes
+                        .get(operand_index)
+                        .copied()
+                        .unwrap_or(StepScope::PerFile);
+                    if step_scope == StepScope::CrossFile && operand_scope == StepScope::PerFile {
+                        let _inserted = frontiers.insert(operand);
+                    }
                 }
             }
-        }
 
-        let mut reads_list = Vec::new();
-        let mut neg_file_list = Vec::new();
-        let mut neg_project_list = Vec::new();
-        for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
-            if let Some(OperatorCall::Base(input)) = catalog.step_pool.get(usize::from(pool_idx))
-                && let Some(relation) = catalog
-                    .relations
-                    .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
-                && matches!(relation.source, RelationSource::Catalog(_))
-            {
-                if reached.get(step_index).copied().unwrap_or(false) {
-                    reads_list.push(relation.name.clone());
-                }
-                if negative_file.get(step_index).copied().unwrap_or(false) {
-                    neg_file_list.push(relation.name.clone());
-                }
-                if negative_project.get(step_index).copied().unwrap_or(false) {
-                    neg_project_list.push(relation.name.clone());
+            let mut reads_list = Vec::new();
+            let mut neg_file_list = Vec::new();
+            let mut neg_project_list = Vec::new();
+            for (step_index, &pool_idx) in planned.step_indices.iter().enumerate() {
+                if let Some(OperatorCall::Base(input)) =
+                    catalog.step_pool.get(usize::from(pool_idx))
+                    && let Some(relation) = catalog
+                        .relations
+                        .get(usize::try_from(u32::from(*input)).unwrap_or(usize::MAX))
+                    && matches!(relation.source, RelationSource::Catalog(_))
+                {
+                    let mark = marks.get(step_index).copied().unwrap_or_default();
+                    if mark.reached == PathMark::Present {
+                        reads_list.push(relation.name.clone());
+                    }
+                    if mark.negative_file == PathMark::Present {
+                        neg_file_list.push(relation.name.clone());
+                    }
+                    if mark.negative_project == PathMark::Present {
+                        neg_project_list.push(relation.name.clone());
+                    }
                 }
             }
-        }
 
-        RuleCoverage {
-            emit: emit_scope,
-            frontiers: frontiers.into_iter().collect(),
-            reads: canonical_relations(reads_list),
-            negative_file: canonical_relations(neg_file_list),
-            negative_project: canonical_relations(neg_project_list),
-        }
+            RuleCoverage {
+                emit: emit_scope,
+                frontiers: frontiers.into_iter().collect(),
+                reads: canonical_relations(reads_list),
+                negative_file: canonical_relations(neg_file_list),
+                negative_project: canonical_relations(neg_project_list),
+            }
+        })
     }
 
     /// Partition non-observed rules in request order into pre-refused slots and shared-plan workers.

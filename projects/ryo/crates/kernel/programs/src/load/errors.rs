@@ -8,6 +8,9 @@ use ryo_ryoql::parse::types::UnreadFragment;
 /// Why a rule cannot run, kept per rule across load and bind.
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum RuleRefusal {
+    /// The requested ordinal, binding, step, or coverage slice has no recorded value.
+    #[error("the requested program record is missing")]
+    MissingRecord,
     /// An operator refused a step at load or bind time.
     #[error("{0}")]
     Operator(#[source] OperatorFault),

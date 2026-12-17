@@ -1,8 +1,6 @@
 //! LowerServicePort compatible packs, classify their rules and assemble a shared prepared program.
 use super::interface::AssemblyServicePort;
-use super::types::{
-    AssembledEntry, AssembledLoad, PreparedRuleAdmission, SharedPlanBuild, SliceRuleCoverage,
-};
+use super::types::{AssembledEntry, AssembledLoad, PreparedRuleAdmission, SharedPlanBuild};
 use crate::load::concepts::admission::interface::AdmissionServicePort;
 use crate::load::concepts::admission::types::{CandidateSlot, ClassifiedCandidates};
 use crate::load::concepts::catalog_parse::types::{ParsedLoad, RuleOrderEntry};
@@ -17,6 +15,7 @@ use crate::load::types::LoadRequest;
 use crate::load::types::LoadedRuleBinding;
 use crate::load::types::LoadedRules;
 use crate::load::types::PlanLocation;
+use crate::load::types::PlanOrigin;
 use crate::load::types::ProgramBase;
 use crate::load::types::Programs;
 use crate::load::types::ProgramsOutcome;
@@ -42,7 +41,6 @@ use ryo_plan::expansion::types::RuleEmit;
 use ryo_plan::lower::errors::PlanError;
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_plan::lower::types::BindingSlice;
 use ryo_plan::lower::types::DeclaredShape;
 use ryo_plan::lower::types::LogicalInputs;
 use ryo_plan::lower::types::LowerRequest;
@@ -247,45 +245,35 @@ impl<
         let rule_admission =
             self.admission
                 .compute_admission(catalog, planned, &rule_hosted, hosted_declarations);
-        let mut coverages = vec![SliceRuleCoverage {
-            slice: BindingSlice::Ordinary,
-            coverage: self
-                .admission
-                .compute_coverage(catalog, planned, emit_info, &planned.scopes),
-        }];
-        if rule_admission.layout == LayoutUse::Proved
+        let ordinary =
+            self.admission
+                .compute_coverage(catalog, planned, emit_info, &planned.scopes);
+        let sliced = if rule_admission.layout == LayoutUse::Proved
             && let RuleSlice::Sliced(slice) = &planned.slice
         {
-            coverages.push(SliceRuleCoverage {
-                slice: BindingSlice::FileSlice,
-                coverage: self.admission.compute_coverage(
-                    catalog,
-                    planned,
-                    emit_info,
-                    &slice.steps,
-                ),
-            });
-        }
+            Some(
+                self.admission
+                    .compute_coverage(catalog, planned, emit_info, &slice.steps),
+            )
+        } else {
+            None
+        };
 
         let mapped_emit_node = nodes[(binding, emit_info.step)];
-        let mapped_emit = PlanEmit {
-            step: node_to_step(mapped_emit_node),
-            subject: emit_info.subject.clone(),
-            key: emit_info.key.clone(),
-            subject_column: emit_info.subject_column,
-        };
         let mapped_cut = remap_cut(&planned.cut, nodes, binding);
 
         PreparedRuleAdmission {
             record: AdmittedRecord {
+                origin: PlanOrigin::Shared,
                 plan: Arc::clone(shared_plan),
                 bases: rule_bases.into_boxed_slice(),
                 hosted: rule_hosted.into_boxed_slice(),
                 admission: rule_admission,
                 cut: Some(mapped_cut),
             },
-            coverage: coverages,
-            emit: mapped_emit,
+            ordinary,
+            sliced,
+            emit_step: node_to_step(mapped_emit_node),
         }
     }
 
@@ -309,32 +297,34 @@ impl<
                 dense,
             } => {
                 let result = match (shared_build, catalog.rules.get(usize::from(plan_pos))) {
-                    (Some(build), Some(planned)) => match (&build.prepared, &planned.emit) {
-                        (Err(fault), _) => Err(RuleRefusal::Operator(fault.clone())),
-                        (Ok(shared_plan), RuleEmit::Written(emit_info)) => {
-                            let dense_ordinal = RuleOrdinal::from(
-                                u32::try_from(usize::from(dense)).unwrap_or(u32::MAX),
-                            );
-                            if let Some(fault) = refused_by_dense.get(&dense_ordinal) {
-                                Err(RuleRefusal::Operator(fault.clone()))
-                            } else {
-                                Ok(self.admit_shared_rule(
-                                    catalog,
-                                    planned,
-                                    emit_info,
-                                    hosted_declarations,
-                                    SharedGraph {
-                                        plan: shared_plan,
-                                        nodes: &build.nodes,
-                                    },
-                                    BindingNumber(dense),
-                                ))
+                    (Some(build), Some(planned)) if planned.rule == rule => {
+                        match (&build.prepared, &planned.emit) {
+                            (Err(fault), _) => Err(RuleRefusal::Operator(fault.clone())),
+                            (Ok(shared_plan), RuleEmit::Written(emit_info)) => {
+                                let dense_ordinal = RuleOrdinal::from(
+                                    u32::try_from(usize::from(dense)).unwrap_or(u32::MAX),
+                                );
+                                if let Some(fault) = refused_by_dense.get(&dense_ordinal) {
+                                    Err(RuleRefusal::Operator(fault.clone()))
+                                } else {
+                                    Ok(self.admit_shared_rule(
+                                        catalog,
+                                        planned,
+                                        emit_info,
+                                        hosted_declarations,
+                                        SharedGraph {
+                                            plan: shared_plan,
+                                            nodes: &build.nodes,
+                                        },
+                                        BindingNumber(dense),
+                                    ))
+                                }
+                            }
+                            (Ok(_), RuleEmit::Unwritten) => {
+                                Err(RuleRefusal::Plan(PlanError::MissingEmit))
                             }
                         }
-                        (Ok(_), RuleEmit::Unwritten) => {
-                            Err(RuleRefusal::Plan(PlanError::MissingEmit))
-                        }
-                    },
+                    }
                     _ => Err(RuleRefusal::Plan(PlanError::MissingEmit)),
                 };
                 AssembledEntry { rule, result }
@@ -565,31 +555,19 @@ fn build_programs(
 
     for entry in rules {
         match entry.result {
-            Ok(mut admitted_entry) => {
-                for SliceRuleCoverage {
-                    slice,
-                    coverage: rule_coverage,
-                } in admitted_entry.coverage.drain(..)
-                {
-                    let cov_pos = Count::from(coverages.len());
-                    coverages.push(rule_coverage);
-                    match slice {
-                        BindingSlice::Ordinary => {
-                            let _prev = ordinary_coverage.insert(entry.rule, cov_pos);
-                        }
-                        BindingSlice::FileSlice => {
-                            let _prev = slice_coverage.insert(entry.rule, cov_pos);
-                        }
-                    }
+            Ok(admitted_entry) => {
+                let _prev_ordinary =
+                    ordinary_coverage.insert(entry.rule, Count::from(coverages.len()));
+                coverages.push(admitted_entry.ordinary);
+                if let Some(coverage) = admitted_entry.sliced {
+                    let _prev_slice =
+                        slice_coverage.insert(entry.rule, Count::from(coverages.len()));
+                    coverages.push(coverage);
                 }
                 if let Some(&pos) = emit_index.get(&entry.rule)
                     && let Some(slot) = emits.get_mut(usize::from(pos))
                 {
-                    *slot = admitted_entry.emit;
-                } else {
-                    let pos = Count::from(emits.len());
-                    emits.push(admitted_entry.emit);
-                    let _prev_emit = emit_index.insert(entry.rule, pos);
+                    slot.step = admitted_entry.emit_step;
                 }
                 let pos = Count::from(admitted.len());
                 admitted.push(admitted_entry.record);

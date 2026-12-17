@@ -9,3 +9,5 @@ mod service;
 mod service_test;
 /// Merge slots, step phases, and engine supply tags.
 pub mod types;
+#[cfg(test)]
+mod types_test;

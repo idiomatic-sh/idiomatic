@@ -6,6 +6,7 @@ use super::types::{
     PlanPoolId, ProgramsRestoreFault, ProgramsSnapshot, ProgramsSnapshotFault, RuleIndexEntry,
     SharedLoadedPlanSnapshot, SnapshotStepIndex,
 };
+use crate::load::types::PlanOrigin;
 use crate::load::types::{
     AdmittedRecord, CompactCatalog, CompactPlannedRule, LoadedRuleBinding, PlanLocation,
     PoolStepIndex, Programs, ProgramsState, SharedLoadedPlan, SharedPrograms,
@@ -136,17 +137,12 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
 
                 let mut plans = Vec::new();
                 let shared_build = self.snap_shared_build(state.shared_build.as_ref(), &mut plans);
-                let shared_node_count = state
-                    .shared_build
-                    .as_ref()
-                    .map(|shared| PreparedOverview::from(shared.plan.as_ref()).node_count);
-
                 let admitted = state
                     .admitted
                     .iter()
                     .map(|record| {
-                        let plan_id = if shared_node_count
-                            == Some(PreparedOverview::from(record.plan.as_ref()).node_count)
+                        let plan_id = if record.origin == PlanOrigin::Shared
+                            && state.shared_build.is_some()
                         {
                             PlanPoolId(0_u32)
                         } else {
@@ -254,7 +250,8 @@ impl<P: PlanSnapshots, I: Instruments, D: InternServicePort> ProgramSnapshotServ
                     .map(restore_catalog)
                     .collect::<Result<Vec<_>, _>>()?;
 
-                let admitted = restore_admitted_records(snapshot.admitted, &plans)?;
+                let admitted =
+                    restore_admitted_records(snapshot.admitted, &plans, &snapshot.shared_build)?;
 
                 let admitted_index =
                     restore_index_map(snapshot.admitted_index, Count::from(admitted.len()))?;
@@ -459,6 +456,7 @@ fn restore_shared_build(
 fn restore_admitted_records(
     records: Vec<AdmittedRecordSnapshot>,
     plans: &[Arc<PreparedProgram>],
+    shared: &OptionalSharedPlan,
 ) -> Result<Vec<AdmittedRecord>, ProgramsRestoreFault> {
     let mut admitted = Vec::with_capacity(records.len());
     for record_snap in records {
@@ -488,6 +486,16 @@ fn restore_admitted_records(
             }
         };
         admitted.push(AdmittedRecord {
+            origin: match shared {
+                OptionalSharedPlan::Shared(build)
+                    if build.shared_plan_id == record_snap.plan_id =>
+                {
+                    PlanOrigin::Shared
+                }
+                OptionalSharedPlan::Absent | OptionalSharedPlan::Shared(_) => {
+                    PlanOrigin::Individual
+                }
+            },
             plan,
             bases: record_snap.rule_bases.into_boxed_slice(),
             hosted: record_snap.rule_hosted.into_boxed_slice(),

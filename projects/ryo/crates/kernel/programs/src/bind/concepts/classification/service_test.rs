@@ -326,8 +326,13 @@ fn binding_refusals_keep_their_sentences() {
         &[TreeNeed::Words]
     );
     assert_eq!(
-        BoundEmitView::from((&bound, b_ok)).0.node,
-        BoundNodeView::from((&bound, b_ok, StepNumber::from(2_usize))).0
+        BoundEmitView::from((&bound, b_ok))
+            .0
+            .expect("recorded program metadata")
+            .node,
+        BoundNodeView::from((&bound, b_ok, StepNumber::from(2_usize)))
+            .0
+            .expect("recorded program metadata")
     );
     let decl_reads = BoundReadsView::from((&bound, b_decl))
         .0

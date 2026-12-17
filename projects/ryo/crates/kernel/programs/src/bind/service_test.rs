@@ -15,6 +15,7 @@ use crate::load::types::ProgramSymbolsView;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::prepare::types::PreparedOverview;
 use ryo_ryoql::ryo_ql_syntax::schema::QueryModuleCatalog;
+use ryo_symbols::lookup::types::TextCount;
 
 use super::types::BindEntry;
 use super::types::BindLanguage;
@@ -148,19 +149,33 @@ fn bound_programs_constructor_exposes_all_selectors() {
             .is_empty()
     );
     assert!(matches!(
-        BoundCutView::from((&constructed, b0)).0,
+        BoundCutView::from((&constructed, b0))
+            .0
+            .expect("recorded program metadata"),
         RuleCut::FileLocal
     ));
-    assert_eq!(BoundEmitView::from((&constructed, b0)).0, &bound_emit);
     assert_eq!(
-        BoundNodeView::from((&constructed, b0, StepNumber::from(0_usize))).0,
+        BoundEmitView::from((&constructed, b0))
+            .0
+            .expect("recorded program metadata"),
+        &bound_emit
+    );
+    assert_eq!(
+        BoundNodeView::from((&constructed, b0, StepNumber::from(0_usize)))
+            .0
+            .expect("recorded program metadata"),
         node0
     );
     assert_eq!(
         BoundInputView::from((&constructed, RelationInput::from(0_u32))).0,
         InputSource::Filled(Relation::Function)
     );
-    assert_eq!(BoundCrossingsView::from((&constructed, b0)).0, &[crossing]);
+    assert_eq!(
+        BoundCrossingsView::from((&constructed, b0))
+            .0
+            .expect("recorded program metadata"),
+        &[crossing]
+    );
     let Ok(rule_reads) = BoundReadsView::from((&constructed, b0)).0 else {
         panic!("expected accepted reads");
     };
@@ -275,8 +290,12 @@ fn two_binds_give_equal_reads() {
     assert_eq!(r1.hosted, r2.hosted);
     assert_eq!(r1.filled.len(), r2.filled.len());
     assert_eq!(
-        BoundEmitView::from((&first, b0)).0,
-        BoundEmitView::from((&second, b0)).0
+        BoundEmitView::from((&first, b0))
+            .0
+            .expect("recorded program metadata"),
+        BoundEmitView::from((&second, b0))
+            .0
+            .expect("recorded program metadata")
     );
     assert_eq!(
         BoundInputView::from((&first, RelationInput::from(0_u32))).0,
@@ -499,7 +518,10 @@ fn file_slice_bindings_share_one_prepared_program_across_sibling_groups() {
     assert_eq!(
         PreparedNode::from((
             BoundPlanView::from(&bound2).0,
-            BoundEmitView::from((&bound2, b0)).0.node
+            BoundEmitView::from((&bound2, b0))
+                .0
+                .expect("recorded program metadata")
+                .node
         ))
         .scope,
         ryo_operators::prepare::types::StepScope::PerFile,
@@ -550,4 +572,51 @@ fn check(service: &impl BindServicePort) {
 
     let expected = MissingBinding(binding);
     assert_eq!(service.bind(&programs, request, &mut words), expected);
+}
+
+#[test]
+fn reuse_requires_an_identical_seed_and_no_language_overrides() {
+    let programs = load_programs_with_sliced_rule();
+    let seed = ProgramSymbolsView::from(&programs).0;
+    let symbols = crate::composition::symbols(Off);
+    let mut unrelated = symbols.layer(&FrozenDictionary::default());
+    let count = u32::try_from(u64::from(TextCount::from(seed))).expect("fixture fits");
+    assert!(count > 2);
+    for index in 0..count {
+        let id = TextId::from(index);
+        let text: &[u8] = if index == 1 {
+            b"not-the-seed"
+        } else {
+            &seed[id]
+        };
+        assert_eq!(symbols.reserve(&mut unrelated, text.into()), id);
+    }
+    let prepare = CountingPrepare::default();
+    let binder = crate::composition::bind(BindParts {
+        lower: lower_fixture::real_lower(),
+        prepare: prepare.clone(),
+        catalog: crate::graph::relations(Off),
+        dictionaries: symbols.clone(),
+        instruments: Off,
+    })
+    .binder();
+    let language = cases::sample_language();
+    let worker = cases::ordinary_worker(0_u32.into(), BindingNumber(Count::from(0_usize)));
+    let bind = |words: &mut Dictionary, kind_words: &[CellWord]| {
+        binder.bind(
+            &programs,
+            BindRequest {
+                language: BindLanguage::Claimed(&language),
+                bindings: std::slice::from_ref(&worker),
+                kind_words,
+            },
+            words,
+        )
+    };
+    let _same = bind(&mut symbols.seeded(seed), &[]);
+    assert_eq!(*cases::lock(&prepare.0), 0);
+    let _different = bind(&mut unrelated, &[]);
+    assert_eq!(*cases::lock(&prepare.0), 1);
+    let _claimed = bind(&mut symbols.seeded(seed), &[CellWord::from(10_u64)]);
+    assert_eq!(*cases::lock(&prepare.0), 2);
 }

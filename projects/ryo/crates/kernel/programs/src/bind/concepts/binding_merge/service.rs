@@ -1,11 +1,11 @@
 //! Merging prepared bindings, step-phase classification, and entry publishing.
 use super::interface::BindingMergeServicePort;
 use super::types::EffectiveCut;
+use super::types::GraphReuse;
 use super::types::{
     BindingSlot, EngineSupply, FingerprintHasher, MergedBuild, PublishedEntry, PublishedTailSplit,
     StepPhase,
 };
-use crate::bind::concepts::binding_merge::types::GraphReuse;
 use crate::bind::concepts::binding_merge::types::PublishedReads;
 use crate::bind::concepts::classification::types::TreePartition;
 use crate::bind::concepts::classification::types::{
@@ -291,10 +291,7 @@ impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
             .measure(super::constants::PUBLISH_ENTRIES.into(), || {
                 let merged = &build.prepared;
                 let nodes = &build.nodes;
-                let dense_ordinals = match &build.reuse {
-                    GraphReuse::Fresh => None,
-                    GraphReuse::Loaded(ids) | GraphReuse::Slice(ids, _) => Some(ids.as_slice()),
-                };
+                let dense_ordinals: &[RuleOrdinal] = build.as_ref();
                 let mut partial_faults: HashMap<RuleOrdinal, OperatorFault> = HashMap::new();
                 if let Ok(program) = merged {
                     for fault in PreparedOverview::from(program.as_ref()).refused {
@@ -308,9 +305,8 @@ impl<I: Instruments> BindingMergeServicePort for BindingMergeService<I> {
                     .into_iter()
                     .enumerate()
                     .map(|(dense_index, attempt)| {
-                        let dense_ordinal = dense_ordinals
-                            .and_then(|ordinals| ordinals.get(dense_index).copied())
-                            .unwrap_or_else(|| {
+                        let dense_ordinal =
+                            dense_ordinals.get(dense_index).copied().unwrap_or_else(|| {
                                 RuleOrdinal::from(u32::try_from(dense_index).unwrap_or(u32::MAX))
                             });
                         Some(publish_one_attempt(
@@ -507,6 +503,16 @@ fn hash_rule_cut(cut: &RuleCut, hasher: &mut FingerprintHasher) {
                 }
                 hash_shape(&crossing.shape, hasher);
             }
+        }
+    }
+}
+
+/// Dense load ordinals for reused graphs. An empty mapping means preparation order.
+impl AsRef<[RuleOrdinal]> for MergedBuild {
+    fn as_ref(&self) -> &[RuleOrdinal] {
+        match &self.reuse {
+            GraphReuse::Fresh => &[],
+            GraphReuse::Loaded(ids) | GraphReuse::Slice(ids, _) => ids,
         }
     }
 }

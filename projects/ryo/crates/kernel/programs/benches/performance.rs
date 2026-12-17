@@ -57,8 +57,7 @@ fn replay() -> Result<(), ReplayError> {
     let subject_dir = fixtures::subject_dir();
     let mut suite = Suite::from_env(io::stdout())?;
     suites::selection::register(&mut suite, &subject_dir)?;
-    suite
-        .run_corpus_matrix_with::<LoadReplay<_>, _>(&subject_dir, suites::load::measured_loader)?;
+    suite.run_corpus_matrix_with::<LoadReplay<_>, _>(&subject_dir, fixtures::build_loader)?;
     suite.run_corpus_matrix_with::<BindReplay<FullBind, _>, _>(&subject_dir, |kit| {
         suites::bind::build_binder(<FullBind as BindTarget>::kit(kit))
     })?;
@@ -73,7 +72,7 @@ fn replay() -> Result<(), ReplayError> {
     })?;
     suite
         .run_corpus_matrix_with::<LoadStageReplay<AdmitCandidates, _>, _>(&subject_dir, |kit| {
-            fixtures::build_loader(kit.at_point(<AdmitCandidates as LoadTarget>::POINT))
+            suites::load::checked_loader(kit.at_point(<AdmitCandidates as LoadTarget>::POINT))
         })?;
     suite.run_corpus_matrix_with::<BindReplay<PublishBindings, _>, _>(&subject_dir, |kit| {
         suites::bind::build_binder(<PublishBindings as BindTarget>::kit(kit))

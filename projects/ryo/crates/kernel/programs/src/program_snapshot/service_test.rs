@@ -407,29 +407,84 @@ fn assert_metadata_preserved(original: &Programs, restored: &Programs) {
     // Verify per-rule metadata parity.
     for ordinal in [RuleOrdinal::from(0_u32), RuleOrdinal::from(1_u32)] {
         assert_eq!(
-            ProgramBasesView::from((restored, ordinal)).0,
-            ProgramBasesView::from((original, ordinal)).0
+            ProgramBasesView::from((restored, ordinal))
+                .0
+                .expect("recorded program metadata"),
+            ProgramBasesView::from((original, ordinal))
+                .0
+                .expect("recorded program metadata")
         );
         assert_eq!(
-            ProgramHostedView::from((restored, ordinal)).0,
-            ProgramHostedView::from((original, ordinal)).0
+            ProgramHostedView::from((restored, ordinal))
+                .0
+                .expect("recorded program metadata"),
+            ProgramHostedView::from((original, ordinal))
+                .0
+                .expect("recorded program metadata")
         );
         assert_eq!(
-            ProgramAdmissionView::from((restored, ordinal)).0,
-            ProgramAdmissionView::from((original, ordinal)).0
+            ProgramAdmissionView::from((restored, ordinal))
+                .0
+                .expect("recorded program metadata"),
+            ProgramAdmissionView::from((original, ordinal))
+                .0
+                .expect("recorded program metadata")
         );
         assert_eq!(
-            ProgramCoverageView::from((restored, ordinal, BindingSlice::Ordinary)).0,
-            ProgramCoverageView::from((original, ordinal, BindingSlice::Ordinary)).0
+            ProgramCoverageView::from((restored, ordinal, BindingSlice::Ordinary))
+                .0
+                .expect("recorded program metadata"),
+            ProgramCoverageView::from((original, ordinal, BindingSlice::Ordinary))
+                .0
+                .expect("recorded program metadata")
         );
         assert_eq!(
-            ProgramEmitView::from((restored, ordinal)).0,
-            ProgramEmitView::from((original, ordinal)).0
+            ProgramEmitView::from((restored, ordinal))
+                .0
+                .expect("recorded program metadata"),
+            ProgramEmitView::from((original, ordinal))
+                .0
+                .expect("recorded program metadata")
         );
         assert_eq!(
-            PreparedOverview::from(ProgramPlanView::from((restored, ordinal)).0).node_count,
-            PreparedOverview::from(ProgramPlanView::from((original, ordinal)).0).node_count
+            PreparedOverview::from(
+                ProgramPlanView::from((restored, ordinal))
+                    .0
+                    .expect("recorded program metadata")
+            )
+            .node_count,
+            PreparedOverview::from(
+                ProgramPlanView::from((original, ordinal))
+                    .0
+                    .expect("recorded program metadata")
+            )
+            .node_count
         );
-        let _cut = ProgramCutView::from((restored, ordinal)).0;
+        let _cut = ProgramCutView::from((restored, ordinal))
+            .0
+            .expect("recorded program metadata");
     }
+}
+
+#[test]
+fn an_independent_plan_of_the_same_size_stays_independent() {
+    let (loader, _binder) = real_services();
+    let original = load_two_sample_rules(&loader, &cases::sample_language());
+    let codec = crate::composition::snapshot(SnapshotParts {
+        plan_codec: plan_snapshots(Off),
+        dictionaries: crate::composition::symbols(Off),
+        instruments: Off,
+    })
+    .snapshots();
+    let mut snapshot = codec
+        .snapshot_programs(&original)
+        .expect("snapshot succeeds");
+    assert_eq!(snapshot.plans.len(), 1);
+    snapshot.plans.push(snapshot.plans[0].clone());
+    snapshot.admitted[0].plan_id = PlanPoolId(1);
+    let restored = codec.restore_programs(snapshot).expect("independent plan");
+    let next = codec.snapshot_programs(&restored).expect("repeat snapshot");
+    assert_eq!(next.plans.len(), 2);
+    assert_eq!(next.admitted[0].plan_id, PlanPoolId(1));
+    assert_eq!(next.admitted[1].plan_id, PlanPoolId(0));
 }

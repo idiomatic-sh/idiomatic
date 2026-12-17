@@ -9,8 +9,7 @@ use crate::load::types::SharedLoadedPlan;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_plan::expansion::types::PlanEmit;
-use ryo_plan::lower::types::BindingSlice;
+use ryo_operators::steps::types::StepNumber;
 use ryo_plan::lower::types::StepNodes;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextId;
@@ -24,22 +23,16 @@ pub(crate) struct SharedPlanBuild {
     pub nodes: StepNodes,
 }
 
-/// Coverage record paired with the binding slice it describes.
-pub(crate) struct SliceRuleCoverage {
-    /// Binding slice covered by `coverage`.
-    pub slice: BindingSlice,
-    /// Reachability and negative dependency coverage for `slice`.
-    pub coverage: RuleCoverage,
-}
-
 /// Admitted rule record, coverages, and remapped emit descriptor produced by shared assembly.
 pub(crate) struct PreparedRuleAdmission {
     /// Admitted rule payload sharing the load's prepared graph.
     pub record: AdmittedRecord,
-    /// Coverage for the ordinary cut and each eligible file slice.
-    pub coverage: Vec<SliceRuleCoverage>,
-    /// Emit descriptor with `step` remapped to the shared prepared graph's node address.
-    pub emit: PlanEmit,
+    /// Reachability for the original rule.
+    pub ordinary: RuleCoverage,
+    /// Additional coverage when a file slice is proved safe.
+    pub sliced: Option<RuleCoverage>,
+    /// New shared graph address for the existing emit descriptor.
+    pub emit_step: StepNumber,
 }
 
 /// Outcome of one rule in original request order produced by `AssemblyService::assemble_load`.

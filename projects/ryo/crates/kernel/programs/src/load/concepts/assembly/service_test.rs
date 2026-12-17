@@ -302,22 +302,33 @@ fn each_rule_keeps_its_load_time_plan() {
     );
     let loaded = load_emitting(plan_data, &[ord0, ord1], prepare, &hosted_decls);
     assert!(loaded.refused.is_empty());
-    let _p = ProgramPlanView::from((&loaded.programs, ord0)).0;
+    let _p = ProgramPlanView::from((&loaded.programs, ord0))
+        .0
+        .expect("recorded program metadata");
     assert!(matches!(
         ryo_symbols::lookup::interface::LookupServicePort::find(&crate::composition::symbols(Off),ProgramSymbolsView::from(&loaded.programs).0,TextBytes::from(&b"own-plan-literal"[..])),
         TextLookup::Found(id) if u64::from(u32::from(id)) < u64::from(ryo_symbols::lookup::types::TextCount::from(ProgramSymbolsView::from(&loaded.programs).0))
     ));
     assert_eq!(
-        ProgramHostedView::from((&loaded.programs, ord0)).0,
+        ProgramHostedView::from((&loaded.programs, ord0))
+            .0
+            .expect("recorded program metadata"),
         &[HostedNumber::from(0_u32)]
     );
-    let bl = ProgramBasesView::from((&loaded.programs, ord0)).0;
+    let bl = ProgramBasesView::from((&loaded.programs, ord0))
+        .0
+        .expect("recorded program metadata");
     assert_eq!(bl.len(), 3);
     let pair = |idx: usize| (bl[idx].name.as_ref(), bl[idx].node);
     assert_eq!(pair(0), ("function", PlanNodeId::from(0_u32)));
     assert_eq!(pair(1), ("caller-host", PlanNodeId::from(1_u32)));
     assert_eq!(pair(2), ("function", PlanNodeId::from(0_u32)));
-    assert_eq!(ProgramBasesView::from((&loaded.programs, ord1)).0, []);
+    assert_eq!(
+        ProgramBasesView::from((&loaded.programs, ord1))
+            .0
+            .expect("recorded program metadata"),
+        []
+    );
 }
 
 #[test]
@@ -332,13 +343,23 @@ fn compiles_each_pattern_once() {
     let loaded = load_emitting(plan_data, &[ord0, ord1], prepare.clone(), &[]);
     assert!(loaded.refused.is_empty() && prepare.calls.load(Ordering::Relaxed) == 1);
     assert!(std::ptr::eq(
-        ProgramPlanView::from((&loaded.programs, ord0)).0,
-        ProgramPlanView::from((&loaded.programs, ord1)).0
+        ProgramPlanView::from((&loaded.programs, ord0))
+            .0
+            .expect("recorded program metadata"),
+        ProgramPlanView::from((&loaded.programs, ord1))
+            .0
+            .expect("recorded program metadata")
     ));
     assert_eq!(
         (
-            ProgramBasesView::from((&loaded.programs, ord0)).0.len(),
-            ProgramBasesView::from((&loaded.programs, ord1)).0.len()
+            ProgramBasesView::from((&loaded.programs, ord0))
+                .0
+                .expect("recorded program metadata")
+                .len(),
+            ProgramBasesView::from((&loaded.programs, ord1))
+                .0
+                .expect("recorded program metadata")
+                .len()
         ),
         (1, 1)
     );
@@ -392,7 +413,13 @@ fn one_bad_rule_refuses_only_itself() {
     assert!(
         matches!(&loaded.refused[3].refusal, RuleRefusal::Plan(PlanError::Admission { step, origin, span, .. }) if *step == StepNumber::from(2_usize) && origin == &orig_b && *span == span_b)
     );
-    assert_eq!(ProgramBasesView::from((&loaded.programs, o_ok)).0.len(), 1);
+    assert_eq!(
+        ProgramBasesView::from((&loaded.programs, o_ok))
+            .0
+            .expect("recorded program metadata")
+            .len(),
+        1
+    );
 }
 
 #[test]
@@ -478,7 +505,10 @@ fn load_accepts_the_rules_it_can_lower_and_names_each_one_it_refuses() {
         "unplanned query unknown step missing"
     );
     assert_eq!(
-        ProgramEmitView::from((&loaded.programs, ord0)).0.step,
+        ProgramEmitView::from((&loaded.programs, ord0))
+            .0
+            .expect("recorded program metadata")
+            .step,
         StepNumber::from(0_usize)
     );
 }

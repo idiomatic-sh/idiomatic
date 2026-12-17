@@ -64,13 +64,16 @@ fn selected_components_handle_real_requests() {
     assert_eq!(index.len(), 1);
     assert_eq!(index.get(&ordinal), Some(&0_usize.into()));
     assert!(matches!(
-        ProgramCutView::from((&accepted.programs, ordinal)).0,
+        ProgramCutView::from((&accepted.programs, ordinal))
+            .0
+            .expect("recorded program metadata"),
         ryo_plan::partition::types::RuleCut::FileLocal
     ));
     assert_eq!(
         u32::from(
             ProgramEmitView::from((&accepted.programs, ordinal))
                 .0
+                .expect("recorded program metadata")
                 .subject_column
         ),
         0

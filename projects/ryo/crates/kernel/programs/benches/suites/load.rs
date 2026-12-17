@@ -1,5 +1,5 @@
 //! Replay and growth benchmarks for [`ryo_programs::load::interface::LoadServicePort`].
-use crate::composition::LoadParts;
+use crate::composition;
 use crate::fixtures;
 use crate::fixtures::CorpusInputs;
 use crate::fixtures::format_cut;
@@ -14,10 +14,10 @@ use ryo_operators::steps::types::PlanNodeId;
 use ryo_plan::expansion::types::PlanEmit;
 use ryo_plan::lower::types::BindingSlice;
 use ryo_plan::lower::types::Plan;
+use ryo_programs::load::concepts::admission;
 use ryo_programs::load::concepts::admission::interface::AdmissionServicePort;
 use ryo_programs::load::concepts::admission::types::ClassifiedCandidates;
 use ryo_programs::load::concepts::catalog_parse::types::RuleOrderEntry;
-use ryo_programs::load::concepts::{admission, assembly, catalog_parse};
 use ryo_programs::load::errors::RuleRefusal;
 use ryo_programs::load::types::Admission;
 use ryo_programs::load::types::CompactCatalog;
@@ -31,6 +31,7 @@ use ryo_programs::load::types::ProgramEmitView;
 use ryo_programs::load::types::ProgramHostedView;
 use ryo_programs::load::types::ProgramPlanView;
 use ryo_programs::load::types::RuleCoverage;
+use ryo_programs::selection::interface::SelectionServicePort as _;
 use ryo_relations::description::types::HostedRelation;
 use std::collections::HashMap;
 
@@ -150,10 +151,20 @@ pub(super) fn verify_load(
             ));
             continue;
         }
-        let adm = ProgramAdmissionView::from((&actual.programs, ordinal)).0;
-        let em = ProgramEmitView::from((&actual.programs, ordinal)).0;
-        let reads = ProgramCoverageView::from((&actual.programs, ordinal, BindingSlice::Ordinary))
-            .0
+
+        let (Ok(plan), Ok(adm), Ok(em), Ok(coverage), Ok(bases), Ok(hosted), Ok(cut)) = (
+            ProgramPlanView::from((&actual.programs, ordinal)).0,
+            ProgramAdmissionView::from((&actual.programs, ordinal)).0,
+            ProgramEmitView::from((&actual.programs, ordinal)).0,
+            ProgramCoverageView::from((&actual.programs, ordinal, BindingSlice::Ordinary)).0,
+            ProgramBasesView::from((&actual.programs, ordinal)).0,
+            ProgramHostedView::from((&actual.programs, ordinal)).0,
+            ProgramCutView::from((&actual.programs, ordinal)).0,
+        ) else {
+            rules_found.push(format!("missing load metadata for {name}"));
+            continue;
+        };
+        let reads = coverage
             .reads
             .iter()
             .map(AsRef::as_ref)
@@ -188,7 +199,7 @@ pub(super) fn verify_load(
             );
             return;
         };
-        let plan = ProgramPlanView::from((&actual.programs, ordinal)).0;
+
         let shape = PreparedNode::from((plan, PlanNodeId::from(step))).shape;
         let columns = shape
             .as_ref()
@@ -204,9 +215,9 @@ pub(super) fn verify_load(
             .join(",");
         rules_found.push(format!(
                 "LOAD_RULE\t{index}\t{name}\tbases={}\thosted={}\tcut={}\tfile_cells={fc}\tsliced_host={sh}\tinventory={inv}\tlayout={lay}\temit_step={step}\temit_column={}\temit_key={keys}\temit_shape={columns}\temit_subject={}\treads={reads}",
-                ProgramBasesView::from((&actual.programs, ordinal)).0.len(),
-                ProgramHostedView::from((&actual.programs, ordinal)).0.len(),
-                format_cut(ProgramCutView::from((&actual.programs, ordinal)).0),
+                bases.len(),
+                hosted.len(),
+                format_cut(cut),
                 u32::from(em.subject_column),
                 em.subject.as_ref(),
             ));
@@ -303,22 +314,28 @@ impl LoadTarget for AdmitCandidates {
         "ryo_programs::load::concepts::admission::service::classify_load_candidates";
 }
 
-/// Time both decisions per admitted rule while preserving the real candidate classification clock.
-struct MeasuredAdmission<A, I> {
-    /// Selected production classifier.
-    inner: A,
-    /// Recorder selected for the complete load.
-    kit: I,
-}
-impl<A: AdmissionServicePort, I: Instruments> AdmissionServicePort for MeasuredAdmission<A, I> {
+/// Cross-check the candidate stage after its clock stops. The full load uses the
+/// unwrapped production classifier and records its own admission and coverage clocks.
+struct CheckedAdmission<A>(A);
+impl<A: AdmissionServicePort> AdmissionServicePort for CheckedAdmission<A> {
     fn classify_load_candidates(
         &self,
         plan: &Plan,
         order: &[RuleOrderEntry],
         pre_refused: &HashMap<RuleOrdinal, RuleRefusal>,
     ) -> ClassifiedCandidates {
-        self.inner
-            .classify_load_candidates(plan, order, pre_refused)
+        let result = self.0.classify_load_candidates(plan, order, pre_refused);
+        // Every corpus contains only accepted emitting roots. Check the dense worker order
+        // independently of the final per-rule answer checks.
+        assert!(
+            result
+                .workers
+                .iter()
+                .map(|worker| worker.rule)
+                .eq(order.iter().map(|entry| entry.ordinal)),
+            "candidate worker order differs from captured root order"
+        );
+        result
     }
     fn compute_admission(
         &self,
@@ -327,10 +344,8 @@ impl<A: AdmissionServicePort, I: Instruments> AdmissionServicePort for MeasuredA
         referenced_hosts: &[HostedNumber],
         hosted: &[HostedRelation],
     ) -> Admission {
-        self.kit.measure("programs.load.admission".into(), || {
-            self.inner
-                .compute_admission(catalog, planned, referenced_hosts, hosted)
-        })
+        self.0
+            .compute_admission(catalog, planned, referenced_hosts, hosted)
     }
     fn compute_coverage(
         &self,
@@ -339,38 +354,14 @@ impl<A: AdmissionServicePort, I: Instruments> AdmissionServicePort for MeasuredA
         emit_info: &PlanEmit,
         scopes: &[StepScope],
     ) -> RuleCoverage {
-        self.kit.measure("programs.load.coverage".into(), || {
-            self.inner
-                .compute_coverage(catalog, planned, emit_info, scopes)
-        })
+        self.0.compute_coverage(catalog, planned, emit_info, scopes)
     }
 }
-/// Select a full load with separate clocks for admission and reachability.
-pub(crate) fn measured_loader(kit: RecordingKit) -> impl LoadServicePort {
-    let LoadParts {
-        parse,
-        lower,
-        prepare,
-        terms,
-        catalog,
-        dictionaries,
-        instruments,
-    } = fixtures::loader_parts(kit);
-    let parser = catalog_parse::factory::new(parse, instruments.clone());
-    let decisions = MeasuredAdmission {
-        inner: admission::factory::new(catalog, instruments.clone()),
-        kit: instruments.clone(),
-    };
-    let logical =
-        ryo_operators::prepare::concepts::logical_program::factory::new(instruments.clone());
-    let assemble = assembly::factory::new(
-        lower,
-        logical,
-        prepare,
-        terms,
-        dictionaries,
-        decisions,
-        instruments.clone(),
-    );
-    ryo_programs::load::factory::new(parser, assemble, instruments)
+/// Use the selected production graph, checking its dense ordering after classification.
+pub(crate) fn checked_loader(kit: impl Instruments) -> impl LoadServicePort {
+    composition::load_with(
+        |catalog, recorder| CheckedAdmission(admission::factory::new(catalog, recorder)),
+        fixtures::loader_parts(kit),
+    )
+    .loader()
 }

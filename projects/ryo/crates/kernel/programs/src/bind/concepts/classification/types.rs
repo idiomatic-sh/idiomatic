@@ -73,7 +73,7 @@ pub struct PreparedAttempt {
     pub declared: Vec<RelationName>,
     /// Canonical tree needs of selected file steps.
     pub tree: Box<[TreeNeed]>,
-    /// Optional gate-vs-tail tree-need split (absent when `gate_tree == tree`).
+    /// Which tree reads can be deferred to the tail.
     pub tail_tree_split: TreePartition,
     /// Hosted declarations read during selected file steps.
     pub hosted: Vec<HostedNumber>,
@@ -83,7 +83,7 @@ pub struct PreparedAttempt {
 
 /// Mutable state accumulated across bindings during one `Bind::bind` call.
 #[derive(Debug)]
-pub struct BindAccum<'a> {
+pub(super) struct BindAccum<'a> {
     /// Active compacted catalog plan for the bindings.
     pub merge_plan: MergeSource<'a>,
     /// Classified ordinary inputs indexed by relation input.
@@ -97,8 +97,10 @@ pub struct BindAccum<'a> {
 /// Ordered slots paired with the dense workers that still require preparation.
 #[derive(Debug)]
 pub struct ClassifiedBindings<'a> {
-    /// Catalog and inputs selected by the complete binding pass.
-    pub accum: BindAccum<'a>,
+    /// Source selected for worker preparation.
+    pub merge_plan: MergeSource<'a>,
+    /// Classified ordinary inputs indexed by relation.
+    pub inputs: Vec<InputSource>,
     /// Original order, including refused workers.
     pub slots: Vec<BindingSlot>,
     /// Metadata for each worker accepted for preparation.
