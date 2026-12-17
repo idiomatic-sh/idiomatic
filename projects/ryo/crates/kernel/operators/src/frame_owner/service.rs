@@ -46,37 +46,37 @@ use std::borrow::{Borrow, BorrowMut};
 use std::marker::PhantomData;
 
 /// Worker-local store and retained data with the selected publication recorder.
-pub(super) struct FrameState<S: Tables, I> {
+pub(super) struct OperatorFrameState<S: Tables, I> {
     /// The frame selected at construction.
     frame: FileBuffers<S>,
     /// Recorder for successful publications.
     instruments: I,
 }
-impl<S: Tables, I, Storage: Borrow<FrameState<S, I>>, const ROOT: bool> Borrow<FrameState<S, I>>
-    for FrameOwnerService<S, I, Storage, ROOT>
+impl<S: Tables, I, Storage: Borrow<OperatorFrameState<S, I>>, const ROOT: bool>
+    Borrow<OperatorFrameState<S, I>> for FrameOwnerService<S, I, Storage, ROOT>
 {
-    fn borrow(&self) -> &FrameState<S, I> {
+    fn borrow(&self) -> &OperatorFrameState<S, I> {
         self.storage.borrow()
     }
 }
-impl<S: Tables, I, Storage: BorrowMut<FrameState<S, I>>, const ROOT: bool>
-    BorrowMut<FrameState<S, I>> for FrameOwnerService<S, I, Storage, ROOT>
+impl<S: Tables, I, Storage: BorrowMut<OperatorFrameState<S, I>>, const ROOT: bool>
+    BorrowMut<OperatorFrameState<S, I>> for FrameOwnerService<S, I, Storage, ROOT>
 {
-    fn borrow_mut(&mut self) -> &mut FrameState<S, I> {
+    fn borrow_mut(&mut self) -> &mut OperatorFrameState<S, I> {
         self.storage.borrow_mut()
     }
 }
-impl<S: Tables, I, W: FrameAccessServicePort<Store = S> + Borrow<FrameState<S, I>>>
-    Borrow<FrameState<S, I>> for SuspendedFrame<W>
+impl<S: Tables, I, W: FrameAccessServicePort<Store = S> + Borrow<OperatorFrameState<S, I>>>
+    Borrow<OperatorFrameState<S, I>> for SuspendedFrame<W>
 {
-    fn borrow(&self) -> &FrameState<S, I> {
+    fn borrow(&self) -> &OperatorFrameState<S, I> {
         self.worker.borrow()
     }
 }
-impl<S: Tables, I, W: FrameAccessServicePort<Store = S> + BorrowMut<FrameState<S, I>>>
-    BorrowMut<FrameState<S, I>> for SuspendedFrame<W>
+impl<S: Tables, I, W: FrameAccessServicePort<Store = S> + BorrowMut<OperatorFrameState<S, I>>>
+    BorrowMut<OperatorFrameState<S, I>> for SuspendedFrame<W>
 {
-    fn borrow_mut(&mut self) -> &mut FrameState<S, I> {
+    fn borrow_mut(&mut self) -> &mut OperatorFrameState<S, I> {
         self.worker.borrow_mut()
     }
 }
@@ -85,13 +85,13 @@ impl<S: Tables, I, W: FrameAccessServicePort<Store = S> + BorrowMut<FrameState<S
 pub(super) struct FrameOwnerService<
     S: Tables,
     I,
-    Storage = FrameState<S, I>,
+    Storage = OperatorFrameState<S, I>,
     const ROOT: bool = true,
 > {
     /// Owns the frame at the root and the restoration guard during a restriction.
     storage: Storage,
     /// The store and recorder selected before the first restriction.
-    binding: PhantomData<FrameState<S, I>>,
+    binding: PhantomData<OperatorFrameState<S, I>>,
 }
 impl<S: Tables, I: Instruments> FrameOwnerService<S, I> {
     /// Retain the selected store for this worker's lifetime.
@@ -132,7 +132,7 @@ impl<S: Tables, I: Instruments> FrameOwnerService<S, I> {
             },
         };
         Self {
-            storage: FrameState {
+            storage: OperatorFrameState {
                 frame: FileBuffers {
                     store,
                     scratch,
@@ -145,7 +145,7 @@ impl<S: Tables, I: Instruments> FrameOwnerService<S, I> {
     }
 }
 
-impl<S: Tables, I: Instruments, Storage: BorrowMut<FrameState<S, I>>, const ROOT: bool>
+impl<S: Tables, I: Instruments, Storage: BorrowMut<OperatorFrameState<S, I>>, const ROOT: bool>
     ObservationServicePort for FrameOwnerService<S, I, Storage, ROOT>
 {
     type Kit = I;
@@ -153,7 +153,7 @@ impl<S: Tables, I: Instruments, Storage: BorrowMut<FrameState<S, I>>, const ROOT
         &self.storage.borrow().instruments
     }
 }
-impl<S: Tables, I: Instruments, Storage: BorrowMut<FrameState<S, I>>, const ROOT: bool>
+impl<S: Tables, I: Instruments, Storage: BorrowMut<OperatorFrameState<S, I>>, const ROOT: bool>
     FrameOwnerServicePort for FrameOwnerService<S, I, Storage, ROOT>
 {
     fn restricted_frame<'a>(
@@ -170,9 +170,9 @@ impl<S: Tables, I: Instruments, Storage: BorrowMut<FrameState<S, I>>, const ROOT
         FrameOwnerService::<S, I, _, false> {
             storage: SuspendedFrame::from(FrameOwnerService::<S, I, _, false> {
                 storage: self.storage.borrow_mut(),
-                binding: PhantomData::<FrameState<S, I>>,
+                binding: PhantomData::<OperatorFrameState<S, I>>,
             }),
-            binding: PhantomData::<FrameState<S, I>>,
+            binding: PhantomData::<OperatorFrameState<S, I>>,
         }
     }
     type Store = S;
@@ -351,7 +351,7 @@ fn expire(epoch: &mut StopEpoch, known: &mut [KnownStop]) {
     }
 }
 
-impl<S: Tables, I: Instruments, Storage: BorrowMut<FrameState<S, I>>, const ROOT: bool>
+impl<S: Tables, I: Instruments, Storage: BorrowMut<OperatorFrameState<S, I>>, const ROOT: bool>
     WorkerFrameServicePort<S> for FrameOwnerService<S, I, Storage, ROOT>
 {
     fn writes<'loan>(&'loan mut self) -> impl WorkerWriteServicePort<Store = S> + 'loan
@@ -374,7 +374,7 @@ impl<S: Tables, I: Instruments, Storage: BorrowMut<FrameState<S, I>>, const ROOT
         NodeTable::from((&self.storage.borrow().frame, node))
     }
     fn seed(&mut self, node: PlanNodeId, value: S::Table) {
-        let FrameState { frame, instruments } = self.storage.borrow_mut();
+        let OperatorFrameState { frame, instruments } = self.storage.borrow_mut();
         let rows = frame.store.read(&value).rows();
         let input = MeasurementCount {
             name: ROWS_IN.into(),
@@ -553,7 +553,7 @@ impl<S: Tables, I: Instruments, Storage: BorrowMut<FrameState<S, I>>, const ROOT
     where
         S: 'a,
     {
-        let FrameState { frame, instruments } = self.storage.borrow_mut();
+        let OperatorFrameState { frame, instruments } = self.storage.borrow_mut();
         match frame.store.words_bound(slot) {
             WordBinding::Bound => WordBindingSlot::Bound,
             WordBinding::Unbound => {
