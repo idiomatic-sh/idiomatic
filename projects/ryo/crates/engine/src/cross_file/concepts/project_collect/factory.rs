@@ -5,6 +5,7 @@ use crate::cross_file::concepts::project_writing::interface::ProjectWritingServi
 use crate::missing::interface::MissingServicePort;
 use instrumentation::Instruments;
 use ryo_language::connection::concepts::language_port::interface::LanguagePortServicePort as LanguagePort;
+use ryo_relations::form::interface::FormServicePort;
 use ryo_symbols::intern::interface::InternServicePort;
 use std::ops::Deref;
 
@@ -15,6 +16,7 @@ pub fn new<L, M, I, D, W, Lang>(
     instruments: I,
     dictionaries: D,
     writers: W,
+    projector: impl FormServicePort + Send + Sync,
 ) -> impl ProjectCollectServicePort<Kit = I>
 where
     L: Deref<Target = Lang> + Send + Sync,
@@ -24,5 +26,12 @@ where
     W: ProjectWritingServicePort<Kit = I>,
     I: Instruments,
 {
-    ProjectCollectService::new(language, missing, instruments, dictionaries, writers)
+    ProjectCollectService::new(
+        language,
+        missing,
+        instruments,
+        dictionaries,
+        writers,
+        projector,
+    )
 }

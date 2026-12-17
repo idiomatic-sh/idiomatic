@@ -11,6 +11,7 @@ use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::types::RuleAnswer;
 use crate::source_read::interface::SourceReadServicePort;
 use crate::spread::types::JobAnswers;
+use ryo_tree::locate::interface::LocateServicePort;
 
 use crate::scan::errors::FileRefusal;
 use instrumentation::Instruments;
@@ -21,7 +22,7 @@ use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 /// Operations available to the cross-file coordinator.
 pub trait EvaluateServicePort<F: StoreFactory>: Send + Sync {
     /// Selected locator.
-    type Locate;
+    type Locate: LocateServicePort + Clone;
     /// Selected recorder.
     type Kit: Instruments;
 
@@ -30,6 +31,7 @@ pub trait EvaluateServicePort<F: StoreFactory>: Send + Sync {
     /// Bind a complete shard request before scheduling.
     type Shard<'a, H, O>: From<(&'a Self, &'a ShardData<'a, F::Store, H, O>)> + ShardServicePort<F>
     where
+        F::Store: 'a,
         Self: 'a,
         H: HostTables + 'a,
         O: SourceReadServicePort + 'a;
@@ -43,6 +45,7 @@ pub trait EvaluateServicePort<F: StoreFactory>: Send + Sync {
             ),
         )> + PublishServicePort<F>
     where
+        Self::Locate: 'a,
         Self: 'a,
         W: RunServicePort<F::Store> + 'a,
         O: SourceReadServicePort + 'a;

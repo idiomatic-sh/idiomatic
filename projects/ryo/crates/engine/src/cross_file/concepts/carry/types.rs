@@ -1,6 +1,7 @@
 //! Worker handover, file handover intake, transfer vocabulary, and packing helper types.
 use crate::cross_file::concepts::joined::types::{LanguageNotes, OwnedCutFrontier};
 use crate::cross_file::types::Handover;
+use crate::scan::types::AbsentWord;
 
 use crate::scan::concepts::crossing_origins::types::CarriedBlock;
 use crate::scan::types::BindingPlace;
@@ -90,7 +91,7 @@ where
 }
 
 /// The intake for one file passed to `ScanServicePort::scan` as its `CrossFileSinkServicePort`; silent when untouched.
-pub struct FileHandoverWriter<'h, S, I, P>
+pub(super) struct FileHandoverWriter<'h, S, I, P>
 where
     S: Tables,
 {
@@ -126,3 +127,6 @@ pub enum SeedPrefix<'a> {
     /// Shared prefix of the first selected program.
     Program(&'a FrozenDictionary),
 }
+
+/// Coordinator-approved vocabulary prefix with its reserved absence policy.
+pub(crate) struct TransferSeed<'a>(pub(crate) &'a FrozenDictionary, pub(crate) AbsentWord);

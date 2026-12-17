@@ -14,9 +14,10 @@ use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 
 /// Bind the shared catalog, writer and selected project reader.
 pub fn new<L, F, Cat, Desc, Sym, I, P, D, R>(
-    inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>,
-    writers: R,
-) -> impl PopulationServicePort<Instruments = I, Sources = ProjectSourceParts<L, F, Cat, Sym, I, D>>
+    inputs: PopulationParts<L, F, Cat, Desc, Sym, P, D>,
+    writers: impl FnOnce(&ProjectSourceParts<L, F, Cat, Sym, D>, I) -> R,
+    instruments: I,
+) -> impl PopulationServicePort<Instruments = I, Sources = ProjectSourceParts<L, F, Cat, Sym, D>>
 + Send
 + Sync
 where
@@ -30,6 +31,5 @@ where
     R: ProjectWritingServicePort<Kit = I>,
     I: Instruments + Clone,
 {
-    let kit = inputs.sources.instruments.clone();
-    PopulationService::new(inputs, writers, kit)
+    PopulationService::new(inputs, writers, instruments)
 }

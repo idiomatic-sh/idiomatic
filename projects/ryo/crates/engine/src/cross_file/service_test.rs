@@ -1,18 +1,32 @@
 //! Integration unit tests for `CrossFileService` across `project_population`, `receive`, and
 //! `cross_file`.
 use super::concepts::carry::types::FinalizeState;
+use super::concepts::evaluate::types::EvaluationServices;
+use super::concepts::population::service_test::{DummyWalkEngine, PanicOnPerFileProjectEngine};
+use super::concepts::{
+    carry, evaluate, framing, joined, last_reader, packing, population, project_collect,
+    project_writing, readiness, repeats,
+};
+use super::interface::{
+    CrossFileSessionServicePort as _, PopulationReachServicePort as _,
+    ProjectSessionServicePort as _,
+};
+use super::types::{CrossFileAnswers, CrossFileWorkers};
 use crate::cross_file::types::ClosedPopulations;
 use crate::missing::interface::MissingServicePort;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit, RuleEmit};
+use ryo_programs::load::types::ProgramParts;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_table::pack_tables::interface::PackTablesServicePort;
 
 use super::errors::CrossFileError;
-use super::interface::CrossFileFamily;
 use super::interface::CrossFileServicePort;
-use super::types::CrossFileParts;
 use super::types::{
     ClosedRule, CrossFileRequest, CrossFileRun, Handovers, ProjectAuthority, ProjectInputs,
     ProjectReach, ProjectRoot, RequestFile, ShardCount, ShardOrdinal,
 };
-use crate::completeness::types::CompletenessInputs;
 use crate::rule_budget::interface::RuleBudgetServicePort;
 use crate::rule_budget::types::BudgetCheck;
 use crate::scan::types::{AbsentWord, RowKeeping};
@@ -25,19 +39,17 @@ use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::concepts::crossing_origins::types::{CarriedInput, CutFrontier};
 use crate::scan::types::{BindingPlace, RuleAnswer};
 
+use super::concepts::population::interface::{PopulationReadServicePort, PopulationServicePort};
+use super::concepts::population::types::PopulationParts;
+use super::concepts::population::types::ProjectSourceParts;
+use crate::completeness::types::CompletenessParts;
+use crate::host_tables::types::HostValue;
 use crate::scan::errors::FileRefusal;
 use crate::scan::interface::CrossFileSinkServicePort as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::{BindingLayout, FileBytes, RequestPlace, ScanBinding};
-use crate::selection::interface::SelectionServicePort as _;
-use crate::CompletenessParts;
-use crate::host_tables::types::HostValue;
-use crate::PopulationParts;
-use crate::PopulationServicePort;
-use crate::ProjectSourceParts;
 use instrumentation::Instruments;
 use instrumentation::Off;
-use ryo_language::SymbolTableService;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::DependencyFingerprint;
 use ryo_language::author::types::EntryObservation;
@@ -63,20 +75,12 @@ use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
 use ryo_language::connection::concepts::vocabulary::types::LinkedNames;
 use ryo_language::connection::concepts::vocabulary::types::UnknownReasons;
 use ryo_language::connection::types::LanguageConnection;
-use ryo_operators::CompareService;
-use ryo_operators::FunctionItems;
-use ryo_operators::KernelsService;
-use ryo_operators::OperatorCatalogService;
-use ryo_operators::Prepare as _;
-use ryo_operators::RunService;
-use ryo_operators::StopsService;
 use ryo_operators::operands::types::OrderComparison;
 use ryo_operators::operands::types::OrderKind;
 use ryo_operators::operands::types::SortDirection;
 use ryo_operators::operator_catalog::types::OperatorCall;
 use ryo_operators::operator_catalog::types::OrderArguments;
-use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::prepare::service as preparing;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::LogicalNode;
 use ryo_operators::prepare::types::PlanInput;
@@ -87,8 +91,7 @@ use ryo_operators::prepare::types::StepScope;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
-use ryo_operators::worker::interface::WorkerServicePort as _;
-use ryo_plan::lower::types::{BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleEmit};
+use ryo_plan::lower::types::{BindingSlice, Plan, PlannedRule};
 use ryo_plan::partition::types::{Cut, RuleCut, RuleSlice};
 use ryo_programs::load::types::Admission;
 use ryo_programs::load::types::AdmittedRule;
@@ -103,7 +106,6 @@ use ryo_programs::load::types::RuleCoverage;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::{KindVocabularies, LanguageName, RelationName};
-use ryo_relations::{CatalogService, DescriptionService};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -112,7 +114,6 @@ use ryo_tree::tree_read::types::Presence;
 use ryo_tree::trees::interface::TreesServicePort;
 use std::collections::HashMap;
 use std::iter::Empty;
-use std::marker::PhantomData;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -134,10 +135,12 @@ impl HostTables for TestHost {
     }
 }
 
-struct TestLang(Arc<AtomicUsize>);
+struct TestLang;
 impl LanguagePort for TestLang {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection] {
+    type Walk = DummyWalkEngine;
+    type Project = PanicOnPerFileProjectEngine;
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -163,7 +166,14 @@ impl LanguagePort for TestLang {
                 path: FilePath::from("unlisted.cfg".to_owned()),
                 state: ProjectDependencyState::Present(DependencyFingerprint::from(7_u128)),
             }],
-            observed_entries: project.observed_entries.as_slice().to_vec(),
+            // Simulate an invalid receipt if the observer could not classify an entry.
+            observed_entries: project
+                .observed_entries
+                .as_ref()
+                .iter()
+                .filter(|entry| entry.state != ObservedEntryState::Unknown)
+                .cloned()
+                .collect(),
         })
     }
     fn project_entries(&self, _: &ProjectToRead<'_>) -> ProjectEntries {
@@ -183,9 +193,6 @@ impl MissingServicePort for TestMissing {
         ToolMessage::from(format!("missing {}", path.as_ref()))
     }
 }
-
-type TestRunService<Prefix, D> =
-    RunService<KernelsService<CompareService<Off>, Off, D>, StopsService<Off, Prefix>, Off>;
 
 struct TwoShardSpread;
 struct Pair<'a, R>(&'a TwoShardSpread, R);
@@ -220,7 +227,7 @@ where
 
 struct RefusingBudget;
 impl RuleBudgetServicePort for RefusingBudget {
-    fn check(&self, rule: RuleOrdinal) -> Result<ToolMessage> {
+    fn check(&self, rule: RuleOrdinal) -> Result<BudgetCheck, ToolMessage> {
         if rule == RuleOrdinal::from(0_u32) {
             Ok(BudgetCheck::Exceeds)
         } else {
@@ -234,6 +241,26 @@ struct RecordingBuilder<T> {
     builds: Arc<AtomicUsize>,
 }
 
+struct RecordingSession<'a, T, O>(&'a RecordingBuilder<T>, &'a O);
+impl<'a, T, O> From<(&'a RecordingBuilder<T>, &'a O)> for RecordingSession<'a, T, O> {
+    fn from((policy, observe): (&'a RecordingBuilder<T>, &'a O)) -> Self {
+        Self(policy, observe)
+    }
+}
+impl<T: PopulationServicePort, O: FileProject> PopulationReadServicePort<T::Population>
+    for RecordingSession<'_, T, O>
+{
+    fn build_project_population(
+        self,
+        programs: &Programs,
+        selected: &[RuleOrdinal],
+        inputs: &ProjectInputs<'_>,
+    ) -> T::Population {
+        let _previous = self.0.builds.fetch_add(1, Ordering::Relaxed);
+        T::Session::from((&self.0.inner, self.1))
+            .build_project_population(programs, selected, inputs)
+    }
+}
 impl<T: PopulationServicePort> PopulationServicePort for RecordingBuilder<T> {
     type Sources = T::Sources;
     fn sources(&self) -> &Self::Sources {
@@ -242,63 +269,30 @@ impl<T: PopulationServicePort> PopulationServicePort for RecordingBuilder<T> {
     type Population = T::Population;
     type Instruments = T::Instruments;
 
-    fn build_project_population<O>(
-        &self,
-        programs: &Programs,
-        selected: &[RuleOrdinal],
-        inputs: &ProjectInputs<'_>,
-    ) -> Self::Population
+    type Session<'a, O>
+        = RecordingSession<'a, T, O>
     where
-        O: FileProject,
-    {
-        let _previous = self.builds.fetch_add(1_usize, Ordering::Relaxed);
-        self.inner
-            .build_project_population(programs, selected, inputs)
-    }
-
+        Self: 'a,
+        O: FileProject + 'a;
     fn supports_in_visit(&self, inventory: &[FilePath], in_visit: &[Relation]) -> Presence {
         self.inner.supports_in_visit(inventory, in_visit)
     }
 }
 
-struct TestEnv<Prefix, Sp, B, D, T>(PhantomData<(Prefix, Sp, B, D, T)>);
-impl<Sp, B, D: InternServicePort<Instruments = Off>, T: TreesServicePort, Prefix: PrefixServicePort>
-    CrossFileFamily for TestEnv<Prefix, Sp, B, D, T>
-where
-    Sp: SpreadServicePort<TestStore>,
-    B: RuleBudgetServicePort,
-{
-    type Language = TestLang;
-    type Stores = TestStores;
-    type Host = TestHost;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Symbols = SymbolTableService;
-    type Projector = ryo_relations::factory::Relations<Self::Instruments>;
-    type Run = TestRunService<Prefix, D>;
-    type Locate = T::Locate;
-    type Spread = Sp;
-    type Budget = B;
-    type Missing = TestMissing;
-    type Instruments = Off;
-    type Dictionaries = D;
-    type Trees = T;
-}
-
-struct TestObs(ProjectSearchScope);
+struct TestObs(ProjectSearchScope, ObservedEntryState);
 impl FileProject for TestObs {
     fn entry(&self, _: &Path) -> ObservedEntryState {
-        ObservedEntryState::File
+        self.1
     }
     fn entries(&self, paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(
+        ObservedEntries::from(
             paths
                 .iter()
                 .map(|path| EntryObservation {
                     path: path.clone(),
-                    state: ObservedEntryState::File,
+                    state: self.1,
                 })
-                .collect(),
+                .collect::<Vec<_>>(),
         )
     }
     fn search_scope(&self) -> &ProjectSearchScope {
@@ -331,61 +325,116 @@ fn make_binding(rule: u32) -> ScanBinding {
     }
 }
 
-fn make_service<Sp, B>(
-    spread: Sp,
-    budget: B,
-    populations: Arc<AtomicUsize>,
-) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Host = TestHost, Instruments = Off>
-where
-    Sp: SpreadServicePort<TestStore>,
-    B: RuleBudgetServicePort,
-{
-    let trees = crate::scan::service_test::fake_store::trees(Off);
-    crate::factory::new({
-        let sources = ProjectSourceParts {
-            language: Arc::new(TestLang(populations)),
-            stores: Arc::new(Store::default()),
-            catalog: Arc::new(CatalogService),
-            symbols: Arc::new(SymbolTableService),
-            dictionaries: crate::cross_file::service_test::dictionaries(Off),
-            instruments: Off,
-        };
-        CrossFileParts::<TestEnv<_, Sp, B, _, _>, _, _> {
-            trees: trees.clone(),
-            completeness: CompletenessParts {
-                runner: RunService::new(
-                    crate::scan::service_test::kernels_with(
-                        crate::cross_file::service_test::dictionaries(Off),
-                    ),
-                    StopsService::new(
-                        FunctionItems::all(),
-                        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                        Off,
-                    ),
-                    Off,
-                ),
-                operators: crate::scan::service_test::test_catalog(),
-                classifier: crate::factory::new(CompletenessInputs { instruments: Off })
-                    .completeness(),
+fn make_service<L: LanguagePort<Instruments = Off>>(
+    language: L,
+    spread: impl SpreadServicePort<TestStore>,
+    budget: impl RuleBudgetServicePort,
+    builds: Arc<AtomicUsize>,
+) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off> {
+    let language = Arc::new(language);
+    let stores = Arc::new(Store::default());
+    let catalog = Arc::new(crate::scan::service_test::catalog(Off));
+    let symbols = Arc::new(crate::scan::service_test::symbols(Off));
+    let trees = crate::scan::service_test::trees(Off);
+    let dictionaries = dictionaries(Off);
+    let writers = project_writing::factory::new(
+        Arc::clone(&catalog),
+        Arc::clone(&symbols),
+        dictionaries.clone(),
+        Off,
+    );
+    let project_collect = project_collect::factory::new(
+        Arc::clone(&language),
+        TestMissing,
+        Off,
+        dictionaries.clone(),
+        writers,
+        catalog.form(),
+    );
+    let population = RecordingBuilder {
+        builds,
+        inner: population::factory::new(
+            PopulationParts {
+                description: ryo_relations::description::factory::new(Off),
+                projector: catalog.form(),
+                sources: ProjectSourceParts {
+                    language,
+                    stores: Arc::clone(&stores),
+                    catalog: Arc::clone(&catalog),
+                    symbols,
+                    dictionaries: dictionaries.clone(),
+                },
             },
-            locate: trees.locate(),
-            spread,
-            budget,
-            missing: TestMissing,
-            population: RecordingBuilder {
-                builds: Arc::clone(&sources.language.0),
-                inner: crate::factory::new(PopulationParts {
-                    description: DescriptionService,
-                    projector: ryo_relations::factory::new(Off),
-                    sources,
-                })
-                .population(),
+            |parts, kit| {
+                project_writing::factory::new(
+                    Arc::clone(&parts.catalog),
+                    Arc::clone(&parts.symbols),
+                    parts.dictionaries.clone(),
+                    kit,
+                )
             },
-        }
-    })
-    .cross_file()
+            Off,
+        ),
+    };
+    let operators = Arc::new(crate::scan::service_test::test_catalog());
+    let framing = || {
+        framing::factory::new(
+            Arc::clone(&catalog),
+            joined::factory::new(Arc::clone(&catalog), dictionaries.clone(), Off),
+            readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators), Off),
+            last_reader::factory::new(Off),
+            crate::scan::concepts::file_relations::factory::new(
+                dictionaries.clone(),
+                crate::scan::service_test::fake_store::table(Off),
+                Off,
+            ),
+            Off,
+        )
+    };
+    let evaluate = evaluate::factory::new(
+        EvaluationServices {
+            stores: Arc::clone(&stores),
+            answers: crate::answers::factory::new(Off),
+            framing: framing(),
+            last_reader: last_reader::factory::new(Off),
+            readiness: readiness::factory::new(Arc::clone(&catalog), Arc::clone(&operators), Off),
+            repeats: repeats::factory::new(Arc::clone(&catalog), Off),
+        },
+        CompletenessParts {
+            runner: crate::scan::service_test::worker,
+            operators: Arc::clone(&operators),
+            classifier: crate::completeness::factory::new(Off),
+        },
+        trees.locate(),
+        budget,
+        Off,
+        dictionaries.clone(),
+        trees,
+    );
+    super::factory::new(
+        population,
+        CrossFileWorkers {
+            stores,
+            carry: carry::factory::new(Off, dictionaries.clone(), packing::factory::new(Off)),
+            project_collect,
+            framing: framing(),
+            evaluate,
+            last_reader: last_reader::factory::new(Off),
+        },
+        dictionaries,
+        spread,
+        Off,
+    )
 }
 
+fn run<C: CrossFileServicePort<Store = TestStore>>(
+    service: &C,
+    run: CrossFileRun<'_, TestHost, TestObs>,
+    handed: Handovers<TestStore>,
+    retained: &mut ClosedPopulations<<TestStore as PackTablesServicePort>::Packed>,
+) -> Result<CrossFileAnswers<TestStore>, CrossFileError> {
+    C::Session::from((service, run)).cross_file(handed, retained)
+}
 fn make_programs(rule_count: u32) -> Programs {
     let mut planned_rules = Vec::new();
     let mut indices = HashMap::new();
@@ -445,42 +494,38 @@ fn make_programs(rule_count: u32) -> Programs {
         unplanned: Vec::new(),
         indices,
     };
-    ryo_programs::programs(
-        FrozenDictionary::default(),
-        TextId::from(0_u32),
-        vec![catalog],
-        entries,
-    )
+    Programs::from(ProgramParts {
+        symbols: FrozenDictionary::default(),
+        absent: TextId::from(0_u32),
+        catalogs: vec![catalog],
+        rules: entries,
+    })
 }
 
 #[test]
 fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budget() {
     let populations = Arc::new(AtomicUsize::default());
     let svc = make_service(
+        TestLang,
         crate::spread::factory::new::<TestStore>(Off),
-        crate::factory::new(Off).budget(),
+        crate::rule_budget::factory::new(Off),
         Arc::clone(&populations),
     );
     assert_eq!(populations.load(Ordering::Relaxed), 0_usize);
     check(&svc, &populations);
 }
-fn check(
-    svc: &impl CrossFileServicePort<
-        Store = TestStore,
-        Stores = TestStores,
-        Host = TestHost,
-        Instruments = Off,
-    >,
+fn check<C: CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off>>(
+    svc: &C,
     populations: &AtomicUsize,
 ) {
     let progs = make_programs(2_u32);
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
-    let obs = TestObs(scope.clone());
+    let obs = TestObs(scope.clone(), ObservedEntryState::File);
     let inv = [FilePath::from("a.txt".to_owned())];
-    let mk_inputs = |root_check| test_inputs(&root, &inv, &scope, &given, &obs, root_check);
-    let pop = svc.project_population(
+    let mk_inputs = |root_check| test_inputs(&root, &inv, &scope, &given, root_check);
+    let pop = C::Project::from((svc, &obs)).project_population(
         &progs,
         &[RuleOrdinal::from(0_u32)],
         mk_inputs(ProjectRoot::Refused(ToolMessage::from(
@@ -521,23 +566,24 @@ fn check(
         programs: &progs,
         request: RequestPlace::from(5_u32),
         inputs: mk_inputs(ProjectRoot::Usable),
+        observe: &obs,
         rules: &rules,
         inventory_files: &inv_files,
         files: &[],
         hosted: &[],
     }];
-    let mut retained = ClosedPopulations::new();
-    let answers = svc
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings: &bindings,
-                registered_work: Count::from(2_usize),
-            },
-            Handovers(vec![handover]),
-            &mut retained,
-        )
-        .expect("cross_file succeeds");
+    let mut retained = ClosedPopulations::default();
+    let answers = run(
+        svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(2_usize),
+        },
+        Handovers(vec![handover]),
+        &mut retained,
+    )
+    .expect("cross_file succeeds");
     assert_eq!(answers.rules.len(), 2_usize);
     assert_eq!(answers.rules[0].request, RequestPlace::from(5_u32));
     assert!(matches!(answers.rules[0].answer, RuleAnswer::Empty { .. }));
@@ -546,18 +592,18 @@ fn check(
     assert_eq!(answers.unread.len(), 1_usize);
 
     // Multi-shard spread restores original rule order; budget refuses only rule 0.
-    let sharded = make_service(TwoShardSpread, RefusingBudget, Arc::default());
-    let b_ans = sharded
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings: &bindings,
-                registered_work: Count::from(128_usize),
-            },
-            Handovers(Vec::new()),
-            &mut retained,
-        )
-        .expect("sharded + budget succeeds");
+    let sharded = make_service(TestLang, TwoShardSpread, RefusingBudget, Arc::default());
+    let b_ans = run(
+        &sharded,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(128_usize),
+        },
+        Handovers(Vec::new()),
+        &mut retained,
+    )
+    .expect("sharded + budget succeeds");
     assert_eq!(b_ans.rules[0].rule, RuleOrdinal::from(0_u32));
     assert_eq!(b_ans.rules[1].rule, RuleOrdinal::from(1_u32));
     assert!(matches!(
@@ -574,7 +620,9 @@ struct CountingLang {
 
 impl LanguagePort for CountingLang {
     type Instruments = Off;
-    fn connections(&self) -> &[LanguageConnection] {
+    type Walk = DummyWalkEngine;
+    type Project = PanicOnPerFileProjectEngine;
+    fn connections(&self) -> &[LanguageConnection<Self::Walk, Self::Project>] {
         &[]
     }
     fn kind_vocabularies(&self) -> KindVocabularies {
@@ -606,7 +654,7 @@ impl LanguagePort for CountingLang {
             refused,
             unlisted: Vec::new(),
             consulted: Vec::new(),
-            observed_entries: project.observed_entries.as_slice().to_vec(),
+            observed_entries: project.observed_entries.as_ref().to_vec(),
         })
     }
     fn project_entries(&self, _: &ProjectToRead<'_>) -> ProjectEntries {
@@ -618,32 +666,6 @@ impl LanguagePort for CountingLang {
     fn unknown_reasons(&self) -> UnknownReasons {
         UnknownReasons(Vec::new())
     }
-}
-
-struct CountingEnv<Prefix, D, T, B, Sp>(PhantomData<(Prefix, D, T, B, Sp)>);
-impl<
-    D: InternServicePort<Instruments = Off>,
-    T: TreesServicePort,
-    Prefix: PrefixServicePort,
-    B: RuleBudgetServicePort,
-    Sp: SpreadServicePort<TestStore>,
-> CrossFileFamily for CountingEnv<Prefix, D, T, B, Sp>
-{
-    type Language = CountingLang;
-    type Stores = TestStores;
-    type Host = TestHost;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Symbols = SymbolTableService;
-    type Projector = ryo_relations::factory::Relations<Self::Instruments>;
-    type Run = TestRunService<Prefix, D>;
-    type Locate = T::Locate;
-    type Spread = Sp;
-    type Budget = B;
-    type Missing = TestMissing;
-    type Instruments = Off;
-    type Dictionaries = D;
-    type Trees = T;
 }
 
 pub(super) fn make_programs_with_bases(base_names: &[&str]) -> Programs {
@@ -705,70 +727,30 @@ pub(super) fn make_programs_with_bases(base_names: &[&str]) -> Programs {
         unplanned: Vec::new(),
         indices,
     };
-    ryo_programs::programs(
-        FrozenDictionary::default(),
-        TextId::from(0_u32),
-        vec![catalog],
-        entries,
-    )
+    Programs::from(ProgramParts {
+        symbols: FrozenDictionary::default(),
+        absent: TextId::from(0_u32),
+        catalogs: vec![catalog],
+        rules: entries,
+    })
 }
 
 fn make_counting_service(
     refuse_relation: Option<Relation>,
 ) -> (
-    impl CrossFileServicePort<
-        Store = TestStore,
-        Stores = TestStores,
-        Host = TestHost,
-        Instruments = Off,
-    >,
+    impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off>,
     Arc<AtomicUsize>,
 ) {
     let calls = Arc::new(AtomicUsize::new(0_usize));
-    let trees = crate::scan::service_test::fake_store::trees(Off);
-    let svc = crate::factory::new({
-        let sources = ProjectSourceParts {
-            language: Arc::new(CountingLang {
-                calls: Arc::clone(&calls),
-                refuse_relation,
-            }),
-            stores: Arc::new(Store::default()),
-            catalog: Arc::new(CatalogService),
-            symbols: Arc::new(SymbolTableService),
-            dictionaries: crate::cross_file::service_test::dictionaries(Off),
-            instruments: Off,
-        };
-        CrossFileParts::<CountingEnv<_, _, _, _, _>, _, _> {
-            trees: trees.clone(),
-            completeness: CompletenessParts {
-                runner: RunService::new(
-                    crate::scan::service_test::kernels_with(
-                        crate::cross_file::service_test::dictionaries(Off),
-                    ),
-                    StopsService::new(
-                        FunctionItems::all(),
-                        ryo_operators::factory::new(Off, trees.lookup().clone()).prefix(),
-                        Off,
-                    ),
-                    Off,
-                ),
-                operators: crate::scan::service_test::test_catalog(),
-                classifier: crate::factory::new(CompletenessInputs { instruments: Off })
-                    .completeness(),
-            },
-            locate: trees.locate(),
-            spread: crate::spread::factory::new::<TestStore>(Off),
-            budget: crate::factory::new(Off).budget(),
-            missing: TestMissing,
-            population: crate::factory::new(PopulationParts {
-                description: DescriptionService,
-                projector: ryo_relations::factory::new(Off),
-                sources,
-            })
-            .population(),
-        }
-    })
-    .cross_file();
+    let svc = make_service(
+        CountingLang {
+            calls: Arc::clone(&calls),
+            refuse_relation,
+        },
+        crate::spread::factory::new::<TestStore>(Off),
+        crate::rule_budget::factory::new(Off),
+        Arc::default(),
+    );
     (svc, calls)
 }
 
@@ -778,7 +760,7 @@ fn coalesced_closed_population_runs_once_and_falls_back_on_refusal() {
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
     let given = GivenProjectInventory::default();
-    let obs = TestObs(scope.clone());
+    let obs = TestObs(scope.clone(), ObservedEntryState::File);
     let inv = [FilePath::from("a.txt".to_owned())];
     let inv_files = [RequestFile::Read {
         file: FileId::from(0_u32),
@@ -798,8 +780,8 @@ fn coalesced_closed_population_runs_once_and_falls_back_on_refusal() {
             inventory: &inv,
             scope: &scope,
             given_inventory: &given,
-            observe: &obs,
         },
+        observe: &obs,
         rules,
         inventory_files: &inv_files,
         files: &[],
@@ -808,35 +790,35 @@ fn coalesced_closed_population_runs_once_and_falls_back_on_refusal() {
     let reqs = [mk_req(0_u32, &r0), mk_req(1_u32, &r1)];
 
     let (svc, calls) = make_counting_service(None);
-    let mut retained = ClosedPopulations::new();
-    let ans = svc
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings: &bindings,
-                registered_work: Count::from(2_usize),
-            },
-            Handovers(Vec::new()),
-            &mut retained,
-        )
-        .expect("coalesced cross_file succeeds");
+    let mut retained = ClosedPopulations::default();
+    let ans = run(
+        &svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(2_usize),
+        },
+        Handovers(Vec::new()),
+        &mut retained,
+    )
+    .expect("coalesced cross_file succeeds");
     assert_eq!(calls.load(Ordering::Acquire), 1_usize);
     assert_eq!(retained.entries.len(), 1_usize);
     assert!(ans.unread.is_empty());
 
     let (svc_ref, calls_ref) = make_counting_service(Some(Relation::PackageDependency));
-    let mut retained_ref = ClosedPopulations::new();
-    let ans_ref = svc_ref
-        .cross_file(
-            CrossFileRun {
-                requests: &reqs,
-                bindings: &bindings,
-                registered_work: Count::from(2_usize),
-            },
-            Handovers(Vec::new()),
-            &mut retained_ref,
-        )
-        .expect("fallback cross_file succeeds");
+    let mut retained_ref = ClosedPopulations::default();
+    let ans_ref = run(
+        &svc_ref,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(2_usize),
+        },
+        Handovers(Vec::new()),
+        &mut retained_ref,
+    )
+    .expect("fallback cross_file succeeds");
     assert_eq!(calls_ref.load(Ordering::Acquire), 3_usize);
     assert_eq!(ans_ref.unread.len(), 1_usize);
     assert_eq!(ans_ref.unread[0].request, RequestPlace::from(1_u32));
@@ -846,8 +828,9 @@ fn coalesced_closed_population_runs_once_and_falls_back_on_refusal() {
 pub(super) fn ordered_plan() -> (PreparedProgram, PlanNodeId, PlanNodeId) {
     let column = |name: &str| ColumnName::from(name.to_owned());
     let source = RelationInput::from(0_u32);
-    let mut logical = preparing::logical_program();
-    preparing::input(
+    let operations = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
+    operations.input(
         &mut logical,
         PlanInput::Relation(source),
         Shape::from(vec![
@@ -862,7 +845,7 @@ pub(super) fn ordered_plan() -> (PreparedProgram, PlanNodeId, PlanNodeId) {
         ]),
     );
     let base = OperatorCall::Base(source);
-    let input = preparing::node(
+    let input = operations.node(
         &mut logical,
         LogicalNode {
             call: &base,
@@ -883,7 +866,7 @@ pub(super) fn ordered_plan() -> (PreparedProgram, PlanNodeId, PlanNodeId) {
         step: column("step"),
     });
     let nodes = [PlanInput::Node(input)];
-    let root = preparing::node(
+    let root = operations.node(
         &mut logical,
         LogicalNode {
             call: &order,
@@ -891,8 +874,7 @@ pub(super) fn ordered_plan() -> (PreparedProgram, PlanNodeId, PlanNodeId) {
             scope: StepScope::CrossFile,
         },
     );
-    let mut words =
-        crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
+    let mut words = dictionaries(Off).layer(&FrozenDictionary::default());
     let plan = crate::scan::service_test::test_prepare()
         .prepare(&logical, &[], &mut words)
         .expect("valid ordered plan");
@@ -904,9 +886,8 @@ fn test_inputs<'a>(
     inventory: &'a [FilePath],
     scope: &'a ProjectSearchScope,
     given_inventory: &'a GivenProjectInventory,
-    observe: &'a TestObs,
     root_check: ProjectRoot,
-) -> ProjectInputs<'a, TestObs> {
+) -> ProjectInputs<'a> {
     ProjectInputs {
         root,
         authority: ProjectAuthority::Given,
@@ -914,7 +895,6 @@ fn test_inputs<'a>(
         inventory,
         scope,
         given_inventory,
-        observe,
     }
 }
 
@@ -925,4 +905,60 @@ pub(crate) fn dictionaries<I: Instruments + Clone>(
     let history = ryo_symbols::history::factory::new(kit.clone());
     let lookup = ryo_symbols::lookup::factory::new(kit.clone(), history);
     ryo_symbols::factory::new(kit, lookup)
+}
+
+#[test]
+fn refusal_for_an_unknown_entry_does_not_poison_another_observers_request() {
+    let svc = make_service(
+        TestLang,
+        crate::spread::factory::new::<TestStore>(Off),
+        crate::rule_budget::factory::new(Off),
+        Arc::default(),
+    );
+    let programs = make_programs(1);
+    let root = RootPath::from("/repo".to_owned());
+    let inventory = [FilePath::from("a.txt".to_owned())];
+    let scope = ProjectSearchScope::Undeclared;
+    let unknown = TestObs(scope.clone(), ObservedEntryState::Unknown);
+    let regular = TestObs(scope.clone(), ObservedEntryState::File);
+    let given = GivenProjectInventory::default();
+    let keys = [make_rule(0, 0)];
+    let bindings = [make_binding(0)];
+    let files = [RequestFile::Read {
+        file: FileId::from(0_u32),
+        path: SourcePath::from("a.txt"),
+        bytes: FileBytes::from(&b"hi"[..]),
+    }];
+    let request = |id, observe| CrossFileRequest::<TestHost, TestObs> {
+        programs: &programs,
+        request: RequestPlace::from(id),
+        inputs: test_inputs(&root, &inventory, &scope, &given, ProjectRoot::Usable),
+        observe,
+        rules: &keys,
+        inventory_files: &files,
+        files: &[],
+        hosted: &[],
+    };
+    let reqs = [request(0_u32, &unknown), request(1_u32, &regular)];
+    let answers = run(
+        &svc,
+        CrossFileRun {
+            requests: &reqs,
+            bindings: &bindings,
+            registered_work: Count::from(2_usize),
+        },
+        Handovers(Vec::new()),
+        &mut ClosedPopulations::default(),
+    )
+    .expect("run both requests");
+    assert!(matches!(
+        answers.rules[0].answer,
+        RuleAnswer::Refused(FileRefusal::Project(_))
+    ));
+    assert_eq!(answers.dependencies.len(), 1);
+    assert_eq!(answers.dependencies[0].request, RequestPlace::from(1_u32));
+    assert_eq!(
+        answers.dependencies[0].observed[0].state,
+        ObservedEntryState::File
+    );
 }

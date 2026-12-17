@@ -13,6 +13,7 @@ use super::types::RelationFileSlice;
 use super::types::RuleProjectRelations;
 use super::types::VisitContext;
 use super::types::VisitReadRequest;
+use crate::cross_file::concepts::project_collect::types::ObservedBatch;
 use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
 use crate::cross_file::concepts::project_collect::types::ReceiptCheck;
 use crate::cross_file::concepts::project_collect::types::SliceFailure;
@@ -89,7 +90,7 @@ impl<A, B> From<(A, B)> for PopulationService<A, B> {
     }
 }
 impl<L, F, Cat, Desc, Sym, I, P, D, R>
-    PopulationService<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>, R>
+    PopulationService<PopulationParts<L, F, Cat, Desc, Sym, P, D>, (R, I)>
 where
     L: LanguagePort<Instruments = I>,
     F: StoreFactory + Send + Sync,
@@ -103,14 +104,14 @@ where
 {
     /// Install the current recorder and writers at construction.
     pub(super) fn new(
-        mut inputs: PopulationParts<L, F, Cat, Desc, Sym, I, P, D>,
-        writers: R,
+        inputs: PopulationParts<L, F, Cat, Desc, Sym, P, D>,
+        writers: impl FnOnce(&ProjectSourceParts<L, F, Cat, Sym, D>, I) -> R,
         instruments: I,
     ) -> Self {
-        inputs.sources.instruments = instruments;
+        let selected = writers(&inputs.sources, instruments.clone());
         Self {
             selected: inputs,
-            binding: writers,
+            binding: (selected, instruments),
         }
     }
     /// Captures relation names and column kinds from this service's injected catalog.
@@ -185,7 +186,7 @@ where
     }
 }
 impl<L, F, Cat, Desc, Sym, I, P, D, R, O: FileProject>
-    PopulationService<&PopulationService<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>, R>, &O>
+    PopulationService<&PopulationService<PopulationParts<L, F, Cat, Desc, Sym, P, D>, (R, I)>, &O>
 where
     L: LanguagePort<Instruments = I>,
     F: StoreFactory + Send + Sync,
@@ -203,7 +204,7 @@ where
         kept: &[Relation],
     ) -> Option<PrecollectedProviderOutput> {
         let sources = &self.selected.selected.sources;
-        let kit = &sources.instruments;
+        let kit = &self.selected.binding.1;
         let empty_notes = vec![FileNote::Unwritten; inputs.inventory.len()];
         let entry_start = kit.enter(CrossFilePoint::PopulationEntries.into());
         let probe_read = ProjectToRead {
@@ -228,13 +229,7 @@ where
         );
 
         let obs_start = kit.enter(CrossFilePoint::PopulationObserve.into());
-        entries.0.sort_unstable();
-        entries.0.dedup();
-        let observed = if entries.0.is_empty() {
-            ObservedEntries::default()
-        } else {
-            self.binding.entries(&entries.0)
-        };
+        let observed = ObservedBatch::from((self.binding, &mut entries)).0;
         drop(entries);
         kit.leave(obs_start, &[]);
 
@@ -254,7 +249,8 @@ where
                     && answer.refused.is_empty() =>
             {
                 let collect_start = kit.enter(CrossFilePoint::PopulationCollect.into());
-                let collector = ProjectRowCollector::from(rows);
+                let collector =
+                    ProjectRowCollector::from((&self.selected.selected.projector, rows));
                 kit.leave(collect_start, &[]);
                 Some((answer, collector))
             }
@@ -276,7 +272,7 @@ where
 }
 impl<L, F, Cat, Desc, Sym, I, P, D, R, O: FileProject, S: Tables>
     PopulationService<
-        &PopulationService<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>, R>,
+        &PopulationService<PopulationParts<L, F, Cat, Desc, Sym, P, D>, (R, I)>,
         (&O, &mut S),
     >
 where
@@ -314,8 +310,8 @@ where
             return None;
         }
 
-        let mut writers = R::Tables::<S>::from((
-            &self.selected.binding,
+        let mut writers = R::Tables::<'_, S>::from((
+            &self.selected.binding.0,
             (&mut *self.binding.1, FxHashMap::default()),
         ));
         writers.open(kept);
@@ -406,7 +402,10 @@ impl<L, F, Cat, Desc, Sym, I, P, D, R, O: FileProject>
             R,
         >,
     >
-    for PopulationService<&PopulationService<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>, R>, &O>
+    for PopulationService<
+        &PopulationService<PopulationParts<L, F, Cat, Desc, Sym, P, D>, (R, I)>,
+        &O,
+    >
 where
     L: LanguagePort<Instruments = I>,
     F: StoreFactory + Send + Sync,
@@ -429,7 +428,7 @@ where
         R,
     > {
         let sources = &self.selected.selected.sources;
-        let kit = &sources.instruments;
+        let kit = &self.selected.binding.1;
         let start = kit.enter(CrossFilePoint::ProjectPopulation.into());
         let rule_rels = self.selected.selected_project_relations(programs, selected);
         let mut reach: FxHashMap<RuleOrdinal, ProjectReach> = FxHashMap::default();
@@ -452,7 +451,7 @@ where
                     projector: self.selected.selected.projector.clone(),
                     instruments: kit.clone(),
                 },
-                self.selected.binding.clone(),
+                self.selected.binding.0.clone(),
             ));
         }
 
@@ -512,12 +511,12 @@ where
                 projector: self.selected.selected.projector.clone(),
                 instruments: kit.clone(),
             },
-            self.selected.binding.clone(),
+            self.selected.binding.0.clone(),
         ))
     }
 }
 impl<L, F, Cat, Desc, Sym, I, P, D, R> PopulationServicePort
-    for PopulationService<PopulationParts<L, F, Cat, Desc, Sym, I, P, D>, R>
+    for PopulationService<PopulationParts<L, F, Cat, Desc, Sym, P, D>, (R, I)>
 where
     L: LanguagePort<Instruments = I>,
     F: StoreFactory + Send + Sync,
@@ -530,7 +529,7 @@ where
     I: Instruments + Clone,
 {
     type Instruments = I;
-    type Sources = ProjectSourceParts<L, F, Cat, Sym, I, D>;
+    type Sources = ProjectSourceParts<L, F, Cat, Sym, D>;
     fn sources(&self) -> &Self::Sources {
         &self.selected.sources
     }
@@ -572,14 +571,13 @@ where
     }
 }
 
-impl<L, F, Cat, Sym, I: Clone, D: Clone> Clone for ProjectSourceParts<L, F, Cat, Sym, I, D> {
+impl<L, F, Cat, Sym, D: Clone> Clone for ProjectSourceParts<L, F, Cat, Sym, D> {
     fn clone(&self) -> Self {
         Self {
             language: Arc::clone(&self.language),
             stores: Arc::clone(&self.stores),
             catalog: Arc::clone(&self.catalog),
             symbols: Arc::clone(&self.symbols),
-            instruments: self.instruments.clone(),
             dictionaries: self.dictionaries.clone(),
         }
     }
@@ -597,11 +595,7 @@ where
     R: ProjectWritingServicePort<Kit = I>,
 {
     fn per_file(&self, rule: RuleOrdinal) -> ProjectReach {
-        self.selected
-            .reach
-            .get(&rule)
-            .copied()
-            .unwrap_or(ProjectReach::WholeProject)
+        ProjectReach::from((&self.selected.reach, rule))
     }
 }
 impl<F, I, P, R, Link: LinkedServicePort> ProjectTablesServicePort<I>
@@ -772,5 +766,11 @@ where
             }],
         );
         Ok(result)
+    }
+}
+
+impl From<(&FxHashMap<RuleOrdinal, ProjectReach>, RuleOrdinal)> for ProjectReach {
+    fn from((reach, rule): (&FxHashMap<RuleOrdinal, ProjectReach>, RuleOrdinal)) -> Self {
+        reach.get(&rule).copied().unwrap_or(Self::WholeProject)
     }
 }

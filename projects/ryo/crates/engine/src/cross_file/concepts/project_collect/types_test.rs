@@ -1,33 +1,38 @@
 //! Unit tests for `ProjectRowCollector` staging rows and partials.
+use super::types::ProjectedRows;
 use super::types::{ProjectRowCollector, RawWord, RowWidth};
+use instrumentation::Off;
 use instrumentation::recording::Recorder;
+use ryo_language::connection::concepts::project_rows::types::Delivery;
 use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
-use ryo_relations::catalog::types::{FilesystemFileRow, Relation, SourceDependencyRow};
+use ryo_relations::catalog::interface::CatalogServicePort as _;
+use ryo_relations::catalog::schema::{FilesystemFileRow, SourceDependencyRow};
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::form::interface::FormServicePort as _;
-use ryo_relations::form::interface::FormServicePort as _;
-use ryo_relations::row_writer::interface::Rows;
 use ryo_relations::row_writer::types::{Missing, ReportText};
+use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_table::table::types::ByteSpan;
 
 #[test]
 fn project_row_collector_stages_rows_and_partials() {
-    let mut collector = ProjectRowCollector::default();
+    let projector = crate::scan::service_test::catalog(Off).form();
+    let mut collector = ProjectedRows(&projector, ProjectRowCollector::default());
     collector.write(FilesystemFileRow {
         path: FileId::from(3_u32),
     });
-    <ProjectRowCollector as Rows<FilesystemFileRow>>::partial(
+    <ProjectedRows<_> as Rows<FilesystemFileRow>>::partial(
         &mut collector,
         ReportText::from("incomplete"),
         Missing::Any,
     );
-    <ProjectRowCollector as Rows<FilesystemFileRow>>::partial_at(
+    <ProjectedRows<_> as Rows<FilesystemFileRow>>::partial_at(
         &mut collector,
         FileId::from(1_u32),
         ReportText::from("file partial"),
         Missing::Any,
     );
 
+    let collector = collector.1;
     assert_eq!(collector.rows.len(), 1_usize);
     assert_eq!(collector.rows[0].relation, Relation::FilesystemFile);
     assert_eq!(collector.rows[0].width, RowWidth(1_usize));
@@ -40,7 +45,7 @@ fn project_row_collector_stages_rows_and_partials() {
 #[test]
 fn draining_typed_project_rows_preserves_words_and_partial_scope() {
     let kit = Recorder::default();
-    let projector = ryo_relations::factory::new(kit.clone());
+    let projector = crate::scan::service_test::catalog(kit.clone());
     let mut staged = ProjectFileRows::default();
     staged.write(SourceDependencyRow {
         source: 3_u32.into(),
@@ -60,9 +65,10 @@ fn draining_typed_project_rows_preserves_words_and_partial_scope() {
     staged.write(FilesystemFileRow {
         path: FileId::from(11),
     });
-    let mut collector = ProjectRowCollector::default();
-    projector.form().project_rows(&mut staged, &mut collector);
-    staged.drain_into(&mut collector);
+    let form = projector.form();
+    let mut output = ProjectedRows(&form, ProjectRowCollector::default());
+    let _delivery = Delivery::from((&mut staged, &mut output));
+    let collector = output.1;
     assert_eq!(collector.words, [3, 7, 8_589_934_603, 97, 11].map(RawWord));
     assert_eq!(collector.rows.len(), 2);
     assert_eq!(collector.rows[0].relation, Relation::SourceDependency);
@@ -77,6 +83,7 @@ fn draining_typed_project_rows_preserves_words_and_partial_scope() {
     let snapshot = kit.snapshot().expect("batch completed");
     let points = &snapshot.threads[&std::thread::current().id()].points;
     assert_eq!(points["relations.cells.encode-row"].calls, 2);
-    assert_eq!(points["relations.form.project"].calls, 1);
+    // Delivery streams one entry per projection, including the partial report.
+    assert_eq!(points["relations.form.project"].calls, 3);
     assert_eq!(points["relations.row_writer.partial"].calls, 1);
 }

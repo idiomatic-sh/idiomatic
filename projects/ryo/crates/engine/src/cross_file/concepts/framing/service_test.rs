@@ -1,6 +1,6 @@
 //! Unit tests for `FramingService` work-group planning, host binding, and inventory numbering.
 use super::interface::FramingServicePort;
-use super::service;
+use super::interface::{BoundFactsServicePort as _, BoundHostsServicePort as _};
 use super::types::{FactBindInput, HostBindRequest, RequestIndex, ShardTableCache, WorkEntry};
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::{joined, last_reader, readiness};
@@ -9,6 +9,9 @@ use crate::cross_file::types::{
 };
 use crate::host_tables::types::HostValue;
 use crate::scan::types::RowKeeping;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit, RuleEmit};
+use ryo_programs::load::types::ProgramParts;
 
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::types::BindingPlace;
@@ -28,11 +31,11 @@ use ryo_language::connection::concepts::file_project::interface::FileProjectServ
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_operators::run::types::FileBuffers;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
-use ryo_plan::lower::types::{BindingSlice, EmitSubject, Plan, PlanEmit, PlannedRule, RuleEmit};
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_plan::lower::types::{BindingSlice, Plan, PlannedRule};
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_programs::load::types::Admission;
 use ryo_programs::load::types::AdmittedRule;
@@ -43,7 +46,6 @@ use ryo_programs::load::types::LayoutUse;
 use ryo_programs::load::types::LoadEntry;
 use ryo_programs::load::types::ProgramBase;
 use ryo_programs::load::types::Programs;
-use ryo_relations::CatalogService;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::RelationName;
@@ -92,7 +94,7 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
     check(&svc);
 }
 
-fn check(svc: &impl FramingServicePort<Off>) {
+fn check<F: FramingServicePort<Off>>(svc: &F) {
     let programs = crate::cross_file::service_test::make_programs_with_bases(&[
         "file-package",
         "package-dependency",
@@ -111,7 +113,8 @@ fn check(svc: &impl FramingServicePort<Off>) {
     );
 
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers =
+        crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut words =
         crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![ShapeColumn {
@@ -141,10 +144,16 @@ fn check(svc: &impl FramingServicePort<Off>) {
         hosted_suppliers: &ok_host,
         inv_numbers: &[],
     };
-    let bound = svc
-        .bind_request_hosts_cached(&ok_req, &mut buffers, &mut words, &mut cache)
+    let bound = F::Hosts::<'_, TestStore, _, _>::from((svc, (&mut buffers, &ok_req)))
+        .bind_request_hosts_cached(&mut words, &mut cache)
         .expect("ok");
-    cache.release_all(&mut buffers);
+    for table in std::mem::take(&mut cache.host_tables)
+        .into_values()
+        .chain(std::mem::take(&mut cache.project_tables).into_values())
+    {
+        buffers.writes().release(table);
+    }
+    cache.cached_cells = Count::from(0_usize);
     assert!(bound.contains_key(&HostedNumber::from(0_u32)));
 
     let err_host = [MockHost {
@@ -159,8 +168,8 @@ fn check(svc: &impl FramingServicePort<Off>) {
         hosted_suppliers: &err_host,
         inv_numbers: &[],
     };
-    let err = svc
-        .bind_request_hosts_cached(&err_req, &mut buffers, &mut words, &mut cache)
+    let err = F::Hosts::<'_, TestStore, _, _>::from((svc, (&mut buffers, &err_req)))
+        .bind_request_hosts_cached(&mut words, &mut cache)
         .expect_err("must fail");
     assert!(matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "host failed"));
 }
@@ -190,9 +199,12 @@ impl HostTables for FileAndNumberHost {
 
 #[test]
 fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
-    let svc = framing();
+    remap(&framing());
+}
+fn remap<F: FramingServicePort<Off>>(svc: &F) {
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers =
+        crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut words =
         crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let shape = Shape::from(vec![
@@ -228,10 +240,16 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
         hosted_suppliers: &host,
         inv_numbers: &inv_numbers,
     };
-    let bound = svc
-        .bind_request_hosts_cached(&req, &mut buffers, &mut words, &mut cache)
+    let bound = F::Hosts::<'_, TestStore, _, _>::from((svc, (&mut buffers, &req)))
+        .bind_request_hosts_cached(&mut words, &mut cache)
         .expect("remap ok");
-    cache.release_all(&mut buffers);
+    for table in std::mem::take(&mut cache.host_tables)
+        .into_values()
+        .chain(std::mem::take(&mut cache.project_tables).into_values())
+    {
+        buffers.writes().release(table);
+    }
+    cache.cached_cells = Count::from(0_usize);
     let table = bound
         .get(&HostedNumber::from(0_u32))
         .expect("hosted table present");
@@ -254,8 +272,6 @@ fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
         20_u64
     );
 }
-
-
 
 struct EmptyHost;
 
@@ -340,12 +356,12 @@ fn single_rule_programs() -> Programs {
             coverage: Vec::new(),
         }),
     };
-    ryo_programs::programs(
-        FrozenDictionary::default(),
-        TextId::from(0_u32),
-        vec![plan],
-        vec![entry],
-    )
+    Programs::from(ProgramParts {
+        symbols: FrozenDictionary::default(),
+        absent: TextId::from(0_u32),
+        catalogs: vec![plan],
+        rules: vec![entry],
+    })
 }
 
 #[test]
@@ -411,8 +427,8 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
             inventory: &[],
             scope: &scope,
             given_inventory: &given,
-            observe: &obs,
         },
+        observe: &obs,
         rules,
         inventory_files: &[],
         files: &[],
@@ -467,7 +483,9 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
 
 #[test]
 fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
-    let svc = framing();
+    check_facts(&framing());
+}
+fn check_facts<F: FramingServicePort<Off>>(svc: &F) {
     let rule = RuleOrdinal::from(1_u32);
     let pack_input = RelationInput::from(2_u32);
     let mut indices = HashMap::new();
@@ -509,12 +527,12 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
             coverage: Vec::new(),
         }),
     };
-    let programs = ryo_programs::programs(
-        FrozenDictionary::default(),
-        TextId::from(0_u32),
-        vec![plan],
-        vec![entry],
-    );
+    let programs = Programs::from(ProgramParts {
+        symbols: FrozenDictionary::default(),
+        absent: TextId::from(0_u32),
+        catalogs: vec![plan],
+        rules: vec![entry],
+    });
     let admitted_files = [FileId::from(0_u32)];
     let missing_ids = BTreeSet::new();
     let base_ids = FxHashMap::default();
@@ -522,10 +540,11 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     let mut words =
         crate::cross_file::service_test::dictionaries(Off).layer(&FrozenDictionary::default());
     let factory = TestStore::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers =
+        crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let mut table_cache = ShardTableCache::default();
 
-    let bound = svc
+    let bound = F::Facts::<'_, TestStore, _>::from((svc, (&mut buffers, &mut table_cache)))
         .bind_request_facts(
             &FactBindInput {
                 programs: &programs,
@@ -538,8 +557,6 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
             },
             &mut shard_paths,
             &mut words,
-            &mut buffers,
-            &mut table_cache,
         )
         .expect("bind_request_facts must succeed");
 
@@ -554,14 +571,22 @@ fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
 }
 
 fn framing() -> impl FramingServicePort<Off> {
-    let catalog = Arc::new(CatalogService);
+    let catalog = Arc::new(crate::scan::service_test::catalog(Off));
     let dictionaries = crate::cross_file::service_test::dictionaries(Off);
     super::factory::new(
         Arc::clone(&catalog),
         joined::factory::new(Arc::clone(&catalog), dictionaries.clone(), Off),
-        readiness::factory::new(catalog, Arc::new(crate::scan::service_test::test_catalog())),
+        readiness::factory::new(
+            catalog,
+            Arc::new(crate::scan::service_test::test_catalog()),
+            Off,
+        ),
         last_reader::factory::new(Off),
-        dictionaries,
+        crate::scan::concepts::file_relations::factory::new(
+            dictionaries,
+            crate::scan::service_test::fake_store::table(Off),
+            Off,
+        ),
         Off,
     )
 }

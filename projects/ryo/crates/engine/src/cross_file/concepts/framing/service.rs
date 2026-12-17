@@ -13,8 +13,7 @@ use crate::cross_file::concepts::joined::interface::JoinedServicePort;
 use crate::cross_file::concepts::joined::interface::JoinedSessionServicePort as _;
 use crate::cross_file::concepts::joined::types::{InventoryPresence, JoinedHandovers, ShardPaths};
 use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
-use crate::cross_file::concepts::last_reader::types::ReaderItem;
-use crate::cross_file::concepts::last_reader::types::RepeatEligibility;
+use crate::cross_file::concepts::last_reader::types::{ReaderItem, RepeatEligibility};
 use crate::cross_file::concepts::population::types::ProjectPopulationSlot;
 use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::repeats::types::{
@@ -25,31 +24,28 @@ use crate::cross_file::schema::CrossFileCount;
 use crate::cross_file::types::{CrossFilePoint, CrossFileRun, RequestFile};
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::scan::concepts::file_relations::interface::HostFillServicePort as _;
-use crate::scan::errors::FileRefusal;
-use crate::scan::errors::ProjectRefusal;
+use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::ScanBinding;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::author::types::FilePath;
-use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::{FilePath, SourcePath};
 use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::prepare::types::HostedNumber;
-use ryo_operators::prepare::types::InputNumber;
 use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::{HostedNumber, InputNumber};
 use ryo_operators::run::interface::RunServicePort;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Deref;
 
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
-use ryo_operators::steps::types::PlanNodeId;
-use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::{PlanNodeId, RelationInput};
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::partition::types::RuleCut;
-use ryo_programs::load::types::ProgramBasesView;
-use ryo_programs::load::types::ProgramCutView;
 use ryo_programs::load::types::Programs;
+use ryo_programs::load::types::{ProgramBasesView, ProgramCutView};
 use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::schema::FilesystemFile;
 use ryo_relations::catalog::types::{NameRef, Relation, RelationLookup, RowScope};
+use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_relations::cells::types::FileId;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -202,7 +198,7 @@ impl<P, B> From<(P, B)> for FramingService<P, B> {
     }
 }
 /// Collaborators selected for framing.
-struct FramingParts<C, J, V, R, D> {
+pub(super) struct FramingParts<C, J, V, R, D> {
     /// Shared relation catalog metadata.
     catalog: C,
     /// Joined project table materialization sub-service.
@@ -568,11 +564,7 @@ where
         let (buffers, table_cache) = self.binding;
         let mut facts: FxHashMap<RelationInput, S::Table> = FxHashMap::default();
         let mut project_for_memo: Vec<ProjectMemoTable<S::Table>> = Vec::new();
-        let fs_name: &str = service
-            .policy
-            .catalog
-            .name(FilesystemFile::relation())
-            .into();
+        let fs_name: &str = service.policy.catalog.name(FilesystemFile::RELATION).into();
         for base in ProgramBasesView::from((input.programs, input.rule))
             .0
             .map_err(|error| FileRefusal::Project(ProjectRefusal::from(error.to_string())))?
@@ -583,7 +575,7 @@ where
             }
             if base.name.as_ref() == fs_name {
                 let inv_table =
-                    J::Session::<S, _>::from((&service.policy.joined, &mut *buffers, ()))
+                    J::Session::<'_, S, _>::from((&service.policy.joined, &mut *buffers, ()))
                         .build_inventory_table(
                             input.admitted_files,
                             input.missing_ids,
@@ -612,7 +604,7 @@ where
                     cached.clone()
                 } else {
                     let built =
-                        J::Session::<S, _>::from((&service.policy.joined, &mut *buffers, ()))
+                        J::Session::<'_, S, _>::from((&service.policy.joined, &mut *buffers, ()))
                             .materialize_project_table(rel, pop, packed, shard_paths, words)?;
                     let packed = PackTablesServicePort::packed(buffers.as_ref(), packed);
                     let cells = Count::from(
@@ -719,7 +711,7 @@ where
         let frontiers = match input.cut {
             RuleCut::Split(split_cut) => {
                 let file_ids: Vec<FileId> = accepted.iter().map(AsRef::as_ref).copied().collect();
-                J::Session::<S, _>::from((&service.policy.joined, &mut scratch.buffers, ()))
+                J::Session::<'_, S, _>::from((&service.policy.joined, &mut scratch.buffers, ()))
                     .build_joined_frontiers(
                         split_cut,
                         &file_ids,
@@ -794,5 +786,13 @@ where
             hosted_for_memo,
             file_sources: accepted_slices.file_sources,
         })
+    }
+}
+
+impl<S: Tables, L, I, W> Debug for ShardScratch<'_, S, L, I, W> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ShardScratch))
+            .field(stringify!(host_tables), &self.table_cache.host_tables.len())
+            .finish_non_exhaustive()
     }
 }

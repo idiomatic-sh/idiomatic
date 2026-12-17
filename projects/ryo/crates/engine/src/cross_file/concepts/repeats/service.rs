@@ -13,6 +13,7 @@ use crate::cross_file::constants::{
     SESSION_CELL_LIMIT,
 };
 use crate::cross_file::schema::CrossFileCount;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 use crate::scan::types::BindingPlace;
 
@@ -30,6 +31,7 @@ use ryo_programs::load::types::ProgramBasesView;
 use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::schema::FilesystemFile;
+use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::{Count, PopulationEquality, RowCount};
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
@@ -176,7 +178,7 @@ where
             }
         }
 
-        let fs_file_name: &str = self.catalog.name(FilesystemFile::relation()).into();
+        let fs_file_name: &str = self.catalog.name(FilesystemFile::RELATION).into();
         let Ok(bases) = ProgramBasesView::from((programs, rule)).0 else {
             return Vec::new();
         };
@@ -445,5 +447,21 @@ where
             cells: Count::from(0_usize),
             hits: Count::from(0_usize),
         }
+    }
+}
+
+impl<S: Tables> Debug for EvaluatedMemo<S> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(EvaluatedMemo))
+            .field(stringify!(cells), &self.cells)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S: Tables> Debug for NodeReuseMemo<S> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(NodeReuseMemo))
+            .field(stringify!(entry_count), &self.entry_count)
+            .finish_non_exhaustive()
     }
 }

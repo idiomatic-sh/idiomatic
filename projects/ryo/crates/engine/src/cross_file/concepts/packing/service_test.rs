@@ -3,6 +3,8 @@ use super::interface::{CarryNumbersServicePort, PackServicePort, PackingServiceP
 use super::types::CarryBlock;
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::errors::TableError;
 use ryo_table::table::schema::{ColumnNumber, Shape};
@@ -12,15 +14,7 @@ use ryo_table::table::types::{
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
 type TestStore = Store;
-fn bind<'a, P: PackingServicePort>(
-    policy: &'a P,
-    store: &'a mut Store,
-    numbers: &'a mut MapNumbers,
-) -> P::Session<'a, &'a mut Store, MapNumbers> {
-    P::Session::from((policy, store, numbers))
-}
 struct MapNumbers {
     files: Vec<(u64, u64)>,
     words: Vec<(u64, u64)>,
@@ -73,8 +67,10 @@ fn sample_shape() -> Shape {
 fn worker_translates_only_the_retained_cells_and_validates_empty_home() {
     check(&super::factory::new(Off));
 }
-fn check(policy: &impl PackingServicePort) {
-    let mut store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
+fn check<P: PackingServicePort>(policy: &P) {
+    let store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
+    let mut worker = crate::scan::service_test::worker(store);
+    let mut store = worker.writes();
     let prepared = store.prepare(&sample_shape());
 
     // Empty table still validates home.
@@ -84,7 +80,7 @@ fn check(policy: &impl PackingServicePort) {
         words: Vec::new(),
         fail_word: None,
     };
-    let err = bind(policy, &mut store, &mut missing_home)
+    let err = P::Session::from((policy, store.reborrow(), &mut missing_home))
         .pack(&empty_table, CellWord::from(9_u64), &[])
         .err();
     assert_eq!(
@@ -116,7 +112,7 @@ fn check(policy: &impl PackingServicePort) {
         ColumnNumber::from(2_u32),  // duplicate ignored
         ColumnNumber::from(99_u32), // out of range ignored
     ];
-    let packed = bind(policy, &mut store, &mut nums)
+    let packed = P::Session::from((policy, store.reborrow(), &mut nums))
         .pack(&table, CellWord::from(2_u64), &retained)
         .expect("pack succeeds");
     assert_eq!(
@@ -140,8 +136,12 @@ fn check(policy: &impl PackingServicePort) {
 #[test]
 fn a_source_publishes_each_block_before_polling_the_next_and_stops_on_refusal() {
     let selected = super::factory::new(Off);
-    let policy = &selected;
-    let mut store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
+    check_polling(&selected);
+}
+fn check_polling<P: PackingServicePort>(policy: &P) {
+    let store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
+    let mut worker = crate::scan::service_test::worker(store);
+    let mut store = worker.writes();
     let prepared = store.prepare(&sample_shape());
     let mut w1 = store.write(&prepared, RowCount::from(1_usize));
     w1.row(&[
@@ -179,7 +179,7 @@ fn a_source_publishes_each_block_before_polling_the_next_and_stops_on_refusal() 
         fail_word: None,
     };
     let mut published = Vec::new();
-    let result = bind(policy, &mut store, &mut nums)
+    let result = P::Session::from((policy, store.reborrow(), &mut nums))
         .carry(CellWord::from(0_u64), stream)
         .try_for_each(|result| result.map(|item| published.push(item.block)));
     assert_eq!(

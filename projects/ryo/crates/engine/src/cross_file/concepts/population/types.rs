@@ -44,11 +44,11 @@ pub(crate) struct InventoryInputsDigest(pub [u64; 2]);
 
 /// Snapshot of catalog relation names and column kinds captured from an injected [`ryo_relations::catalog::interface::Catalog`].
 #[derive(Clone, Debug, Default)]
-pub(crate) struct PopulationCatalog {
+pub struct PopulationCatalog {
     /// Column kinds per catalog relation.
-    pub kinds: FxHashMap<Relation, &'static [CellKind]>,
+    pub(crate) kinds: FxHashMap<Relation, &'static [CellKind]>,
     /// Relation names per catalog relation.
-    pub names: FxHashMap<Relation, NameRef<'static>>,
+    pub(crate) names: FxHashMap<Relation, NameRef<'static>>,
 }
 
 /// Full cache key matching a retained closed population across lint calls.
@@ -74,7 +74,7 @@ pub(crate) struct ClosedPopulationKey {
 
 /// Per-request closed project population resolution carried within a single `cross_file` call.
 #[derive(Clone, Debug)]
-pub(crate) enum ProjectPopulationSlot {
+pub enum ProjectPopulationSlot {
     /// Request or rule reads no project relations.
     None,
     /// Successfully collected population retained for this active run at this slot index.
@@ -85,36 +85,36 @@ pub(crate) enum ProjectPopulationSlot {
 
 /// One partial read recorded during closed project collection.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct CollectedPartial {
+pub struct CollectedPartial {
     /// Relation reported partial.
-    pub relation: Relation,
+    pub(crate) relation: Relation,
     /// Repository or file path scope of the partial read.
-    pub at: PartialPlace,
+    pub(crate) at: PartialPlace,
     /// Explanatory diagnostic cause.
-    pub cause: PartialCause,
+    pub(crate) cause: PartialCause,
     /// Scope of rows that may be missing.
-    pub lacking: Missing,
+    pub(crate) lacking: Missing,
 }
 
 /// Packed closed project tables, word snapshot, path numbering, partials, refusals, and proof.
-pub(crate) struct CollectedPopulation<K>
+pub struct CollectedPopulation<K>
 where
     K: Send + Sync + 'static,
 {
     /// Packed project tables keyed by catalog [`Relation`].
-    pub tables: BTreeMap<Relation, K>,
+    pub(crate) tables: BTreeMap<Relation, K>,
     /// Frozen symbol dictionary decoding `Symbol` cells in `tables`.
-    pub words: FrozenDictionary,
+    pub(crate) words: FrozenDictionary,
     /// Repository and unlisted file paths indexed by `File` cells in `tables`.
-    pub paths: Vec<FilePath>,
+    pub(crate) paths: Vec<FilePath>,
     /// Partial reads recorded during collection.
-    pub partials: Vec<CollectedPartial>,
+    pub(crate) partials: Vec<CollectedPartial>,
     /// Refused manifests and unreadable inventory files.
-    pub refused: Vec<Refused>,
+    pub(crate) refused: Vec<Refused>,
     /// Consulted project dependencies including unlisted paths.
-    pub consulted: Vec<ProjectDependency>,
+    pub(crate) consulted: Vec<ProjectDependency>,
     /// Observed entry states recorded during collection.
-    pub observed: Vec<EntryObservation>,
+    pub(crate) observed: Vec<EntryObservation>,
 }
 
 /// One cached closed project population entry keyed by [`ClosedPopulationKey`].
@@ -139,37 +139,38 @@ pub(crate) enum PartSource {
 
 /// Shared request inputs and linked language connections retained for per-file `in_visit` reads.
 #[derive(Clone, Debug)]
-pub(crate) struct VisitContext<Link> {
+pub struct VisitContext<Link> {
     /// Repository root path.
-    pub root: RootPath,
+    pub(crate) root: RootPath,
     /// Repository authority kind (`Given` or `Disk`).
-    pub repository: Repository,
+    pub(crate) repository: Repository,
     /// Declared or undeclared search scope.
-    pub search_scope: ProjectSearchScope,
+    pub(crate) search_scope: ProjectSearchScope,
     /// Host-supplied overlay inventory and completeness.
-    pub given_inventory: GivenProjectInventory,
+    pub(crate) given_inventory: GivenProjectInventory,
     /// Sorted repository inventory file paths.
-    pub files: Vec<FilePath>,
+    pub(crate) files: Vec<FilePath>,
     /// Distinct in-visit project relations requested during file visits.
-    pub wanted: Vec<Relation>,
+    pub(crate) wanted: Vec<Relation>,
     /// Cloned linked language connections indexed by [`ryo_language::connection::concepts::language_port::types::LanguageNumber`].
-    pub connections: Vec<Arc<Link>>,
+    pub(crate) connections: Vec<Arc<Link>>,
 }
 
 /// Per-file in-visit project read parameters passed to the live project reader.
-pub(crate) struct VisitReadRequest<'a> {
+#[derive(Debug)]
+pub struct VisitReadRequest<'a> {
     /// Target file identifier in the active scan.
-    pub file: FileId,
+    pub(crate) file: FileId,
     /// Repository-relative path of the visited file.
-    pub path: SourcePath<'a>,
+    pub(crate) path: SourcePath<'a>,
     /// Per-file notes produced by the claiming language.
-    pub notes: &'a Bytes,
+    pub(crate) notes: &'a Bytes,
     /// Language claiming the visited file (or unclaimed).
-    pub language: FileLanguage,
+    pub(crate) language: FileLanguage,
     /// Requested in-visit relations in order.
-    pub visit_rels: &'a [Relation],
+    pub(crate) visit_rels: &'a [Relation],
     /// Destination fill indices parallel to `visit_rels`.
-    pub visit_indices: &'a [Count],
+    pub(crate) visit_indices: &'a [Count],
 }
 
 /// Raw precollected provider response bundled with resolved file paths and language symbols.
@@ -204,14 +205,16 @@ pub(crate) struct RuleProjectRelations {
 }
 
 /// Per-file packed relation blocks for one catalog relation.
-pub(crate) struct RelationFileSlice<K> {
+#[derive(Debug)]
+pub struct RelationFileSlice<K> {
     /// Catalog relation served by these per-file slices.
-    pub relation: Relation,
+    pub(crate) relation: Relation,
     /// Packed blocks keyed by repository-relative file path.
-    pub slices: FxHashMap<FilePath, K>,
+    pub(crate) slices: FxHashMap<FilePath, K>,
 }
 
 /// One relation part inside [`super::service::ProjectPopulation`], either precollected per file or read in-visit.
+#[derive(Debug)]
 pub(crate) struct PopulationPart<K>
 where
     K: Send + Sync + 'static,
@@ -257,7 +260,7 @@ where
 
 /// Collaborators shared between project population and cross-file collection.
 #[derive(Debug)]
-pub struct ProjectSourceParts<L, F, Cat, Sym, I, D> {
+pub struct ProjectSourceParts<L, F, Cat, Sym, D> {
     /// Language provider for project facts.
     pub language: Arc<L>,
     /// Worker table factory.
@@ -266,17 +269,15 @@ pub struct ProjectSourceParts<L, F, Cat, Sym, I, D> {
     pub catalog: Arc<Cat>,
     /// Language symbol decoder.
     pub symbols: Arc<Sym>,
-    /// Measurement adapter for the run.
-    pub instruments: I,
     /// Factory for worker dictionaries.
     pub dictionaries: D,
 }
 
 /// Dependencies for building per-file project tables.
 #[derive(Debug)]
-pub struct PopulationParts<L, F, Cat, Desc, Sym, I, P, D> {
+pub struct PopulationParts<L, F, Cat, Desc, Sym, P, D> {
     /// Shared handles for this run.
-    pub sources: ProjectSourceParts<L, F, Cat, Sym, I, D>,
+    pub sources: ProjectSourceParts<L, F, Cat, Sym, D>,
     /// Description metadata for project notes.
     pub description: Desc,
     /// Typed row projector.
@@ -285,6 +286,7 @@ pub struct PopulationParts<L, F, Cat, Desc, Sym, I, P, D> {
 
 /// Owned per-file project population returned by `CrossFileServicePort::project_population` and lent to
 /// per-file scanning through `ProjectTablesServicePort`.
+#[derive(Debug)]
 pub struct ProjectPopulation<F, I, P, Link, K>
 where
     K: Send + Sync + 'static,

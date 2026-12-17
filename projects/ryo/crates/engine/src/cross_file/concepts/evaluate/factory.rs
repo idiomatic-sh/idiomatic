@@ -28,7 +28,7 @@ pub fn new<Answers, F, Frame, Readers, Validation, Reuse, R, W, Policy, Op, A, L
     instruments: I,
     dictionaries: D,
     trees: T,
-) -> impl EvaluateServicePort<F>
+) -> impl EvaluateServicePort<F, Locate = L, Kit = I>
 where
     F: StoreFactory + Send + Sync,
     Answers: AnswersServicePort + Send + Sync,

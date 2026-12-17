@@ -76,41 +76,43 @@ where
 
 /// Parameters passed to [`super::service::EvaluateService::publish_emit_answer`] for locating,
 /// memoizing, and publishing one rule's emit table.
-pub(crate) struct PublishRequest<'a, S>
+#[derive(Debug)]
+pub struct PublishRequest<'a, S>
 where
     S: Tables,
 {
     /// Prepared rule plan.
-    pub plan: &'a PreparedProgram,
+    pub(crate) plan: &'a PreparedProgram,
     /// Bound emit node and columns.
-    pub emit: &'a BoundEmit,
+    pub(crate) emit: &'a BoundEmit,
     /// Row deduplication policy for this request's rule.
-    pub rows: RowKeeping,
+    pub(crate) rows: RowKeeping,
     /// Joined admitted file ordinals.
-    pub admitted_files: &'a [FileId],
+    pub(crate) admitted_files: &'a [FileId],
     /// Reserved absent word identity.
-    pub absent_word: AbsentWord,
+    pub(crate) absent_word: AbsentWord,
     /// Whether the emit output should be offered to the repeat memo.
-    pub admit_memo: MemoAdmissionGate,
+    pub(crate) admit_memo: MemoAdmissionGate,
     /// Repeat scope key.
-    pub scope: WorkScope,
+    pub(crate) scope: WorkScope,
     /// Carried frontier tables in `InputNumber` order.
-    pub carried_for_memo: &'a [CarriedMemoTable<S::Table>],
+    pub(crate) carried_for_memo: &'a [CarriedMemoTable<S::Table>],
     /// Project tables in `RelationInput` order.
-    pub project_for_memo: &'a [ProjectMemoTable<S::Table>],
+    pub(crate) project_for_memo: &'a [ProjectMemoTable<S::Table>],
     /// Bound host tables in `HostedNumber` order.
-    pub hosted_for_memo: &'a [HostedMemoTable<S::Table>],
+    pub(crate) hosted_for_memo: &'a [HostedMemoTable<S::Table>],
     /// Borrowed shard path table indexed by joined file ordinal.
-    pub paths: &'a ShardPaths<'a>,
+    pub(crate) paths: &'a ShardPaths<'a>,
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
-    pub file_sources: &'a FxHashMap<FileId, FileSource<'a>>,
+    pub(crate) file_sources: &'a FxHashMap<FileId, FileSource<'a>>,
     /// Worker symbol dictionary used to decode emitted words.
-    pub words: &'a Dictionary,
+    pub(crate) words: &'a Dictionary,
     /// Shared answer-side word table reused across published answers.
-    pub answer_words: &'a AnswerWords,
+    pub(crate) answer_words: &'a AnswerWords,
 }
 
 /// Worker policies bound when opening a shard evaluator.
+#[derive(Debug)]
 pub struct EvaluationServices<F, Frame, Readers, Validation, Reuse, Answers> {
     /// Selected answer publisher.
     pub answers: Answers,

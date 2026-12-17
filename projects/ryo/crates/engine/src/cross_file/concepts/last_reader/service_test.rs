@@ -6,6 +6,7 @@ use crate::cross_file::concepts::joined::types::{
 };
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
 use crate::scan::types::BindingPlace;
+use std::sync::Arc;
 
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::RequestPlace;
@@ -66,41 +67,41 @@ fn check(svc: &impl LastReaderServicePort) {
         file: f1,
         block: blk1,
     };
-    joined.insert_block(key0, dummy_packed());
-    joined.insert_block(key1, dummy_packed());
-    joined.insert_frontier(
+    joined.extend([(key0, dummy_packed())]);
+    joined.extend([(key1, dummy_packed())]);
+    joined.extend([(
         FrontierSlotKey {
             file: f0,
             binding: b0,
             request: req0,
         },
-        OwnedCutFrontier::Rows {
+        Arc::new(OwnedCutFrontier::Rows {
             inputs: Box::from([CarriedInput::Block(blk0)]),
             partial: Box::new([]),
-        },
-    );
-    joined.insert_frontier(
+        }),
+    )]);
+    joined.extend([(
         FrontierSlotKey {
             file: f1,
             binding: b0,
             request: req0,
         },
-        OwnedCutFrontier::Rows {
+        Arc::new(OwnedCutFrontier::Rows {
             inputs: Box::from([CarriedInput::Block(blk1)]),
             partial: Box::new([]),
-        },
-    );
-    joined.insert_frontier(
+        }),
+    )]);
+    joined.extend([(
         FrontierSlotKey {
             file: f0,
             binding: b0,
             request: req1,
         },
-        OwnedCutFrontier::Rows {
+        Arc::new(OwnedCutFrontier::Rows {
             inputs: Box::from([CarriedInput::Block(blk0)]),
             partial: Box::new([]),
-        },
-    );
+        }),
+    )]);
 
     let inv = [
         FilePath::from("a.txt".to_owned()),
@@ -145,7 +146,7 @@ fn check(svc: &impl LastReaderServicePort) {
     assert_eq!(tracker.live_block_count(), Count::from(0_usize));
 
     // Final cleanup must free blocks with no scheduled reader, even after a partial run.
-    joined.insert_block(key1, dummy_packed());
+    joined.extend([(key1, dummy_packed())]);
     assert_eq!(joined.live_block_count(), Count::from(1_usize));
     svc.release_all(&tracker, &joined);
     assert_eq!(joined.live_block_count(), Count::from(0_usize));

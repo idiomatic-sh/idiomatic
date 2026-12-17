@@ -6,13 +6,12 @@ use crate::cross_file::concepts::carry_writer::interface::CarryWriterServicePort
 use crate::scan::types::AbsentWord;
 
 use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarrySource, CarryTable};
-use crate::scan::interface::CrossFileSinkServicePort as _;
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;
 use instrumentation::Off;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
-use ryo_operators::run::types::FileBuffers;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::terms::types::{ReasonName, UnknownName, UnknownReason};
@@ -25,8 +24,6 @@ use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowCount, S
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
-
-type TestStore = Store;
 
 #[test]
 fn handover_keeps_nothing_of_a_silent_file() {
@@ -92,7 +89,8 @@ fn transfer_vocabulary_reserves_distinct_ids_for_equal_spellings_across_language
 #[test]
 fn finalized_handover_refuses_carry_and_reserved_length_mismatch_returns_error() {
     let factory = Store::default();
-    let mut buf = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buf =
+        crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let base_dict_service = crate::cross_file::service_test::dictionaries(Off);
     let mut base_dict = base_dict_service.layer(&FrozenDictionary::default());
     let absent_id = base_dict_service.reserve(&mut base_dict, TextBytes::from(&b""[..]));

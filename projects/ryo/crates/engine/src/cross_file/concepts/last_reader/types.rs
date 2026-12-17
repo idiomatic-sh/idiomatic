@@ -21,27 +21,28 @@ pub(crate) enum RepeatEligibility {
 
 /// Repeat-eligibility scope key identifying `(binding, inventory_list, admitted_files_list)`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(crate) struct WorkScope {
+pub struct WorkScope {
     /// Canonical binding ordinal.
-    pub binding: BindingPlace,
+    pub(crate) binding: BindingPlace,
     /// Interned inventory path list ordinal.
-    pub inventory: Count,
+    pub(crate) inventory: Count,
     /// Interned admitted path list ordinal.
-    pub files: Count,
+    pub(crate) files: Count,
 }
 
 /// Input work descriptor consumed by [`super::service::LastReaderService::count_readers`].
-pub(crate) struct ReaderItem<'a> {
+#[derive(Debug)]
+pub struct ReaderItem<'a> {
     /// Canonical binding place for this rule.
-    pub binding: BindingPlace,
+    pub(crate) binding: BindingPlace,
     /// Request ordinal.
-    pub request: RequestPlace,
+    pub(crate) request: RequestPlace,
     /// Ordered project inventory paths.
-    pub inventory: &'a [FilePath],
+    pub(crate) inventory: &'a [FilePath],
     /// Ordered admitted file paths.
-    pub files: &'a [FilePath],
+    pub(crate) files: &'a [FilePath],
     /// File IDs whose frontiers this work item reads (empty when uncut).
-    pub frontier_files: &'a [FileId],
+    pub(crate) frontier_files: &'a [FileId],
 }
 
 /// Frontier slots and carried blocks read by one cross-file work item.
@@ -58,17 +59,17 @@ pub(crate) struct ReaderUsage {
 /// Thread-safe reference counts across all requests in a call so carried tables release
 /// immediately inside shard execution after their final reader finishes.
 #[derive(Debug, Default)]
-pub(crate) struct ReaderTracker {
+pub struct ReaderTracker {
     /// Scope assigned to each work item index.
-    pub scopes: Vec<WorkScope>,
+    pub(crate) scopes: Vec<WorkScope>,
     /// Distinct work items sharing each [`WorkScope`].
-    pub scope_repeats: FxHashMap<WorkScope, Count>,
+    pub(crate) scope_repeats: FxHashMap<WorkScope, Count>,
     /// Remaining atomic reader count for each frontier slot.
-    pub frontier_refs: FxHashMap<FrontierSlotKey, AtomicUsize>,
+    pub(crate) frontier_refs: FxHashMap<FrontierSlotKey, AtomicUsize>,
     /// Remaining atomic reader count for each packed carried block.
-    pub block_refs: FxHashMap<BlockKey, AtomicUsize>,
+    pub(crate) block_refs: FxHashMap<BlockKey, AtomicUsize>,
     /// Count of carried blocks whose remaining reader count is still above zero.
-    pub live_blocks: AtomicUsize,
+    pub(crate) live_blocks: AtomicUsize,
     /// Per-work-item list of frontier slots and blocks to decrement on completion.
-    pub usage: Vec<ReaderUsage>,
+    pub(crate) usage: Vec<ReaderUsage>,
 }

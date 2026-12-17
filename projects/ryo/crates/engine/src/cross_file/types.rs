@@ -338,6 +338,7 @@ where
 }
 
 /// Per-coordinator workers sharing a single set of selected catalogs and instrumentation.
+#[derive(Debug)]
 pub struct CrossFileWorkers<A, Transfer, Collect, Frame, Shard, Readers> {
     /// The shared store factory.
     pub stores: A,

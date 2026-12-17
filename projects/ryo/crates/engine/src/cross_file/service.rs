@@ -4,6 +4,7 @@ use super::concepts::carry::types::SeedPrefix;
 use super::concepts::population::interface::PopulationReadServicePort as _;
 use super::interface::{CrossFileSessionServicePort, ProjectSessionServicePort};
 use super::types::PopulationCollectContext;
+use crate::cross_file::concepts::carry::types::TransferSeed;
 use crate::cross_file::concepts::evaluate::interface::ShardServicePort as _;
 use crate::cross_file::schema::CrossFileCount;
 use crate::cross_file::types::{ClosedPopulations, Handover, TransferVocabulary};
@@ -208,7 +209,7 @@ impl<S: Tables, H, O: FileProject, C: ProjectCollectServicePort>
                 wanted: &group.union_wanted,
             };
             Some(
-                C::Session::<S, O>::from((
+                C::Session::<'_, S, O>::from((
                     self.project_collect,
                     (&mut *self.coord_store, rep_req.observe),
                 ))
@@ -246,10 +247,13 @@ impl<S: Tables, H, O: FileProject, C: ProjectCollectServicePort>
                 self.slots.active_populations.push(pop);
             }
             Some(Err(refusal)) if !has_distinct_subsets => {
-                for &member_idx in &group.members {
-                    if let Some(target) = self.slots.pop_slots.get_mut(member_idx.0) {
-                        *target = ProjectPopulationSlot::Refused(refusal.clone());
+                // A refusal has no receipt to verify against a second observer.
+                // The group starts with its representative, whose result is already known.
+                if let Some((first, other)) = group.members.split_first() {
+                    if let Some(target) = self.slots.pop_slots.get_mut(first.0) {
+                        *target = ProjectPopulationSlot::Refused(refusal);
                     }
+                    self.collect_group_members_individually(other);
                 }
             }
             None | Some(Ok(_) | Err(_)) => {
@@ -273,7 +277,7 @@ impl<S: Tables, H, O: FileProject, C: ProjectCollectServicePort>
                 joined: self.joined,
                 wanted: member_wanted,
             };
-            match C::Session::<S, O>::from((
+            match C::Session::<'_, S, O>::from((
                 self.project_collect,
                 (&mut *self.coord_store, member_req.observe),
             ))
@@ -393,7 +397,11 @@ where
         absent: AbsentWord,
         vocabularies: &[TransferVocabulary<'_>],
     ) -> Handover<Self::Store> {
-        Handover::from((prefix, absent, vocabularies, &self.selected.dictionaries))
+        Handover::from((
+            TransferSeed(prefix, absent),
+            vocabularies,
+            &self.selected.dictionaries,
+        ))
     }
 
     /// Open the worker's per-file intake and borrow its handover until the sink drops.
@@ -693,7 +701,13 @@ where
         drop(active_populations);
         drop(pop_slots);
 
-        let rules = Vec::from(spread_result?);
+        let rules = match spread_result {
+            Ok(value) => Vec::from(value),
+            Err(error) => {
+                kit.leave(phase_start, &[]);
+                return Err(error);
+            }
+        };
         let total_rows: u64 = rules
             .iter()
             .map(|entry| match &entry.answer {

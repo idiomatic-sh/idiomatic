@@ -1,6 +1,7 @@
 //! `PlanInputs`, `Resources`, `RenderRows` implementations and joined population construction.
 use super::interface::{JoinedServicePort, JoinedSessionServicePort};
 use super::schema::CheckedFileId;
+use super::types::MappedCell;
 use super::types::{
     BlockKey, DispatchPresence, DispatchedRequest, FrontierSlotKey, InventoryPresence,
     JoinedHandovers, OwnedCutFrontier, PhaseInputs, PhaseResources, ShardPaths,
@@ -47,7 +48,6 @@ use ryo_operators::run::types::RunPhase;
 use ryo_operators::run::types::TextCarriage;
 use ryo_operators::run::types::TraversalFieldWords as FieldWords;
 use ryo_operators::steps::types::RelationInput;
-use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::partition::types::Cut;
 use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::types::Relation;
@@ -602,7 +602,7 @@ where
                     for (col_idx, &kind) in kinds.iter().enumerate() {
                         let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
                         let raw = packed.cell(rn, cn);
-                        let mapped = map_collected_cell(kind, raw, &file_map, &word_map);
+                        let mapped = MappedCell::from((kind, raw, &file_map[..], &word_map[..])).0;
                         row_cells.push(mapped);
                     }
                     tmp_writer.row(&row_cells);
@@ -614,37 +614,34 @@ where
 }
 /// Maps one cell from a `CollectedPopulation` packed block into the worker's file/word numbering.
 /// Out-of-range file, symbol, or node-file identifiers map to [`NULL_WORD`].
-fn map_collected_cell(
-    kind: CellKind,
-    raw: CellWord,
-    file_map: &[Half],
-    word_map: &[Half],
-) -> CellWord {
-    let val = u64::from(raw);
-    if val == NULL_WORD {
-        return raw;
-    }
-    let null_cell = CellWord::from(NULL_WORD);
-    match kind {
-        CellKind::File => match usize::try_from(val) {
-            Ok(idx) => file_map.get(idx).map_or(null_cell, |&half| {
-                CellWord::from(u64::from(u32::from(half)))
-            }),
-            Err(_) => null_cell,
-        },
-        CellKind::Symbol => match usize::try_from(val) {
-            Ok(idx) => word_map.get(idx).map_or(null_cell, |&half| {
-                CellWord::from(u64::from(u32::from(half)))
-            }),
-            Err(_) => null_cell,
-        },
-        CellKind::Node => {
-            let hi = usize::try_from(val >> 32_u32).unwrap_or(usize::MAX);
-            let lo = val & u64::from(u32::MAX);
-            file_map.get(hi).map_or(null_cell, |&half| {
-                CellWord::from((u64::from(u32::from(half)) << 32_u32) | lo)
-            })
+impl From<(CellKind, CellWord, &[Half], &[Half])> for MappedCell {
+    fn from((kind, raw, file_map, word_map): (CellKind, CellWord, &[Half], &[Half])) -> Self {
+        let val = u64::from(raw);
+        if val == NULL_WORD {
+            return Self(raw);
         }
-        CellKind::Span | CellKind::Number | CellKind::Flag => raw,
+        let null_cell = CellWord::from(NULL_WORD);
+        Self(match kind {
+            CellKind::File => match usize::try_from(val) {
+                Ok(idx) => file_map.get(idx).map_or(null_cell, |&half| {
+                    CellWord::from(u64::from(u32::from(half)))
+                }),
+                Err(_) => null_cell,
+            },
+            CellKind::Symbol => match usize::try_from(val) {
+                Ok(idx) => word_map.get(idx).map_or(null_cell, |&half| {
+                    CellWord::from(u64::from(u32::from(half)))
+                }),
+                Err(_) => null_cell,
+            },
+            CellKind::Node => {
+                let hi = usize::try_from(val >> 32_u32).unwrap_or(usize::MAX);
+                let lo = val & u64::from(u32::MAX);
+                file_map.get(hi).map_or(null_cell, |&half| {
+                    CellWord::from((u64::from(u32::from(half)) << 32_u32) | lo)
+                })
+            }
+            CellKind::Span | CellKind::Number | CellKind::Flag => raw,
+        })
     }
 }

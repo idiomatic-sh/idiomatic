@@ -17,6 +17,7 @@ use crate::cross_file::types::{CrossFilePartial, CrossFilePoint, PartialPlace, R
 use crate::scan::types::PartialRead;
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 use super::interface::CandidateServicePort;
 use crate::scan::errors::{FileRefusal, PartialCause, ProjectRefusal};
@@ -40,6 +41,7 @@ use ryo_programs::load::types::ProgramBasesView;
 use ryo_relations::catalog::interface::CatalogServicePort as Catalog;
 use ryo_relations::catalog::schema::FilesystemFile;
 use ryo_relations::catalog::types::NameRef;
+use ryo_relations::cells::interface::RelationsItem as _;
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::RelationName;
 use ryo_relations::row_writer::types::Missing;
@@ -237,7 +239,7 @@ where
                         FileSource::Resident(bytes) => Some(bytes),
                         FileSource::OnDisk(_) => match cache.on_disk_bytes.get(&file_id) {
                             Some(CachedDiskSource::Bytes(loaded)) => {
-                                Some(FileBytes::from(<&[u8]>::from(ByteSlice::from(&loaded))))
+                                Some(FileBytes::from(<&[u8]>::from(ByteSlice::from(loaded))))
                             }
                             Some(CachedDiskSource::Unavailable) | None => None,
                         },
@@ -417,7 +419,7 @@ where
 
     /// Returns the catalog name of `filesystem.file` from the injected catalog.
     fn filesystem_file_name(&self) -> NameRef<'static> {
-        self.catalog.name(FilesystemFile::relation())
+        self.catalog.name(FilesystemFile::RELATION)
     }
 }
 impl<C, A, I, Cat, Op> ReadinessServicePort for ReadinessService<C, A, I>
@@ -764,5 +766,13 @@ where
             skipped,
             all_skipped,
         })
+    }
+}
+
+impl<L, I> Debug for LocateCache<L, I> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(LocateCache))
+            .field(stringify!(on_disk_bytes_total), &self.on_disk_bytes_total)
+            .finish_non_exhaustive()
     }
 }

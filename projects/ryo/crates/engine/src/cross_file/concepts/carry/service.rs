@@ -8,6 +8,7 @@ use super::types::{
     CarriedEntry, FileHandoverRecord, FileHandoverWriter, FinalizeState, FrontierRecord,
     IntakeState, PackedSuffix, SuffixEnd, WordSlot,
 };
+use crate::cross_file::concepts::carry::types::TransferSeed;
 use crate::cross_file::concepts::carry_writer::interface::CarryWriterServicePort;
 use crate::cross_file::concepts::joined::schema::CheckedFileId;
 use crate::cross_file::concepts::joined::types::{
@@ -45,8 +46,6 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextCount, TextId, TextLookup};
 
-use ryo_table::pack_tables::interface::PackTablesServicePort as PackTables;
-
 use ryo_table::table::errors::TableError;
 
 use ryo_table::table::types::{CellWord, Count, FileRenumbering, Half, WordRenumbering};
@@ -54,13 +53,12 @@ use ryo_table::table::types::{CellWord, Count, FileRenumbering, Half, WordRenumb
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::sync::Arc;
 
-impl<S: Tables, D: InternServicePort>
-    From<(&FrozenDictionary, AbsentWord, &[TransferVocabulary<'_>], &D)> for Handover<S>
+impl<S: Tables, D: InternServicePort> From<(TransferSeed<'_>, &[TransferVocabulary<'_>], &D)>
+    for Handover<S>
 {
     fn from(
-        (prefix, absent, vocabularies, dictionaries): (
-            &FrozenDictionary,
-            AbsentWord,
+        (TransferSeed(prefix, absent), vocabularies, dictionaries): (
+            TransferSeed<'_>,
             &[TransferVocabulary<'_>],
             &D,
         ),

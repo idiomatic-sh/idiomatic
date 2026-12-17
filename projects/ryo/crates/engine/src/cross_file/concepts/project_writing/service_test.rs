@@ -1,6 +1,5 @@
 //! Packed source symbols are resolved into the active worker dictionary.
 use super::interface::{ProjectWritingServicePort, SliceServicePort as _};
-use super::service;
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
@@ -65,7 +64,7 @@ fn check<W: ProjectWritingServicePort>(service: &W) {
         .pack(
             &table,
             CellWord::from(0_u64),
-            vec![PackedColumn::Original; 2],
+            (0..2).map(|_| PackedColumn::Original),
         )
         .expect("pack");
 

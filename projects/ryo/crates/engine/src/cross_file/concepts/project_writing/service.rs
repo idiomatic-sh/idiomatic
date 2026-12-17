@@ -9,6 +9,7 @@ use crate::cross_file::concepts::population::types::PopulationCatalog;
 use crate::cross_file::concepts::population::types::RelationFileSlice;
 use crate::cross_file::concepts::population::types::VisitDrainTarget;
 use crate::cross_file::concepts::population::types::{VisitContext, VisitReadRequest};
+use crate::cross_file::concepts::project_collect::types::ObservedBatch;
 use crate::cross_file::concepts::project_collect::types::OpenRelation;
 use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
 use crate::cross_file::concepts::project_collect::types::ReceiptCheck;
@@ -49,7 +50,6 @@ use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_symbols::lookup::types::TextBytes;
 use ryo_symbols::lookup::types::TextId;
-use ryo_table::pack_tables::interface::PackTablesServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as StoredRead;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::schema::Shape;
@@ -82,7 +82,7 @@ impl<P, B> From<(P, B)> for ProjectWritingService<P, B> {
 }
 /// Selected spelling, symbol and metadata dependencies.
 #[derive(Clone)]
-struct WritingParts<C, Y, D> {
+pub(super) struct WritingParts<C, Y, D> {
     catalog: C,
     symbols: Y,
     dictionaries: D,
@@ -379,7 +379,10 @@ where
         all_paths: &[FilePath],
     ) -> Option<FxHashMap<FilePath, S::Packed>> {
         let store = self.binding;
-        let key_col_idx = kinds.iter().position(|&kind| kind == CellKind::File)?;
+        let Some(key_col_idx) = kinds.iter().position(|&kind| kind == CellKind::File) else {
+            store.release(table);
+            return None;
+        };
         let key_col = ColumnNumber::from(u32::try_from(key_col_idx).unwrap_or(u32::MAX));
         let mut by_file: BTreeMap<FilePath, Vec<RowNumber>> = BTreeMap::new();
         {
@@ -424,7 +427,7 @@ where
             let Ok(packed) = store.pack(
                 &sub_table,
                 CellWord::from(0_u64),
-                vec![PackedColumn::Original; kinds.len()],
+                (0..kinds.len()).map(|_| PackedColumn::Original),
             ) else {
                 store.release(sub_table);
                 store.release(table);
@@ -557,7 +560,7 @@ where
                 let packed = match self.binding.0.pack(
                     &table,
                     CellWord::from(0_u64),
-                    vec![PackedColumn::Original; entry.kinds.len()],
+                    (0..entry.kinds.len()).map(|_| PackedColumn::Original),
                 ) {
                     Ok(packed) => packed,
                     Err(err) => {
@@ -749,13 +752,7 @@ where
         let base_request = visit.request(&empty_observed);
         let mut entries = ProjectEntries::default();
         engine.file_entries(&base_request, at_id, req.notes, &mut entries);
-        entries.0.sort_unstable();
-        entries.0.dedup();
-        let observed = if entries.0.is_empty() {
-            ObservedEntries::default()
-        } else {
-            self.binding.0.entries(&entries.0)
-        };
+        let observed = ObservedBatch::from((self.binding.0, &mut entries)).0;
         let mut symbols = Symbols::default();
         let mut staged = ProjectFileRows::default();
         match engine.file_rows(

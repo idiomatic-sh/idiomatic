@@ -2,11 +2,13 @@
 use super::interface::CollectSessionServicePort;
 use super::interface::ProjectCollectServicePort;
 use super::types::ActivePopulation;
+use super::types::CacheEntry;
 use super::types::ClosedCollectRequest;
 use super::types::DigestState;
 use super::types::DigestTag;
 use super::types::InventoryInputs;
 use super::types::ObservationFreshness;
+use super::types::ObservedBatch;
 use super::types::ProjectRowCollector;
 use super::types::ProjectedRows;
 use super::types::RawWord;
@@ -45,6 +47,7 @@ use ryo_language::author::types::ByteSlice;
 use ryo_language::author::types::EntryObservation;
 use ryo_language::author::types::FilePath;
 use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ProjectEntries;
 use ryo_language::author::types::Repository;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::errors::LanguageError;
@@ -68,7 +71,10 @@ use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_table::table::types::CellWord;
+#[cfg(test)]
+use ryo_table::table::types::Count;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
+use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Deref;
 use std::sync::Arc;
 impl Default for DigestState {
@@ -123,7 +129,6 @@ impl<S: Tables> From<(&ProjectInputs<'_>, &[RequestFile<'_>], &JoinedHandovers<S
         ),
     ) -> Self {
         let mut state = DigestState::default();
-        let mut state = Self::new();
         for (idx, inv_path) in inputs.inventory.iter().enumerate() {
             state.mix(
                 DigestTag::InventoryPath,
@@ -173,14 +178,6 @@ impl<S: Tables> From<(&ProjectInputs<'_>, &[RequestFile<'_>], &JoinedHandovers<S
     }
 }
 
-impl From<ProjectFileRows> for ProjectRowCollector {
-    fn from(mut rows: ProjectFileRows) -> Self {
-        let mut collector = Self::default();
-        let _delivery = Delivery::from((&mut rows, &mut collector));
-        collector
-    }
-}
-
 impl ProjectRowCollector {
     #[inline]
     fn words(&mut self, relation: Relation, words: &[CellWord]) {
@@ -221,21 +218,6 @@ impl<P:FormServicePort> Rows<::ryo_relations::catalog::schema::$row> for Project
  fn partial(&mut self,report:ReportText<'_>,missing:Missing){self.append(TypedEntry::Partial{relation:Relation::$item,scope:ReportScope::Project,report,missing});}
  fn partial_at(&mut self,file:FileId,report:ReportText<'_>,missing:Missing){self.append(TypedEntry::Partial{relation:Relation::$item,scope:ReportScope::File(file),report,missing});}
 }
-            impl Rows<::ryo_relations::catalog::schema::$row> for ProjectRowCollector {
-                fn write(&mut self, row: ::ryo_relations::catalog::schema::$row) {
-                    let words = ::ryo_relations::catalog::schema::$item::words(row);
-                    self.words(Relation::$item, words.as_ref());
-                }
-
-                fn partial(&mut self, report: ReportText<'_>, missing: Missing) {
-                    self.report(Relation::$item, ReportScope::Project, report, missing);
-                }
-
-                fn partial_at(&mut self, file: FileId, report: ReportText<'_>, missing: Missing) {
-                    self.report(Relation::$item, ReportScope::File(file), report, missing);
-                }
-            }
-
 )* )*
 impl<P:FormServicePort> ProjectedRows<&P>{
  fn append(&mut self,row:TypedEntry<'_>){
@@ -306,47 +288,14 @@ impl<K> ClosedPopulations<K>
 where
     K: Send + Sync + 'static,
 {
-    /// Looks up a previously collected population matching `key` without changing recency.
-    fn find(&self, key: &ClosedPopulationKey) -> Option<&CollectedPopulation<K>> {
-        self.entries
-            .iter()
-            .find(|entry| &entry.key == key)
-            .map(|entry| entry.population.as_ref())
-    }
-
-    /// Looks up a previously collected population matching `key`, promoting it to most-recently-used.
-    fn find_and_promote(
-        &mut self,
-        key: &ClosedPopulationKey,
-    ) -> Option<Arc<CollectedPopulation<K>>> {
-        let pos = self.entries.iter().position(|entry| &entry.key == key)?;
-        if let Some(tail) = self.entries.get_mut(pos..) {
-            tail.rotate_left(1_usize);
-        }
-        self.entries
-            .last()
-            .map(|entry| Arc::clone(&entry.population))
-    }
-
-    /// Stores or replaces a successfully collected population under `key`, evicting the least
-    /// recently used entry whenever capacity exceeds [`CLOSED_POPULATION_LIMIT`].
-    fn insert(&mut self, key: ClosedPopulationKey, population: Arc<CollectedPopulation<K>>) {
-        if let Some(pos) = self.entries.iter().position(|entry| entry.key == key) {
-            let _removed = self.entries.remove(pos);
-        }
-        self.entries.push(CachedPopulation { key, population });
-        while self.entries.len() > CLOSED_POPULATION_LIMIT {
-            let _evicted = self.entries.remove(0_usize);
-        }
-    }
-
     /// Evicts any cached entry matching `key` (for example, after a failed freshness check).
     fn remove(&mut self, key: &ClosedPopulationKey) {
         if let Some(pos) = self.entries.iter().position(|entry| &entry.key == key) {
             let _removed = self.entries.remove(pos);
         }
     }
-
+}
+impl<K: Send + Sync + 'static> ClosedPopulations<K> {
     /// Returns the number of retained closed collections.
     #[cfg(test)]
     pub(crate) fn len(&self) -> Count {
@@ -367,19 +316,21 @@ impl<P, B> From<(P, B)> for ProjectCollectService<P, B> {
     }
 }
 /// Collaborators selected for every closed collection.
-struct CollectPolicy<L, M, D, W> {
+pub(super) struct CollectPolicy<L, M, D, W, P> {
     language: L,
     missing: M,
     dictionaries: D,
     writers: W,
+    projector: P,
 }
-impl<L, M, I, D, W, Lang> ProjectCollectService<CollectPolicy<L, M, D, W>, I>
+impl<L, M, I, D, W, P, Lang> ProjectCollectService<CollectPolicy<L, M, D, W, P>, I>
 where
     L: Deref<Target = Lang> + Send + Sync,
     Lang: LanguagePort<Instruments = I>,
     M: MissingServicePort,
     D: InternServicePort<Instruments = I>,
     W: ProjectWritingServicePort<Kit = I>,
+    P: FormServicePort + Send + Sync,
     I: Instruments,
 {
     /// Select the dependencies once for all collection sessions.
@@ -389,6 +340,7 @@ where
         instruments: I,
         dictionaries: D,
         writers: W,
+        projector: P,
     ) -> Self {
         Self {
             policy: CollectPolicy {
@@ -396,19 +348,41 @@ where
                 missing,
                 dictionaries,
                 writers,
+                projector,
             },
             binding: instruments,
         }
     }
+    /// Consume the provider batch only after checking its observation receipt.
+    fn collect_validated(
+        &self,
+        result: Result<ProjectAnswer, LanguageError>,
+        observed: &ObservedEntries,
+        rows: ProjectFileRows,
+    ) -> Result<ValidatedProject, ProjectRefusal> {
+        let answer = result.map_err(|error| ProjectRefusal::from(error.to_string()))?;
+        if ReceiptCheck::from((observed, answer.observed_entries.as_slice()))
+            == ReceiptCheck::Mismatched
+        {
+            return Err(ProjectRefusal::from(MSG_RECEIPT_DIFFERS.to_owned()));
+        }
+        let collect_start = self
+            .observer()
+            .enter(CrossFilePoint::PopulationCollect.into());
+        let collector = ProjectRowCollector::from((&self.policy.projector, rows));
+        self.observer().leave(collect_start, &[]);
+        Ok(ValidatedProject { answer, collector })
+    }
 }
-impl<L, M, I, D, W, Lang> ProjectCollectServicePort
-    for ProjectCollectService<CollectPolicy<L, M, D, W>, I>
+impl<L, M, I, D, W, P, Lang> ProjectCollectServicePort
+    for ProjectCollectService<CollectPolicy<L, M, D, W, P>, I>
 where
     L: Deref<Target = Lang> + Send + Sync,
     Lang: LanguagePort<Instruments = I>,
     M: MissingServicePort,
     D: InternServicePort<Instruments = I>,
     W: ProjectWritingServicePort<Kit = I>,
+    P: FormServicePort + Send + Sync,
     I: Instruments,
 {
     type Kit = I;
@@ -420,14 +394,15 @@ where
     where
         Self: 'a;
 }
-impl<L, M, I, D, W, Lang, S: Tables, O: FileProject>
-    ProjectCollectService<&ProjectCollectService<CollectPolicy<L, M, D, W>, I>, (&mut S, &O)>
+impl<L, M, I, D, W, P, Lang, S: Tables, O: FileProject>
+    ProjectCollectService<&ProjectCollectService<CollectPolicy<L, M, D, W, P>, I>, (&mut S, &O)>
 where
     L: Deref<Target = Lang> + Send + Sync,
     Lang: LanguagePort<Instruments = I>,
     M: MissingServicePort,
     D: InternServicePort<Instruments = I>,
     W: ProjectWritingServicePort<Kit = I>,
+    P: FormServicePort + Send + Sync,
     I: Instruments,
 {
     /// Collects per-file notes, manifests, and missing-file refusals for a closed project read.
@@ -527,37 +502,9 @@ where {
             .policy
             .observer()
             .enter(CrossFilePoint::PopulationObserve.into());
-        entries.0.sort_unstable();
-        entries.0.dedup();
-        let observed = if entries.0.is_empty() {
-            ObservedEntries::default()
-        } else {
-            self.binding.1.entries(&entries.0)
-        };
+        let observed = ObservedBatch::from((self.binding.1, &mut entries)).0;
         self.policy.observer().leave(observe_start, &[]);
         observed
-    }
-
-    /// Consume the provider batch only after checking its observation receipt.
-    fn collect_validated(
-        &self,
-        result: Result<ProjectAnswer, LanguageError>,
-        observed: &ObservedEntries,
-        rows: ProjectFileRows,
-    ) -> Result<ValidatedProject, ProjectRefusal> {
-        let answer = result.map_err(|error| ProjectRefusal::from(error.to_string()))?;
-        if ReceiptCheck::from((observed, answer.observed_entries.as_slice()))
-            == ReceiptCheck::Mismatched
-        {
-            return Err(ProjectRefusal::from(MSG_RECEIPT_DIFFERS.to_owned()));
-        }
-        let collect_start = self
-            .policy
-            .observer()
-            .enter(CrossFilePoint::PopulationCollect.into());
-        let collector = ProjectRowCollector::from(rows);
-        self.policy.observer().leave(collect_start, &[]);
-        Ok(ValidatedProject { answer, collector })
     }
 
     /// Executes one closed project collection pass over the full inventory.
@@ -580,12 +527,12 @@ where {
             .observer()
             .enter(CrossFilePoint::PopulationNumbers.into());
 
-        let mut writers = W::Tables::<S>::from((
+        let mut writers = W::Tables::<'_, S>::from((
             &self.policy.policy.writers,
             (&mut *self.binding.0, FxHashMap::default()),
         ));
         writers.open(wanted);
-        self.policy.policy.writers.observer().leave(
+        self.policy.observer().leave(
             numbers_start,
             &[MeasurementCount {
                 name: CrossFileCount::RowsOut.into(),
@@ -626,12 +573,15 @@ where {
         } = inv_inputs;
         drop(inv_notes);
         drop(inv_manifests);
-        let collected = self.collect_validated(answer_res, &observed, rows);
+        let collected = self.policy.collect_validated(answer_res, &observed, rows);
         self.policy.observer().leave(provider_start, &[]);
-        let ValidatedProject { answer, collector } = collected.map_err(|reason| {
-            writers.release(wanted);
-            FileRefusal::Project(reason)
-        })?;
+        let ValidatedProject { answer, collector } = match collected {
+            Ok(value) => value,
+            Err(reason) => {
+                writers.release(wanted);
+                return Err(FileRefusal::Project(reason));
+            }
+        };
 
         let mut all_paths = req.inputs.inventory.to_vec();
         all_paths.extend(answer.unlisted);
@@ -674,14 +624,15 @@ where {
     }
 }
 
-impl<L, M, I, D, W, Lang, S: Tables, O: FileProject> CollectSessionServicePort<S>
-    for ProjectCollectService<&ProjectCollectService<CollectPolicy<L, M, D, W>, I>, (&mut S, &O)>
+impl<L, M, I, D, W, P, Lang, S: Tables, O: FileProject> CollectSessionServicePort<S>
+    for ProjectCollectService<&ProjectCollectService<CollectPolicy<L, M, D, W, P>, I>, (&mut S, &O)>
 where
     L: Deref<Target = Lang> + Send + Sync,
     Lang: LanguagePort<Instruments = I>,
     M: MissingServicePort,
     D: InternServicePort<Instruments = I>,
     W: ProjectWritingServicePort<Kit = I>,
+    P: FormServicePort + Send + Sync,
     I: Instruments,
 {
     fn ensure_closed_population(
@@ -690,19 +641,19 @@ where
         retained: &mut ClosedPopulations<S::Packed>,
     ) -> Result<ActivePopulation<S::Packed>, FileRefusal> {
         let key = ClosedPopulationKey::from(req);
-        if let Some(cached) = retained.find(&key) {
+        if let Some(cached) = CacheEntry::from((&*retained, &key)).0 {
             if ObservationFreshness::from((self.binding.1, cached.observed.as_slice()))
                 == ObservationFreshness::Fresh
             {
-                if let Some(promoted) = retained.find_and_promote(&key) {
-                    return Ok(ActivePopulation(promoted));
+                if let Some(promoted) = CacheEntry::from((&mut *retained, &key)).0 {
+                    return Ok(ActivePopulation(Arc::clone(promoted)));
                 }
             } else {
                 retained.remove(&key);
             }
         }
         let collected = Arc::new(self.collect_closed_once(req, &key.wanted)?);
-        retained.insert(key, Arc::clone(&collected));
+        retained.extend([(key, Arc::clone(&collected))]);
         Ok(ActivePopulation(collected))
     }
 }
@@ -712,5 +663,66 @@ impl<P: FormServicePort> From<(&P, ProjectFileRows)> for ProjectRowCollector {
         let mut collector = ProjectedRows(projector, ProjectRowCollector::default());
         let _delivery = Delivery::from((&mut rows, &mut collector));
         collector.1
+    }
+}
+
+impl<P: FileProject + ?Sized> From<(&P, &mut ProjectEntries)> for ObservedBatch {
+    fn from((observe, entries): (&P, &mut ProjectEntries)) -> Self {
+        entries.0.sort_unstable();
+        entries.0.dedup();
+        Self(if entries.0.is_empty() {
+            ObservedEntries::default()
+        } else {
+            observe.entries(&entries.0)
+        })
+    }
+}
+
+impl<'a, K: Send + Sync + 'static> From<(&'a ClosedPopulations<K>, &ClosedPopulationKey)>
+    for CacheEntry<'a, K>
+{
+    fn from((cache, key): (&'a ClosedPopulations<K>, &ClosedPopulationKey)) -> Self {
+        Self(
+            cache
+                .entries
+                .iter()
+                .find(|entry| &entry.key == key)
+                .map(|entry| &entry.population),
+        )
+    }
+}
+impl<'a, K: Send + Sync + 'static> From<(&'a mut ClosedPopulations<K>, &ClosedPopulationKey)>
+    for CacheEntry<'a, K>
+{
+    fn from((cache, key): (&'a mut ClosedPopulations<K>, &ClosedPopulationKey)) -> Self {
+        let Some(pos) = cache.entries.iter().position(|entry| &entry.key == key) else {
+            return Self(None);
+        };
+        cache.entries[pos..].rotate_left(1);
+        Self(cache.entries.last().map(|entry| &entry.population))
+    }
+}
+impl<K: Send + Sync + 'static> Extend<(ClosedPopulationKey, Arc<CollectedPopulation<K>>)>
+    for ClosedPopulations<K>
+{
+    fn extend<T: IntoIterator<Item = (ClosedPopulationKey, Arc<CollectedPopulation<K>>)>>(
+        &mut self,
+        items: T,
+    ) {
+        for (key, population) in items {
+            self.remove(&key);
+            self.entries.push(CachedPopulation { key, population });
+            while self.entries.len() > CLOSED_POPULATION_LIMIT {
+                let _evicted = self.entries.remove(0);
+            }
+        }
+    }
+}
+
+impl<S: Tables> Debug for ClosedCollectRequest<'_, S> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct(stringify!(ClosedCollectRequest))
+            .field(stringify!(wanted), &self.wanted)
+            .finish_non_exhaustive()
     }
 }

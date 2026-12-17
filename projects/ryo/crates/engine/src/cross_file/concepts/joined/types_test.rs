@@ -1,10 +1,12 @@
 //! Unit tests for `PhaseInputs`, `PhaseResources`, and `PhaseRender` types.
-use super::types::{PhaseInputs, PhaseRender, PhaseResources};
+use super::interface::JoinedServicePort;
+use super::types::{PhaseInputs, PhaseResources};
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
-use ryo_operators::PlanInputs as _;
+use ryo_operators::file_resources::interface::FileResourcesServicePort as _;
+use ryo_operators::plan_inputs::interface::PlanInputsServicePort as _;
 use ryo_operators::prepare::types::FrontierPlace;
 use ryo_operators::prepare::types::InputNumber;
 use ryo_operators::prepare::types::RuleOrdinal;
@@ -13,26 +15,37 @@ use ryo_operators::run::types::RunPhase;
 use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::types::CellWord;
-use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::FileColumns;
+use std::sync::Arc;
+
 use ryo_tree::trees::interface::TreesServicePort as _;
 
 type TestStore = Store;
 
 #[test]
 fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
+    check_inputs(&super::factory::new(
+        Arc::new(crate::scan::service_test::catalog(Off)),
+        crate::cross_file::service_test::dictionaries(Off),
+        Off,
+    ));
+}
+fn check_inputs<J: JoinedServicePort>(_: &J) {
     let facts = FxHashMap::default();
     let hosted = FxHashMap::default();
     let frontiers = FxHashMap::default();
-    let empty_tree = crate::scan::service_test::fake_store::trees(Off).empty();
+    let trees = crate::scan::service_test::trees(Off);
+    let empty_tree = FileColumns::default();
     let admitted = [CellWord::from(2_u64)];
     let inputs = PhaseInputs::<TestStore, _> {
-        reader: TreeReadServicePort::lookup(&empty_tree),
+        reader: trees.lookup(),
         admitted: &admitted,
         facts: &facts,
         hosted: &hosted,
         frontiers: &frontiers,
-        empty_tree: empty_tree.as_ref(),
+        empty_tree: &empty_tree,
     };
+    let inputs = J::Inputs::from((inputs, (), ()));
     assert!(matches!(inputs.phase(), RunPhase::AfterLastFile(subjects) if subjects.0 == admitted));
     assert!(matches!(
         inputs.frontier(FrontierPlace {
@@ -52,6 +65,6 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
         absent: TextId::from(0_u32),
     };
     assert_eq!(res.base_paths.len(), 1_usize);
-    let render = PhaseRender;
-    let _dbg = format!("{render:?}");
+    let mut res = J::Resources::from((res, (), ()));
+    let _render = res.renderer();
 }

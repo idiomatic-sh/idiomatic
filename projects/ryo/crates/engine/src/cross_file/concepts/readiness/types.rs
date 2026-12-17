@@ -29,7 +29,7 @@ pub(crate) enum CutPresence {
 
 /// Readiness outcome of inspecting a request's frontiers, project partials, and skipped files.
 #[derive(Debug)]
-pub(crate) enum ReadinessVerdict {
+pub enum ReadinessVerdict {
     /// Rule is withheld (empty listed request with frontier, or every listed file syntax-rejected).
     Withheld {
         /// Ordered partials including withheld-skip diagnostics.
@@ -49,30 +49,31 @@ pub(crate) enum ReadinessVerdict {
 }
 
 /// Inputs describing one rule's readiness check in a cross-file request.
-pub(crate) struct ReadinessRequest<'a, S>
+#[derive(Debug)]
+pub struct ReadinessRequest<'a, S>
 where
     S: Tables,
 {
     /// Loaded programs resolving base inputs for `rule`.
-    pub programs: &'a Programs,
+    pub(crate) programs: &'a Programs,
     /// Rule ordinal within `programs`.
-    pub rule: RuleOrdinal,
+    pub(crate) rule: RuleOrdinal,
     /// Coverage descriptor naming read relations.
-    pub coverage: &'a RuleCoverage,
+    pub(crate) coverage: &'a RuleCoverage,
     /// Canonical binding place.
-    pub binding: BindingPlace,
+    pub(crate) binding: BindingPlace,
     /// Request ordinal.
-    pub request: RequestPlace,
+    pub(crate) request: RequestPlace,
     /// Listed subject files for this request.
-    pub files: &'a [RequestFile<'a>],
+    pub(crate) files: &'a [RequestFile<'a>],
     /// Repository inventory paths.
-    pub inventory: &'a [FilePath],
+    pub(crate) inventory: &'a [FilePath],
     /// Whether this rule is split or uncut.
-    pub cut_presence: CutPresence,
+    pub(crate) cut_presence: CutPresence,
     /// Optional closed project population collected for this request.
-    pub population: Option<&'a CollectedPopulation<S::Packed>>,
+    pub(crate) population: Option<&'a CollectedPopulation<S::Packed>>,
     /// Coordinator-joined handovers holding per-file frontiers.
-    pub joined: &'a JoinedHandovers<S>,
+    pub(crate) joined: &'a JoinedHandovers<S>,
 }
 
 /// Per-file `Locate` table owning the template locator and measuring adapter.
@@ -94,15 +95,15 @@ pub(crate) enum CachedDiskSource {
 }
 
 /// Per-shard locator cache keeping one `Locate` clone per file ID and byte-budgeted lazy disk bytes.
-pub(crate) struct LocateCache<L, I> {
+pub struct LocateCache<L, I> {
     /// Per-file locator table.
-    pub locators: PerFileLocators<L, I>,
+    pub(crate) locators: PerFileLocators<L, I>,
     /// Lazily loaded disk bytes (or negative `Unavailable` tombstones) for files emitting cross-file findings.
-    pub on_disk_bytes: FxHashMap<FileId, CachedDiskSource>,
+    pub(crate) on_disk_bytes: FxHashMap<FileId, CachedDiskSource>,
     /// FIFO insertion order of resident `CachedDiskSource::Bytes` entries for bounded eviction.
-    pub on_disk_order: VecDeque<FileId>,
+    pub(crate) on_disk_order: VecDeque<FileId>,
     /// Cumulative byte count of resident `CachedDiskSource::Bytes` entries.
-    pub on_disk_bytes_total: Count,
+    pub(crate) on_disk_bytes_total: Count,
     /// Per-shard byte budget above which oldest resident disk byte entries are evicted.
-    pub on_disk_byte_budget: Count,
+    pub(crate) on_disk_byte_budget: Count,
 }

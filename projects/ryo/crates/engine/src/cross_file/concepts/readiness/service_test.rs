@@ -1,4 +1,5 @@
 //! Unit tests for `ReadinessService`, path admission checks, and Decision 22 span placement.
+use super::interface::CandidateServicePort as _;
 use super::interface::ReadinessServicePort;
 use super::types::{CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict};
 use crate::completeness::types::{IncompleteRead, IncompleteScope};
@@ -12,6 +13,7 @@ use crate::cross_file::types::{CrossFilePoint, PartialPlace, RequestFile};
 use crate::scan::types::BindingPlace;
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
+use ryo_programs::load::types::ProgramParts;
 
 use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::service_test::fake_store::Store;
@@ -24,8 +26,8 @@ use ryo_language::author::types::SourcePath;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::StepScope;
-use ryo_operators::run::types::FileBuffers;
 use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_programs::bind::types::BoundEmit;
 use ryo_programs::load::types::Admission;
@@ -37,7 +39,6 @@ use ryo_programs::load::types::LayoutUse;
 use ryo_programs::load::types::LoadEntry;
 use ryo_programs::load::types::Programs;
 use ryo_programs::load::types::RuleCoverage;
-use ryo_relations::CatalogService;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::schema::FilesystemFile;
 use ryo_relations::cells::interface::RelationsItem as _;
@@ -117,8 +118,20 @@ mod admission;
 
 #[test]
 fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
+    let kit = LocationRows::default();
+    check_location(
+        &super::factory::new(
+            Arc::new(crate::scan::service_test::catalog(Off)),
+            Arc::new(crate::scan::service_test::test_catalog()),
+            kit.clone(),
+        ),
+        kit,
+    );
+}
+fn check_location<R: ReadinessServicePort>(service: &R, kit: LocationRows) {
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers =
+        crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),
@@ -155,7 +168,6 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
         FileSource::OnDisk(SourcePath::from("untouched.py")),
     );
     let observer = LazyReadObserver::new();
-    let kit = LocationRows::default();
     let mut cache = LocateCache::new(
         crate::scan::service_test::fake_store::trees(Off).locate(),
         kit.clone(),
@@ -169,9 +181,13 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
         CellWord::from(1_u64),
     ]);
     let t_rev = w_rev.finish();
-    let rev_err = cache
-        .locate_emit_candidates(&mut buffers, &t_rev, &shape, &emit, &sources_map, &observer)
-        .err();
+    let rev_err = R::Candidates::<'_, TestStore, _, _, _>::from((
+        service,
+        (buffers.as_ref(), &observer),
+        &mut cache,
+    ))
+    .locate_emit_candidates(&t_rev, &shape, &emit, &sources_map)
+    .err();
     assert!(matches!(rev_err, Some(FileRefusal::Answer(_))));
 
     // First key span ends beyond bytes (end=100), falls back to second key span at offset 3 (line 2, col 1).
@@ -182,9 +198,13 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
         CellWord::from((3_u64 << 32_u32) | 5_u64),
     ]);
     let t_fb = w_fb.finish();
-    let places = cache
-        .locate_emit_candidates(&mut buffers, &t_fb, &shape, &emit, &sources_map, &observer)
-        .expect("locates");
+    let places = R::Candidates::<'_, TestStore, _, _, _>::from((
+        service,
+        (buffers.as_ref(), &observer),
+        &mut cache,
+    ))
+    .locate_emit_candidates(&t_fb, &shape, &emit, &sources_map)
+    .expect("locates");
     assert_eq!(places.len(), 1_usize);
     assert_eq!(places[0].line, Line::from(2_u32));
     assert_eq!(places[0].column, LineColumn::from(1_u32));
@@ -206,16 +226,13 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
         CellWord::from(0_u64),
     ]);
     let t_lazy = w_lazy.finish();
-    let lazy_places = cache
-        .locate_emit_candidates(
-            &mut buffers,
-            &t_lazy,
-            &shape,
-            &emit,
-            &sources_map,
-            &observer,
-        )
-        .expect("locates on-disk lazily");
+    let lazy_places = R::Candidates::<'_, TestStore, _, _, _>::from((
+        service,
+        (buffers.as_ref(), &observer),
+        &mut cache,
+    ))
+    .locate_emit_candidates(&t_lazy, &shape, &emit, &sources_map)
+    .expect("locates on-disk lazily");
     assert_eq!(lazy_places.len(), 2_usize);
     assert_eq!(lazy_places[0].line, Line::from(2_u32));
     assert_eq!(lazy_places[0].column, LineColumn::from(1_u32));
@@ -240,12 +257,12 @@ fn dummy_programs(rule: RuleOrdinal) -> Programs {
             coverage: Vec::new(),
         }),
     };
-    ryo_programs::programs(
-        FrozenDictionary::default(),
-        TextId::from(0_u32),
-        Vec::new(),
-        vec![entry],
-    )
+    Programs::from(ProgramParts {
+        symbols: FrozenDictionary::default(),
+        absent: TextId::from(0_u32),
+        catalogs: Vec::new(),
+        rules: vec![entry],
+    })
 }
 
 fn empty_joined() -> JoinedHandovers<TestStore> {
@@ -265,8 +282,9 @@ fn empty_joined() -> JoinedHandovers<TestStore> {
 #[test]
 fn withheld_empty_listed_and_syntax_rejected_and_absent_file_cases() {
     let svc = super::factory::new(
-        Arc::new(CatalogService),
+        Arc::new(crate::scan::service_test::catalog(Off)),
         Arc::new(crate::scan::service_test::test_catalog()),
+        Off,
     );
     check(&svc);
 }
@@ -291,7 +309,9 @@ fn check(svc: &impl ReadinessServicePort) {
     );
     let rule = RuleOrdinal::from(0_u32);
     let progs = dummy_programs(rule);
-    let fs_name: &str = CatalogService.name(FilesystemFile::relation()).into();
+    let fs_name: &str = crate::scan::service_test::catalog(Off)
+        .name(FilesystemFile::RELATION)
+        .into();
     let cov = RuleCoverage {
         emit: StepScope::CrossFile,
         frontiers: Box::new([]),
@@ -325,14 +345,14 @@ fn check(svc: &impl ReadinessServicePort) {
 
     // 2. All listed files syntax-rejected -> Withheld with sorted skipped + diagnostics.
     let mut joined = empty_joined();
-    joined.insert_frontier(
+    joined.extend([(
         FrontierSlotKey {
             file: FileId::from(0_u32),
             binding: BindingPlace(Count::from(0_usize)),
             request: RequestPlace::from(0_u32),
         },
-        OwnedCutFrontier::SyntaxRejected,
-    );
+        Arc::new(OwnedCutFrontier::SyntaxRejected),
+    )]);
     let files = [RequestFile::Absent {
         file: FileId::from(0_u32),
         path: SourcePath::from("a.txt"),
@@ -358,14 +378,14 @@ fn check(svc: &impl ReadinessServicePort) {
         ReadinessVerdict::Withheld { .. } => panic!("expected Ready"),
     }
     let mut refused = empty_joined();
-    refused.insert_frontier(
+    refused.extend([(
         FrontierSlotKey {
             file: FileId::from(0_u32),
             binding: BindingPlace(Count::from(0_usize)),
             request: RequestPlace::from(0_u32),
         },
-        OwnedCutFrontier::Refused(FileRefusal::OverBudget),
-    );
+        Arc::new(OwnedCutFrontier::Refused(FileRefusal::OverBudget)),
+    )]);
     assert_eq!(
         svc.prepare_request_readiness(&request(CutPresence::Split, &files, &refused))
             .unwrap_err(),
@@ -375,8 +395,16 @@ fn check(svc: &impl ReadinessServicePort) {
 
 #[test]
 fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
+    check_eviction(&super::factory::new(
+        Arc::new(crate::scan::service_test::catalog(Off)),
+        Arc::new(crate::scan::service_test::test_catalog()),
+        Off,
+    ));
+}
+fn check_eviction<R: ReadinessServicePort>(service: &R) {
     let factory = Store::default();
-    let mut buffers = FileBuffers::from(factory.worker(WorkerShare(Count::from(1_usize))));
+    let mut buffers =
+        crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![
         ShapeColumn {
             name: ColumnName::from("file".to_owned()),
@@ -423,9 +451,13 @@ fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
         Off,
         Count::from(6_usize),
     );
-    let places = cache
-        .locate_emit_candidates(&mut buffers, &tbl, &shape, &emit, &sources, &observer)
-        .expect("locate");
+    let places = R::Candidates::<'_, TestStore, _, _, _>::from((
+        service,
+        (buffers.as_ref(), &observer),
+        &mut cache,
+    ))
+    .locate_emit_candidates(&tbl, &shape, &emit, &sources)
+    .expect("locate");
     assert_eq!(places.len(), 4_usize);
     // Row 0 & 1 (missing.py) must both resolve to (0,0) with only ONE read_bytes call.
     assert_eq!(places[0].line, Line::from(0_u32));

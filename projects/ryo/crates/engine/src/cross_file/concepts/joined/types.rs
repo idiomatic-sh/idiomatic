@@ -105,7 +105,7 @@ pub(crate) enum DispatchPresence {
 
 /// Whether the request declared a non-empty project inventory.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum InventoryPresence {
+pub enum InventoryPresence {
     /// Request inventory is empty.
     Empty,
     /// Request inventory lists at least one file.
@@ -113,72 +113,78 @@ pub(crate) enum InventoryPresence {
 }
 
 /// Coordinator-joined handovers in deterministic file order with renumbered packed blocks.
-pub(crate) struct JoinedHandovers<S>
+#[derive(Debug)]
+pub struct JoinedHandovers<S>
 where
     S: Tables,
 {
     /// Unified coordinator dictionary after deterministic file-order renumbering.
-    pub words: Dictionary,
+    pub(crate) words: Dictionary,
     /// Unified repository paths indexed by coordinator file ordinal.
-    pub paths: Vec<FilePath>,
+    pub(crate) paths: Vec<FilePath>,
     /// Reverse lookup from path to coordinator file ordinal.
-    pub path_ids: FxHashMap<FilePath, FileId>,
+    pub(crate) path_ids: FxHashMap<FilePath, FileId>,
     /// Renumbered packed blocks keyed by [`BlockKey`], released concurrently once last reader completes.
-    pub blocks: RwLock<FxHashMap<BlockKey, Arc<S::Packed>>>,
+    pub(crate) blocks: RwLock<FxHashMap<BlockKey, Arc<S::Packed>>>,
     /// Cut frontiers keyed by `(FileId, BindingPlace, RequestPlace)`, released concurrently once last reader completes.
-    pub frontiers: RwLock<FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>>,
+    pub(crate) frontiers: RwLock<FxHashMap<FrontierSlotKey, Arc<OwnedCutFrontier>>>,
     /// Sorted, deduplicated `(FileId, RequestPlace)` pairs that completed cut dispatch during scan.
-    pub dispatched_requests: Vec<DispatchedRequest>,
+    pub(crate) dispatched_requests: Vec<DispatchedRequest>,
     /// Per-file project notes keyed by `FileId`.
-    pub notes: FxHashMap<FileId, LanguageNotes>,
+    pub(crate) notes: FxHashMap<FileId, LanguageNotes>,
     /// Per-file manifest text keyed by `FileId`.
-    pub manifests: FxHashMap<FileId, ManifestText>,
+    pub(crate) manifests: FxHashMap<FileId, ManifestText>,
 }
 
 /// Shard path table borrowing the coordinator's read-only joined paths and interning only
 /// shard-local overflow paths into a small private overlay.
 #[derive(Debug)]
-pub(crate) struct ShardPaths<'a> {
+pub struct ShardPaths<'a> {
     /// Read-only coordinator paths indexed by joined file ordinal `0..base_paths.len()`.
-    pub base_paths: &'a [FilePath],
+    pub(crate) base_paths: &'a [FilePath],
     /// Read-only reverse lookup for `base_paths`.
-    pub base_path_ids: &'a FxHashMap<FilePath, FileId>,
+    pub(crate) base_path_ids: &'a FxHashMap<FilePath, FileId>,
     /// Shard-local overflow paths appended past `base_paths.len()`.
-    pub extra_paths: Vec<FilePath>,
+    pub(crate) extra_paths: Vec<FilePath>,
     /// Reverse lookup for `extra_paths`.
-    pub extra_path_ids: FxHashMap<FilePath, FileId>,
+    pub(crate) extra_path_ids: FxHashMap<FilePath, FileId>,
 }
 
 /// Cross-file operator inputs implementing `ryo_operators::PlanInputs<S>` with
 /// `RunPhase::AfterLastFile` and an empty syntax tree.
-pub(crate) struct PhaseInputs<'a, S, T>
+#[derive(Debug)]
+pub struct PhaseInputs<'a, S, T>
 where
     S: Tables,
 {
     /// Admitted subject file numbers for this request.
-    pub admitted: &'a [CellWord],
+    pub(crate) admitted: &'a [CellWord],
     /// Pre-bound relation tables (project relations, `filesystem.file`, aliased hosts) keyed by `RelationInput`.
-    pub facts: &'a FxHashMap<RelationInput, S::Table>,
+    pub(crate) facts: &'a FxHashMap<RelationInput, S::Table>,
     /// Pre-bound host tables keyed by `HostedNumber`.
-    pub hosted: &'a FxHashMap<HostedNumber, S::Table>,
+    pub(crate) hosted: &'a FxHashMap<HostedNumber, S::Table>,
     /// Joined carried frontier populations keyed by crossing ordinal (`InputNumber`).
-    pub frontiers: &'a FxHashMap<InputNumber, S::Table>,
+    pub(crate) frontiers: &'a FxHashMap<InputNumber, S::Table>,
     /// Empty syntax tree (no file is open during the cross-file phase).
-    pub empty_tree: &'a FileColumns,
+    pub(crate) empty_tree: &'a FileColumns,
     /// Lookup selected by the phase worker.
-    pub reader: &'a T,
+    pub(crate) reader: &'a T,
 }
 
 /// Cross-file resources implementing `ryo_operators::Resources`.
-pub(crate) struct PhaseResources<'a, I> {
+#[derive(Debug)]
+pub struct PhaseResources<'a, I> {
     /// Resolve worker-local spellings.
-    pub dictionaries: &'a I,
+    pub(crate) dictionaries: &'a I,
     /// Mutable worker dictionary for symbol lookups and interning.
-    pub symbols: &'a mut Dictionary,
+    pub(crate) symbols: &'a mut Dictionary,
     /// Shared coordinator base paths indexed by joined file ordinal `0..base_paths.len()`.
-    pub base_paths: &'a [FilePath],
+    pub(crate) base_paths: &'a [FilePath],
     /// Shard-local overlay paths appended past `base_paths.len()`.
-    pub extra_paths: &'a [FilePath],
+    pub(crate) extra_paths: &'a [FilePath],
     /// Loaded reserved absent word identity.
-    pub absent: TextId,
+    pub(crate) absent: TextId,
 }
+
+/// One collected cell in the active file and text numbering.
+pub(super) struct MappedCell(pub(super) CellWord);

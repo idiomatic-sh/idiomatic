@@ -1,7 +1,7 @@
 //! Static contract for lazily loading on-disk file bytes during cross-file span location.
 
-use super::types::{ProjectSource};
-use ryo_language::author::types::{SourcePath};
+use super::types::ProjectSource;
+use ryo_language::author::types::SourcePath;
 
 /// Lazily reads source bytes for a repository-relative path when locating emitted cross-file spans.
 pub trait SourceReadServicePort: Sync {

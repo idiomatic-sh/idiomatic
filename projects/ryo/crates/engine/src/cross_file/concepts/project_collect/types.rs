@@ -4,6 +4,7 @@ use crate::cross_file::concepts::joined::types::JoinedHandovers;
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::types::{ProjectInputs, RequestFile};
 use crate::scan::errors::PartialCause;
+use ryo_language::author::types::ObservedEntries;
 use ryo_language::connection::concepts::language_port::types::FileNote;
 use ryo_language::connection::concepts::language_port::types::ProjectAnswer;
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
@@ -64,11 +65,12 @@ pub(crate) enum ReceiptCheck {
 }
 
 /// Open store writer paired with its catalog column kinds.
-pub(crate) struct OpenRelation<W> {
+#[derive(Debug)]
+pub struct OpenRelation<W> {
     /// Column cell kinds in declared catalog order.
-    pub kinds: &'static [CellKind],
+    pub(crate) kinds: &'static [CellKind],
     /// Active table writer receiving staged rows.
-    pub writer: W,
+    pub(crate) writer: W,
 }
 
 /// Uninterpreted 64-bit payload staged from `RowWriter` before translation to store cells.
@@ -103,28 +105,28 @@ pub(crate) struct StagedPartial {
 
 /// Implements `RowWriter` across all catalog relations via `each_relation!` and `RelationsItem`.
 #[derive(Default, Debug)]
-pub(crate) struct ProjectRowCollector {
+pub struct ProjectRowCollector {
     /// Emitted row headers in call order.
-    pub rows: Vec<StagedRowSpan>,
+    pub(crate) rows: Vec<StagedRowSpan>,
     /// Flat contiguous cell buffer backing all rows in [`Self::rows`].
-    pub words: Vec<RawWord>,
+    pub(crate) words: Vec<RawWord>,
     /// Emitted partial reports in call order.
-    pub partials: Vec<StagedPartial>,
+    pub(crate) partials: Vec<StagedPartial>,
 }
 
 /// Inputs describing one closed project population collection or cache lookup.
-pub(crate) struct ClosedCollectRequest<'a, S>
+pub struct ClosedCollectRequest<'a, S>
 where
     S: Tables,
 {
     /// Project authority, root check, inventory, scope, and observer.
-    pub inputs: &'a ProjectInputs<'a>,
+    pub(crate) inputs: &'a ProjectInputs<'a>,
     /// Independent read outcome for each full inventory slot.
-    pub inventory_files: &'a [RequestFile<'a>],
+    pub(crate) inventory_files: &'a [RequestFile<'a>],
     /// Coordinator-joined handovers holding per-file notes and manifests.
-    pub joined: &'a JoinedHandovers<S>,
+    pub(crate) joined: &'a JoinedHandovers<S>,
     /// Requested project-scope catalog relations.
-    pub wanted: &'a [Relation],
+    pub(crate) wanted: &'a [Relation],
 }
 
 /// Per-file notes, manifests, and missing-file refusals assembled for a closed project read.
@@ -146,6 +148,7 @@ pub(super) struct ValidatedProject {
 }
 
 /// Active population kept live even after an eviction from the retained collection.
+#[derive(Debug)]
 pub struct ActivePopulation<K: Send + Sync + 'static>(pub(crate) Arc<CollectedPopulation<K>>);
 
 /// Staging destination bound to the selected relation projector during a live visit.
@@ -159,3 +162,11 @@ pub enum SliceFailure {
     /// Could not construct a valid per-file table.
     Unpackable,
 }
+
+/// Observation receipt for the sorted, unique entry paths.
+pub(crate) struct ObservedBatch(pub(crate) ObservedEntries);
+
+/// A read-only cache hit. A mutable lookup additionally promotes the hit to the newest slot.
+pub(super) struct CacheEntry<'a, K: Send + Sync + 'static>(
+    pub(super) Option<&'a Arc<CollectedPopulation<K>>>,
+);

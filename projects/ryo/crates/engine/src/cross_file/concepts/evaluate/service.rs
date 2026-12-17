@@ -1,6 +1,7 @@
 //! Interleaved shard execution, per-request cross-file rule evaluation, repeat/node memo
 //! seeding, and `AnswerTable::publish` driver.
 use super::interface::EvaluateServicePort;
+use super::interface::{PublishServicePort, ShardServicePort};
 use super::types::{
     EvaluationServices, MemoAdmissionGate, PartialPresence, PublishRequest, ReadyEntryInput,
     RepeatSeeded,
@@ -24,6 +25,7 @@ use crate::cross_file::concepts::joined::types::{PhaseInputs, PhaseResources, Sh
 use crate::cross_file::concepts::last_reader::interface::LastReaderServicePort;
 use crate::cross_file::concepts::last_reader::types::RepeatEligibility;
 use crate::cross_file::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
+use crate::cross_file::concepts::readiness::interface::CandidateServicePort as _;
 use crate::cross_file::concepts::readiness::interface::ReadinessServicePort;
 use crate::cross_file::concepts::readiness::types::{
     CutPresence, LocateCache, ReadinessRequest, ReadinessVerdict,
@@ -40,22 +42,20 @@ use crate::cross_file::types::{CrossFileAnswer, CrossFilePoint, ShardCount, Shar
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::rule_budget::interface::RuleBudgetServicePort;
 use crate::rule_budget::types::BudgetCheck;
+use crate::scan::constants::MSG_BINDING_OUT_OF_RANGE;
+use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use crate::scan::types::AbsentWord;
 use crate::scan::types::RuleAnswer;
 use crate::source_read::interface::SourceReadServicePort;
 use crate::spread::types::{JobAnswers, TaggedAnswer};
-use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-
-use crate::scan::constants::MSG_BINDING_OUT_OF_RANGE;
-use crate::scan::errors::{FileRefusal, ProjectRefusal};
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use ryo_language::author::types::SourcePath;
 use ryo_operators::file_run::interface::FileRunServicePort as _;
 use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort as OperatorCatalog;
 use ryo_operators::prepare::types::PreparedNode;
 use ryo_operators::run::interface::RunServicePort;
-
 use ryo_operators::run::types::NodeTable;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::load::types::{ProgramAbsentWordView, ProgramCoverageView, ProgramCutView};
 use ryo_symbols::intern::interface::InternServicePort;
@@ -67,11 +67,8 @@ use ryo_table::tables::types::WorkerShare;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
 use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::trees::interface::TreesServicePort;
-use std::sync::Arc;
-
-use super::interface::{PublishServicePort, ShardServicePort};
-use crate::cross_file::concepts::readiness::interface::CandidateServicePort as _;
 use std::ops::Deref;
+use std::sync::Arc;
 /// A selected shard policy or a worker session.
 pub(super) struct EvaluateService<P, B> {
     /// Selected worker policies or the parent service.
@@ -86,7 +83,7 @@ impl<P, B> From<(P, B)> for EvaluateService<P, B> {
 }
 /// Sub-service owning store factory, completeness runner, locator template, budget guard,
 /// sub-services, and instrumentation for interleaved cross-file shard evaluation.
-struct SelectedPolicies<Y, F, G, N, V, M, R, P, A, L, B, T, D> {
+pub(super) struct SelectedPolicies<Y, F, G, N, V, M, R, P, A, L, B, T, D> {
     /// Shared selections across all workers.
     selection: EvaluationServices<F, G, N, V, M, Y>,
     /// Completeness and operator graph evaluation sub-service.
@@ -188,10 +185,12 @@ where
     type Shard<'a, H: HostTables + 'a, O: SourceReadServicePort + 'a>
         = EvaluateService<&'a Self, &'a ShardData<'a, F::Store, H, O>>
     where
+        F::Store: 'a,
         Self: 'a;
     type Publish<'a, Q: RunServicePort<F::Store> + 'a, O: SourceReadServicePort + 'a>
         = EvaluateService<&'a Self, (&'a mut Q, &'a O, &'a mut LocateCache<L, I>)>
     where
+        Self::Locate: 'a,
         Self: 'a;
 }
 impl<Y, F, G, N, V, M, R, W, P, C, A, L, B, I, T, D, H, O> ShardServicePort<F>
@@ -481,7 +480,7 @@ where
             skipped: input.skipped,
             incomplete: input.incomplete,
         };
-        let framed = G::G::<F::Store, _, _, _, _>::from((
+        let framed = G::Frame::<'_, '_, '_, F::Store, _, _, _, _>::from((
             &service.policy.selection.framing,
             (&mut *scratch, &frame_input),
         ))
@@ -564,7 +563,7 @@ where
         );
         let mut missed_nodes = Vec::new();
         for &candidate in &reuse_candidates {
-            if let Ok(cached) = M::Session::<F::Store, _>::from((
+            let lookup = M::Session::<'_, F::Store, _>::from((
                 &service.policy.selection.repeats,
                 &scratch.buffers,
             ))
@@ -574,7 +573,8 @@ where
                 candidate.deps,
                 input.entry.scope,
                 &framed.hosted_for_memo,
-            ) {
+            );
+            if let Ok(cached) = lookup {
                 let hit_tok = service
                     .observer()
                     .enter(CrossFilePoint::EvaluateMemoHit.into());
@@ -602,7 +602,7 @@ where
             let prior_start = service
                 .observer()
                 .enter(CrossFilePoint::RepeatsPrior.into());
-            let hit = M::Session::<F::Store, _>::from((
+            let hit = M::Session::<'_, F::Store, _>::from((
                 &service.policy.selection.repeats,
                 &scratch.buffers,
             ))
@@ -637,7 +637,7 @@ where
         for &id in &framed.admitted_files {
             admitted_cells.push(CellWord::from(u64::from(u32::from(id))));
         }
-        let mut phase_inputs = <G::Joined as JoinedServicePort>::Inputs::<F::Store, _>::from((
+        let mut phase_inputs = <G::Joined as JoinedServicePort>::Inputs::<'_, F::Store, _>::from((
             PhaseInputs {
                 admitted: &admitted_cells,
                 facts: &framed.facts,
@@ -660,23 +660,25 @@ where
             (),
             (),
         ));
-        let mut restricted = P::Restriction::<F::Store, _, _, _, _>::from((
-            &service.policy.completeness.classifier,
-            &mut scratch.buffers,
-            &*service.policy.completeness.operators,
-            &mut phase_inputs,
-            &mut phase_resources,
-        ));
-        restricted
-            .restrict_uncertain(framed.plan, framed.emit.node, input.incomplete)
-            .map_err(FileRefusal::Operator)?;
-        service.observer().leave(frame_start, &[]);
-        restricted
-            .session()
-            .run(framed.plan, framed.emit.node)
-            .map_err(FileRefusal::Operator)?;
+        {
+            let mut restricted = P::Restriction::<'_, F::Store, _, _, _, _>::from((
+                &service.policy.completeness.classifier,
+                &mut scratch.buffers,
+                &*service.policy.completeness.operators,
+                &mut phase_inputs,
+                &mut phase_resources,
+            ));
+            restricted
+                .restrict_uncertain(framed.plan, framed.emit.node, input.incomplete)
+                .map_err(FileRefusal::Operator)?;
+            service.observer().leave(frame_start, &[]);
+            restricted
+                .session()
+                .run(framed.plan, framed.emit.node)
+                .map_err(FileRefusal::Operator)?;
+        }
 
-        M::Session::<F::Store, _>::from((&service.policy.selection.repeats, &scratch.buffers))
+        M::Session::<'_, F::Store, _>::from((&service.policy.selection.repeats, &scratch.buffers))
             .reuse_remember(
                 &mut memos.reuse,
                 &missed_nodes,
@@ -725,7 +727,7 @@ where
             });
         };
 
-        let places = V::Candidates::<F::Store, _, _, _>::from((
+        let places = V::Candidates::<'_, F::Store, _, _, _>::from((
             &service.policy.selection.readiness,
             (buffers.as_ref(), observe),
             locate_cache,
@@ -733,7 +735,7 @@ where
         .locate_emit_candidates(&table, shape, req.emit, req.file_sources)?;
         if req.admit_memo == MemoAdmissionGate::Offer {
             let _admitted =
-                M::Session::<F::Store, _>::from((&service.policy.selection.repeats, &*buffers))
+                M::Session::<'_, F::Store, _>::from((&service.policy.selection.repeats, &*buffers))
                     .admit_evaluation(
                         evaluated_memo,
                         &MemoCandidate {
@@ -754,7 +756,7 @@ where
                 .into_iter()
                 .map(|path| SourcePath::from(path.as_ref())),
         );
-        let published = Y::Session::<F::Store, _, _>::from((
+        let published = Y::Session::<'_, F::Store, _, _>::from((
             &service.policy.selection.answers,
             buffers,
             req.words,

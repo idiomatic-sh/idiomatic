@@ -71,7 +71,7 @@ fn make_table(
 
 #[test]
 fn retention_charge_saturates() {
-    let service = super::factory::new(Arc::new(crate::scan::service_test::catalog()), Off);
+    let service = super::factory::new(Arc::new(crate::scan::service_test::catalog(Off)), Off);
     assert_eq!(
         service.cell_charge(RowCount::from(0_usize), Count::from(4_usize)),
         Count::from(0_usize)
@@ -88,13 +88,13 @@ fn retention_charge_saturates() {
 
 #[test]
 fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
-    let service = super::factory::new(Arc::new(crate::scan::service_test::catalog()), Off);
+    let service = super::factory::new(Arc::new(crate::scan::service_test::catalog(Off)), Off);
     check(&service);
 }
 fn check<Policy: RepeatsServicePort>(service: &Policy) {
     let (plan, input, root) = crate::cross_file::service_test::ordered_plan();
-    let file_name: &str = crate::scan::service_test::catalog()
-        .name(FilesystemFile::relation())
+    let file_name: &str = crate::scan::service_test::catalog(Off)
+        .name(FilesystemFile::RELATION)
         .into();
     let programs = crate::cross_file::service_test::make_programs_with_bases(&[file_name]);
     let rule = RuleOrdinal::from(0_u32);
@@ -178,7 +178,7 @@ fn check<Policy: RepeatsServicePort>(service: &Policy) {
 
 #[test]
 fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
-    let service = super::factory::new(Arc::new(crate::scan::service_test::catalog()), Off);
+    let service = super::factory::new(Arc::new(crate::scan::service_test::catalog(Off)), Off);
     let factory = Store::default();
     let mut buffers =
         crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -276,7 +276,7 @@ fn evaluated_memo_enforces_session_cap_and_matches_same_rows() {
 
 #[test]
 fn node_reuse_memo_seeds_and_retrieves_small_tables() {
-    let service = super::factory::new(Arc::new(crate::scan::service_test::catalog()), Off);
+    let service = super::factory::new(Arc::new(crate::scan::service_test::catalog(Off)), Off);
     let factory = Store::default();
     let mut buffers =
         crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -311,7 +311,7 @@ fn node_reuse_memo_seeds_and_retrieves_small_tables() {
 
 #[test]
 fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
-    let service = super::factory::new(Arc::new(crate::scan::service_test::catalog()), Off);
+    let service = super::factory::new(Arc::new(crate::scan::service_test::catalog(Off)), Off);
     let factory = Store::default();
     let mut buffers =
         crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
