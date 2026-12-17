@@ -4106,7 +4106,7 @@ use super::session::View;
 pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(data) }
 impl Views for Owner { type Output = View; }
 '''
-then.findings = [{path="crates/sample/src/local/factory.rs",line=4}]
+then.findings = [{ path = "crates/sample/src/local/factory.rs", line = 4 }]
 
 [[scenarios]]
 id = "factory-foreign-session"
@@ -4119,7 +4119,7 @@ use crate::other::session::View;
 pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(data) }
 impl Views for Owner { type Output<'a> = View<'a>; }
 '''
-then.findings = [{path="crates/sample/src/local/factory.rs",line=4}]
+then.findings = [{ path = "crates/sample/src/local/factory.rs", line = 4 }]
 
 [[scenarios]]
 id = "factory-nested-lifetime"
@@ -4132,7 +4132,7 @@ use super::session::Wrapper;
 pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(data) }
 impl Views for Owner { type Output<'a> = Wrapper<&'a Data>; }
 '''
-then.findings = [{path="crates/sample/src/local/factory.rs",line=4}]
+then.findings = [{ path = "crates/sample/src/local/factory.rs", line = 4 }]
 
 [[scenarios]]
 id = "nested-session-shadow"
@@ -4150,7 +4150,7 @@ mod other {
     impl Views for Owner { type Output<'a> = View<'a>; }
 }
 '''
-then.findings = [{path="crates/sample/src/local/factory.rs",line=7}]
+then.findings = [{ path = "crates/sample/src/local/factory.rs", line = 7 }]
 
 [[scenarios]]
 id = "factory-phantom-lifetime"
@@ -4163,4 +4163,4 @@ use super::session::View;
 pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(data) }
 impl Views for Owner { type Output<'a> = View<'a>; }
 '''
-then.findings = [{path="crates/sample/src/local/factory.rs",line=4}]
+then.findings = [{ path = "crates/sample/src/local/factory.rs", line = 4 }]

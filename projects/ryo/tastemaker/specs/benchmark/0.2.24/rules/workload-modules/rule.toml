@@ -25,4 +25,4 @@ id = "mixed"
 scenario = "An unrelated workload cannot satisfy another module."
 given.files.'provider/performance/read.rs' = 'pub(crate) mod bench;'
 given.files.'provider/performance/write/bench.rs' = 'fn write() {}'
-then.findings = [{path="provider/performance/read.rs"},{path="provider/performance/write/bench.rs"}]
+then.findings = [{ path = "provider/performance/read.rs" }, { path = "provider/performance/write/bench.rs" }]
