@@ -2,7 +2,7 @@
 use super::errors::LinkingError;
 
 use crate::linking::types::ImportSource;
-use crate::linking::types::Refusal;
+use crate::linking::types::LinkRefusal;
 use crate::query_tokens::types::QuerySourceId;
 use crate::query_tokens::types::QueryView;
 use crate::ryo_ql_syntax::schema::CheckedSourceId;
@@ -16,7 +16,7 @@ impl TryFrom<ImportSource<'_>> for ResolvedImport {
         CheckedSourceId::try_from(module)
             .map(|id| Self(QuerySourceId::from(*id.as_ref())))
             .map_err(|error| {
-                LinkingError::from(Refusal {
+                LinkingError::from(LinkRefusal {
                     source_id: source,
                     span: import.span,
                     trace: &[],

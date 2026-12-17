@@ -1,7 +1,7 @@
 //! A kind is attributable only when exactly one comparison names it.
 use crate::cases_test as cases;
 use crate::check::interface::CheckServicePort as _;
-use crate::conditions::interface::ConditionsServicePort as _;
+use crate::kind_conditions::interface::KindConditionsServicePort as _;
 use crate::query_tokens::types::Attribution;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -10,7 +10,7 @@ use instrumentation::recording::Recorder;
 fn root_locations_require_exactly_one_matching_comparison() {
     let kit = Recorder::default();
     let check = cases::checker(kit.clone());
-    let owner = crate::conditions::factory::new(Off);
+    let owner = crate::kind_conditions::factory::new(Off);
     for (where_clause, found) in [
         ("kind=\"node\"", true),
         ("kind=\"other\"", false),

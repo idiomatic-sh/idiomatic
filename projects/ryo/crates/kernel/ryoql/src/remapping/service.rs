@@ -1,10 +1,10 @@
 //! The `remapping` service: free functions named by verb over the rewriting of a fragment step's identities, inputs and parameters at a call site.
 use super::interface::RemappingServicePort;
-use crate::binding::types::Bindings;
-use crate::binding::types::FragmentBindingKey;
+use crate::fragment_binding::types::Bindings;
+use crate::fragment_binding::types::FragmentBindingKey;
 use crate::linking::errors::LinkFault;
 use crate::linking::errors::LinkingError;
-use crate::linking::types::Refusal;
+use crate::linking::types::LinkRefusal;
 use crate::query_syntax::types::ArgumentValue;
 use crate::query_syntax::types::Condition;
 use crate::query_syntax::types::Filter;
@@ -148,7 +148,7 @@ fn remap_operand(
     match operand {
         WrittenOperand::Parameter(parameter) => {
             let value = parameters.0.get(parameter.as_ref()).ok_or_else(|| {
-                LinkingError::from(Refusal {
+                LinkingError::from(LinkRefusal {
                     source_id: source,
                     span,
                     trace,
@@ -163,7 +163,7 @@ fn remap_operand(
                 | ArgumentValue::Step(_)
                 | ArgumentValue::List(_)
                 | ArgumentValue::Map(_) => {
-                    return Err(LinkingError::from(Refusal {
+                    return Err(LinkingError::from(LinkRefusal {
                         source_id: source,
                         span,
                         trace,

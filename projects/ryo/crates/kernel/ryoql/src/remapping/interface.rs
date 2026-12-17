@@ -1,5 +1,5 @@
 //! Rewrites step and relation sources in a select to their caller bindings.
-use crate::binding::types::Bindings;
+use crate::fragment_binding::types::Bindings;
 use crate::linking::errors::LinkingError;
 use crate::query_syntax::types::Select;
 use crate::query_tokens::types::QuerySourceId;

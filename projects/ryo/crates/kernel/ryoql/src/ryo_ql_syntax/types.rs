@@ -22,7 +22,7 @@ pub enum ParameterType {
 
 /// Unchecked name and text of one input document.
 #[derive(Debug)]
-pub struct ModuleText<'a> {
+pub struct QueryModuleText<'a> {
     /// Logical identifier.
     pub id: QueryView<'a>,
     /// Original document bytes.

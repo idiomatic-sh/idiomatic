@@ -3,15 +3,15 @@
 
 pub mod factory;
 
-pub mod binding;
 #[cfg(test)]
 mod cases;
 #[cfg(test)]
 mod cases_test;
 pub mod check;
 pub mod checking;
-pub mod conditions;
 pub mod expanding;
+pub mod fragment_binding;
+pub mod kind_conditions;
 pub mod linking;
 pub mod observation_inputs;
 pub mod operation_shapes;

@@ -4,7 +4,7 @@ use super::interface::LinkingServicePort;
 use super::types::{ImportTarget, LinkedCall};
 use crate::linking::schema::ResolvedImport;
 use crate::linking::types::ImportSource;
-use crate::linking::types::Refusal;
+use crate::linking::types::LinkRefusal;
 use crate::program::types::ImportDeclaration;
 use crate::query_tokens::types::QueryOrigin;
 use crate::query_tokens::types::QuerySourceId;
@@ -69,14 +69,14 @@ fn trace_site(source: &QuerySourceId, target: &QuerySourceId, span: QuerySpan) -
 }
 
 /// Builds a link error with its source and import trace.
-impl<T: Display> From<Refusal<'_, T>> for LinkingError {
+impl<T: Display> From<LinkRefusal<'_, T>> for LinkingError {
     fn from(
-        Refusal {
+        LinkRefusal {
             source_id,
             span,
             trace,
             message,
-        }: Refusal<'_, T>,
+        }: LinkRefusal<'_, T>,
     ) -> Self {
         LinkingError::Located {
             origin: QueryOrigin {
