@@ -1,17 +1,13 @@
 //! Program and input construction for executable worker examples.
-use instrumentation::{Instruments, Off};
-use ops::compare::concepts::binding::interface::BindingServicePort;
+use instrumentation::Instruments;
 use ops::compare::concepts::evaluation_binding::interface::EvaluationBindingServicePort;
 use ops::compare::concepts::glob_compiler::interface::GlobCompilerServicePort;
-use ops::kernel_prepare::interface::KernelPrepareServicePort;
 use ops::kernels::concepts::axis_binding::interface::AxisBindingServicePort;
 use ops::kernels::concepts::execution_binding::interface::ExecutionBindingServicePort;
 use ops::kernels::concepts::execution_policies::interface::DispatchPolicies;
 use ops::kernels::concepts::execution_policies::interface::ExecutionPoliciesServicePort;
 use ops::kernels::concepts::paired_binding::interface::PairedBindingServicePort;
 use ops::kernels::concepts::scan_bindings::interface::{ProbePolicies, TraversalPolicies};
-use ops::kernels::concepts::select_uniqueness::interface::SelectUniquenessServicePort;
-use ops::kernels::concepts::selection_access::interface::SelectionAccessServicePort;
 use ops::kernels::concepts::selection_binding::interface::SelectionBindingServicePort;
 use ops::kernels::concepts::unary_binding::interface::UnaryBindingServicePort;
 use ops::kernels::concepts::worklist_kernel::interface::WorklistKernelServicePort;
@@ -26,12 +22,6 @@ use ops::operator_catalog::concepts::occurrence_sink::interface::OccurrenceSinkS
 use ops::operator_catalog::concepts::operator_bindings::interface::OperatorBindingsServicePort;
 use ops::operator_catalog::concepts::operator_selection::interface::OperatorSelectionServicePort;
 use ops::operator_catalog::interface::OperatorCatalogServicePort;
-use ops::prepare::concepts::prefix_compilation::interface::PrefixCompilationServicePort;
-use ops::prepare::concepts::{demands, graph_binding, stop_meta, subgraph};
-use ops::prepare::concepts::{
-    prefix_anchors, prefix_compilation, prefix_expand, prefix_fields, prefix_joins,
-    prefix_patterns, prefix_predicates, prefix_probes, prefix_semijoins,
-};
 use ops::prepare::concepts::{prefix_pattern_snapshot, prefix_snapshot, step_snapshot};
 use ops::run::concepts::node_publication::interface::NodePublicationServicePort;
 use ops::run::concepts::writers::interface::WritersServicePort;
@@ -44,65 +34,18 @@ use ops::scalar_bindings::interface::ScalarBindingsServicePort;
 use ops::snapshot;
 use ryo_operators as ops;
 use ryo_operators::compare::concepts::glob_matching::interface::GlobMatchingServicePort;
-use ryo_operators::file_resources::interface::FileResourcesServicePort;
-use ryo_operators::file_resources::types::CapturePath;
-use ryo_operators::file_resources::types::OpenFileBytes;
-use ryo_operators::file_run::interface::FileSessionServicePort as _;
 use ryo_operators::kernels::concepts::composite_probe::types::CompositeProbeReader;
-use ryo_operators::kernels::interface::KernelsServicePort;
 use ryo_operators::kernels::types::SelectionPolicies;
 use ryo_operators::operator_catalog::collections::operators::project::types::ProjectWriter;
 use ryo_operators::operator_catalog::concepts::operator_bindings;
-use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::operator_catalog::types::OperatorCall;
-use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort;
-use ryo_operators::prepare::interface::PrepareServicePort;
-use ryo_operators::prepare::types::BoundObservationPlace;
-use ryo_operators::prepare::types::Demand;
-use ryo_operators::prepare::types::FrontierPlace;
-use ryo_operators::prepare::types::HostedNumber;
-use ryo_operators::prepare::types::InputNumber;
-use ryo_operators::prepare::types::LogicalNode;
-use ryo_operators::prepare::types::LogicalProgram;
-use ryo_operators::prepare::types::PlanInput;
-use ryo_operators::prepare::types::PlanInputList;
-use ryo_operators::prepare::types::PreparedProgram;
-use ryo_operators::prepare::types::StepScope;
-use ryo_operators::relation_fill::interface::RelationFillServicePort;
-use ryo_operators::render_rows::interface::RenderRowsServicePort;
-use ryo_operators::render_rows::types::RenderOutcome;
-use ryo_operators::render_rows::types::RenderRequest;
-use ryo_operators::run::types::AdmittedSubjects;
-use ryo_operators::run::types::FactRows;
-use ryo_operators::run::types::HeldRows;
-use ryo_operators::run::types::NativeExtent;
-use ryo_operators::run::types::NodeTable;
-use ryo_operators::run::types::RunPhase;
-use ryo_operators::run::types::TextCarriage;
-use ryo_operators::run::types::TraversalFieldWords;
 use ryo_operators::scalar_selection;
 use ryo_operators::scalar_selection::interface::ScalarSelectionServicePort;
-use ryo_operators::steps::types::PlanNodeId;
-use ryo_operators::steps::types::RelationInput;
 use ryo_operators::worker::interface::WorkerServicePort;
-use ryo_operators::worker_write::interface::WorkerWriteServicePort;
-use ryo_relations::catalog::interface::CatalogServicePort;
-use ryo_relations::terms::collections::vocabularies;
 use ryo_symbols::intern::interface::InternServicePort;
-use ryo_symbols::intern::types::Dictionary;
-use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup};
-use ryo_table::table::schema::Shape;
-use ryo_table::table::types::CellWord;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
-use ryo_tree::tree_read::interface::TreeReadServicePort;
-use ryo_tree::tree_read::types::FileColumns;
 use ryo_tree::trees::interface::TreesServicePort as _;
-use std::collections::BTreeMap;
-use std::path::Path;
-use std::sync::Arc;
 
 /// Bind the built-in vocabulary to the recorder selected by the test or replay.
 pub(crate) fn operator_catalog(

@@ -5,11 +5,8 @@ use super::service;
 use super::service::RuleEvalService;
 use super::types::{LentFile, NodeEvalContext};
 use crate::answers::types::{AnswerPlace, AnswerWords};
-use crate::completeness::interface::{
-    CompletenessServicePort, RestrictionServicePort, SessionServicePort,
-};
 use crate::completeness::service_test::classified;
-use crate::completeness::types::{IncompleteRead, IncompleteScope, NamedPartial};
+use crate::completeness::types::IncompleteScope;
 use crate::scan::concepts::catalog_snapshot::types::CatalogView;
 use crate::scan::concepts::crossing_origins::types::CrossingRegistry;
 use crate::scan::concepts::fact_access::service_test::RefusingFile;
@@ -33,12 +30,7 @@ use ryo_language::connection::concepts::facts::interface::FileFactsServicePort a
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_operators::completeness::interface::CompletenessServicePort as OperatorCompleteness;
 use ryo_operators::completeness::types::AbsenceSensitivity;
-use ryo_operators::file_resources::interface::FileResourcesServicePort;
-use ryo_operators::file_run::interface::FileSessionServicePort;
-use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
 use ryo_operators::operator_catalog::types::{AntijoinArguments, OperatorCall, OperatorName};
-use ryo_operators::plan_inputs::interface::PlanInputsServicePort;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::interface::PrepareServicePort as _;
 use ryo_operators::prepare::types::{
@@ -49,7 +41,7 @@ use ryo_operators::run::types::NodeTable;
 use ryo_operators::steps::types::{PlanNodeId, RelationInput};
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
-use ryo_plan::lower::types::{BindingNumber, StepNodes};
+use ryo_plan::lower::types::StepNodes;
 use ryo_programs::bind::types::{BoundParts, BoundPlanView, BoundPrograms, InputSource};
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;

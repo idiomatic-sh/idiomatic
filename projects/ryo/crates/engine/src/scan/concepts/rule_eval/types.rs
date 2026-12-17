@@ -1,13 +1,14 @@
 //! Per-rule evaluation context, lent numbered file bundle, and local emit request types.
 
+use crate::file_visit::types::PreparedGroup;
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, ExtentBounds, LanguageWalkSnapshot, NamedEntry,
 };
-use crate::file_visit::types::PreparedGroup;
 use crate::scan::errors::FileRefusal;
 use crate::scan::types::PartialRead;
 use crate::scan::types::RowKeeping;
 use crate::scan::types::{FileBytes, FileLanguage, HostSource};
+use core::fmt::{Debug, Formatter, Result as FmtResult};
 use ryo_language::author::concepts::symbol_table::types::Symbols;
 use ryo_language::author::types::Bytes;
 use ryo_language::author::types::SourcePath;
@@ -49,6 +50,7 @@ where
 }
 
 /// Materialized cut crossing table and row count produced by `RuleEvalServicePort::evaluate_cut_step`.
+#[derive(Debug)]
 pub struct MaterializedCut<T> {
     /// Materialized store table for the crossing step.
     pub(crate) table: T,
@@ -100,6 +102,7 @@ where
 }
 
 /// Selection and coverage for a file-local emit.
+#[derive(Debug)]
 pub struct LocalEmitRequest<'a> {
     /// Bound emit node, subject, and keys.
     pub(crate) emit_desc: &'a BoundEmit,
@@ -107,4 +110,20 @@ pub struct LocalEmitRequest<'a> {
     pub(crate) rows: RowKeeping,
     /// Dependent partial reads observed while evaluating this rule.
     pub(crate) partials: Vec<PartialRead>,
+}
+
+impl<F: FactAccess> Debug for LentFile<'_, F> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("LentFile")
+            .field("words", &self.words.len())
+            .finish_non_exhaustive()
+    }
+}
+impl<S: Tables> Debug for NodeEvalContext<'_, S> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("NodeEvalContext")
+            .field("file", &self.file)
+            .field("language", &self.file_language)
+            .finish_non_exhaustive()
+    }
 }

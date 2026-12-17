@@ -358,7 +358,6 @@ where
         &self,
         language: FileLanguage,
         languages: &'p [ScanLanguage<'p>],
-        catalog: &CatalogSnapshot,
         dict: &mut Dictionary,
     ) -> TargetLanguageVocab<'p> {
         let lang = match language {
@@ -481,8 +480,7 @@ where
         let absent = AbsentWord::Known(
             ryo_programs::load::types::ProgramAbsentWordView::from(load.programs).0,
         );
-        let mut vocab =
-            self.prepare_target_vocab(key.language, inputs.languages, catalog, &mut dict);
+        let mut vocab = self.prepare_target_vocab(key.language, inputs.languages, &mut dict);
 
         let bound = self.bind.bind(
             load.programs,
@@ -518,7 +516,7 @@ where
                     Ok(_) => {
                         requirement_bindings += 1_usize;
                         if matches!(
-                            ryo_programs::bind::types::BoundCutView::from((&bound, binding_num)).0,
+                            BoundCutView::from((&bound, binding_num)).0,
                             Ok(RuleCut::Split(_))
                         ) {
                             let _inserted = cut_places.insert(place);
@@ -574,7 +572,7 @@ where
         place_to_binding: &FxHashMap<BindingPlace, BindingNumber>,
         walk: &mut LanguageWalkSnapshot,
     ) {
-        let bound_plan = ryo_programs::bind::types::BoundPlanView::from((bound)).0;
+        let bound_plan = ryo_programs::bind::types::BoundPlanView::from(bound).0;
         let demands = ryo_operators::prepare::types::PreparedOverview::from(bound_plan).demands;
         if demands.is_empty() {
             return;
@@ -610,8 +608,7 @@ where
             {
                 continue;
             }
-            if let Ok(emit) = ryo_programs::bind::types::BoundEmitView::from((bound, binding_num)).0
-            {
+            if let Ok(emit) = BoundEmitView::from((bound, binding_num)).0 {
                 pending.push(emit.node);
             }
             while let Some(node_id) = pending.pop() {
@@ -939,7 +936,7 @@ pub(super) fn build_release_schedule(
 ) -> ReleaseSchedule {
     let count = places.len();
     let binding_count = Count::from(count);
-    let plan = ryo_programs::bind::types::BoundPlanView::from((bound)).0;
+    let plan = ryo_programs::bind::types::BoundPlanView::from(bound).0;
     let total_nodes =
         usize::from(ryo_operators::prepare::types::PreparedOverview::from(plan).node_count);
     let scheduled = count > 1 && total_nodes > 0;
@@ -948,6 +945,8 @@ pub(super) fn build_release_schedule(
     let mut last_turn: Vec<Option<ReleaseTurn>> = vec![None; capacity];
     let mut visited_turn: Vec<usize> = vec![usize::MAX; capacity];
     let mut stack = Vec::new();
+    // Use the same dense order as collect_group_bindings. The place itself
+    // is a job-wide ordinal and may be sparse or belong to a different load.
     for (turn, &place) in places.iter().enumerate() {
         let binding_num = BindingNumber(Count::from(turn));
         if refusals.contains_key(&place) {
@@ -1133,7 +1132,7 @@ fn pack_release_schedule(
     }
 }
 
-pub struct Preparing<'a, 'p, H, V> {
+pub(super) struct Preparing<'a, 'p, H, V> {
     visit: &'a V,
     hosted: &'p [H],
 }
@@ -1143,7 +1142,6 @@ impl<'a, 'p, H, V> From<(&'a V, &'p [H])> for Preparing<'a, 'p, H, V> {
     }
 }
 impl<
-    'a,
     'p,
     H: HostTablesServicePort + 'p,
     St,
@@ -1162,7 +1160,7 @@ impl<
     Exec,
 >
     Preparing<
-        'a,
+        '_,
         'p,
         H,
         FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,
@@ -1280,7 +1278,6 @@ where
     }
 }
 impl<
-    'a,
     'p,
     H: HostTablesServicePort + 'p,
     St,
@@ -1299,7 +1296,7 @@ impl<
     Exec,
 > FilePreparationServicePort<'p, St, H>
     for Preparing<
-        'a,
+        '_,
         'p,
         H,
         FileVisitService<St, B, Sc, L, Cat, T, D, Tab, I, Hosts, Open, Indexing, Register>,

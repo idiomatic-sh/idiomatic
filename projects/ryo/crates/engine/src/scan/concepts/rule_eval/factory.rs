@@ -1,5 +1,5 @@
 //! Bind the file provider and operator buffers for one node execution.
-use super::interface::{NodeFactoryServicePort, NodeWorkerServicePort, RuleEvalServicePort};
+use super::interface::{NodeFactoryServicePort, NodeWorkerServicePort};
 use super::service::{NodeExecutionService, RuleEvalService};
 use super::types::{LentFile, NodeEvalContext};
 use crate::answers::types::AnswerPlace;

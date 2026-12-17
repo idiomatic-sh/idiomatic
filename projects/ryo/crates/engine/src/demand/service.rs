@@ -111,7 +111,7 @@ fn collect_group_demand<'a>(
     let mut merged: Option<Vec<ColumnNumber>> = None;
 
     for entry in ryo_operators::prepare::types::PreparedOverview::from(
-        ryo_programs::bind::types::BoundPlanView::from((bound)).0,
+        ryo_programs::bind::types::BoundPlanView::from(bound).0,
     )
     .demands
     {

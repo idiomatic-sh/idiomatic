@@ -95,7 +95,7 @@ impl BindServicePort for RefusingBind {
                 result: Err(RuleRefusal::Operator(OperatorFault::MissingInput)),
             })
             .collect();
-        BoundPrograms::from(ryo_programs::bind::types::BoundParts {
+        BoundPrograms::from(BoundParts {
             plan: PreparedProgram::default(),
             nodes: StepNodes::from(BTreeMap::new()),
             inputs: Vec::new(),
@@ -767,6 +767,7 @@ fn worker_preparation_defers_until_the_requested_language() {
 }
 
 fn check(service: &impl FileVisitServicePort<Store>) {
+    let hosts: &[NoopHost] = &[];
     let programs = empty_test_programs();
     let requirements = ScreenRequirements::for_programs(&programs);
     let loads = [ScanLoad {
@@ -795,34 +796,34 @@ fn check(service: &impl FileVisitServicePort<Store>) {
     };
     let expected = FxHashSet::from_iter([FileLanguage::Unclaimed]);
     assert_eq!(
-        prepare_visit(service, &[] as &[NoopHost])
+        prepare_visit(service, hosts)
             .share(inputs(&targets))
             .target_languages,
         expected
     );
     assert_eq!(
-        prepare_visit(service, &[] as &[NoopHost])
+        prepare_visit(service, hosts)
             .share_with_hosts(inputs(&targets))
             .frozen
             .target_languages,
         expected
     );
     assert_eq!(
-        prepare_visit(service, &[] as &[NoopHost])
+        prepare_visit(service, hosts)
             .share_with_hosts(inputs(&[]))
             .frozen
             .target_languages,
         FxHashSet::default()
     );
     let share = WorkerShare(Count::from(1_usize));
-    let frozen = prepare_visit(service, &[] as &[NoopHost]).share(inputs(&targets));
+    let frozen = prepare_visit(service, hosts).share(inputs(&targets));
     assert_eq!(
         service
             .open_core(&frozen, share, JobRules(&places))
             .open_counters,
         OpenCounters::default()
     );
-    let shared = prepare_visit(service, &[] as &[NoopHost]).share_with_hosts(inputs(&targets));
+    let shared = prepare_visit(service, hosts).share_with_hosts(inputs(&targets));
     assert_eq!(
         service
             .open_core_with_hosts(&shared, share, JobRules(&places))

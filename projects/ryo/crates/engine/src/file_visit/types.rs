@@ -5,10 +5,10 @@ use crate::scan::concepts::file_inputs::types::{FileFactCache, WordSlice};
 use crate::scan::concepts::file_relations::types::{
     CatalogSnapshot, LanguageWalkSnapshot, WordTranslationCache,
 };
-use crate::scan::types::OpenCounters;
 use crate::scan::errors::{BindingRefusal, FileRefusal};
 use crate::scan::types::AbsentWord;
 use crate::scan::types::BindingPlace;
+use crate::scan::types::OpenCounters;
 use crate::scan::types::{FileLanguage, HostSource, ScanBinding, ScanLanguage, SelectionNumber};
 use crate::screen::types::{ScreenScratch, Screens};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
@@ -340,7 +340,8 @@ where
     /// Per-source host refusals for demand-time refusal lookup (no throwaway `Ok` tables kept).
     pub(crate) host_refusals: BTreeMap<HostSource, FileRefusal>,
     /// Per-group owned host tables interned into each group's base dictionary (single owner, refcount 1).
-    pub(crate) group_host_tables: BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
+    pub(crate) group_host_tables:
+        BTreeMap<GroupKey, BTreeMap<HostSource, Result<S::Table, FileRefusal>>>,
     /// Shared empty host-table map borrowed when a group references no host tables.
     pub(crate) empty_hosts: BTreeMap<HostSource, Result<S::Table, FileRefusal>>,
     /// Per-group mutable worker states (populated lazily per visited language in production).
@@ -408,6 +409,7 @@ where
 }
 
 /// Shared inputs for constructing a [`FileVisitService`](super::service::FileVisitService).
+#[derive(Debug)]
 pub struct FilePreparation<St, B, Sc> {
     /// Worker table factory.
     pub stores: St,
@@ -418,6 +420,7 @@ pub struct FilePreparation<St, B, Sc> {
 }
 
 /// Per-group indexing and catalog preparation bound at the worker root.
+#[derive(Debug)]
 pub struct GroupPreparation<Catalog, Indexer, Registrar> {
     /// Shared relation names and schemas.
     pub catalog: Catalog,
@@ -425,4 +428,20 @@ pub struct GroupPreparation<Catalog, Indexer, Registrar> {
     pub upfront: Indexer,
     /// Record cross-file bindings.
     pub registrar: Registrar,
+}
+
+impl<S: Tables, Exec: RunServicePort<S>> Debug for GroupWorkerState<S, Exec> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("GroupWorkerState")
+            .field("partials", &Count::from(&self.fact_cache))
+            .finish_non_exhaustive()
+    }
+}
+impl<S: Tables, L, H, Exec: RunServicePort<S>> Debug for ScanScratchCore<'_, S, L, H, Exec> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
+        f.debug_struct("ScanScratchCore")
+            .field("groups", &self.groups.len())
+            .field("host_refusals", &self.host_refusals.len())
+            .finish_non_exhaustive()
+    }
 }

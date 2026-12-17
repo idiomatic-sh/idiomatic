@@ -70,18 +70,12 @@ use crate::screen::types::LocationColumn;
 use crate::screen::types::{ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict};
 use instrumentation::Off;
 use rustc_hash::{FxHashMap, FxHashSet};
-use ryo_language::author::types::FilePath;
-use ryo_language::author::types::ObservedEntries;
-use ryo_language::author::types::ObservedEntryState;
-use ryo_language::author::types::ProjectSearchScope;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
-use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_operators::operator_catalog::errors::OperatorFault;
 use ryo_operators::operator_catalog::types::OperatorCall;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::types::ColumnSet;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::LogicalNode;
@@ -91,7 +85,6 @@ use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::prepare::types::SubjectScope;
-use ryo_operators::run::types::FileBuffers;
 use ryo_operators::run::types::StepCount;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::StepNumber;
@@ -128,7 +121,6 @@ use ryo_tree::trees::interface::TreesServicePort as _;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::iter::Empty;
-use std::path::Path;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 type TestStore = Store;
@@ -350,7 +342,7 @@ fn evaluate_enabled_rule_records_initial_refusal_and_never_drops_slots() {
         languages: &[],
         paths: &[],
         hosted: &hosts,
-        catalog: crate::scan::concepts::catalog_snapshot::service_test::snapshot(),
+        catalog: catalog_snapshot::service_test::snapshot(),
         groups: BTreeMap::new(),
         target_languages: FxHashSet::default(),
         cut_bindings,
@@ -615,7 +607,7 @@ fn dispatch_group() -> PreparedGroup {
         dictionary: FrozenDictionary::default(),
         absent: AbsentWord::Missing,
         reserved_ids: Box::new([]),
-        reserved: crate::scan::service_test::fake_store::table(Off)
+        reserved: fake_store::table(Off)
             .reserved_words(CellWord::from(0_u64)),
         kind_words: WordSlice::default(),
         fixed_field_words: WordSlice::default(),
@@ -660,7 +652,7 @@ fn dispatch_turns(
         languages: &[],
         paths: &[SourcePath::from("a.src")],
         hosted: &[],
-        catalog: crate::scan::concepts::catalog_snapshot::service_test::snapshot(),
+        catalog: catalog_snapshot::service_test::snapshot(),
         groups: BTreeMap::from([(key, group)]),
         target_languages: FxHashSet::default(),
         cut_bindings: [BindingPlace(Count::from(1_usize))].into_iter().collect(),

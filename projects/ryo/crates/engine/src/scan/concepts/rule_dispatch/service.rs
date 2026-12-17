@@ -458,7 +458,7 @@ where
         let mut active = ActiveRuleService {
             eval_ctx,
             rule: self,
-            plan: ryo_programs::bind::types::BoundPlanView::from((&target.group.bound)).0,
+            plan: ryo_programs::bind::types::BoundPlanView::from(&target.group.bound).0,
         };
 
         match ryo_programs::bind::types::BoundCutView::from((
@@ -1127,8 +1127,9 @@ where
         {
             Ok(emit) => emit,
             Err(err) => {
+                let answer=self.refuse_binding(BindingRefusal::from(err.to_string()));
                 instruments.leave(rule_eval_start, &[]);
-                return self.refuse_binding(BindingRefusal::from(err.to_string()));
+                return answer;
             }
         };
         let local_req = LocalEmitRequest {

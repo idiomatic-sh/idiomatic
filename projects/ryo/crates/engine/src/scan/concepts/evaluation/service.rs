@@ -92,13 +92,11 @@ use ryo_relations::description::types::{LanguageName, RelationName};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::TextCount;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::Shape;
 use ryo_table::table::types::{Count, RowCount};
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::interface::LocateServicePort as Locate;
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::{FileSummary, Presence};
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -770,7 +768,7 @@ where
                 && worker_group
                     .buffers
                     .prefix()
-                    .has_matchers(ryo_programs::bind::types::BoundPlanView::from((&group.bound)).0)
+                    .has_matchers(ryo_programs::bind::types::BoundPlanView::from(&group.bound).0)
                     == Presence::Present
             {
                 worker_group.buffers.selection()(|_| NativeExtent::Own).begin_active_selection();
@@ -788,7 +786,7 @@ where
             let Some(group) = shared.groups.get(key) else {
                 continue;
             };
-            let plan = ryo_programs::bind::types::BoundPlanView::from((&group.bound)).0;
+            let plan = ryo_programs::bind::types::BoundPlanView::from(&group.bound).0;
             if worker_group.buffers.prefix().has_matchers(plan) == Presence::Absent {
                 continue;
             }
@@ -868,7 +866,7 @@ where
             else {
                 continue;
             };
-            let plan = ryo_programs::bind::types::BoundPlanView::from((&group.bound)).0;
+            let plan = ryo_programs::bind::types::BoundPlanView::from(&group.bound).0;
             if worker_group.buffers.prefix().has_matchers(plan) == Presence::Absent {
                 continue;
             }
@@ -1377,7 +1375,7 @@ where
 }
 
 /// Borrows the worker and output sink for a single evaluation.
-pub struct EvaluationSession<E, B> {
+pub(crate) struct EvaluationSession<E, B> {
     owner: E,
     binding: B,
 }

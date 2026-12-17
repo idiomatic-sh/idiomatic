@@ -55,7 +55,6 @@ use ryo_operators::steps::types::PlanNodeId;
 use ryo_relations::catalog::types::{Relation, RowScope, TreeReading};
 use ryo_relations::cells::types::FileId;
 use ryo_relations::description::types::RelationName;
-use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -66,7 +65,6 @@ use ryo_table::table::types::{ByteSpan, CellKind, Offset, Position, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use ryo_tree::locate::types::{Line, LineColumn};
-use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 use ryo_tree::tree_read::types::{Element, FileColumns, FileSummary, Presence};
 use std::cell::RefCell;
 
@@ -386,7 +384,7 @@ where
         S: Tables,
     {
         let loc_start = self.instruments.enter(ScanPoint::RuleLocate.into());
-        let plan = ryo_programs::bind::types::BoundPlanView::from((&ctx.group.bound)).0;
+        let plan = ryo_programs::bind::types::BoundPlanView::from(&ctx.group.bound).0;
         let shape =
             ryo_operators::prepare::types::PreparedNode::from((plan, req.emit_desc.node)).shape;
         let table_handle = buffers.table(req.emit_desc.node);
@@ -533,7 +531,6 @@ where
             text_kinds: &ctx.group.text_kinds,
             bound: &ctx.group.bound,
             catalog: ctx.catalog,
-            reader_store: ctx.reader_store,
             cache: &worker_group.fact_cache,
             provider,
             hosted: ctx.hosted,
@@ -557,6 +554,7 @@ where
             file_words: loan.as_ref().map(|(_, words)| words),
         };
         let frame = NodeFrameService {
+            reader_store: ctx.reader_store,
             eval,
             buffers: &mut worker_group.buffers,
             inputs,
@@ -640,6 +638,8 @@ struct NodeFrameService<
     eval: &'a RuleEvalService<Answers, Policy, Op, I, W>,
     /// File-local operator memo and table storage.
     buffers: &'a mut Exec,
+    /// Read-only table worker for this execution.
+    reader_store: &'a S,
     /// Current file's plan inputs.
     inputs: FileInputs<'a, 'f, S, F>,
     /// Render resources borrowing the same facts as the inputs.
@@ -674,16 +674,17 @@ where
         let Self {
             eval,
             buffers,
+            reader_store,
             inputs,
             resources,
             locate,
             after,
         } = self;
-        let plan = ryo_programs::bind::types::BoundPlanView::from((inputs.bound)).0;
+        let plan = ryo_programs::bind::types::BoundPlanView::from(inputs.bound).0;
         let catalog = inputs.catalog;
         let file = inputs.file;
         let cache = inputs.cache;
-        let mut inputs = W::Plan::from((&eval.catalog_words, inputs));
+        let mut inputs = W::Plan::from((&eval.catalog_words, reader_store, inputs));
         let mut resources = W::Resources::from((&eval.catalog_words, resources));
         let incomplete_reads = |reads: &[PartialRead]| {
             eval.build_incomplete_reads(plan, node, catalog, file, syntax_rejected, reads)

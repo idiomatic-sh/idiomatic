@@ -17,17 +17,12 @@ use ryo_symbols::lookup::types::TextCount;
 #[path = "../../tests/support/scan_worker/builder.rs"]
 pub(crate) mod scan_worker;
 use crate::file_lend::service_test::TestReader;
-use crate::completeness::types::CompletenessParts;
 use crate::host_tables::interface::HostTablesServicePort;
 use crate::host_tables::types::HostValue;
 use crate::project_tables::interface::ProjectTablesServicePort;
 use crate::project_tables::types::FileTablesRequest;
 use crate::project_tables::types::ProjectFileRead;
 use crate::project_tables::types::WitnessAvailability;
-use crate::file_visit::types::ScanScratch;
-use crate::scan::concepts::screening_pass::interface::ScreeningPassServicePort;
-use crate::scan::concepts::screening_pass::types::FileLend;
-use crate::scan::concepts::screening_pass::types::ScreenedFile;
 use crate::scan::errors::FileRefusal;
 use crate::scan::errors::ScanError;
 use crate::scan::interface::CrossFileSinkServicePort;
@@ -78,7 +73,6 @@ use ryo_language::author::types::ObservedEntryState;
 use ryo_language::author::types::ProjectSearchScope;
 use ryo_language::author::types::RootPath;
 use ryo_language::author::types::SourcePath;
-use ryo_language::connection::concepts::facts::interface::FileFactsServicePort as FactAccess;
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::language_port::types::LanguageNumber;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
@@ -86,18 +80,13 @@ use ryo_language::connection::concepts::source_words::types::SourceWords;
 use ryo_language::connection::concepts::typed_reader::interface::NumberedConsumerServicePort as NumberedConsumer;
 use ryo_language::connection::concepts::typed_reader::interface::TypedReaderServicePort as TypedReader;
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::LanguageConnection;
 use ryo_language::connection::types::LanguageNaming;
 use ryo_language::connection::types::NoteRequest;
 use ryo_language::connection::types::VisitRequest;
-use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::prefix::interface::PrefixServicePort;
 use ryo_operators::prepare::types::HostedNumber;
 use ryo_operators::prepare::types::PreparedProgram;
 use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_operators::run::types::FileBuffers;
 use ryo_operators::steps::types::PlanNodeId;
-use ryo_operators::worker::interface::WorkerServicePort as _;
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, StepNodes};
 use ryo_plan::partition::types::RuleCut;
 use ryo_programs::bind::interface::BindServicePort;
@@ -116,18 +105,14 @@ use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::errors::TableError;
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, RowNumber, ShapeColumn};
 use ryo_table::table_fill::interface::TableFillServicePort as TableFill;
 use ryo_table::table_read::interface::TableReadServicePort as _;
 use ryo_table::tables::types::WorkerShare;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort;
-use ryo_tree::locate::interface::LocateServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
 use std::collections::BTreeMap;
 use std::iter::Empty;
-use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
 use std::path::Path;
 use std::sync::Arc;
@@ -390,7 +375,7 @@ fn scan_opens_only_demanded_language_groups_and_handles_layout_faults() {
     let openers = AbortOpeners::default();
     let stub = TestStub::default();
     let stores = Store::default();
-    let trees = fake_store::trees(Off);
+    let trees = trees(Off);
     let service = scan_worker::assemble(
         Off,
         stores,
@@ -464,15 +449,9 @@ fn check<
     let (mut findings, mut sink) = (FileAnswers::default(), RecordingSink::default());
     let mut file = test_file(&root);
     assert_eq!(
-        S::Session::from((
-            service,
-            &[] as &[TestStub],
-            &observe,
-            &mut sink,
-            &mut scratch
-        ))
-        .scan(file, &mut findings)
-        .status,
+        S::Session::from((service, [].as_slice(), &observe, &mut sink, &mut scratch))
+            .scan(file, &mut findings)
+            .status,
         Ok(())
     );
     assert_eq!(scratch.opened_languages(), Vec::new());
@@ -480,15 +459,9 @@ fn check<
         manifest: ManifestRole::Manifest,
     };
     assert_eq!(
-        S::Session::from((
-            service,
-            &[] as &[TestStub],
-            &observe,
-            &mut sink,
-            &mut scratch
-        ))
-        .scan(file, &mut findings)
-        .status,
+        S::Session::from((service, [].as_slice(), &observe, &mut sink, &mut scratch))
+            .scan(file, &mut findings)
+            .status,
         Ok(())
     );
     assert_eq!(scratch.opened_languages(), vec![FileLanguage::Unclaimed]);
@@ -539,7 +512,7 @@ fn check_worker_recovery<'s, S>(
     let aborted = std::panic::catch_unwind(AssertUnwindSafe(|| {
         S::Session::from((
             service,
-            &[] as &[TestStub],
+            [].as_slice(),
             &TestStub(false),
             &mut *sink,
             &mut *scratch,
@@ -558,7 +531,7 @@ fn check_worker_recovery<'s, S>(
     );
     let recovered = S::Session::from((
         service,
-        &[] as &[TestStub],
+        [].as_slice(),
         &TestStub(false),
         &mut *sink,
         &mut *scratch,

@@ -20,6 +20,9 @@ use ryo_tree::tree_read::types::FileColumns;
 /// Run one node while its worker buffers are exclusively borrowed.
 pub trait RuleEvalServicePort<S: Tables> {
     /// Materialize an intermediate crossing and extend partial reads from lazy fills.
+    ///
+    /// # Errors
+    /// Returns a refusal if the operator cannot evaluate or materialize the crossing.
     fn evaluate_cut_step(
         self,
         node: PlanNodeId,
@@ -27,6 +30,9 @@ pub trait RuleEvalServicePort<S: Tables> {
     ) -> Result<Option<MaterializedCut<S::Table>>, FileRefusal>;
 
     /// Publish the current rule's local result while the operator frame is live.
+    ///
+    /// # Errors
+    /// Returns a refusal if evaluation or publication of the local answer fails.
     fn evaluate_local_emit(
         self,
         request: LocalEmitRequest<'_>,
