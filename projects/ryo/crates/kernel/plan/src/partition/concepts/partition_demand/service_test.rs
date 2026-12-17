@@ -58,7 +58,7 @@ fn check(service: &impl PartitionDemandServicePort) {
         std::collections::BTreeMap::new()
     );
     assert!(
-        setup::partition_demand(Off)
+        service
             .collect_ancestor_domains(&expanded.steps, rule, &local, &reached, &empty_cut)
             .is_empty()
     );

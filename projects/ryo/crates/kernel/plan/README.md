@@ -1,6 +1,6 @@
 # idiomatic-sh-ryo-plan
 
-This crate validates checked RyoQL queries and turns rules into execution plans. Use `factory::new` for typing and `lower::factory::new` with `LowerParts` and `LowerStages` for planning. When merging rules, build `LogicalInputs::from(&prepared)` from the result of `logical` and pass both references to `program`.
+This crate validates checked RyoQL queries and turns rules into execution plans. Use `factory::new` for typing and `lower::factory::new` with `LowerParts` and `LowerStages` for planning. When merging rules, build `LogicalInputs::from(&prepared)` from the result of `logical` and pass those inputs to `program`.
 
 ## Usage example
 

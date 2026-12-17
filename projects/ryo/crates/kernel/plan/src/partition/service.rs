@@ -234,3 +234,9 @@ impl<
         answer
     }
 }
+
+impl<'a> From<&'a PartitionedRule> for &'a [StepScope] {
+    fn from(rule: &'a PartitionedRule) -> Self {
+        &rule.as_ref().scopes
+    }
+}

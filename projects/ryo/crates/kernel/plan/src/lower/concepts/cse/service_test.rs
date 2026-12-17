@@ -71,14 +71,14 @@ fn projection_widening_merges_syntax_scans_and_isolates_text_column() {
     {
         let logical = service.logical(&plan, &rules);
         let inputs = LogicalInputs::from(&logical);
-        let program = service.program(&logical, &inputs);
+        let program = service.program(&inputs);
         let prepare = prepare::preparation(Off);
         let mut dict =
             InternServicePort::layer(&prepare::symbols(Off), &FrozenDictionary::default());
         let prepared = prepare
             .prepare(&program, &[], &mut dict)
             .expect("merged CSE program must prepare cleanly");
-        let step_map = StepNodes::from(logical);
+        let step_map: &StepNodes = logical.as_ref();
 
         let total_nodes = usize::from(PreparedOverview::from(&prepared).node_count);
         let mut filtered_base_scans = 0_usize;
@@ -143,14 +143,14 @@ fn projection_widening_preserves_distinct_projection_via_wrapper() {
     {
         let logical = service.logical(&plan, &rules);
         let inputs = LogicalInputs::from(&logical);
-        let program = service.program(&logical, &inputs);
+        let program = service.program(&inputs);
         let prepare = prepare::preparation(Off);
         let mut dict =
             InternServicePort::layer(&prepare::symbols(Off), &FrozenDictionary::default());
         let prepared = prepare
             .prepare(&program, &[], &mut dict)
             .expect("merged Distinct-wrapper program must prepare cleanly");
-        let step_map = StepNodes::from(logical);
+        let step_map: &StepNodes = logical.as_ref();
 
         let r0_emit = step_map[(
             BindingNumber(Count::from(0_usize)),
@@ -259,14 +259,14 @@ fn consumer_with_unqualified_literal_cannot_directly_reuse_widened_scan() {
     {
         let logical = service.logical(&plan, &rules);
         let inputs = LogicalInputs::from(&logical);
-        let program = service.program(&logical, &inputs);
+        let program = service.program(&inputs);
         let prepare = prepare::preparation(Off);
         let mut dict =
             InternServicePort::layer(&prepare::symbols(Off), &FrozenDictionary::default());
         let prepared = prepare
             .prepare(&program, &[], &mut dict)
             .expect("merged program must prepare cleanly");
-        let step_map = StepNodes::from(logical);
+        let step_map: &StepNodes = logical.as_ref();
 
         let r0_h_step = plan.rules[0]
             .steps

@@ -17,6 +17,7 @@ use crate::lower::types::MergeKeys;
 use crate::lower::types::Plan;
 use crate::lower::types::PlannedRule;
 use crate::lower::types::SharedPlanData;
+use crate::lower::types::{LogicalInputs, PreparedLogical};
 use crate::partition::types::{RuleCut, RuleSlice};
 use instrumentation::Off;
 use ryo_operators::compare::types::AliasName;
@@ -30,6 +31,7 @@ use ryo_operators::compare::types::RowComparison;
 use ryo_operators::compare::types::SourceAlias;
 use ryo_operators::operands::types::RowCondition;
 use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::prepare::types::LogicalProgram;
 use ryo_operators::prepare::types::StepScope;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
@@ -149,7 +151,10 @@ fn check(service: &impl MergeServicePort) {
     );
     let rules = [cases::worker_rule(0, 0, None, BindingSlice::Ordinary)];
     let expected = BTreeMap::from([(rules[0].binding, vec![PlanNodeId::from(0_u32); 2])]);
-    assert_eq!(service.build_logical_plan(&plan, &rules).bindings, expected);
+    assert_eq!(
+        service.build_logical_plan(&plan, &rules).bindings,
+        StepNodes::from(expected)
+    );
     let prepared = service.build_logical_plan(&plan, &rules);
     assert_eq!(prepared.nodes.len(), 1);
     assert_eq!(prepared.nodes[0].scope, StepScope::PerFile);
@@ -203,7 +208,7 @@ fn assert_stored_alias(service: &impl MergeServicePort, plan: &mut Plan) {
     let merged = service.build_logical_plan(plan, &rules);
     assert_eq!(merged.nodes.len(), 2);
     assert_eq!(
-        merged.bindings[&rules[0].binding],
+        merged.bindings.as_ref()[&rules[0].binding],
         [0_u32, 1, 1, 1].map(PlanNodeId::from)
     );
     let NodeCall::Owned(stored) = &merged.nodes[1].call else {
@@ -251,4 +256,31 @@ fn repeated_lowering_uses_the_normalizer_chosen_for_each_fixture() {
             assert_eq!(count_leaves(&events, NORMALIZE_SELECT), calls);
         }
     }
+}
+
+#[test]
+fn graph_inputs_and_bindings_stay_together_while_borrowed() {
+    let log = TestEventLog::default();
+    let service = lower_fixture::recording_lower_service(&log);
+    let plan = service.lower(LowerRequest {
+        packs: &[lower_fixture::single_pack("r0", ALPHA_ROOT_QUERY)],
+        hosted: &[],
+        declared: &[],
+        kinds: &cases::sample_kinds(),
+    });
+    let rules = [cases::worker_rule(0, 0, None, BindingSlice::Ordinary)];
+    let full = service.logical(&plan, &rules);
+    let empty = service.logical(&plan, &[]);
+    let full_inputs = LogicalInputs::from(&full);
+    let empty_inputs = LogicalInputs::from(&empty);
+    let program = service.program(&full_inputs);
+    let empty_program = service.program(&empty_inputs);
+    let bindings: &StepNodes = full.as_ref();
+    assert_eq!(
+        bindings.as_ref()[&rules[0].binding].len(),
+        plan.rules[0].steps.len()
+    );
+    assert_eq!(empty.as_ref(), PreparedLogical::default().as_ref());
+    assert_eq!(empty_program, LogicalProgram::default());
+    assert_ne!(program, empty_program);
 }

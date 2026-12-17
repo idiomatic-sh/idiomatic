@@ -104,7 +104,7 @@ pub struct CrossingKey {
 
 /// Private backing storage for [`KeyBytes`].
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct KeyStorage(Box<[u8]>);
+pub(crate) struct KeyStorage(Box<[u8]>);
 
 impl From<Box<[u8]>> for KeyStorage {
     fn from(value: Box<[u8]>) -> Self {
@@ -179,7 +179,7 @@ pub enum BaseUse {
 
 /// Private backing storage for [`PartitionedRule`].
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PartitionedRuleData {
+pub(crate) struct PartitionedRuleData {
     /// Where the rule runs and what crosses.
     pub cut: RuleCut,
     /// Whether its held relations can be sliced per file.

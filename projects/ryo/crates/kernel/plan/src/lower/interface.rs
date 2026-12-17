@@ -18,12 +18,31 @@ pub trait LowerServicePort: Send + Sync {
 
     /// Merges the selected bindings' rule plans into one logical program.
     fn logical<'p>(&self, plan: &'p Plan, rules: &[WorkerRule]) -> PreparedLogical<'p>;
-    /// Borrow the prepared graph and its input slices for operator preparation.
-    fn program<'a>(
-        &self,
-        prepared: &'a PreparedLogical<'_>,
-        inputs: &'a LogicalInputs<'a>,
-    ) -> LogicalProgram<'a>;
+    /// Build a borrowed program with the graph attached to its input lists.
+    /// The binding map remains available while the program is live.
+    ///
+    /// ```
+    /// use ryo_plan::lower::interface::LowerServicePort;
+    /// use ryo_plan::lower::types::{LogicalInputs, PreparedLogical, StepNodes};
+    /// fn prepare(service: &impl LowerServicePort, graph: &PreparedLogical<'_>) {
+    ///     let inputs = LogicalInputs::from(graph);
+    ///     let program = service.program(&inputs);
+    ///     let bindings: &StepNodes = graph.as_ref();
+    ///     let pair = (&program, bindings);
+    /// }
+    /// ```
+    ///
+    /// Input lists cannot be applied to another graph.
+    ///
+    /// ```compile_fail,E0061
+    /// use ryo_plan::lower::interface::LowerServicePort;
+    /// use ryo_plan::lower::types::{LogicalInputs, PreparedLogical};
+    /// fn mix(service: &impl LowerServicePort, a: &PreparedLogical<'_>, b: &PreparedLogical<'_>) {
+    ///     let inputs = LogicalInputs::from(a);
+    ///     let program = service.program(b, &inputs);
+    /// }
+    /// ```
+    fn program<'a>(&self, inputs: &'a LogicalInputs<'a>) -> LogicalProgram<'a>;
     /// Lowers one checked query with placeholder parameters, runs full typed checks, and checks kinds.
     ///
     /// # Errors

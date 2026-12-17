@@ -278,7 +278,7 @@ pub struct JudgedQuery {
 /// let start = StepNumber::from(0_usize);
 /// assert_eq!(nodes[(first, start)], nodes[(second, start)]);
 /// ```
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct StepNodes(BTreeMap<BindingNumber, Vec<PlanNodeId>>);
 
 impl From<BTreeMap<BindingNumber, Vec<PlanNodeId>>> for StepNodes {
@@ -307,14 +307,14 @@ pub enum BindingNodes<'a> {
 pub struct MergeKeys(pub(crate) Vec<Option<NameText<'static>>>);
 
 /// Intermediate owned logical graph built inside [`crate::lower::interface::LowerServicePort::logical`]'s frame.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct PreparedLogical<'p> {
     /// Declared external inputs in first-seen order.
     pub(crate) declarations: Vec<OwnedDeclaration>,
     /// Merged logical nodes in dense order.
     pub(crate) nodes: Vec<MergedNode<'p>>,
     /// Per-binding local-step to merged-node mappings.
-    pub(crate) bindings: BTreeMap<BindingNumber, Vec<PlanNodeId>>,
+    pub(crate) bindings: StepNodes,
     /// Emitted outputs.
     pub(crate) emits: Vec<LogicalEmitRecord>,
     /// Subject restrictions for crossings.
@@ -369,7 +369,12 @@ pub struct LowerParts<S, X, K, T, P, R> {
 
 /// Ordered input slices borrowing the nodes in one prepared logical graph.
 #[derive(Debug)]
-pub struct LogicalInputs<'a>(pub(crate) Vec<Vec<PlanInput<'a>>>);
+pub struct LogicalInputs<'a> {
+    /// Graph whose nodes own these inputs.
+    pub(crate) prepared: &'a PreparedLogical<'a>,
+    /// One ordered list per node, assembled together with the graph borrow.
+    pub(crate) lists: Vec<Vec<PlanInput<'a>>>,
+}
 
 /// A fact the planner can infer from the available schema and expressions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

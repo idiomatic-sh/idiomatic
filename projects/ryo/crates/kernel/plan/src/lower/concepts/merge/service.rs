@@ -119,7 +119,7 @@ fn finish_logical_builder(builder: LogicalBuilder<'_>) -> PreparedLogical<'_> {
     PreparedLogical {
         declarations: builder.declarations,
         nodes: builder.nodes,
-        bindings: builder.bindings,
+        bindings: builder.bindings.into(),
         emits: builder.emits,
         subjects: builder.subjects,
     }

@@ -187,7 +187,7 @@ where
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let logical = state.service.logical(&state.plan, &state.worker_rules);
         let lists = LogicalInputs::from(&logical);
-        let program = state.service.program(&logical, &lists);
+        let program = state.service.program(&lists);
         if program == LogicalProgram::default() {
             return Err(ReplayError::new("missing logical program for corpus rules"));
         }
@@ -418,7 +418,7 @@ pub(crate) fn logical(bencher: Bencher<'_, '_>, size: u16) -> Result<(), ReplayE
                 let logical =
                     planner.logical(hint::black_box(&plan), hint::black_box(&worker_rules));
                 let lists = LogicalInputs::from(&logical);
-                let _program = hint::black_box(planner.program(&logical, &lists));
+                let _program = hint::black_box(planner.program(&lists));
                 StepNodes::from(logical)
             };
             drop(hint::black_box(nodes));
@@ -736,7 +736,7 @@ impl<L: LowerServicePort + 'static> ReplayCase<RecordingKit, L> for WidenReplay 
     fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
         let logical = state.service.logical(&state.plan, &state.worker_rules);
         let lists = LogicalInputs::from(&logical);
-        let program = state.service.program(&logical, &lists);
+        let program = state.service.program(&lists);
         ryo_operators::prepare::concepts::logical_program::factory::new(Off)
             .capture_logical(&program)
     }

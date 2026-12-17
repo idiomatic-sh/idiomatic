@@ -2,6 +2,7 @@
 use crate::graph as setup;
 use instrumentation::Off;
 use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
 use ryo_plan::lower::types::PackPrograms;
 use ryo_plan::{
     expansion::interface::{ExpandRequest, ExpansionServicePort as _},
@@ -24,5 +25,5 @@ fn empty_steps() {
         })
         .steps;
     let partition = service.cut(&steps, RuleOrdinal::from(0_u32));
-    assert_eq!(partition.as_ref().scopes.len(), 0);
+    assert_eq!(<&[StepScope]>::from(&partition).len(), 0);
 }

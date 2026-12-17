@@ -416,19 +416,15 @@ where
         );
         prepared
     }
-    fn program<'a>(
-        &self,
-        prepared: &'a PreparedLogical<'_>,
-        inputs: &'a LogicalInputs<'a>,
-    ) -> LogicalProgram<'a> {
+    fn program<'a>(&self, inputs: &'a LogicalInputs<'a>) -> LogicalProgram<'a> {
         let PreparedLogical {
             declarations,
             nodes,
             subjects,
             emits,
             ..
-        } = prepared;
-        let borrowed_lists = &inputs.0;
+        } = inputs.prepared;
+        let borrowed_lists = &inputs.lists;
         let mut program = LogicalProgram::default();
         self.stages.programs.reserve_logical(
             &mut program,
@@ -528,19 +524,26 @@ impl<'a> From<(&'a StepNodes, BindingNumber)> for BindingNodes<'a> {
 
 impl<'a> From<&'a PreparedLogical<'_>> for LogicalInputs<'a> {
     fn from(prepared: &'a PreparedLogical<'_>) -> Self {
-        Self(
-            prepared
+        Self {
+            prepared,
+            lists: prepared
                 .nodes
                 .iter()
                 .map(|node| node.inputs.iter().map(PlanInput::from).collect())
                 .collect(),
-        )
+        }
+    }
+}
+
+impl AsRef<StepNodes> for PreparedLogical<'_> {
+    fn as_ref(&self) -> &StepNodes {
+        &self.bindings
     }
 }
 
 impl From<PreparedLogical<'_>> for StepNodes {
     fn from(plan: PreparedLogical<'_>) -> Self {
-        Self::from(plan.bindings)
+        plan.bindings
     }
 }
 
