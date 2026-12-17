@@ -1,6 +1,6 @@
 //! Configure the provider's classification pass.
 use super::interface::ShapeClassesServicePort;
-use crate::author::concepts::element_reads::interface::ElementReads;
+use crate::author::concepts::element_reads::interface::ElementReadsServicePort;
 use crate::author::concepts::keys::interface::KeysServicePort;
 use crate::author::concepts::shapes::types::{ShapeKey, ShapeStep};
 use ryo_table::table::types::Position;
@@ -12,7 +12,7 @@ pub fn new<I, K, R, B>(instruments: I, keys: K, reads: R, build: B) -> impl Shap
 where
     I: Instruments,
     K: KeysServicePort,
-    R: ElementReads,
+    R: ElementReadsServicePort,
     B: FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
 {
     ShapeClassesService::new(instruments, keys, reads, build)

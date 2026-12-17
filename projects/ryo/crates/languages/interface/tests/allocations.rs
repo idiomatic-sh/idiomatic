@@ -43,3 +43,6 @@ mod fixture_trees;
 
 #[path = "support/terms/builder.rs"]
 mod fixture_terms;
+
+#[path = "support/author/fake.rs"]
+mod author_fixture;

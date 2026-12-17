@@ -1,13 +1,14 @@
 //! Unit tests for `LosslessTreesService` lossless gap filling and UTF-8 prefix slicing.
-use super::interface::Trees as _;
-use super::service::{LosslessTreesService, SourceTextService};
-use crate::author::concepts::builders::interface::Builders as _;
-use crate::author::concepts::builders::service::BuildersService;
+use super::interface::TreesServicePort;
+
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author_fixture;
+
 use crate::author::concepts::decoded;
 use crate::author::concepts::decoded::interface::DecodedServicePort as _;
 use crate::author::concepts::decoded::types::DecodedText;
-use crate::author::concepts::element_reads::interface::ElementReads as _;
-use crate::author::concepts::element_reads::service::ElementReadsService;
+use crate::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
@@ -28,21 +29,24 @@ const NODE: u16 = 4;
 
 /// Gap tokenizer writing one `GAP` token across `from..to`.
 fn gap(builder: &mut TableBuilder<'_>, from: Offset, to: Offset) {
-    BuildersService.token(builder, KindBits::from(GAP), from, to);
+    author_fixture::writer(Off).token(builder, KindBits::from(GAP), from, to);
 }
 
 /// Runs `events` under a root node and formats every child element as `kind:start-end[=decoded]`.
 fn written(text: &[u8], events: fn(&mut TableBuilder<'_>)) -> String {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let mut builder =
-        BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(text));
-    BuildersService.enter_node(&mut builder, KindBits::from(ROOT), Offset::from(0_u32));
+    let mut builder = author_fixture::writer(Off).table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(text),
+    );
+    author_fixture::writer(Off).enter_node(&mut builder, KindBits::from(ROOT), Offset::from(0_u32));
     events(&mut builder);
-    BuildersService.leave_node(
+    author_fixture::writer(Off).leave_node(
         &mut builder,
         Offset::from(u32::try_from(text.len()).unwrap_or(u32::MAX)),
     );
-    ElementReadsService
+    author_fixture::reads()
         .positions(&elements)
         .skip(1_usize)
         .map(|at| {
@@ -52,9 +56,9 @@ fn written(text: &[u8], events: fn(&mut TableBuilder<'_>)) -> String {
             };
             format!(
                 "{}:{}-{}{decoded}",
-                u16::from(ElementReadsService.kind_at(&elements, at)),
-                u32::from(ElementReadsService.start_at(&elements, at)),
-                u32::from(ElementReadsService.end_at(&elements, at)),
+                u16::from(author_fixture::reads().kind_at(&elements, at)),
+                u32::from(author_fixture::reads().start_at(&elements, at)),
+                u32::from(author_fixture::reads().end_at(&elements, at)),
             )
         })
         .collect::<Vec<_>>()
@@ -64,22 +68,21 @@ fn written(text: &[u8], events: fn(&mut TableBuilder<'_>)) -> String {
 #[test]
 fn the_space_between_two_tokens_is_a_gap_token() {
     let actual = written(b"a  b", |builder| {
-        let mut tree = LosslessTreesService.lossless(builder, Offset::from(0_u32));
-        LosslessTreesService.lossless_token(
+        let mut worker = super::factory::new(Off, author_fixture::writer(Off), gap);
+        let mut tree = worker.lossless(builder, Offset::from(0_u32));
+        worker.lossless_token(
             &mut tree,
             KindBits::from(EVENT),
             Offset::from(0_u32),
             Offset::from(1_u32),
-            &mut gap,
         );
-        LosslessTreesService.lossless_token(
+        worker.lossless_token(
             &mut tree,
             KindBits::from(EVENT),
             Offset::from(3_u32),
             Offset::from(4_u32),
-            &mut gap,
         );
-        LosslessTreesService.fill_to(&mut tree, Offset::from(4_u32), &mut gap);
+        worker.fill_to(&mut tree, Offset::from(4_u32));
     });
     assert_eq!(actual, "1:0-1 2:1-3 1:3-4", "gap fills uncovered bytes");
 }
@@ -87,20 +90,19 @@ fn the_space_between_two_tokens_is_a_gap_token() {
 #[test]
 fn a_token_that_starts_before_the_last_ends_starts_where_it_ends() {
     let actual = written(b"abc", |builder| {
-        let mut tree = LosslessTreesService.lossless(builder, Offset::from(0_u32));
-        LosslessTreesService.lossless_token(
+        let mut worker = super::factory::new(Off, author_fixture::writer(Off), gap);
+        let mut tree = worker.lossless(builder, Offset::from(0_u32));
+        worker.lossless_token(
             &mut tree,
             KindBits::from(EVENT),
             Offset::from(0_u32),
             Offset::from(2_u32),
-            &mut gap,
         );
-        LosslessTreesService.lossless_token(
+        worker.lossless_token(
             &mut tree,
             KindBits::from(EVENT),
             Offset::from(1_u32),
             Offset::from(3_u32),
-            &mut gap,
         );
     });
     assert_eq!(actual, "1:0-2 1:2-3", "overlapping token clamps start");
@@ -109,22 +111,17 @@ fn a_token_that_starts_before_the_last_ends_starts_where_it_ends() {
 #[test]
 fn a_node_opens_after_the_gap_before_it_and_holds_the_gap_before_its_end() {
     let actual = written(b" [x] ", |builder| {
-        let mut tree = LosslessTreesService.lossless(builder, Offset::from(0_u32));
-        LosslessTreesService.lossless_enter(
-            &mut tree,
-            KindBits::from(NODE),
-            Offset::from(1_u32),
-            &mut gap,
-        );
-        LosslessTreesService.lossless_token(
+        let mut worker = super::factory::new(Off, author_fixture::writer(Off), gap);
+        let mut tree = worker.lossless(builder, Offset::from(0_u32));
+        worker.lossless_enter(&mut tree, KindBits::from(NODE), Offset::from(1_u32));
+        worker.lossless_token(
             &mut tree,
             KindBits::from(EVENT),
             Offset::from(2_u32),
             Offset::from(3_u32),
-            &mut gap,
         );
-        LosslessTreesService.lossless_leave(&mut tree, Offset::from(4_u32), &mut gap);
-        LosslessTreesService.fill_to(&mut tree, Offset::from(5_u32), &mut gap);
+        worker.lossless_leave(&mut tree, Offset::from(4_u32));
+        worker.fill_to(&mut tree, Offset::from(5_u32));
     });
     assert_eq!(
         actual, "2:0-1 4:1-4 2:1-2 1:2-3 2:3-4 2:4-5",
@@ -135,16 +132,16 @@ fn a_node_opens_after_the_gap_before_it_and_holds_the_gap_before_its_end() {
 #[test]
 fn a_decoded_token_keeps_its_text_and_the_text_after_the_last_event_is_a_gap() {
     let actual = written(b"ab", |builder| {
-        let mut tree = LosslessTreesService.lossless(builder, Offset::from(0_u32));
-        LosslessTreesService.lossless_decoded_token(
+        let mut worker = super::factory::new(Off, author_fixture::writer(Off), gap);
+        let mut tree = worker.lossless(builder, Offset::from(0_u32));
+        worker.lossless_decoded_token(
             &mut tree,
             KindBits::from(EVENT),
             Offset::from(0_u32),
             Offset::from(1_u32),
             NameText::from("A"),
-            &mut gap,
         );
-        LosslessTreesService.fill_to(&mut tree, Offset::from(2_u32), &mut gap);
+        worker.fill_to(&mut tree, Offset::from(2_u32));
     });
     assert_eq!(
         actual, "1:0-1=A 2:1-2",
@@ -155,13 +152,13 @@ fn a_decoded_token_keeps_its_text_and_the_text_after_the_last_event_is_a_gap() {
 #[test]
 fn a_tree_whose_tokens_start_past_a_mark_has_no_gap_before_them() {
     let actual = written(b"#ab", |builder| {
-        let mut tree = LosslessTreesService.lossless(builder, Offset::from(1_u32));
-        LosslessTreesService.lossless_token(
+        let mut worker = super::factory::new(Off, author_fixture::writer(Off), gap);
+        let mut tree = worker.lossless(builder, Offset::from(1_u32));
+        worker.lossless_token(
             &mut tree,
             KindBits::from(EVENT),
             Offset::from(1_u32),
             Offset::from(3_u32),
-            &mut gap,
         );
     });
     assert_eq!(actual, "1:1-3", "initial offset skips leading gap");
@@ -169,7 +166,10 @@ fn a_tree_whose_tokens_start_past_a_mark_has_no_gap_before_them() {
 
 #[test]
 fn text_that_is_utf8_is_read_whole() {
-    let readable = LosslessTreesService.readable_text(ByteSlice::from("a\u{e9}b".as_bytes()));
+    check(&super::factory::new(Off, author_fixture::writer(Off), gap));
+}
+fn check(worker: &impl TreesServicePort) {
+    let readable = worker.readable_text(ByteSlice::from("a\u{e9}b".as_bytes()));
     assert_eq!(
         <&str>::from(readable.0),
         "a\u{e9}b",
@@ -179,21 +179,18 @@ fn text_that_is_utf8_is_read_whole() {
 
 #[test]
 fn text_is_read_up_to_its_first_byte_that_is_not_utf8() {
+    let worker = super::factory::new(Off, author_fixture::writer(Off), gap);
     for source in [
         b"".as_slice(),
         b"\xffabc".as_slice(),
         b"\xe2\x82".as_slice(),
     ] {
         assert_eq!(
-            <&str>::from(
-                LosslessTreesService
-                    .readable_text(ByteSlice::from(source))
-                    .0
-            ),
+            <&str>::from(worker.readable_text(ByteSlice::from(source)).0),
             ""
         );
     }
-    let readable = LosslessTreesService.readable_text(ByteSlice::from(&b"ab\xffcd"[..]));
+    let readable = worker.readable_text(ByteSlice::from(&b"ab\xffcd"[..]));
     assert_eq!(
         <&str>::from(readable.0),
         "ab",
@@ -232,9 +229,8 @@ impl Instruments for SourceProbe {
 #[test]
 fn source_reader_counts_empty_and_invalid_buffers_and_borrows_the_valid_prefix() {
     let probe = SourceProbe::default();
-    let borrowed = SourceTextService::new(&probe);
-    let owned = SourceTextService::owned(probe.clone());
-    for reader in [borrowed, owned] {
+    let reader = super::factory::new(probe.clone(), author_fixture::writer(Off), gap);
+    for _ in 0..2 {
         for (bytes, expected) in [
             (&b""[..], ""),
             ("aπ".as_bytes(), "aπ"),

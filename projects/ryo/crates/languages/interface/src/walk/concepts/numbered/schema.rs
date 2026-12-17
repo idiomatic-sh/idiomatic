@@ -2,11 +2,12 @@
 use crate::author::concepts::token_words::interface::TokenWordsServicePort;
 use crate::author::errors::FixedNamesError;
 use crate::author::types::CheckedNames;
+use crate::connection::concepts::fillers::interface::FillersServicePort as _;
 use crate::connection::concepts::points::types::LanguagePoint;
 use crate::connection::concepts::vocabulary::types::WalkVocabulary;
-use crate::connection::interface::Fillers as _;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use instrumentation::{Instruments, PointName};
+use ryo_relations::cells::interface::CellsServicePort;
 use ryo_symbols::intern::interface::InternServicePort as Dictionaries;
 use ryo_symbols::lookup::types::FrozenDictionary;
 use ryo_tree::trees::interface::TreesServicePort;
@@ -21,8 +22,9 @@ use ryo_tree::trees::interface::TreesServicePort;
 /// [`NumberedWalk::try_from`] returns [`FixedNamesError::Empty`] with the position
 /// of an empty name or [`FixedNamesError::Twice`] with the first and repeated
 /// positions of a duplicate name.
-pub struct NumberedWalk<W, I, D, S, Trees>
+pub struct NumberedWalk<W, I, D, S, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
@@ -31,6 +33,8 @@ where
     pub(super) workers: W,
     /// Tree factory selected at registration.
     pub(super) trees: Trees,
+    /// Row encoding selected at registration.
+    pub(super) cells: E,
     /// Registration instance used exclusively for metadata.
     pub(super) walk: W::Worker,
     /// Shared spelling policy supplied at registration.
@@ -56,8 +60,9 @@ pub(super) struct CheckedVocabulary {
     pub(super) base: FrozenDictionary,
 }
 
-impl<W, I, D, S, F, Trees> TryFrom<(W, D, F, I, Trees)> for NumberedWalk<W, I, D, S, Trees>
+impl<W, I, D, S, F, Trees, E> TryFrom<(W, D, F, I, Trees, E)> for NumberedWalk<W, I, D, S, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     F: FnOnce() -> S,
     S: TokenWordsServicePort + Send + Sync + 'static,
@@ -68,7 +73,7 @@ where
     type Error = FixedNamesError;
 
     fn try_from(
-        (workers, dictionaries, select_table, instruments, trees): (W, D, F, I, Trees),
+        (workers, dictionaries, select_table, instruments, trees, cells): (W, D, F, I, Trees, E),
     ) -> Result<Self, Self::Error> {
         let start = instruments.enter(PointName::from(LanguagePoint::Vocabulary));
         let walk = workers.worker();
@@ -85,6 +90,7 @@ where
             instruments,
             CheckedVocabulary { vocabulary, base },
             trees,
+            cells,
         ))
     }
 }

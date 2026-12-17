@@ -5,6 +5,7 @@ use crate::connection::concepts::project_engine::interface::ProjectEngineService
 use crate::connection::concepts::vocabulary::types::LanguageBuild;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use instrumentation::Instruments;
+use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::description::types::LanguageName;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
@@ -32,16 +33,17 @@ pub trait LanguageRegistration<I: Instruments>: Sized {
     fn symbol_table(&self) -> Self::Table;
 
     /// A single registration bound to this caller and these concrete engines.
-    type Pending<'a, W, P, D>: From<(
+    type Pending<'a, W, P, D, E>: From<(
             &'a mut Self,
             LanguageName,
             LanguageBuild,
-            NumberedWalk<W, I, D, Self::Table, Self::Trees>,
+            NumberedWalk<W, I, D, Self::Table, Self::Trees, E>,
             P,
         )> + RegistrationServicePort
     where
         Self: 'a,
         W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
         D: InternServicePort<Instruments = I>,
+        E: CellsServicePort + Send + Sync + 'static,
         P: ProjectEngine + 'static;
 }

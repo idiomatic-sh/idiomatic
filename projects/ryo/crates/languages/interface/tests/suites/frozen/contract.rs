@@ -1,4 +1,5 @@
 //! Frozen-sample, digest-diff, named-corpus, and relation-folder contract tests (`tests.tsv:76-78, 102-103`).
+use crate::author_fixture;
 use crate::recorder::PointLog;
 use crate::subject::walk::interface::WalkProviderServicePort;
 use crate::subject::{
@@ -187,15 +188,7 @@ fn render_named_corpus(samples: &[(&str, &[u8])]) -> String {
     let walk = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         ryo_symbols::factory::new(kit.clone()),
-        || {
-            ryo_language::author::concepts::token_words::factory::new(
-                ryo_language::author::concepts::symbol_table::factory::new(
-                    crate::fixture_terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))

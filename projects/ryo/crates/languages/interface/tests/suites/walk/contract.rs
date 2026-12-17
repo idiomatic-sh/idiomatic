@@ -1,4 +1,5 @@
 //! Numbered walk adapter, whole/keyed/named fills, and walk refusal contract tests (`tests.tsv:60`).
+use crate::author_fixture;
 use crate::recorder::PointLog;
 use crate::recording_table::RecordingTable;
 use crate::subject::{
@@ -315,15 +316,7 @@ fn numbered_adapter_matches_local_expected_rows() {
     let numbered = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         ryo_symbols::factory::new(kit.clone()),
-        || {
-            ryo_language::author::concepts::token_words::factory::new(
-                ryo_language::author::concepts::symbol_table::factory::new(
-                    crate::fixture_terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))
@@ -362,10 +355,7 @@ fn walk_refusals_and_partial_fills() {
             ryo_symbols::factory::new(kit.clone()),
             || {
                 ryo_language::author::concepts::token_words::factory::new(
-                    ryo_language::author::concepts::symbol_table::factory::new(
-                        crate::fixture_terms::new(Off),
-                        Off,
-                    ),
+                    author_fixture::table(),
                     Off,
                 )
             },
@@ -384,15 +374,7 @@ fn walk_refusals_and_partial_fills() {
     let partial = NumberedWalk::try_from((
         FixtureWalk::factory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
         ryo_symbols::factory::new(kit.clone()),
-        || {
-            ryo_language::author::concepts::token_words::factory::new(
-                ryo_language::author::concepts::symbol_table::factory::new(
-                    crate::fixture_terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))
@@ -462,10 +444,7 @@ fn check_registered_table(table: impl SymbolTable + Clone + Send + Sync + 'stati
 
 #[test]
 fn typed_reader_uses_the_registered_symbol_table_across_files() {
-    check_registered_table(ryo_language::author::concepts::symbol_table::factory::new(
-        crate::fixture_terms::new(Off),
-        Off,
-    ));
+    check_registered_table(author_fixture::table());
     let calls = Arc::new(AtomicUsize::new(0));
     check_registered_table(RecordingTable(Arc::clone(&calls)));
     assert_eq!(calls.load(Ordering::SeqCst), 6);

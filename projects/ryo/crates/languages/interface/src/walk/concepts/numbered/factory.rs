@@ -8,18 +8,22 @@ use crate::{
     LanguageRegistration, NumberedWalk, OrdinaryRegistration, ProjectEngine,
     RegistrationServicePort, WalkFactoryServicePort,
 };
+use ryo_relations::cells::interface::CellsServicePort;
 use ryo_tree::trees::interface::TreesServicePort;
 
 /// Bind the checked engines. The ordinary registrar needs its concrete pending type for From.
 pub(crate) fn new<I, W, P, D, S, Trees>(
     name: LanguageName,
     build: LanguageBuild,
-    walk: NumberedWalk<W, I, D, S, Trees>,
+    walk: NumberedWalk<W, I, D, S, Trees, E>,
     project: P,
-) -> impl RegistrationServicePort<Registered = LanguageConnection>
-+ for<'a> Into<<OrdinaryRegistration<S, Trees> as LanguageRegistration<I>>::Pending<'a, W, P, D>>
+) -> impl RegistrationServicePort<Registered = LanguageConnection<NumberedWalk<W, I, D, S, Trees, E>, P>>
++ for<'a> Into<
+    <OrdinaryRegistration<S, Trees> as LanguageRegistration<I>>::Pending<'a, W, P, D, E>,
+>
 where
     I: Instruments,
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     S: TokenWordsServicePort + Clone + Send + Sync + 'static,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -34,16 +38,17 @@ where
     }
 }
 
-impl<W, I, D, P, S, Trees>
+impl<W, I, D, P, S, Trees, E>
     From<(
         &mut OrdinaryRegistration<S, Trees>,
         LanguageName,
         LanguageBuild,
-        NumberedWalk<W, I, D, S, Trees>,
+        NumberedWalk<W, I, D, S, Trees, E>,
         P,
-    )> for RegistrationService<W, I, D, P, S, Trees>
+    )> for RegistrationService<W, I, D, P, S, Trees, E>
 where
     I: Instruments,
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     S: TokenWordsServicePort + Clone + Send + Sync + 'static,
     D: Dictionaries<Instruments = I>,
@@ -55,7 +60,7 @@ where
             &mut OrdinaryRegistration<S, Trees>,
             LanguageName,
             LanguageBuild,
-            NumberedWalk<W, I, D, S, Trees>,
+            NumberedWalk<W, I, D, S, Trees, E>,
             P,
         ),
     ) -> Self {

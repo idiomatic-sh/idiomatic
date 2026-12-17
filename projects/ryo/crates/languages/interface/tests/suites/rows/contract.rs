@@ -1,4 +1,5 @@
 //! Spelling-coverage and embedded-segment canonicalization contract tests (`tests.tsv:79-82`).
+use crate::author_fixture;
 use crate::recorder::PointLog;
 use crate::subject::{
     ByteSlice, Catalog as _, CatalogService, CellKind, FactSource, FieldRequest, FileId,
@@ -61,15 +62,7 @@ fn observe_spelling_coverage(samples: &[(&str, &[u8])]) -> (BTreeSet<String>, BT
     let walk = NumberedWalk::try_from((
         factory,
         ryo_symbols::factory::new(kit.clone()),
-        || {
-            ryo_language::author::concepts::token_words::factory::new(
-                ryo_language::author::concepts::symbol_table::factory::new(
-                    crate::fixture_terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::fixture_trees::new(kit.clone()),
     ))

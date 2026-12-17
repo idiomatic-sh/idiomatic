@@ -1,4 +1,5 @@
 //! DHAT allocation comparison proving `NumberedWalk` reading allocates no more blocks than its parser library (`tests.tsv:50`).
+use crate::author_fixture;
 use crate::store_table;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
@@ -321,15 +322,7 @@ fn held(language: AllocatingLanguage) -> bool {
     let Ok(numbered) = NumberedWalk::try_from((
         move || language,
         ryo_symbols::factory::new(Off),
-        || {
-            ryo_language::author::concepts::token_words::factory::new(
-                ryo_language::author::concepts::symbol_table::factory::new(
-                    crate::fixture_terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::fixture_trees::new(Off),
     )) else {

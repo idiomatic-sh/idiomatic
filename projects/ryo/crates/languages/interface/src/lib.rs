@@ -1,21 +1,18 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
-pub use author::concepts::builders::interface::Builders;
-pub use author::concepts::builders::service::BuildersService;
+pub use author::concepts::builders::interface::BuildersServicePort as Builders;
 pub use author::concepts::decoded::constants::{FLOAT_TEXT_BYTES, WRITTEN_DIGITS_BYTES};
 pub use author::concepts::decoded::interface::DecodedServicePort as Decoded;
 pub use author::concepts::decoded::types::{DecodedText, FloatBits, FloatBuffer};
 pub use author::concepts::diagnostics::interface::DiagnosticRows;
 pub use author::concepts::diagnostics::service::DiagnosticRowsService;
 pub use author::concepts::diagnostics::types::SyntaxCompleteness;
-pub use author::concepts::element_reads::interface::ElementReads;
-pub use author::concepts::element_reads::service::ElementReadsService;
+pub use author::concepts::element_reads::interface::ElementReadsServicePort as ElementReads;
 pub use author::concepts::element_reads::types::{
     Children, Elements, FirstToken, TableBuilder, Tree,
 };
-pub use author::concepts::expansion_marks::interface::ExpansionMarks;
-pub use author::concepts::expansion_marks::service::ExpansionMarksService;
+pub use author::concepts::expansion_marks::interface::ExpansionMarksServicePort as ExpansionMarks;
 pub use author::concepts::files::interface::FilesServicePort;
 pub use author::concepts::flow::interface::FlowServicePort as Flow;
 pub use author::concepts::flow::types::{
@@ -43,8 +40,8 @@ pub use author::concepts::symbol_table::interface::SymbolTableServicePort as Sym
 pub use author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
 pub use author::concepts::targets::interface::TargetsServicePort as Targets;
 pub use author::concepts::targets::types::{ResolvedTarget, TargetReach, WrittenTarget};
-pub use author::concepts::trees::interface::Trees;
-pub use author::concepts::trees::service::{LosslessTreesService, SourceTextService};
+pub use author::concepts::trees::interface::TreesServicePort as Trees;
+
 pub use author::concepts::trees::types::{Lossless, ReadableText};
 pub use author::errors::FixedNamesError;
 pub use author::types::{
@@ -260,3 +257,12 @@ pub mod project;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 pub mod walk;
+
+#[cfg(test)]
+extern crate self as ryo_language;
+#[cfg(test)]
+#[path = "../tests/support/author/fake.rs"]
+mod author_fixture;
+#[cfg(test)]
+#[path = "../tests/support/terms/builder.rs"]
+mod fixture_terms;

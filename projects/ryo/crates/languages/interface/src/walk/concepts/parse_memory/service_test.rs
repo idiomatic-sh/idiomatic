@@ -12,6 +12,7 @@ use super::types::{
     BrokenManifestProbe, HeapBytes, ParseMemoryMultiplier, ParseMemorySample, ScratchShrinkSample,
 };
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author_fixture;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::connection::concepts::file_visit::types::ParsedFile;
@@ -290,7 +291,7 @@ where
         project: NoProject,
         dictionaries: ryo_symbols::factory::new(instruments.clone()),
         instruments: instruments.clone(),
-        register: &mut crate::OrdinaryRegistration(crate::author::concepts::token_words::factory::new(crate::author::concepts::symbol_table::factory::new(crate::author::service_test::terms::new(Off),Off),Off),crate::testing::trees::factory::new(instruments.clone())),
+        register: &mut crate::OrdinaryRegistration(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::testing::trees::factory::new(instruments.clone())),
     )
     .expect("fake walk must link cleanly")
 }

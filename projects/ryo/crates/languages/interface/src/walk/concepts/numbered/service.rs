@@ -42,6 +42,7 @@ use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::{
     Expansions, OptionalCapability, Provenance, Relation, RelationPromise,
 };
+use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::description::interface::DescriptionServicePort as _;
 use ryo_relations::description::types::LanguageName;
 use ryo_relations::terms::types::{AbsenceCause, Symbol, UnknownName};
@@ -71,8 +72,9 @@ where
 
 /// One checked walk and its matching project, waiting to be linked.
 #[derive(Debug)]
-pub struct RegistrationService<W, I, D, P, S, Trees>
+pub struct RegistrationService<W, I, D, P, S, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     I: Instruments,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
@@ -82,7 +84,7 @@ where
     /// Version of the provider that built the walk.
     pub(super) build: LanguageBuild,
     /// Validated vocabulary and worker dependencies.
-    pub(super) walk: NumberedWalk<W, I, D, S, Trees>,
+    pub(super) walk: NumberedWalk<W, I, D, S, Trees, E>,
     /// Project engine from the same provider.
     pub(super) project: P,
 }
@@ -102,25 +104,27 @@ where
         self.0.clone()
     }
 
-    type Pending<'a, W, P, D>
-        = RegistrationService<W, I, D, P, S, Trees>
+    type Pending<'a, W, P, D, E>
+        = RegistrationService<W, I, D, P, S, Trees, E>
     where
         Self: 'a,
         W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
         D: InternServicePort<Instruments = I>,
+        E: CellsServicePort + Send + Sync + 'static,
         P: ProjectEngine + 'static;
 }
 
-impl<W, I, D, P, S: TokenWordsServicePort + Send + Sync + 'static, Trees> RegistrationServicePort
-    for RegistrationService<W, I, D, P, S, Trees>
+impl<W, I, D, P, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E> RegistrationServicePort
+    for RegistrationService<W, I, D, P, S, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
     D: InternServicePort<Instruments = I>,
     P: ProjectEngine + 'static,
 {
-    type Registered = LanguageConnection<NumberedWalk<W, I, D, S, Trees>, P>;
+    type Registered = LanguageConnection<NumberedWalk<W, I, D, S, Trees, E>, P>;
 
     fn register(self) -> Self::Registered {
         let instruments = self.walk.instruments.clone();
@@ -133,9 +137,10 @@ where
     }
 }
 
-impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees>
-    NumberedWalk<W, I, D, S, Trees>
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E>
+    NumberedWalk<W, I, D, S, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
@@ -151,6 +156,7 @@ where
         instruments: I,
         checked: CheckedVocabulary,
         trees: Trees,
+        cells: E,
     ) -> Self {
         Self {
             workers,
@@ -158,6 +164,7 @@ where
             walk,
             dictionaries,
             trees,
+            cells,
             vocabulary: checked.vocabulary,
             base: checked.base,
             instruments,
@@ -182,7 +189,7 @@ where
 
     /// Opens one per-worker typed reader retaining the concrete `Fillers::File` consumer path.
     #[must_use = "discarding the typed reader drops the opened worker state"]
-    pub fn open_typed(&self) -> TypedWalkReader<'_, W, I, D, S, Trees> {
+    pub fn open_typed(&self) -> TypedWalkReader<'_, W, I, D, S, Trees, E> {
         let instruments = &self.instruments;
         let open_start = instruments.enter(PointName::from(LanguagePoint::Open));
         let layer_start = instruments.enter(PointName::from(LanguagePoint::OpenLayer));
@@ -205,9 +212,10 @@ where
     }
 }
 
-impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees> WalkEngine
-    for NumberedWalk<W, I, D, S, Trees>
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E> WalkEngine
+    for NumberedWalk<W, I, D, S, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
@@ -247,7 +255,7 @@ where
         self.walk.named_declarations()
     }
     type Reader<'a>
-        = TypedWalkReader<'a, W, I, D, S, Trees>
+        = TypedWalkReader<'a, W, I, D, S, Trees, E>
     where
         Self: 'a;
     fn open(&self) -> Self::Reader<'_> {
@@ -285,9 +293,10 @@ where
     }
 }
 
-impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees> TypedReader
-    for TypedWalkReader<'_, W, I, D, S, Trees>
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E> TypedReader
+    for TypedWalkReader<'_, W, I, D, S, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
@@ -300,9 +309,10 @@ where
         C: NumberedConsumer + 'a;
 }
 
-impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, C, const CLEAR: bool>
-    VisitServicePort for VisitSession<'_, TypedWalkReader<'_, W, I, D, S, Trees>, C, CLEAR>
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, C, const CLEAR: bool>
+    VisitServicePort for VisitSession<'_, TypedWalkReader<'_, W, I, D, S, Trees, E>, C, CLEAR>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
@@ -318,9 +328,10 @@ where
     }
 }
 
-impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, C, const CLEAR: bool>
-    VisitSession<'_, TypedWalkReader<'_, W, I, D, S, Trees>, C, CLEAR>
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E, C, const CLEAR: bool>
+    VisitSession<'_, TypedWalkReader<'_, W, I, D, S, Trees, E>, C, CLEAR>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,
@@ -388,7 +399,11 @@ where
             };
             let outcome = {
                 let mut lend = crate::connection::concepts::file_visit::factory::new(
-                    &reader.walk.walk,
+                    crate::connection::concepts::facts::factory::new(
+                        &reader.walk.walk,
+                        &reader.walk.cells,
+                        instruments,
+                    ),
                     &reader.walk.vocabulary.fields,
                     &mut state,
                     consume,
@@ -434,9 +449,10 @@ where
     }
 }
 
-impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees> NumberedReader
-    for TypedWalkReader<'_, W, I, D, S, Trees>
+impl<W, I, D, S: TokenWordsServicePort + Send + Sync + 'static, Trees, E> NumberedReader
+    for TypedWalkReader<'_, W, I, D, S, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     D: InternServicePort<Instruments = I>,

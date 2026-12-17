@@ -1,16 +1,15 @@
 //! Prepare independent author requests, invoke the public author services and check their answers.
+use crate::author_fixture;
 use crate::language_capture;
 use instrumentation::Off;
 use ryo_language::Decoded;
-use ryo_language::author::concepts::builders::service::TableBuilderService;
-use ryo_language::author::concepts::element_reads::service::FirstTokenService;
-use ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService;
+
 use ryo_language::{
-    Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
-    ExpansionMarks as _, FirstToken, FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind,
-    KindBits, NameNote, NameStart, NameText, Names as _, Noted, Notes as _, Offset, Position,
-    ReportText, ResolvedTarget, SourcePath, Symbol, SymbolTable as _, SymbolText, Symbols,
-    TableBuilder, Targets as _, WrittenTarget,
+    Builders as _, ByteSlice, ElementReads as _, Elements, ExpansionMarks as _, FirstToken,
+    FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind, KindBits, NameNote, NameStart,
+    NameText, Names as _, Noted, Notes as _, Offset, Position, ReportText, ResolvedTarget,
+    SourcePath, Symbol, SymbolTable as _, SymbolText, Symbols, TableBuilder, Targets as _,
+    WrittenTarget,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -150,33 +149,40 @@ fn authored_host<'a>(
     symbols: &'a mut Symbols,
     source: &'a [u8; 3],
 ) -> TableBuilder<'a> {
-    let mut builder =
-        BuildersService.table_builder(elements, symbols, ByteSlice::from(source.as_slice()));
+    let mut builder = author_fixture::writer(Off).table_builder(
+        elements,
+        symbols,
+        ByteSlice::from(source.as_slice()),
+    );
     for kind in [1_u16, 2, 3] {
-        BuildersService.enter_node(&mut builder, KindBits::from(kind), Offset::from(0_u32));
+        author_fixture::writer(Off).enter_node(
+            &mut builder,
+            KindBits::from(kind),
+            Offset::from(0_u32),
+        );
     }
     let token = KindBits::from(4_u16);
-    BuildersService.token(
+    author_fixture::writer(Off).token(
         &mut builder,
         token,
         Offset::from(0_u32),
         Offset::from(1_u32),
     );
-    BuildersService.leave_node(&mut builder, Offset::from(1_u32));
-    BuildersService.token(
+    author_fixture::writer(Off).leave_node(&mut builder, Offset::from(1_u32));
+    author_fixture::writer(Off).token(
         &mut builder,
         token,
         Offset::from(1_u32),
         Offset::from(2_u32),
     );
-    BuildersService.token(
+    author_fixture::writer(Off).token(
         &mut builder,
         token,
         Offset::from(2_u32),
         Offset::from(3_u32),
     );
-    BuildersService.leave_node(&mut builder, Offset::from(3_u32));
-    BuildersService.leave_node(&mut builder, Offset::from(3_u32));
+    author_fixture::writer(Off).leave_node(&mut builder, Offset::from(3_u32));
+    author_fixture::writer(Off).leave_node(&mut builder, Offset::from(3_u32));
     builder
 }
 
@@ -201,24 +207,15 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
             .try_into()
             .map_err(|error| ReplayError::new(format!("old token request {error}")))?;
         let mut previous = authored_host(&mut elements, &mut symbols, old);
-        BuildersService.diagnose(
+        author_fixture::writer(Off).diagnose(
             &mut previous,
             ReportText::from("old error"),
             Offset::from(0_u32),
             Offset::from(3_u32),
         );
-        if usize::from(ElementReadsService.diagnostic_count(&elements)) != 1
-            || usize::from(
-                ryo_language::author::concepts::names::factory::new(
-                    ryo_language::author::concepts::symbol_table::factory::new(
-                        crate::fixture_terms::new(Off),
-                        Off,
-                    ),
-                    Off,
-                )
-                .name_count(&symbols),
-            ) != 3
-            || ElementReadsService.positions(&elements).count() != 6
+        if usize::from(author_fixture::reads().diagnostic_count(&elements)) != 1
+            || usize::from(author_fixture::names().name_count(&symbols)) != 3
+            || author_fixture::reads().positions(&elements).count() != 6
         {
             return Err(ReplayError::new(
                 "expected a diagnosed table with three token spellings",
@@ -233,7 +230,7 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
             .try_into()
             .map_err(|error| ReplayError::new(format!("table state {error}")))?;
         let kit = kit.at_point(
-            "ryo_language::author::concepts::builders::service::TableBuilderService.table_builder",
+            "ryo_language::author::concepts::builders::service::BuildersService.table_builder",
         );
         Ok(Preparation {
             prepared: (elements, symbols, source, kit),
@@ -242,12 +239,12 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
     }
 
     fn run((elements, symbols, source, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let mut writer = TableBuilderService::new(kit).table_builder(
+        let mut writer = author_fixture::writer(kit.clone()).table_builder(
             elements,
             symbols,
             ByteSlice::from(source.as_slice()),
         );
-        BuildersService.token(
+        author_fixture::writer(Off).token(
             &mut writer,
             KindBits::from(7_u16),
             Offset::from(0_u32),
@@ -266,33 +263,22 @@ impl ReplayCase<RecordingKit> for ReopenReplay {
         let [rows, diagnostics, names, kind, start, end] = *state;
         checks.check(
             "fresh-table",
-            (ElementReadsService.positions(elements).count() == usize::from(rows)
-                && usize::from(ElementReadsService.diagnostic_count(elements))
+            (author_fixture::reads().positions(elements).count() == usize::from(rows)
+                && usize::from(author_fixture::reads().diagnostic_count(elements))
                     == usize::from(diagnostics)
-                && usize::from(
-                    ryo_language::author::concepts::names::factory::new(
-                        ryo_language::author::concepts::symbol_table::factory::new(
-                            crate::fixture_terms::new(Off),
-                            Off,
-                        ),
-                        Off,
-                    )
-                    .name_count(symbols),
-                ) == usize::from(names)
-                && ElementReadsService.kind_at(elements, at) == KindBits::from(u16::from(kind))
-                && ElementReadsService.start_at(elements, at) == Offset::from(u32::from(start))
-                && ElementReadsService.end_at(elements, at) == Offset::from(u32::from(end)))
+                && usize::from(author_fixture::names().name_count(symbols)) == usize::from(names)
+                && author_fixture::reads().kind_at(elements, at)
+                    == KindBits::from(u16::from(kind))
+                && author_fixture::reads().start_at(elements, at)
+                    == Offset::from(u32::from(start))
+                && author_fixture::reads().end_at(elements, at) == Offset::from(u32::from(end)))
             .then_some(())
             .ok_or_else(|| ReplayError::new("unexpected retained state or token columns")),
         );
-        let text = ryo_language::author::concepts::symbol_table::factory::new(
-            crate::fixture_terms::new(Off),
-            Off,
-        )
-        .text_of(
+        let text = author_fixture::table().text_of(
             symbols,
             ByteSlice::from(source),
-            ElementReadsService.text_at(elements, at),
+            author_fixture::reads().text_at(elements, at),
         );
         checks.check(
             "token-text",
@@ -337,49 +323,18 @@ impl<const COMMIT: bool> ReplayCase<RecordingKit> for CompleteNameReplay<COMMIT>
         for member in ["prefix.txt.capture", "existing.txt.capture"] {
             let word = std::str::from_utf8(capture.file(member)?)
                 .map_err(|error| ReplayError::new(error.to_string()))?;
-            let _prior = ryo_language::author::concepts::symbol_table::factory::new(
-                crate::fixture_terms::new(Off),
-                Off,
-            )
-            .intern_derived(&mut symbols, bytes, NameText::from(word));
+            let _prior =
+                author_fixture::table().intern_derived(&mut symbols, bytes, NameText::from(word));
         }
-        let from = ryo_language::author::concepts::names::factory::new(
-            ryo_language::author::concepts::symbol_table::factory::new(
-                crate::fixture_terms::new(Off),
-                Off,
-            ),
-            Off,
-        )
-        .begin_name(&symbols);
-        ryo_language::author::concepts::names::factory::new(
-            ryo_language::author::concepts::symbol_table::factory::new(
-                crate::fixture_terms::new(Off),
-                Off,
-            ),
-            Off,
-        )
-        .push_span(
+        let from = author_fixture::names().begin_name(&symbols);
+        author_fixture::names().push_span(
             &mut symbols,
             bytes,
             Offset::from(0_u32),
             Offset::from(2_u32),
         );
-        ryo_language::author::concepts::names::factory::new(
-            ryo_language::author::concepts::symbol_table::factory::new(
-                crate::fixture_terms::new(Off),
-                Off,
-            ),
-            Off,
-        )
-        .push_text(&mut symbols, NameText::from("."));
-        ryo_language::author::concepts::names::factory::new(
-            ryo_language::author::concepts::symbol_table::factory::new(
-                crate::fixture_terms::new(Off),
-                Off,
-            ),
-            Off,
-        )
-        .push_span(
+        author_fixture::names().push_text(&mut symbols, NameText::from("."));
+        author_fixture::names().push_span(
             &mut symbols,
             bytes,
             Offset::from(3_u32),
@@ -426,24 +381,11 @@ impl<const COMMIT: bool> ReplayCase<RecordingKit> for CompleteNameReplay<COMMIT>
         checks.check(
             "symbol-and-count",
             (symbol == Symbol::from(u32::from(slot))
-                && usize::from(
-                    ryo_language::author::concepts::names::factory::new(
-                        ryo_language::author::concepts::symbol_table::factory::new(
-                            crate::fixture_terms::new(Off),
-                            Off,
-                        ),
-                        Off,
-                    )
-                    .name_count(symbols),
-                ) == usize::from(count))
+                && usize::from(author_fixture::names().name_count(symbols)) == usize::from(count))
             .then_some(())
             .ok_or_else(|| ReplayError::new("duplicate spelling must reuse the second symbol")),
         );
-        let spelling = ryo_language::author::concepts::symbol_table::factory::new(
-            crate::fixture_terms::new(Off),
-            Off,
-        )
-        .text_of(symbols, ByteSlice::from(source), symbol);
+        let spelling = author_fixture::table().text_of(symbols, ByteSlice::from(source), symbol);
         checks.check(
             "spelling",
             matches!(spelling,SymbolText::Text(text) if <&str>::from(text).as_bytes()==expected)
@@ -452,17 +394,7 @@ impl<const COMMIT: bool> ReplayCase<RecordingKit> for CompleteNameReplay<COMMIT>
         );
         checks.check(
             "retained-bytes",
-            (<&[u8]>::from(
-                ryo_language::author::concepts::names::factory::new(
-                    ryo_language::author::concepts::symbol_table::factory::new(
-                        crate::fixture_terms::new(Off),
-                        Off,
-                    ),
-                    Off,
-                )
-                .derived_of(symbols)
-                .as_slice(),
-            ) == retained)
+            (<&[u8]>::from(author_fixture::names().derived_of(symbols).as_slice()) == retained)
                 .then_some(())
                 .ok_or_else(|| ReplayError::new("staging bytes not restored")),
         );
@@ -490,7 +422,9 @@ impl ReplayCase<RecordingKit> for AdoptionReplay {
         let expected = capture.file("child.bin")?.try_into().map_err(|error| {
             ReplayError::new(format!("expected parent, ordinal and counts {error}"))
         })?;
-        let kit = kit.at_point("ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService.adopt");
+        let kit = kit.at_point(
+            "ryo_language::author::concepts::expansion_marks::service::ExpansionMarksService.adopt",
+        );
         Ok(Preparation {
             prepared: (Elements::default(), Symbols::default(), source, kit),
             expected,
@@ -499,9 +433,9 @@ impl ReplayCase<RecordingKit> for AdoptionReplay {
 
     fn run((elements, symbols, source, kit): &mut Self::Prepared) -> Self::Output<'_> {
         let mut builder = authored_host(elements, symbols, source);
-        let marks = ExpansionAdoptionService::new(kit);
+        let marks = author_fixture::marks(kit.clone());
         marks.adopt(&mut builder, Position::from(1_u32));
-        BuildersService.token(
+        author_fixture::writer(Off).token(
             &mut builder,
             KindBits::from(5_u16),
             Offset::from(0_u32),
@@ -517,10 +451,10 @@ impl ReplayCase<RecordingKit> for AdoptionReplay {
     {
         let child = Position::from(6_u32);
         let observed = [
-            u32::from(ElementReadsService.parent_at(actual, child)),
-            u32::from(ElementReadsService.ordinal_at(actual, child)),
-            u32::try_from(ElementReadsService.positions(actual).count()).unwrap_or(u32::MAX),
-            u32::from(ElementReadsService.end_of(actual)),
+            u32::from(author_fixture::reads().parent_at(actual, child)),
+            u32::from(author_fixture::reads().ordinal_at(actual, child)),
+            u32::try_from(author_fixture::reads().positions(actual).count()).unwrap_or(u32::MAX),
+            u32::from(author_fixture::reads().end_of(actual)),
         ];
         checks.check(
             "adopted-child",
@@ -553,7 +487,7 @@ impl ReplayCase<RecordingKit> for TokenReplay {
             .map_err(|error| ReplayError::new(format!("expected three tokens {error}")))?;
         let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
         let _builder = authored_host(&mut elements, &mut symbols, &source);
-        let kit = kit.at_point("ryo_language::author::concepts::element_reads::service::FirstTokenService.first_token_text");
+        let kit = kit.at_point("ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text");
         Ok(Preparation {
             prepared: (elements, symbols, source, kit),
             expected: capture.file("token.txt.capture")?.to_vec(),
@@ -561,7 +495,8 @@ impl ReplayCase<RecordingKit> for TokenReplay {
     }
 
     fn run((elements, symbols, source, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        let token = FirstTokenService::new(kit).first_token_text(elements, Position::from(1_u32));
+        let token = ryo_language::author::concepts::element_reads::factory::new(kit.clone())
+            .first_token_text(elements, Position::from(1_u32));
         (token, symbols, source.as_slice())
     }
 
@@ -573,13 +508,9 @@ impl ReplayCase<RecordingKit> for TokenReplay {
         Self::Prepared: 'a,
     {
         let observed = match token {
-            FirstToken::Text(symbol) => Some(
-                ryo_language::author::concepts::symbol_table::factory::new(
-                    crate::fixture_terms::new(Off),
-                    Off,
-                )
-                .text_of(symbols, ByteSlice::from(source), symbol),
-            ),
+            FirstToken::Text(symbol) => {
+                Some(author_fixture::table().text_of(symbols, ByteSlice::from(source), symbol))
+            }
             FirstToken::NoToken => None,
         };
         checks.check(

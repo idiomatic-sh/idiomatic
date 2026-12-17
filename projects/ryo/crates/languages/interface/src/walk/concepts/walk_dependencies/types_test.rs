@@ -1,10 +1,10 @@
 //! Verify that typed text policies keep each caller-selected capability.
 use super::types::{BaseRoles, ExpansionRoles, FlowRoles, TargetRoles, TextRoles, WalkSelection};
+use crate::author_fixture;
 use crate::{
-    BuildersService, ByteSlice, CellsService, DiagnosticRowsService, ElementReadsService,
-    ExpansionMarksService, LosslessTreesService, NameText, Names as _,
-    ProjectInputsServicePort as _, SourcePath, SourceTextService, Targets as _, Terms,
-    TermsService, Trees as _, WrittenTarget,
+    ByteSlice, CellsService, DiagnosticRowsService, NameText, Names as _,
+    ProjectInputsServicePort as _, SourcePath, Targets as _, Terms, TermsService, Trees as _,
+    WrittenTarget,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -22,7 +22,11 @@ fn standalone_input_preserves_its_recorder() {
         dictionaries: crate::testing::dictionaries::factory::new(instruments.clone()),
         lookup: crate::testing::trees::factory::new(instruments.clone()),
         cells: CellsService,
-        source: SourceTextService::owned(instruments.clone()),
+        source: crate::author::concepts::trees::factory::new(
+            instruments.clone(),
+            author_fixture::writer(Off),
+            |_, _, _| {},
+        ),
         diagnostics: DiagnosticRowsService::new(
             instruments.clone(),
             crate::testing::dictionaries::factory::new(instruments),
@@ -73,7 +77,11 @@ fn link_and_document_policies_resolve_the_selected_path() {
 fn flow_reparse_uses_the_valid_utf8_prefix() {
     let roles = FlowRoles {
         keys: crate::author::concepts::keys::factory::new(Off),
-        flow_source: LosslessTreesService,
+        flow_source: crate::author::concepts::trees::factory::new(
+            Off,
+            author_fixture::writer(Off),
+            |_, _, _| {},
+        ),
         decoded: crate::factory::new(Off).decoded(),
     };
     let input = ByteSlice::from(b"word\xff".as_slice());
@@ -86,21 +94,12 @@ fn flow_reparse_uses_the_valid_utf8_prefix() {
 #[test]
 fn expansion_names_start_with_an_empty_symbol_table() {
     let roles = ExpansionRoles {
-        elements: ElementReadsService,
+        elements: author_fixture::reads(),
         decoded: crate::factory::new(Off).decoded(),
-        symbols: crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        ),
-        names: crate::author::concepts::names::factory::new(
-            crate::author::concepts::symbol_table::factory::new(
-                crate::author::service_test::terms::new(Off),
-                Off,
-            ),
-            Off,
-        ),
-        builders: BuildersService,
-        expansion_marks: ExpansionMarksService,
+        symbols: author_fixture::table(),
+        names: author_fixture::names(),
+        builders: author_fixture::writer(Off),
+        expansion_marks: author_fixture::marks(Off),
         shapes: crate::factory::new(Off).shapes(),
         index: crate::factory::new(Off).shapes(),
     };

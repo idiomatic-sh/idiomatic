@@ -1,8 +1,9 @@
 //! Unit tests for language author entry helpers and `kinds!` const conversions.
-use super::concepts::builders::interface::Builders as _;
+
+use super::concepts::builders::interface::BuildersServicePort as _;
 use super::concepts::decoded::interface::DecodedServicePort as _;
 use super::concepts::decoded::types::{FloatBits, FloatBuffer};
-use super::concepts::element_reads::interface::ElementReads as _;
+use super::concepts::element_reads::interface::ElementReadsServicePort as _;
 use super::concepts::element_reads::types::{Elements, TableBuilder};
 use super::concepts::files::interface::FilesServicePort as _;
 use super::concepts::flow::interface::FlowServicePort as _;
@@ -18,17 +19,19 @@ use super::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use super::concepts::symbol_table::types::{SymbolText, Symbols};
 use super::concepts::targets::interface::TargetsServicePort as _;
 use super::concepts::targets::types::{TargetReach, WrittenTarget};
-use super::concepts::trees::interface::Trees as _;
+use super::concepts::trees::interface::TreesServicePort as _;
 use super::service::{count_to_u16, kind_bits_from_le_bytes};
 use super::types::{
     ByteSlice, CheckedNames, FilePath, ManifestName, ObservedEntries, ObservedEntryState,
     PrimaryFileRole, SourcePath,
 };
+use crate::author_fixture;
+
 use crate::FrozenDictionary;
 use crate::walk::interface::AuthorServicePort;
 use crate::{
-    BuildersService, Dictionaries as _, ElementReadsService, LosslessTreesService,
-    ProjectInputsServicePort as _, ShapeClassesServicePort as _, ShapesServicePort as _,
+    Dictionaries as _, ProjectInputsServicePort as _, ShapeClassesServicePort as _,
+    ShapesServicePort as _,
 };
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
@@ -42,64 +45,37 @@ fn author_components_share_tree_symbols_and_names() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let source = ByteSlice::from(&b"ab"[..]);
     {
-        let mut builder = BuildersService.table_builder(&mut elements, &mut symbols, source);
-        let mut tree = LosslessTreesService.lossless(&mut builder, Offset::from(0_u32));
-        let mut gap = |_builder: &mut TableBuilder<'_>, _start: Offset, _end: Offset| {};
-        LosslessTreesService.lossless_enter(
-            &mut tree,
-            KindBits::from(1_u16),
-            Offset::from(0_u32),
-            &mut gap,
-        );
-        LosslessTreesService.lossless_token(
+        let mut builder =
+            author_fixture::writer(Off).table_builder(&mut elements, &mut symbols, source);
+
+        let gap = |_builder: &mut TableBuilder<'_>, _start: Offset, _end: Offset| {};
+        let mut worker =
+            super::concepts::trees::factory::new(Off, author_fixture::writer(Off), gap);
+        let mut tree = worker.lossless(&mut builder, Offset::from(0_u32));
+        worker.lossless_enter(&mut tree, KindBits::from(1_u16), Offset::from(0_u32));
+        worker.lossless_token(
             &mut tree,
             KindBits::from(2_u16),
             Offset::from(0_u32),
             Offset::from(2_u32),
-            &mut gap,
         );
-        LosslessTreesService.lossless_leave(&mut tree, Offset::from(2_u32), &mut gap);
+        worker.lossless_leave(&mut tree, Offset::from(2_u32));
     }
     assert_eq!(
-        ElementReadsService.positions(&elements).count(),
+        author_fixture::reads().positions(&elements).count(),
         2_usize,
         "lossless tree wrote root and token"
     );
-    let token_sym = ElementReadsService.text_at(&elements, Position::from(1_u32));
+    let token_sym = author_fixture::reads().text_at(&elements, Position::from(1_u32));
     assert_eq!(
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off
-        )
-        .text_of(&symbols, source, token_sym),
+        author_fixture::table().text_of(&symbols, source, token_sym),
         SymbolText::Text(NameText::from("ab")),
         "token text round-trips through SymbolTable"
     );
 
-    let start = crate::author::concepts::names::factory::new(
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        ),
-        Off,
-    )
-    .begin_name(&symbols);
-    crate::author::concepts::names::factory::new(
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        ),
-        Off,
-    )
-    .push_text(&mut symbols, NameText::from("xy"));
-    let _named = crate::author::concepts::names::factory::new(
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        ),
-        Off,
-    )
-    .end_name(&mut symbols, source, start);
+    let start = author_fixture::names().begin_name(&symbols);
+    author_fixture::names().push_text(&mut symbols, NameText::from("xy"));
+    let _named = author_fixture::names().end_name(&mut symbols, source, start);
 
     crate::author::concepts::notes::factory::new(Off)
         .note_word(&mut symbols, CellWord::from(1_u64));
@@ -149,7 +125,7 @@ fn author_components_share_tree_symbols_and_names() {
     let prepared = super::concepts::shape_classes::factory::new(
         Off,
         super::concepts::keys::factory::new(Off),
-        ElementReadsService,
+        author_fixture::reads(),
         |_, _| ShapeStep::Built,
     )
     .prepare_shapes(&shapes, &elements, ShapeExtent::Table);
@@ -235,8 +211,7 @@ fn check(service: &impl AuthorServicePort) {
 pub(super) mod completion;
 #[cfg(test)]
 mod flow_table;
-#[path = "../../tests/support/terms/builder.rs"]
-pub(crate) mod terms;
+
 #[cfg(test)]
 mod words;
 

@@ -2,14 +2,15 @@
 use super::interface::ShapeClassesServicePort;
 use crate::author::concepts::shapes::interface::ShapesServicePort as _;
 use crate::author::concepts::{keys, shapes};
+use crate::author_fixture;
 
-use crate::author::concepts::builders::interface::Builders as _;
-use crate::author::concepts::builders::service::BuildersService;
-use crate::author::concepts::element_reads::interface::ElementReads as _;
-use crate::author::concepts::element_reads::service::ElementReadsService;
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+
+use crate::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
-use crate::author::concepts::expansion_marks::interface::ExpansionMarks as _;
-use crate::author::concepts::expansion_marks::service::ExpansionMarksService;
+use crate::author::concepts::expansion_marks::interface::ExpansionMarksServicePort as _;
+
 use crate::author::concepts::keys::types::ShapeWord;
 use crate::author::concepts::shapes::types::{
     KeptShapeWords, PreparedShapes, ShapeClass, ShapeExtent, ShapeIndex, ShapeKey, ShapeStep,
@@ -34,7 +35,7 @@ fn pos(index: u32) -> Position {
 
 fn table(write: impl FnOnce(&mut TableBuilder<'_>)) -> Elements {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let mut builder = BuildersService.table_builder(
+    let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,
         ByteSlice::from(&b"abcdefgh"[..]),
@@ -50,13 +51,13 @@ fn node(
     end: u32,
     inner: impl FnOnce(&mut TableBuilder<'_>),
 ) {
-    BuildersService.enter_node(builder, KindBits::from(kind), off(start));
+    author_fixture::writer(Off).enter_node(builder, KindBits::from(kind), off(start));
     inner(builder);
-    BuildersService.leave_node(builder, off(end));
+    author_fixture::writer(Off).leave_node(builder, off(end));
 }
 
 fn token(builder: &mut TableBuilder<'_>, start: u32, end: u32) {
-    BuildersService.token(builder, KindBits::from(9_u16), off(start), off(end));
+    author_fixture::writer(Off).token(builder, KindBits::from(9_u16), off(start), off(end));
 }
 
 fn leaf(builder: &mut TableBuilder<'_>, kind: u16, start: u32) {
@@ -66,11 +67,11 @@ fn leaf(builder: &mut TableBuilder<'_>, kind: u16, start: u32) {
 }
 
 fn kind_and_children(elements: &Elements, at: Position, key: &mut ShapeKey<'_>) -> ShapeStep {
-    let kind = ElementReadsService.kind_at(elements, at);
+    let kind = author_fixture::reads().kind_at(elements, at);
     shapes::factory::new(Off, keys::factory::new(Off)).push_shape_word(key, ShapeWord::Kind(kind));
     let token_bit = u16::from(Flags::TOKEN);
-    for child in ElementReadsService.children(elements, at) {
-        if u16::from(ElementReadsService.flags_at(elements, child)) & token_bit != 0_u16 {
+    for child in author_fixture::reads().children(elements, at) {
+        if u16::from(author_fixture::reads().flags_at(elements, child)) & token_bit != 0_u16 {
             continue;
         }
         let ShapeClass::Class(class) =
@@ -93,7 +94,7 @@ fn classes_of(elements: &Elements, prepared: &PreparedShapes<'_>) -> String {
     match prepared {
         PreparedShapes::IncompleteSyntax => "IncompleteSyntax".to_owned(),
         PreparedShapes::Partial => "Partial".to_owned(),
-        PreparedShapes::Ready(read) => (0_u32..u32::from(ElementReadsService.end_of(elements)))
+        PreparedShapes::Ready(read) => (0_u32..u32::from(author_fixture::reads().end_of(elements)))
             .map(|at| {
                 match shapes::factory::new(Off, keys::factory::new(Off))
                     .shape_class_at(read, pos(at))
@@ -113,8 +114,9 @@ fn prepare_classes(
     build: impl FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
 ) -> String {
     let index = ShapeIndex::default();
-    let prepared = super::factory::new(Off, keys::factory::new(Off), ElementReadsService, build)
-        .prepare_shapes(&index, elements, extent);
+    let prepared =
+        super::factory::new(Off, keys::factory::new(Off), author_fixture::reads(), build)
+            .prepare_shapes(&index, elements, extent);
     classes_of(elements, &prepared)
 }
 
@@ -134,7 +136,7 @@ fn run_unbuilt(offered: &mut Vec<u32>) -> bool {
     let prepared = super::factory::new(
         Off,
         keys::factory::new(Off),
-        ElementReadsService,
+        author_fixture::reads(),
         |at, key| {
             offered.push(u32::from(at));
             if at == pos(3_u32) {
@@ -172,9 +174,9 @@ fn adopted() -> Elements {
             token(root, 0_u32, 1_u32);
             token(root, 1_u32, 2_u32);
         });
-        ExpansionMarksService.adopt(builder, pos(0_u32));
+        author_fixture::marks(Off).adopt(builder, pos(0_u32));
         leaf(builder, 4_u16, 0_u32);
-        ExpansionMarksService.release(builder);
+        author_fixture::marks(Off).release(builder);
     })
 }
 
@@ -208,7 +210,7 @@ fn tokens_are_never_offered_children_first() {
     let prepared = super::factory::new(
         Off,
         keys::factory::new(Off),
-        ElementReadsService,
+        author_fixture::reads(),
         |at, key| {
             offered.push(u32::from(at));
             kind_and_children(&elements, at, key)
@@ -230,7 +232,7 @@ fn tokens_are_never_offered_children_first() {
 fn incomplete_syntax_has_no_classes() {
     let elements = table(|builder| {
         leaf(builder, 2_u16, 0_u32);
-        BuildersService.diagnose(
+        author_fixture::writer(Off).diagnose(
             builder,
             ReportText::from("unclosed"),
             off(0_u32),
@@ -241,7 +243,7 @@ fn incomplete_syntax_has_no_classes() {
     let prepared = super::factory::new(
         Off,
         keys::factory::new(Off),
-        ElementReadsService,
+        author_fixture::reads(),
         |at, key| {
             calls += 1_u32;
             kind_and_children(&elements, at, key)
@@ -324,7 +326,7 @@ fn built_once_until_cleared() {
         let prepared = super::factory::new(
             Off,
             keys::factory::new(Off),
-            ElementReadsService,
+            author_fixture::reads(),
             |at, key| {
                 *count += 1_u32;
                 kind_and_children(&elements, at, key)
@@ -349,7 +351,7 @@ fn own_tree_offers_no_added_element() {
         let mut offered = Vec::new();
         let classes = prepare_classes(&elements, extent, |at, key| {
             offered.push(u32::from(at));
-            let kind = ElementReadsService.kind_at(&elements, at);
+            let kind = author_fixture::reads().kind_at(&elements, at);
             shapes::factory::new(Off, keys::factory::new(Off))
                 .push_shape_word(key, ShapeWord::Kind(kind));
             ShapeStep::Built
@@ -414,9 +416,9 @@ fn child_class_reads_a_built_child() {
 fn two_reads_borrow_at_once() {
     let (elements, index) = (twins(), ShapeIndex::default());
     let build = |at, key: &mut ShapeKey<'_>| kind_and_children(&elements, at, key);
-    let first = super::factory::new(Off, keys::factory::new(Off), ElementReadsService, build)
+    let first = super::factory::new(Off, keys::factory::new(Off), author_fixture::reads(), build)
         .prepare_shapes(&index, &elements, ShapeExtent::Table);
-    let second = super::factory::new(Off, keys::factory::new(Off), ElementReadsService, build)
+    let second = super::factory::new(Off, keys::factory::new(Off), author_fixture::reads(), build)
         .prepare_shapes(&index, &elements, ShapeExtent::Table);
     assert_eq!(
         classes_of(&elements, &first),
@@ -458,7 +460,7 @@ fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
         &mut super::factory::new(
             Off,
             keys::factory::new(Off),
-            ElementReadsService,
+            author_fixture::reads(),
             |at, key| kind_and_children(&tree, at, key),
         ),
         &tree,
@@ -471,7 +473,7 @@ fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
     let empty = super::factory::new(
         probe.clone(),
         keys::factory::new(Off),
-        ElementReadsService,
+        author_fixture::reads(),
         |_, _| panic!("empty tree"),
     )
     .prepare_shapes(&index, &Elements::default(), ShapeExtent::OwnTree);
@@ -482,7 +484,7 @@ fn cold_shape_index_preserves_representatives_and_reuses_the_first_scan() {
         let result = super::factory::new(
             probe.clone(),
             keys::factory::new(Off),
-            ElementReadsService,
+            author_fixture::reads(),
             |at, key| {
                 visited.push(u32::from(at));
                 kind_and_children(&elements, at, key)

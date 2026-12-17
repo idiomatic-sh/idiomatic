@@ -10,6 +10,7 @@ use super::interface::{
 use super::service::FillKeyService;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
 use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author_fixture;
 use crate::author::types::{ByteSlice, FixedNames, ManifestName, PrimaryFileRole, SourcePath};
 use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::connection::concepts::file_visit::types::ParsedFile;
@@ -317,10 +318,7 @@ impl<I: Instruments, Trees: FileTrees> LanguageRegistration<I> for RecordingRegi
     fn trees(&self) -> &Trees {
         &self.trees
     }
-    type Table = crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    );
+    type Table = author_fixture::table();
     fn symbol_table(&self) -> Self::Table {
         let _previous = self.tables.fetch_add(1, Ordering::SeqCst);
         SymbolTableService
@@ -404,15 +402,7 @@ fn visit_parses_once_per_file() {
             recorder: chosen.clone(),
         },
         crate::testing::dictionaries::factory::new(storage.clone()),
-        || {
-            crate::author::concepts::token_words::factory::new(
-                crate::author::concepts::symbol_table::factory::new(
-                    crate::author::service_test::terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         registered.clone(),
         crate::testing::trees::factory::new(registered.clone()),
     ));
@@ -535,15 +525,7 @@ fn detected_visits_use_the_same_recognition_policy_as_registration() {
     let walk = NumberedWalk::try_from((
         factory,
         crate::testing::dictionaries::factory::new(Off),
-        || {
-            crate::author::concepts::token_words::factory::new(
-                crate::author::concepts::symbol_table::factory::new(
-                    crate::author::service_test::terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::testing::trees::factory::new(Off),
     ))
@@ -596,15 +578,7 @@ fn word_request_controls_token_word_population() {
             recorder: chosen.clone(),
         },
         crate::testing::dictionaries::factory::new(storage.clone()),
-        || {
-            crate::author::concepts::token_words::factory::new(
-                crate::author::concepts::symbol_table::factory::new(
-                    crate::author::service_test::terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         kit.clone(),
         crate::testing::trees::factory::new(kit.clone()),
     )) else {
@@ -623,11 +597,7 @@ fn word_request_controls_token_word_population() {
         (2, "green", WordRequest::Wanted, &[None, Some("green")][..]),
         (3, "ignored", WordRequest::Unwanted, &[][..]),
     ] {
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        )
-        .clear_symbols(&mut symbols);
+        author_fixture::table().clear_symbols(&mut symbols);
         let request = WalkRequest {
             path: SourcePath::from("file.src"),
             file: FileId::from(ordinal),
@@ -654,15 +624,7 @@ fn word_request_controls_token_word_population() {
                         match spelling {
                             None => assert_eq!(symbol, crate::Symbol::NO_SYMBOL),
                             Some(text) => assert_eq!(
-                                crate::author::concepts::symbol_table::factory::new(
-                                    crate::author::service_test::terms::new(Off),
-                                    Off
-                                )
-                                .text_of(
-                                    arena,
-                                    request.source,
-                                    symbol
-                                ),
+                                author_fixture::table().text_of(arena, request.source, symbol),
                                 crate::SymbolText::Text(NameText::from(*text)),
                             ),
                         }
@@ -789,7 +751,7 @@ fn link_macro_and_unavailable_capability_constant() {
         project: StubProjectUseCase,
         dictionaries: crate::testing::dictionaries::factory::new(Off),
         instruments: Off,
-        register: &mut OrdinaryRegistration(crate::author::concepts::token_words::factory::new(crate::author::concepts::symbol_table::factory::new(crate::author::service_test::terms::new(Off),Off),Off),crate::testing::trees::factory::new(Off)),
+        register: &mut OrdinaryRegistration(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::testing::trees::factory::new(Off)),
     )
     .expect("link! builds ordinary LanguageConnection");
     assert_eq!(ordinary.name().as_ref(), "sample");
@@ -1114,7 +1076,7 @@ fn ordinary_registration_uses_the_numbered_walk_kit_once_and_preserves_the_engin
             layers: Arc::clone(&layers),
         },
         instruments:kit.clone(),
-        register: &mut OrdinaryRegistration(crate::author::concepts::token_words::factory::new(crate::author::concepts::symbol_table::factory::new(crate::author::service_test::terms::new(Off),Off),Off),crate::testing::trees::factory::new(Off)),
+        register: &mut OrdinaryRegistration(crate::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::testing::trees::factory::new(Off)),
     )
     .expect("valid registration");
     let linked = original.clone();

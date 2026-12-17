@@ -3,6 +3,7 @@ use super::interface::TokenWordsServicePort;
 use super::types::TokenSpelling;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use crate::author::concepts::symbol_table::types::{PlaceLookup, SymbolText, Symbols};
+use crate::author_fixture;
 use crate::author::types::ByteSlice;
 use instrumentation::Off;
 use ryo_relations::cells::types::{Name, NamePlace};
@@ -22,25 +23,13 @@ impl SymbolTableServicePort for ObservedTable<'_> {
         start: Offset,
         end: Offset,
     ) -> Symbol {
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        )
-        .intern_source(symbols, source, start, end)
+        author_fixture::table().intern_source(symbols, source, start, end)
     }
     fn commit_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Count) -> Symbol {
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        )
-        .commit_name(symbols, source, start)
+        author_fixture::table().commit_name(symbols, source, start)
     }
     fn clear_symbols(&self, symbols: &mut Symbols) {
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        )
-        .clear_symbols(symbols);
+        author_fixture::table().clear_symbols(symbols);
     }
 
     fn intern_derived(
@@ -50,19 +39,11 @@ impl SymbolTableServicePort for ObservedTable<'_> {
         text: NameText<'_>,
     ) -> Symbol {
         self.0.borrow_mut().push(<&str>::from(text).to_owned());
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        )
-        .intern_derived(symbols, source, text)
+        author_fixture::table().intern_derived(symbols, source, text)
     }
 
     fn place_of(&self, name: Name, places: &[NamePlace], across: &Symbols) -> PlaceLookup {
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        )
-        .place_of(name, places, across)
+        author_fixture::table().place_of(name, places, across)
     }
 
     fn text_of<'a>(
@@ -71,11 +52,7 @@ impl SymbolTableServicePort for ObservedTable<'_> {
         source: ByteSlice<'a>,
         symbol: Symbol,
     ) -> SymbolText<'a> {
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        )
-        .text_of(symbols, source, symbol)
+        author_fixture::table().text_of(symbols, source, symbol)
     }
 
     fn vocabulary_symbol(
@@ -85,23 +62,13 @@ impl SymbolTableServicePort for ObservedTable<'_> {
         number: KindBits,
         text: NameText<'_>,
     ) -> Symbol {
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        )
-        .vocabulary_symbol(symbols, source, number, text)
+        author_fixture::table().vocabulary_symbol(symbols, source, number, text)
     }
 }
 
 #[test]
 fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
-    check(&super::factory::new(
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        ),
-        Off,
-    ));
+    check(&super::factory::new(author_fixture::table(), Off));
     let seen = RefCell::default();
     check(&super::factory::new(ObservedTable(&seen), Off));
     assert_eq!(seen.into_inner(), ["second", "first", "second"]);
@@ -110,11 +77,12 @@ fn ordered_words_keep_empty_slots_and_reuse_existing_symbols_and_storage() {
 fn check(worker: &impl TokenWordsServicePort) {
     let mut symbols = Symbols::default();
     let source = ByteSlice::from(&b"first"[..]);
-    let first = crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .intern_source(&mut symbols, source, Offset::from(0), Offset::from(5));
+    let first = author_fixture::table().intern_source(
+        &mut symbols,
+        source,
+        Offset::from(0),
+        Offset::from(5),
+    );
     let mut words = vec![first; 8];
     let buffer = words.as_ptr();
     let spellings = [
@@ -144,11 +112,7 @@ fn check(worker: &impl TokenWordsServicePort) {
     assert_eq!(*original, first);
     assert_eq!(second, again);
     assert_eq!(
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off
-        )
-        .text_of(&symbols, source, *second),
+        author_fixture::table().text_of(&symbols, source, *second),
         SymbolText::Text(NameText::from("second"))
     );
     assert_eq!(words.as_ptr(), buffer);

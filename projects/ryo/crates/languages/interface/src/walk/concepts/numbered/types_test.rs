@@ -1,6 +1,7 @@
 //! Unit tests for `NumberedWalk` storage accessors and `Debug`.
 use super::schema::NumberedWalk;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
+use crate::author_fixture;
 use crate::author::types::SourcePath;
 use crate::connection::concepts::file_visit::interface::FileVisitServicePort as ParsedVisitServicePort;
 use crate::connection::concepts::source_words::types::SourceWords;
@@ -122,15 +123,7 @@ fn numbered_walk_accessors_and_debug() {
     let numbered = NumberedWalk::try_from((
         || StubWalk,
         ryo_symbols::factory::new(Off),
-        || {
-            crate::author::concepts::token_words::factory::new(
-                crate::author::concepts::symbol_table::factory::new(
-                    crate::author::service_test::terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || crate::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::testing::trees::factory::new(Off),
     ))

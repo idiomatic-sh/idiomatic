@@ -1,18 +1,18 @@
 //! Stateless service implementing `Builders` over a `TableBuilder`.
-use super::interface::Builders;
+use super::interface::BuildersServicePort;
 use super::types::{DecodedBuffer, ElementPlacement, Parent};
 use crate::author::concepts::diagnostics::constants::UNSPECIFIED_CODE;
-use crate::author::concepts::diagnostics::service as diagnostics;
-use crate::author::concepts::element_reads::interface::ElementReads as _;
-use crate::author::concepts::element_reads::service as element_reads;
-use crate::author::concepts::element_reads::service::ElementReadsService;
+use crate::author::concepts::diagnostics::types::Diagnostics;
+use crate::author::concepts::element_reads::interface::ElementReadsServicePort;
+#[cfg(test)]
+use crate::author::concepts::element_reads::types::KindSum;
+use crate::author::concepts::element_reads::types::Numbers;
 use crate::author::concepts::element_reads::types::{
     BuilderEngine, DecodedProperty, DecodedRetention, ElementPropertyKey, Elements, OpenElement,
     SourceOrder, TableBuilder, TableWriting,
 };
-use crate::author::concepts::symbol_table::interface::SymbolTable as _;
-use crate::author::concepts::symbol_table::service as symbol_table;
-use crate::author::concepts::symbol_table::service::SymbolTableService;
+use crate::author::concepts::flow::types::FlowGraph;
+use crate::author::concepts::symbol_table::interface::SymbolTableServicePort;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
 use instrumentation::{Instruments, PointName};
@@ -20,51 +20,13 @@ use ryo_relations::row_writer::types::ReportText;
 use ryo_relations::terms::types::Symbol;
 #[cfg(test)]
 use ryo_table::table::types::ByteSpan;
-use ryo_table::table::types::{NameText, Offset, Position};
-#[cfg(test)]
+use ryo_table::table::types::{Count, NameText, Offset, Position};
 use ryo_tree::tree_read::types::SyntaxAcceptance;
 use ryo_tree::tree_read::types::{
     ChildOrdinal, DiagnosticMetadata, DiagnosticPhase, Extent, Flags, KindBits, PropertyId,
     TreeImpact,
 };
 use std::fmt::{Arguments, Result as FmtResult, Write};
-
-/// Stateless unit service for `Builders` operations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct BuildersService;
-
-/// Open a file table on the worker hydrating the walk.
-#[derive(Debug)]
-pub struct TableBuilderService<'i, I: Instruments> {
-    /// Borrowed from the current walk.
-    instruments: &'i I,
-}
-
-impl<'i, I: Instruments> TableBuilderService<'i, I> {
-    /// Bind table initialization to this worker.
-    #[must_use = "use the bound service to open the table"]
-    pub const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
-    }
-
-    /// Clear the previous file's table and symbols and lend a writer over the new source.
-    #[must_use = "the builder writes the new file"]
-    pub fn table_builder<'a>(
-        &self,
-        elements: &'a mut Elements,
-        symbols: &'a mut Symbols,
-        source: ByteSlice<'a>,
-    ) -> TableBuilder<'a> {
-        self.instruments.measure_leaf(
-            PointName::from(concat!(
-                module_path!(),
-                stringify!(::),
-                stringify!(TableBuilderService.table_builder)
-            )),
-            || BuildersService.table_builder(elements, symbols, source),
-        )
-    }
-}
 
 impl Write for DecodedBuffer<'_> {
     fn write_str(&mut self, s: &str) -> FmtResult {
@@ -73,7 +35,35 @@ impl Write for DecodedBuffer<'_> {
     }
 }
 
-impl Builders for BuildersService {
+/// Worker-bound builders operations.
+pub(super) struct BuildersService<I, R, S> {
+    /// Caller-selected worker instruments.
+    instruments: I,
+    /// Selected ElementReads policy.
+    reads: R,
+    /// Selected SymbolTable policy.
+    table: S,
+}
+impl<I, R, S> BuildersService<I, R, S>
+where
+    I: Instruments,
+    R: ElementReadsServicePort,
+    S: SymbolTableServicePort,
+{
+    pub(super) const fn new(instruments: I, reads: R, table: S) -> Self {
+        Self {
+            instruments,
+            reads,
+            table,
+        }
+    }
+}
+impl<I, R, S> BuildersServicePort for BuildersService<I, R, S>
+where
+    I: Instruments,
+    R: ElementReadsServicePort,
+    S: SymbolTableServicePort,
+{
     fn decoded_token(
         &self,
         builder: &mut TableBuilder<'_>,
@@ -82,16 +72,16 @@ impl Builders for BuildersService {
         end: Offset,
         decoded: NameText<'_>,
     ) {
-        let engine = builder.engine_mut();
+        let engine = builder.as_mut();
         if engine.writing != TableWriting::Writes {
             return;
         }
-        let text = token_name(engine, start, end);
+        let text = self.token_name(engine, start, end);
         let element = pushed(engine.elements, kind, Flags::TOKEN, start, end, text);
         if engine.keep_decoded != DecodedRetention::Keep {
             return;
         }
-        let table = &mut engine.elements.inner_mut().engine;
+        let table = &mut engine.elements.as_mut().engine;
         let bytes = table.decoded_text.as_mut_vec();
         let from = Offset::from(u32::try_from(bytes.len()).unwrap_or(u32::MAX));
         bytes.extend_from_slice(<&str>::from(decoded).as_bytes());
@@ -111,7 +101,7 @@ impl Builders for BuildersService {
         start: Offset,
         end: Offset,
     ) {
-        diagnose_with_metadata(
+        append_diagnostic(
             builder,
             DiagnosticMetadata {
                 phase: DiagnosticPhase::Parse,
@@ -125,7 +115,7 @@ impl Builders for BuildersService {
     }
 
     fn enter_node(&self, builder: &mut TableBuilder<'_>, kind: KindBits, start: Offset) {
-        let engine = builder.engine_mut();
+        let engine = builder.as_mut();
         if engine.writing != TableWriting::Writes {
             return;
         }
@@ -137,26 +127,26 @@ impl Builders for BuildersService {
             start,
             Symbol::NO_SYMBOL,
         );
-        engine.elements.inner_mut().engine.open.push(OpenElement {
+        engine.elements.as_mut().engine.open.push(OpenElement {
             position,
             next: ChildOrdinal::from(0_u32),
         });
     }
 
     fn leave_node(&self, builder: &mut TableBuilder<'_>, end: Offset) {
-        let engine = builder.engine_mut();
+        let engine = builder.as_mut();
         if engine.writing != TableWriting::Writes {
             return;
         }
         let elements = &mut *engine.elements;
-        if let Some(open) = elements.inner_mut().engine.open.pop() {
-            let current_end = u32::from(ElementReadsService.end_of(elements));
+        if let Some(open) = elements.as_mut().engine.open.pop() {
+            let current_end = u32::from(self.reads.end_of(elements));
             let open_pos = u32::from(open.position);
             let below = Extent::from(current_end.saturating_sub(open_pos).saturating_sub(1_u32));
-            element_reads::set_number(&mut elements.inner_mut().size, open.position, below);
-            let flags = u16::from(ElementReadsService.flags_at(elements, open.position));
+            set_number(&mut elements.as_mut().size, open.position, below);
+            let flags = u16::from(self.reads.flags_at(elements, open.position));
             if flags & u16::from(Flags::IMPLIED) == 0_u16 {
-                element_reads::set_number(&mut elements.inner_mut().end, open.position, end);
+                set_number(&mut elements.as_mut().end, open.position, end);
             }
         }
     }
@@ -181,11 +171,11 @@ impl Builders for BuildersService {
         property: PropertyId,
         value: Arguments<'_>,
     ) -> FmtResult {
-        let engine = builder.engine_mut();
+        let engine = builder.as_mut();
         if engine.writing != TableWriting::Writes {
             return Ok(());
         }
-        let table = &mut engine.elements.inner_mut().engine;
+        let table = &mut engine.elements.as_mut().engine;
         let Some(open) = table.open.last() else {
             return Ok(());
         };
@@ -219,7 +209,7 @@ impl Builders for BuildersService {
     }
 
     fn clear_elements(&self, elements: &mut Elements) {
-        element_reads::clear_elements(elements);
+        clear_elements(elements);
     }
 
     fn table_builder<'a>(
@@ -228,41 +218,50 @@ impl Builders for BuildersService {
         symbols: &'a mut Symbols,
         source: ByteSlice<'a>,
     ) -> TableBuilder<'a> {
-        element_reads::clear_elements(elements);
-        SymbolTableService.clear_symbols(symbols);
-        let expected = <&[u8]>::from(source).len() / 2_usize;
-        let inner = elements.inner_mut();
-        inner.start.values.reserve(expected);
-        inner.end.values.reserve(expected);
-        inner.size.values.reserve(expected);
-        inner.parent.values.reserve(expected);
-        inner.ordinal.values.reserve(expected);
-        inner.kind.values.reserve(expected);
-        inner.flags.values.reserve(expected);
-        inner.text.values.reserve(expected);
-        TableBuilder::from_engine(BuilderEngine {
-            keep_decoded: DecodedRetention::Keep,
-            elements,
-            symbols,
-            source,
-            logical_source: None,
-            writing: TableWriting::Writes,
-        })
+        self.instruments.measure_leaf(
+            PointName::from(concat!(
+                module_path!(),
+                stringify!(::),
+                stringify!(BuildersService.table_builder)
+            )),
+            || {
+                clear_elements(elements);
+                self.table.clear_symbols(symbols);
+                let expected = <&[u8]>::from(source).len() / 2_usize;
+                let inner = elements.as_mut();
+                inner.start.values.reserve(expected);
+                inner.end.values.reserve(expected);
+                inner.size.values.reserve(expected);
+                inner.parent.values.reserve(expected);
+                inner.ordinal.values.reserve(expected);
+                inner.kind.values.reserve(expected);
+                inner.flags.values.reserve(expected);
+                inner.text.values.reserve(expected);
+                TableBuilder::from(BuilderEngine {
+                    keep_decoded: DecodedRetention::Keep,
+                    elements,
+                    symbols,
+                    source,
+                    logical_source: None,
+                    writing: TableWriting::Writes,
+                })
+            },
+        )
     }
 
     fn token(&self, builder: &mut TableBuilder<'_>, kind: KindBits, start: Offset, end: Offset) {
-        let engine = builder.engine_mut();
+        let engine = builder.as_mut();
         if engine.writing != TableWriting::Writes {
             return;
         }
-        let text = token_name(engine, start, end);
+        let text = self.token_name(engine, start, end);
         push(engine.elements, kind, Flags::TOKEN, start, end, text);
     }
 }
 
 /// Computes parent and sibling ordinal for the next element to be appended.
 fn place(elements: &mut Elements) -> ElementPlacement {
-    match elements.inner_mut().engine.open.last_mut() {
+    match elements.as_mut().engine.open.last_mut() {
         Some(top) => {
             let ordinal = top.next;
             top.next = ChildOrdinal::from(u32::from(ordinal).saturating_add(1_u32));
@@ -287,7 +286,8 @@ fn pushed(
     end: Offset,
     text: Symbol,
 ) -> Position {
-    let position = ElementReadsService.end_of(elements);
+    let position =
+        Position::from(u32::try_from(elements.as_ref().kind.values.len()).unwrap_or(u32::MAX));
     push(elements, kind, flags, start, end, text);
     position
 }
@@ -301,9 +301,10 @@ fn push(
     end: Offset,
     text: Symbol,
 ) {
-    let position = ElementReadsService.end_of(elements);
+    let position =
+        Position::from(u32::try_from(elements.as_ref().kind.values.len()).unwrap_or(u32::MAX));
     let placement = place(elements);
-    let inner = elements.inner_mut();
+    let inner = elements.as_mut();
     inner.kind.values.push(kind);
     inner.flags.values.push(flags);
     if inner.engine.expanded_from.is_none()
@@ -327,35 +328,38 @@ fn push(
     inner.text.values.push(text);
 }
 
-/// Interns token text from either logical embedded bytes or the physical file source.
-fn token_name(engine: &mut BuilderEngine<'_>, start: Offset, end: Offset) -> Symbol {
-    if let Some(logical) = engine.logical_source {
-        let start_index = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
-        let end_index = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
-        let bytes = <&[u8]>::from(logical)
-            .get(start_index..end_index)
-            .unwrap_or_default();
-        let text = std::str::from_utf8(bytes).unwrap_or_default();
-        SymbolTableService.intern_derived(engine.symbols, engine.source, NameText::from(text))
-    } else {
-        symbol_table::intern(engine.symbols, engine.source, start, end)
+impl<I, R, S: SymbolTableServicePort> BuildersService<I, R, S> {
+    /// Interns token text from either logical embedded bytes or the physical file source.
+    fn token_name(&self, engine: &mut BuilderEngine<'_>, start: Offset, end: Offset) -> Symbol {
+        if let Some(logical) = engine.logical_source {
+            let start_index = usize::try_from(u32::from(start)).unwrap_or(usize::MAX);
+            let end_index = usize::try_from(u32::from(end)).unwrap_or(usize::MAX);
+            let bytes = <&[u8]>::from(logical)
+                .get(start_index..end_index)
+                .unwrap_or(&[]);
+            let text = std::str::from_utf8(bytes).unwrap_or_default();
+            self.table
+                .intern_derived(engine.symbols, engine.source, NameText::from(text))
+        } else {
+            self.table
+                .intern_source(engine.symbols, engine.source, start, end)
+        }
     }
 }
-
 /// Records a diagnostic with explicit phase, impact, and code metadata.
-pub(crate) fn diagnose_with_metadata(
+fn append_diagnostic(
     builder: &mut TableBuilder<'_>,
     metadata: DiagnosticMetadata,
     message: ReportText<'_>,
     start: Offset,
     end: Offset,
 ) {
-    let engine = builder.engine_mut();
+    let engine = builder.as_mut();
     if engine.writing != TableWriting::Writes {
         return;
     }
-    diagnostics::record(
-        &mut engine.elements.inner_mut().engine.diagnostics,
+    record(
+        &mut engine.elements.as_mut().engine.diagnostics,
         metadata,
         message,
         start,
@@ -363,38 +367,10 @@ pub(crate) fn diagnose_with_metadata(
     );
 }
 
-/// Opens a discarding builder that ignores all writes for parser-cost tests.
-#[cfg(test)]
-pub(crate) fn discarding_builder<'a>(
-    elements: &'a mut Elements,
-    symbols: &'a mut Symbols,
-    source: ByteSlice<'a>,
-) -> TableBuilder<'a> {
-    TableBuilder::from_engine(BuilderEngine {
-        keep_decoded: DecodedRetention::Keep,
-        elements,
-        symbols,
-        source,
-        logical_source: None,
-        writing: TableWriting::Discards,
-    })
-}
-
-/// Records the parser's syntax acceptance verdict on the underlying table.
-#[cfg(test)]
-pub(crate) fn set_syntax_acceptance(builder: &mut TableBuilder<'_>, acceptance: SyntaxAcceptance) {
-    builder
-        .engine_mut()
-        .elements
-        .inner_mut()
-        .engine
-        .syntax_acceptance = acceptance;
-}
-
 /// Opens a grammar-implied node without claiming source bytes (`ryo_table::table::types::ByteSpan::NO_SPAN`).
 #[cfg(test)]
 pub(crate) fn enter_implied_node(builder: &mut TableBuilder<'_>, kind: KindBits) {
-    let engine = builder.engine_mut();
+    let engine = builder.as_mut();
     if engine.writing != TableWriting::Writes {
         return;
     }
@@ -406,8 +382,185 @@ pub(crate) fn enter_implied_node(builder: &mut TableBuilder<'_>, kind: KindBits)
         ByteSpan::NO_SPAN.end,
         Symbol::NO_SYMBOL,
     );
-    engine.elements.inner_mut().engine.open.push(OpenElement {
+    engine.elements.as_mut().engine.open.push(OpenElement {
         position,
         next: ChildOrdinal::from(0_u32),
     });
+}
+/// Writes `value` into `column` at `at`, doing nothing when `at` is out of bounds.
+#[inline]
+fn set_number<T>(column: &mut Numbers<T>, at: Position, value: T) {
+    let Ok(index) = usize::try_from(u32::from(at)) else {
+        return;
+    };
+    if let Some(slot) = column.values.get_mut(index) {
+        *slot = value;
+    }
+}
+
+/// Element capacity above which `Elements` columns shrink back to `RETAIN_ELEMENTS` (hysteresis).
+const TRIGGER_ELEMENTS: usize = 131_072;
+
+/// Retained element capacity after shrinking an oversized `Elements` table.
+const RETAIN_ELEMENTS: usize = 4_096;
+
+/// Sparse auxiliary capacity above which vectors shrink back to `RETAIN_SPARSE`.
+const TRIGGER_SPARSE: usize = 4_096;
+
+/// Retained sparse auxiliary capacity after shrinking.
+const RETAIN_SPARSE: usize = 512;
+
+/// Arena byte capacity above which text/notes buffers shrink back to `RETAIN_BYTES` (`128 KiB`).
+const TRIGGER_BYTES: usize = 128 * 1024;
+
+/// Retained arena byte capacity after shrinking (`16 KiB`).
+const RETAIN_BYTES: usize = 16 * 1024;
+
+/// Clears `vec` and shrinks it back to `retain` when its capacity exceeds `trigger`.
+#[inline]
+fn clear_and_shrink_vec<T>(vec: &mut Vec<T>, trigger: Count, retain: Count) {
+    vec.clear();
+    if vec.capacity() > usize::from(trigger) {
+        vec.shrink_to(usize::from(retain));
+    }
+}
+
+/// Resets `elements` for the next file, shrinking buffers that grew past their hysteresis trigger.
+fn clear_elements(elements: &mut Elements) {
+    let trigger_elem = Count::from(TRIGGER_ELEMENTS);
+    let retain_elem = Count::from(RETAIN_ELEMENTS);
+    let trigger_sparse = Count::from(TRIGGER_SPARSE);
+    let retain_sparse = Count::from(RETAIN_SPARSE);
+    let trigger_bytes = Count::from(TRIGGER_BYTES);
+    let retain_bytes = Count::from(RETAIN_BYTES);
+    let inner = elements.as_mut();
+    #[cfg(test)]
+    {
+        clear_and_shrink_vec(&mut inner.engine.names, trigger_sparse, retain_sparse);
+        inner.engine.vocabulary = KindSum(0_u64);
+        clear_and_shrink_vec(&mut inner.engine.kind_start, trigger_sparse, retain_sparse);
+        clear_and_shrink_vec(&mut inner.engine.kind_order, trigger_sparse, retain_sparse);
+        clear_and_shrink_vec(&mut inner.engine.field_names, trigger_sparse, retain_sparse);
+    }
+    clear_flow(&mut inner.engine.flow);
+    clear_and_shrink_vec(&mut inner.kind.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.flags.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.start.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.end.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.size.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.parent.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.ordinal.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.field.values, trigger_elem, retain_elem);
+    clear_and_shrink_vec(&mut inner.text.values, trigger_elem, retain_elem);
+    let zero = Count::from(0_usize);
+    inner.kind.added = zero;
+    inner.flags.added = zero;
+    inner.start.added = zero;
+    inner.end.added = zero;
+    inner.size.added = zero;
+    inner.parent.added = zero;
+    inner.ordinal.added = zero;
+    inner.field.added = zero;
+    inner.text.added = zero;
+    inner.engine.source_order = SourceOrder::Forward;
+    clear_and_shrink_vec(&mut inner.engine.expanded, trigger_sparse, retain_sparse);
+    clear_and_shrink_vec(&mut inner.engine.embedded, trigger_sparse, retain_sparse);
+    clear_and_shrink_vec(&mut inner.engine.decoded, trigger_sparse, retain_sparse);
+    clear_and_shrink_vec(
+        inner.engine.decoded_text.as_mut_vec(),
+        trigger_bytes,
+        retain_bytes,
+    );
+    clear_and_shrink_vec(&mut inner.engine.open, trigger_sparse, retain_sparse);
+    clear_and_shrink_vec(inner.engine.notes.as_mut_vec(), trigger_bytes, retain_bytes);
+    clear(&mut inner.engine.diagnostics);
+    inner.engine.expanded_from = None;
+    inner.engine.syntax_acceptance = SyntaxAcceptance::Undetermined;
+}
+
+/// Control-flow vector capacity above which buffers shrink back to `RETAIN_FLOW` (hysteresis).
+const TRIGGER_FLOW: usize = 8_192;
+
+/// Retained control-flow vector capacity after shrinking an oversized graph.
+const RETAIN_FLOW: usize = 512;
+
+/// Clears `vec` and shrinks it back to `RETAIN_FLOW` when oversized past `TRIGGER_FLOW`.
+#[inline]
+fn shrink_flow_vec<T>(vec: &mut Vec<T>) {
+    vec.clear();
+    if vec.capacity() > TRIGGER_FLOW {
+        vec.shrink_to(RETAIN_FLOW);
+    }
+}
+
+/// Empties all vectors in `graph` and shrinks oversized allocations back to soft caps.
+fn clear_flow(graph: &mut FlowGraph) {
+    shrink_flow_vec(&mut graph.blocks);
+    shrink_flow_vec(&mut graph.edges);
+    shrink_flow_vec(&mut graph.steps);
+    shrink_flow_vec(&mut graph.members);
+}
+/// Maximum diagnostic entry capacity retained between files.
+const SOFT_CAP_DIAGNOSTICS: usize = 256;
+
+/// Maximum diagnostic message text byte capacity retained between files (`4 KiB`).
+const SOFT_CAP_DIAGNOSTIC_TEXT_BYTES: usize = 4 * 1024;
+
+/// Clears `vec` and shrinks it back to `SOFT_CAP_DIAGNOSTICS` when oversized.
+#[inline]
+fn shrink_diag_vec<T>(vec: &mut Vec<T>) {
+    vec.clear();
+    if vec.capacity() > SOFT_CAP_DIAGNOSTICS {
+        vec.shrink_to(SOFT_CAP_DIAGNOSTICS);
+    }
+}
+
+/// Empties recorded diagnostics and shrinks oversized buffers back to soft caps.
+fn clear(found: &mut Diagnostics) {
+    found.text.0.clear();
+    if found.text.0.capacity() > SOFT_CAP_DIAGNOSTIC_TEXT_BYTES {
+        found.text.0.shrink_to(SOFT_CAP_DIAGNOSTIC_TEXT_BYTES);
+    }
+    shrink_diag_vec(&mut found.from);
+    shrink_diag_vec(&mut found.to);
+    shrink_diag_vec(&mut found.start);
+    shrink_diag_vec(&mut found.end);
+    shrink_diag_vec(&mut found.code);
+    shrink_diag_vec(&mut found.phase);
+    shrink_diag_vec(&mut found.impact);
+}
+
+/// Records one diagnostic with its producer stage, stable code, and tree impact.
+fn record(
+    found: &mut Diagnostics,
+    metadata: DiagnosticMetadata,
+    message: ReportText<'_>,
+    start: Offset,
+    end: Offset,
+) {
+    let from = Offset::from(u32::try_from(found.text.0.len()).unwrap_or(u32::MAX));
+    found.from.push(from);
+    found.text.0.push_str(<&str>::from(message));
+    let to = Offset::from(u32::try_from(found.text.0.len()).unwrap_or(u32::MAX));
+    found.to.push(to);
+    found.start.push(start);
+    found.end.push(end);
+    found.code.push(metadata.code);
+    found.phase.push(metadata.phase);
+    found.impact.push(metadata.impact);
+}
+
+#[cfg(test)]
+pub(super) fn write_fixture<T>(column: &mut Numbers<T>, at: Position, value: T) {
+    set_number(column, at, value)
+}
+#[cfg(test)]
+pub(super) fn diagnose_with_metadata(
+    builder: &mut TableBuilder<'_>,
+    metadata: DiagnosticMetadata,
+    message: ReportText<'_>,
+    start: Offset,
+    end: Offset,
+) {
+    append_diagnostic(builder, metadata, message, start, end)
 }

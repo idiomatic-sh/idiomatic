@@ -1,6 +1,7 @@
 //! Captured linked adapter for language interface replays.
-use instrumentation::Off;
+use crate::author_fixture;
 use crate::language_capture::FixtureManifest;
+use instrumentation::Off;
 use ryo_language::project::interface::ProjectUseCase;
 use ryo_language::{
     AbsenceCause, AnalyzedSource, AnalyzedSourceRow, ByteSlice, Bytes, DependencyKind,
@@ -69,7 +70,7 @@ ryo_language::reads! {
     PackageDepsReader => PackageDependency, manifests(DerivedProject) |input, symbols|
     model deps: &[DerivedDependency] = (Some(input.derived.dependencies.as_slice())) {
         each (deps.iter()) as dep {
-            given dep_sym = ryo_language::author::concepts::symbol_table::factory::new(crate::fixture_terms::new(Off),Off).intern_derived(
+            given dep_sym = author_fixture::table().intern_derived(
                 symbols,
                 ByteSlice::default(),
                 NameText::from(dep.package_name.as_str()),

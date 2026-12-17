@@ -3,14 +3,15 @@ use super::interface::ProjectInputsServicePort;
 use crate::author::concepts::files::interface::FilesServicePort as _;
 use crate::author::concepts::project_context::interface::ProjectContextServicePort as _;
 use crate::author::concepts::{decoded, files, keys, project_context, shape_classes, shapes};
+use crate::author_fixture;
 use crate::author::types::{
     EntryObservation, FilePath, ManifestName, ObservedEntries, ObservedEntryState, PrimaryFileRole,
     SourcePath,
 };
 use crate::{
-    Builders as _, BuildersService, ByteSlice, Decoded as _, ElementReadsService, Elements,
-    FloatBits, FloatBuffer, Position, PreparedShapes, ShapeClass, ShapeClassesServicePort as _,
-    ShapeExtent, ShapeIndex, ShapeStep, ShapesServicePort as _, Symbols,
+    Builders as _, ByteSlice, Decoded as _, Elements, FloatBits, FloatBuffer, Position,
+    PreparedShapes, ShapeClass, ShapeClassesServicePort as _, ShapeExtent, ShapeIndex, ShapeStep,
+    ShapesServicePort as _, Symbols,
 };
 use instrumentation::Off;
 use std::cell::Cell;
@@ -129,7 +130,7 @@ fn check(
         shape_classes::factory::new(
             Off,
             keys::factory::new(Off),
-            ElementReadsService,
+            author_fixture::reads(),
             |at, key| {
                 let _class = shape_svc.child_class(key, at);
                 ShapeStep::Built
@@ -177,9 +178,12 @@ impl PartialEq<RootClass> for PreparedShapes<'_> {
 fn root_elements() -> Elements {
     let mut elements = Elements::default();
     let mut symbols = Symbols::default();
-    let mut builder =
-        BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"x"[..]));
-    BuildersService.enter_node(&mut builder, 1_u16.into(), 0_u32.into());
-    BuildersService.leave_node(&mut builder, 1_u32.into());
+    let mut builder = author_fixture::writer(Off).table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(&b"x"[..]),
+    );
+    author_fixture::writer(Off).enter_node(&mut builder, 1_u16.into(), 0_u32.into());
+    author_fixture::writer(Off).leave_node(&mut builder, 1_u32.into());
     elements
 }

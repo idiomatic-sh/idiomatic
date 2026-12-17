@@ -1,4 +1,5 @@
 //! Replay and synthetic growth workloads for `walk`.
+use crate::author_fixture;
 use crate::language_capture::LanguageFixture;
 use crate::numbered_fake::{BatchScratch, BatchWalkFactory, LayerObservation};
 use crate::store_table::{PreparedShape, Store};
@@ -297,15 +298,7 @@ pub(crate) fn visit_batch(bencher: Bencher<'_, '_>, count: u32) {
     let Ok(walk) = NumberedWalk::try_from((
         BatchWalkFactory::new(Off, files_map),
         ryo_symbols::factory::new(Off),
-        || {
-            ryo_language::author::concepts::token_words::factory::new(
-                ryo_language::author::concepts::symbol_table::factory::new(
-                    crate::fixture_terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::fixture_trees::new(Off),
     )) else {
@@ -496,11 +489,7 @@ impl<D: Dictionaries<Instruments = ComponentKit>, T: FileTrees>
                     "-".to_owned()
                 } else {
                     let SymbolText::Text(text) =
-                        ryo_language::author::concepts::symbol_table::factory::new(
-                            crate::fixture_terms::new(Off),
-                            Off,
-                        )
-                        .text_of(&file.symbols, source, word)
+                        author_fixture::table().text_of(&file.symbols, source, word)
                     else {
                         return Err(ReplayError::new("unreadable token spelling"));
                     };
@@ -566,10 +555,7 @@ impl<D: Dictionaries<Instruments = ComponentKit>, T: FileTrees> SingleVisit<D, T
             dictionaries,
             || {
                 ryo_language::author::concepts::token_words::factory::new(
-                    ryo_language::author::concepts::symbol_table::factory::new(
-                        crate::fixture_terms::new(Off),
-                        Off,
-                    ),
+                    author_fixture::table(),
                     Off,
                 )
             },
@@ -708,10 +694,7 @@ impl<D: Dictionaries<Instruments = ComponentKit>, T: FileTrees>
             dictionaries.clone(),
             || {
                 ryo_language::author::concepts::token_words::factory::new(
-                    ryo_language::author::concepts::symbol_table::factory::new(
-                        crate::fixture_terms::new(Off),
-                        Off,
-                    ),
+                    author_fixture::table(),
                     Off,
                 )
             },

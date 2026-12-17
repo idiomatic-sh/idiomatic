@@ -1,10 +1,11 @@
 //! Restored unit tests for table completion (`name_kind`, `name_field`, `write_fields`, `write_notes`).
 use super::fixtures;
-use crate::author::concepts::builders::interface::Builders as _;
-use crate::author::concepts::builders::service::BuildersService;
-use crate::author::concepts::element_reads::interface::ElementReads as _;
-use crate::author::concepts::element_reads::service as element_reads;
-use crate::author::concepts::element_reads::service::ElementReadsService;
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author_fixture;
+
+use crate::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use crate::author::concepts::element_reads::service_test as element_reads;
+
 use crate::author::concepts::element_reads::types::{ElementCompletion, Elements, Tree};
 use crate::author::concepts::names::interface::NamesServicePort as _;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
@@ -18,14 +19,14 @@ use ryo_tree::tree_read::types::{FieldCode, KindBits};
 
 fn write_notes(completing: &mut ElementCompletion<'_>, write: impl FnOnce(&Tree<'_>, &mut Bytes)) {
     let engine = completing.engine_mut();
-    let mut notes = std::mem::take(&mut engine.elements.inner_mut().engine.notes);
+    let mut notes = std::mem::take(&mut engine.elements.as_mut().engine.notes);
     let tree = Tree {
         elements: engine.elements,
         source: engine.source,
         file: engine.file,
     };
     write(&tree, &mut notes);
-    engine.elements.inner_mut().engine.notes = notes;
+    engine.elements.as_mut().engine.notes = notes;
 }
 
 fn write_fields(
@@ -33,10 +34,10 @@ fn write_fields(
     assign: impl Fn(&Tree<'_>, Position) -> FieldCode,
 ) {
     let engine = completing.engine_mut();
-    let mut roles = std::mem::take(&mut engine.elements.inner_mut().field);
+    let mut roles = std::mem::take(&mut engine.elements.as_mut().field);
     roles.values.clear();
     roles.values.resize(
-        engine.elements.inner().kind.values.len(),
+        engine.elements.as_ref().kind.values.len(),
         FieldCode::NO_FIELD,
     );
     let tree = Tree {
@@ -44,25 +45,25 @@ fn write_fields(
         source: engine.source,
         file: engine.file,
     };
-    for at in ElementReadsService
+    for at in author_fixture::reads()
         .positions(engine.elements)
         .chain(element_reads::expanded_positions(engine.elements))
     {
-        element_reads::set_number(&mut roles, at, assign(&tree, at));
+        crate::author::concepts::builders::service_test::set_number(
+            &mut roles,
+            at,
+            assign(&tree, at),
+        );
     }
-    engine.elements.inner_mut().field = roles;
+    engine.elements.as_mut().field = roles;
 }
 
 #[test]
 fn a_named_kind_is_found_by_its_number() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let source = ByteSlice::from(&b"fn"[..]);
-    element_reads::clear_elements(&mut elements);
-    crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .clear_symbols(&mut symbols);
+    author_fixture::writer(Off).clear_elements(&mut elements);
+    author_fixture::table().clear_symbols(&mut symbols);
     {
         let mut completing =
             fixtures::completion(&mut elements, &mut symbols, source, FileId::from(0_u32));
@@ -96,17 +97,7 @@ fn a_named_kind_is_found_by_its_number() {
         "unnamed kind 1 stays NO_SYMBOL"
     );
     assert_eq!(
-        <&[u8]>::from(
-            crate::author::concepts::names::factory::new(
-                crate::author::concepts::symbol_table::factory::new(
-                    crate::author::service_test::terms::new(Off),
-                    Off
-                ),
-                Off
-            )
-            .derived_of(&symbols)
-            .as_slice()
-        ),
+        <&[u8]>::from(author_fixture::names().derived_of(&symbols).as_slice()),
         b"nameroot",
         "kind names are deduplicated in derived storage"
     );
@@ -117,15 +108,20 @@ fn completion_records_field_names_roles_and_notes() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     let source = ByteSlice::from(&b"ab"[..]);
     {
-        let mut builder = BuildersService.table_builder(&mut elements, &mut symbols, source);
-        BuildersService.enter_node(&mut builder, KindBits::from(1_u16), Offset::from(0_u32));
-        BuildersService.token(
+        let mut builder =
+            author_fixture::writer(Off).table_builder(&mut elements, &mut symbols, source);
+        author_fixture::writer(Off).enter_node(
+            &mut builder,
+            KindBits::from(1_u16),
+            Offset::from(0_u32),
+        );
+        author_fixture::writer(Off).token(
             &mut builder,
             KindBits::from(2_u16),
             Offset::from(0_u32),
             Offset::from(2_u32),
         );
-        BuildersService.leave_node(&mut builder, Offset::from(2_u32));
+        author_fixture::writer(Off).leave_node(&mut builder, Offset::from(2_u32));
     }
     {
         let mut completing =
@@ -147,12 +143,12 @@ fn completion_records_field_names_roles_and_notes() {
         });
     }
     assert_eq!(
-        elements.inner().field.values,
+        elements.as_ref().field.values,
         vec![FieldCode::NO_FIELD, FieldCode::from(1_u16)],
         "assigned field codes are persisted"
     );
     assert_eq!(
-        <&[u8]>::from(elements.inner().engine.notes.as_slice()),
+        <&[u8]>::from(elements.as_ref().engine.notes.as_slice()),
         b"note",
         "written notes are retained on the element table"
     );

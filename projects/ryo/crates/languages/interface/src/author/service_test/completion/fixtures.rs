@@ -1,7 +1,8 @@
 //! Private helpers finishing an element table: interning decoded node values and naming kinds/fields.
-use crate::author::concepts::element_reads::interface::ElementReads as _;
-use crate::author::concepts::element_reads::service as element_reads;
-use crate::author::concepts::element_reads::service::ElementReadsService;
+use crate::author::concepts::element_reads::interface::ElementReadsServicePort as _;
+use crate::author::concepts::element_reads::service_test as element_reads;
+use crate::author_fixture;
+
 use crate::author::concepts::element_reads::types::{
     CompletionEngine, ElementCompletion, Elements, KindSum,
 };
@@ -52,14 +53,14 @@ fn intern_decoded_from(
     source: ByteSlice<'_>,
     from: Count,
 ) {
-    let count = elements.inner().engine.decoded.len();
+    let count = elements.as_ref().engine.decoded.len();
     let token_bit = u16::from(Flags::TOKEN);
     for at in usize::from(from)..count {
-        let Some(decoded) = elements.inner().engine.decoded.get(at).copied() else {
+        let Some(decoded) = elements.as_ref().engine.decoded.get(at).copied() else {
             break;
         };
         if u16::from(decoded.property) != 0_u16
-            || u16::from(ElementReadsService.flags_at(elements, decoded.element)) & token_bit
+            || u16::from(author_fixture::reads().flags_at(elements, decoded.element)) & token_bit
                 != 0_u16
         {
             continue;
@@ -67,19 +68,20 @@ fn intern_decoded_from(
         let start = usize::try_from(u32::from(decoded.from)).unwrap_or(usize::MAX);
         let end = usize::try_from(u32::from(decoded.to)).unwrap_or(usize::MAX);
         let Some(bytes) =
-            <&[u8]>::from(elements.inner().engine.decoded_text.as_slice()).get(start..end)
+            <&[u8]>::from(elements.as_ref().engine.decoded_text.as_slice()).get(start..end)
         else {
             continue;
         };
         let Ok(value) = std::str::from_utf8(bytes) else {
             continue;
         };
-        let interned = crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        )
-        .intern_derived(symbols, source, NameText::from(value));
-        element_reads::set_number(&mut elements.inner_mut().text, decoded.element, interned);
+        let interned =
+            author_fixture::table().intern_derived(symbols, source, NameText::from(value));
+        crate::author::concepts::builders::service_test::set_number(
+            &mut elements.as_mut().text,
+            decoded.element,
+            interned,
+        );
     }
 }
 
@@ -91,14 +93,11 @@ pub(super) fn name_kind(
 ) {
     let at = usize::from(u16::from(kind));
     let engine = completion.engine_mut();
-    let symbol = crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .vocabulary_symbol(engine.symbols, engine.source, kind, name);
+    let symbol =
+        author_fixture::table().vocabulary_symbol(engine.symbols, engine.source, kind, name);
     let named =
         symbol_table::hash_of_symbol(engine.symbols.as_ref(), symbol).map_or(0_u64, u64::from);
-    let table = &mut engine.elements.inner_mut().engine;
+    let table = &mut engine.elements.as_mut().engine;
     if table.names.len() <= at {
         table
             .names
@@ -123,12 +122,8 @@ pub(super) fn name_field(
 ) {
     let at = usize::from(u16::from(field));
     let engine = completion.engine_mut();
-    let symbol = crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .intern_derived(engine.symbols, engine.source, name);
-    let table = &mut engine.elements.inner_mut().engine;
+    let symbol = author_fixture::table().intern_derived(engine.symbols, engine.source, name);
+    let table = &mut engine.elements.as_mut().engine;
     if table.field_names.len() <= at {
         table
             .field_names

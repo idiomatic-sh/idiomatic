@@ -1,10 +1,11 @@
 //! Reverse structural key classification.
 use super::populate_file;
+use crate::author_fixture;
 use crate::language_capture;
 use instrumentation::Off;
 use ryo_language::{
-    Count, ElementReads as _, ElementReadsService, Elements, KeyBatch, KeyBatches as _, Position,
-    RetainedKeyIndex, ShapeWord, StructuralKeySlot, Symbols,
+    Count, ElementReads as _, Elements, KeyBatch, KeyBatches as _, Position, RetainedKeyIndex,
+    ShapeWord, StructuralKeySlot, Symbols,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -35,7 +36,7 @@ impl<const CLEAR: bool> ReplayCase<RecordingKit> for KeyReplay<CLEAR> {
         let (file, expected) = language_capture::shape_input(capture)?;
         let mut elements = Elements::default();
         populate_file(&mut elements, &mut Symbols::default(), &file);
-        let count = Count::from(ElementReadsService.positions(&elements).count());
+        let count = Count::from(author_fixture::reads().positions(&elements).count());
         Ok(Preparation {
             prepared: (
                 elements,

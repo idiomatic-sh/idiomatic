@@ -1,4 +1,5 @@
 //! DHAT heap allocation suite proving pooled column reuse across whole, keyed, and repeated-partial fills (`tests.tsv:51`).
+use crate::author_fixture;
 use crate::store_table;
 use crate::subject::walk::interface::{WalkProviderServicePort, WalkUseCase};
 use crate::subject::{
@@ -400,15 +401,7 @@ fn measure_fill() {
     let numbered = NumberedWalk::try_from((
         || PooledFillWalk,
         ryo_symbols::factory::new(Off),
-        || {
-            ryo_language::author::concepts::token_words::factory::new(
-                ryo_language::author::concepts::symbol_table::factory::new(
-                    crate::fixture_terms::new(Off),
-                    Off,
-                ),
-                Off,
-            )
-        },
+        || ryo_language::author::concepts::token_words::factory::new(author_fixture::table(), Off),
         Off,
         crate::fixture_trees::new(Off),
     ))

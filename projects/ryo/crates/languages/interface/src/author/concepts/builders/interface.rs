@@ -8,7 +8,7 @@ use ryo_tree::tree_read::types::{KindBits, PropertyId};
 use std::fmt::{Arguments, Result as FmtResult};
 
 /// Populates one file's `Elements` and `Symbols` through a `TableBuilder`.
-pub trait Builders {
+pub trait BuildersServicePort {
     /// Appends a token of `kind` spanning `start..end` together with its parser-decoded `decoded` text.
     fn decoded_token(
         &self,

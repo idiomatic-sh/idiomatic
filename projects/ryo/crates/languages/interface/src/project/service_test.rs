@@ -3,6 +3,7 @@ use super::interface::ProjectEntryServicePort;
 use super::service;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author_fixture;
 use crate::author::types::{
     ByteSlice, GivenProjectInventory, ObservedEntries, ProjectSearchScope, Repository, RootPath,
 };
@@ -202,11 +203,7 @@ fn build_model_with_symbols(
     input: &ManifestInput<'_, (FileId, FileId)>,
     symbols: &mut Symbols,
 ) -> InternedModel {
-    let interned = crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .intern_derived(
+    let interned = author_fixture::table().intern_derived(
         symbols,
         ByteSlice::default(),
         NameText::from("model-symbol"),

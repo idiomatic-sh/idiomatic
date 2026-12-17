@@ -6,6 +6,7 @@ use crate::connection::errors::WalkError;
 use crate::walk::interface::{WalkFactoryServicePort, WalkProviderServicePort};
 use core::fmt::{Debug, Formatter, Result as FmtResult};
 use instrumentation::Instruments;
+use ryo_relations::cells::interface::CellsServicePort;
 use ryo_relations::terms::types::Symbol;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_tree::trees::interface::TreesServicePort;
@@ -19,8 +20,9 @@ pub struct OrdinaryRegistration<S, Trees>(
     pub Trees,
 );
 
-impl<W, I, D, S, Trees> Debug for NumberedWalk<W, I, D, S, Trees>
+impl<W, I, D, S, Trees, E> Debug for NumberedWalk<W, I, D, S, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
@@ -32,14 +34,15 @@ where
 }
 
 /// Per-worker reader opened from `NumberedWalk`, reusing scratch and per-file dictionaries.
-pub struct TypedWalkReader<'a, W, I, D, S: TokenWordsServicePort, Trees>
+pub struct TypedWalkReader<'a, W, I, D, S: TokenWordsServicePort, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,
 {
     /// Owning numbered walk sharing vocabulary, frozen base, and instruments.
-    pub(super) walk: &'a NumberedWalk<W, I, D, S, Trees>,
+    pub(super) walk: &'a NumberedWalk<W, I, D, S, Trees, E>,
     /// Reusable syntax columns, staging buffers and posting indexes.
     pub(super) tree: Trees::File,
     /// Per-reader parser or the reason this factory produced an incompatible worker.
@@ -58,8 +61,10 @@ where
     pub(super) notes: Bytes,
 }
 
-impl<W, I, D, S: TokenWordsServicePort, Trees> Debug for TypedWalkReader<'_, W, I, D, S, Trees>
+impl<W, I, D, S: TokenWordsServicePort, Trees, E> Debug
+    for TypedWalkReader<'_, W, I, D, S, Trees, E>
 where
+    E: CellsServicePort + Send + Sync + 'static,
     Trees: TreesServicePort,
     W: WalkFactoryServicePort<Worker: WalkProviderServicePort<Instruments = I>>,
     I: Instruments,

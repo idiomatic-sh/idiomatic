@@ -9,7 +9,7 @@ producer = "Handwritten request and independent expected answers from the langua
 "language.elements.first_token" = "src/author/concepts/element_reads/service.rs"
 
 [entry_clocks]
-"language.elements.first_token" = "ryo_language::author::concepts::element_reads::service::FirstTokenService.first_token_text"
+"language.elements.first_token" = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
 
 [operations]
 "language.elements.first_token" = 1
@@ -19,7 +19,7 @@ producer = "Handwritten request and independent expected answers from the langua
 
 [[points]]
 operation = "language.elements.first_token"
-point = "ryo_language::author::concepts::element_reads::service::FirstTokenService.first_token_text"
+point = "ryo_language::author::concepts::element_reads::service::ElementReadsService.first_token_text"
 calls = 1
 counts = {}
 

@@ -1,7 +1,9 @@
 //! Unit tests for `flow_table` recording, numbering, and per-file clearing.
 use super::fixtures;
-use crate::author::concepts::builders::interface::Builders as _;
-use crate::author::concepts::builders::service::BuildersService;
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author_fixture;
+use instrumentation::Off;
+
 use crate::author::concepts::element_reads::types::{Elements, TableBuilder};
 use crate::author::concepts::flow::types::{
     BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowMemberFact,
@@ -81,8 +83,11 @@ fn write_sample_graph(builder: &mut TableBuilder<'_>) -> [BlockNumber; 3] {
 #[test]
 fn blocks_are_numbered_from_zero_in_the_order_given() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let mut builder =
-        BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"x"[..]));
+    let mut builder = author_fixture::writer(Off).table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(&b"x"[..]),
+    );
     let numbers = write_sample_graph(&mut builder);
     let graph = fixtures::flow_of(&elements);
     assert_eq!(
@@ -114,12 +119,18 @@ fn blocks_are_numbered_from_zero_in_the_order_given() {
 fn the_next_file_sees_none_of_the_last_files_graph() {
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
     {
-        let mut builder =
-            BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"x"[..]));
+        let mut builder = author_fixture::writer(Off).table_builder(
+            &mut elements,
+            &mut symbols,
+            ByteSlice::from(&b"x"[..]),
+        );
         let _first: [BlockNumber; 3] = write_sample_graph(&mut builder);
     }
-    let mut next_builder =
-        BuildersService.table_builder(&mut elements, &mut symbols, ByteSlice::from(&b"y"[..]));
+    let mut next_builder = author_fixture::writer(Off).table_builder(
+        &mut elements,
+        &mut symbols,
+        ByteSlice::from(&b"y"[..]),
+    );
     let number = fixtures::add_flow_block(
         &mut next_builder,
         block(Flag::Lowered, Flag::Raised, Flag::Lowered),

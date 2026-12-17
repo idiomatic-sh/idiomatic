@@ -1,12 +1,10 @@
 //! Lazy expression-shape indexing.
 use super::interface::ShapeClassesServicePort;
-use crate::author::concepts::element_reads::interface::ElementReads;
+use crate::author::concepts::element_reads::interface::ElementReadsServicePort;
 use crate::author::concepts::keys::interface::KeysServicePort;
 use crate::author::concepts::shapes::types::{ShapeKey, ShapeStep};
 use ryo_table::table::types::Position;
 
-use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
-use crate::author::concepts::element_reads::service as element_reads;
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::keys::types::{InternedKey, KeyState, RetainedKeyIndex, ShapeWord};
 use crate::author::concepts::shapes::types::{
@@ -16,6 +14,7 @@ use crate::connection::concepts::points::types::{LanguageCount, LanguagePoint};
 use instrumentation::{CountAmount, CountName, Instruments, MeasurementCount, PointName};
 use ryo_table::table::types::Count;
 use ryo_tree::tree_read::types::Flags;
+use ryo_tree::tree_read::types::TreeImpact;
 /// Worker-bound shape classifier.
 pub(super) struct ShapeClassesService<I, K, R, B> {
     /// Caller-selected recorder.
@@ -31,7 +30,7 @@ impl<I, K, R, B> ShapeClassesService<I, K, R, B>
 where
     I: Instruments,
     K: KeysServicePort,
-    R: ElementReads,
+    R: ElementReadsServicePort,
     B: FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
 {
     pub(super) const fn new(instruments: I, keys: K, reads: R, build: B) -> Self {
@@ -52,14 +51,18 @@ where
         if index.0.borrow().state != KeyState::Fresh {
             return None;
         }
-        if element_reads::has_incomplete_syntax(elements) == SyntaxCompleteness::Incomplete {
+        if self
+            .reads
+            .diagnostics(elements)
+            .any(|d| d.metadata.impact != TreeImpact::Preserved)
+        {
             index.0.borrow_mut().state = KeyState::IncompleteSyntax;
             return None;
         }
         let end = match extent {
             ShapeExtent::Table => u32::from(self.reads.end_of(elements)),
             ShapeExtent::OwnTree => {
-                u32::try_from(usize::from(element_reads::real_count(elements))).unwrap_or(u32::MAX)
+                u32::try_from(self.reads.positions(elements).count()).unwrap_or(u32::MAX)
             }
         };
         let Ok(count) = usize::try_from(end) else {
@@ -143,7 +146,7 @@ impl<I, K, R, B> ShapeClassesServicePort for ShapeClassesService<I, K, R, B>
 where
     I: Instruments,
     K: KeysServicePort,
-    R: ElementReads,
+    R: ElementReadsServicePort,
     B: FnMut(Position, &mut ShapeKey<'_>) -> ShapeStep,
 {
     fn prepare_shapes<'a>(

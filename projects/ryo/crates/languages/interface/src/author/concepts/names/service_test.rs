@@ -1,5 +1,6 @@
 //! Unit tests for `NamesService`, exported places, and local spelling collision detection.
 use super::interface::NamesServicePort;
+use crate::author_fixture;
 use instrumentation::Off;
 
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
@@ -31,27 +32,16 @@ fn check_local_pair(
     across: &Symbols,
 ) -> SpellingCheck {
     let read_place = |name: Name| -> Option<&[u8]> {
-        let PlaceLookup::Found(place) = crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off,
-        )
-        .place_of(name, places, across) else {
+        let PlaceLookup::Found(place) = author_fixture::table().place_of(name, places, across)
+        else {
             return None;
         };
         let start = usize::try_from(u32::from(place.start)).ok()?;
         let end = usize::try_from(u32::from(place.end)).ok()?;
         let bytes = match place.origin {
-            Origin::Derived(worker) if worker == WorkerNumber::CROSS_FILE => <&[u8]>::from(
-                crate::author::concepts::names::factory::new(
-                    crate::author::concepts::symbol_table::factory::new(
-                        crate::author::service_test::terms::new(Off),
-                        Off,
-                    ),
-                    Off,
-                )
-                .derived_of(across)
-                .as_slice(),
-            ),
+            Origin::Derived(worker) if worker == WorkerNumber::CROSS_FILE => {
+                <&[u8]>::from(author_fixture::names().derived_of(across).as_slice())
+            }
             Origin::Derived(_) | Origin::Source => <&[u8]>::from(arena.as_slice()),
         };
         bytes.get(start..end)
@@ -67,24 +57,14 @@ fn check_local_pair(
 fn a_name_of_pieces_is_the_symbol_of_its_whole_text() {
     let kit = LeafLog::default();
     check(
-        &super::factory::new(
-            crate::author::concepts::symbol_table::factory::new(
-                crate::author::service_test::terms::new(Off),
-                Off,
-            ),
-            kit.clone(),
-        ),
+        &super::factory::new(author_fixture::table(), kit.clone()),
         &kit,
     );
 }
 fn check(names: &impl NamesServicePort, kit: &LeafLog) {
     let source = ByteSlice::from(&b"ab.cd"[..]);
     let mut symbols = Symbols::default();
-    let first = crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .intern_source(
+    let first = author_fixture::table().intern_source(
         &mut symbols,
         source,
         Offset::from(0_u32),
@@ -121,11 +101,7 @@ fn check(names: &impl NamesServicePort, kit: &LeafLog) {
     );
 
     assert_eq!(
-        crate::author::concepts::symbol_table::factory::new(
-            crate::author::service_test::terms::new(Off),
-            Off
-        )
-        .text_of(&symbols, source, made),
+        author_fixture::table().text_of(&symbols, source, made),
         SymbolText::Text(NameText::from("ab.cd")),
         "composed pieces form the whole text"
     );
@@ -141,21 +117,13 @@ fn check(names: &impl NamesServicePort, kit: &LeafLog) {
 fn a_name_leaves_its_file_as_a_place_or_a_copy() {
     let source = ByteSlice::from(&b"main"[..]);
     let mut symbols = Symbols::default();
-    let in_file = crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .intern_source(
+    let in_file = author_fixture::table().intern_source(
         &mut symbols,
         source,
         Offset::from(0_u32),
         Offset::from(4_u32),
     );
-    let made = crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .intern_derived(&mut symbols, source, NameText::from("made"));
+    let made = author_fixture::table().intern_derived(&mut symbols, source, NameText::from("made"));
     let mut arena = Bytes::default();
     let mut places = Vec::new();
     let in_file_name = symbol_table::name_of(
@@ -185,30 +153,12 @@ fn a_name_leaves_its_file_as_a_place_or_a_copy() {
         "arena copies only derived bytes"
     );
     assert_eq!(
-        <&[u8]>::from(
-            crate::author::concepts::names::factory::new(
-                crate::author::concepts::symbol_table::factory::new(
-                    crate::author::service_test::terms::new(Off),
-                    Off
-                ),
-                Off
-            )
-            .derived_of(&symbols)
-            .as_slice()
-        ),
+        <&[u8]>::from(author_fixture::names().derived_of(&symbols).as_slice()),
         b"made",
         "derived_of exposes the derived buffer"
     );
     assert!(
-        crate::author::concepts::names::factory::new(
-            crate::author::concepts::symbol_table::factory::new(
-                crate::author::service_test::terms::new(Off),
-                Off
-            ),
-            Off
-        )
-        .places_of(&symbols)
-        .is_empty(),
+        author_fixture::names().places_of(&symbols).is_empty(),
         "unused internal places log starts empty"
     );
 }
@@ -237,11 +187,11 @@ fn local_spelling_collision_cases_and_cross_place_resolution() {
         },
     ];
     let mut across = Symbols::default();
-    let derived_bee = crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .intern_derived(&mut across, ByteSlice::from(&[][..]), NameText::from("bee"));
+    let derived_bee = author_fixture::table().intern_derived(
+        &mut across,
+        ByteSlice::from(&[][..]),
+        NameText::from("bee"),
+    );
     let hash = TextHash::from(7_u64);
     let bee_one = Name {
         hash,

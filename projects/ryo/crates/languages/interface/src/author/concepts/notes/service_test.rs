@@ -3,6 +3,7 @@ use super::interface::NotesServicePort;
 use super::types::Noted;
 use crate::author::concepts::symbol_table::interface::SymbolTableServicePort as _;
 use crate::author::concepts::symbol_table::types::Symbols;
+use crate::author_fixture;
 use crate::author::types::NameNote;
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
@@ -30,11 +31,7 @@ fn check(service: &impl NotesServicePort) {
         NameNote::default(),
         "unnoted symbol past end reads default"
     );
-    crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .clear_symbols(&mut symbols);
+    author_fixture::table().clear_symbols(&mut symbols);
     assert_eq!(
         service.note_of(&symbols, Symbol::from(3_u32)),
         NameNote::default(),
@@ -56,11 +53,7 @@ fn a_noted_word_is_seen_until_the_names_are_cleared() {
         Noted::Words,
         "noting a word reports Noted::Words"
     );
-    crate::author::concepts::symbol_table::factory::new(
-        crate::author::service_test::terms::new(Off),
-        Off,
-    )
-    .clear_symbols(&mut symbols);
+    author_fixture::table().clear_symbols(&mut symbols);
     assert_eq!(
         super::factory::new(Off).has_noted_words(&symbols),
         Noted::Nothing,

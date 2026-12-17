@@ -1,4 +1,5 @@
 //! Replay and synthetic growth workloads for `project`.
+use crate::author_fixture;
 use crate::language_capture::{FixtureManifest, LanguageFixture};
 use crate::linked_fake::{BenchProject, MANIFEST_NAMES, ProjectRowCounter, WorkspaceMembersReader};
 use crate::project_requests::OwnedRequest;
@@ -523,7 +524,7 @@ impl EntryInput {
             project:BenchProject{manifests:fixture.manifests},
             dictionaries: dictionaries.clone(),
             instruments:kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(ryo_language::author::concepts::symbol_table::factory::new(crate::fixture_terms::new(Off),Off),Off),crate::fixture_trees::new(kit.clone())),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = LanguagePortService::new(Languages(vec![connection]), kit);
@@ -575,7 +576,7 @@ impl ReplayCase<RecordingKit> for DeliveryReplay {
             project:crate::connection_fake::ConnProject,
             dictionaries: dictionaries.clone(),
             instruments:kit.clone(),
-            register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(ryo_language::author::concepts::symbol_table::factory::new(crate::fixture_terms::new(Off),Off),Off),crate::fixture_trees::new(kit.clone())),
+            register: &mut ryo_language::OrdinaryRegistration(ryo_language::author::concepts::token_words::factory::new(author_fixture::table(),Off),crate::fixture_trees::new(kit.clone())),
         )
         .map_err(|error| ReplayError::new(error.to_string()))?;
         let port = LanguagePortService::new(Languages(vec![connection]), kit);

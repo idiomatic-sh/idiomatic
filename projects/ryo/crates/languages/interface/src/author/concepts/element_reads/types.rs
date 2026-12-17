@@ -45,7 +45,7 @@ impl Iterator for Children<'_> {
         let Ok(slot) = usize::try_from(u32::from(child)) else {
             return None;
         };
-        let size = *self.elements.inner().size.values.get(slot)?;
+        let size = *self.elements.as_ref().size.values.get(slot)?;
         let step = u32::from(size).checked_add(1_u32);
         match step.and_then(|delta| u32::from(child).checked_add(delta)) {
             Some(following) => self.next = Position::from(following),

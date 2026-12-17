@@ -1,8 +1,9 @@
 //! Unit tests for `DecodedService`: decoded tokens, binary64 spellings, and exactness checks.
 use super::interface::DecodedServicePort;
 use super::types::{DecodedText, FloatBits, FloatBuffer};
-use crate::author::concepts::builders::interface::Builders as _;
-use crate::author::concepts::builders::service::BuildersService;
+use crate::author::concepts::builders::interface::BuildersServicePort as _;
+use crate::author_fixture;
+
 use crate::author::concepts::element_reads::types::Elements;
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::service_test::completion::fixtures::LeafLog;
@@ -79,26 +80,30 @@ fn check(service: &impl DecodedServicePort) {
         Flag::Raised
     );
     let (mut elements, mut symbols) = (Elements::default(), Symbols::default());
-    let mut builder = BuildersService.table_builder(
+    let mut builder = author_fixture::writer(Off).table_builder(
         &mut elements,
         &mut symbols,
         ByteSlice::from(b"\"\\u{41}\"fn".as_slice()),
     );
-    BuildersService.enter_node(&mut builder, KindBits::from(1_u16), Offset::from(0_u32));
-    BuildersService.decoded_token(
+    author_fixture::writer(Off).enter_node(
+        &mut builder,
+        KindBits::from(1_u16),
+        Offset::from(0_u32),
+    );
+    author_fixture::writer(Off).decoded_token(
         &mut builder,
         KindBits::from(2_u16),
         Offset::from(0_u32),
         Offset::from(8_u32),
         NameText::from("A"),
     );
-    BuildersService.token(
+    author_fixture::writer(Off).token(
         &mut builder,
         KindBits::from(3_u16),
         Offset::from(8_u32),
         Offset::from(10_u32),
     );
-    BuildersService.leave_node(&mut builder, Offset::from(10_u32));
+    author_fixture::writer(Off).leave_node(&mut builder, Offset::from(10_u32));
 
     assert_eq!(
         service.property_at(&elements, Position::from(1_u32), PropertyId::default()),
@@ -120,7 +125,7 @@ fn check(service: &impl DecodedServicePort) {
         "node without property has no decoded text"
     );
     if let Some(byte) = elements
-        .inner_mut()
+        .as_mut()
         .engine
         .decoded_text
         .as_mut_vec()
