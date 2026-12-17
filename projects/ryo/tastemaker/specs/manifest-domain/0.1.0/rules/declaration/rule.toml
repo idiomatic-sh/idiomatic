@@ -47,7 +47,7 @@ let import-sites = select id from declarations where kind="use";
 let unsafe-tokens = select id from tree where text="*" or text="pub" or text="factory";
 let invalid-imports = axis(from=import-sites,relation="syntax-child",direction=descendant,domain=unsafe-tokens);
 let redirects-or-exports = select t.file as file from invalid-imports as i join tree as t on i.id=t.id;
-let executable = select id from tree where glob_any(text,"{factory,fn,impl,trait,struct,mod,static,use,macro_rules}");
+let executable = select id from tree where glob_any(text,"{factory,Factory,fn,impl,trait,struct,mod,static,const,type,enum,extern,use,macro_rules}");
 let nested = axis(from=macros,relation="syntax-child",direction=descendant,domain=executable);
 let unexpected = select t.file as file from nested as n join tree as t on n.id=t.id;
 let invalid = union(left=redirects-or-exports,right=unexpected);
@@ -141,4 +141,10 @@ then.findings = [{ path = "files/item.rs" }]
 id = "nested"
 scenario = "Reject nested inside the type-level route."
 given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| { fn hidden() {} } }"
+then.findings = [{ path = "files/item.rs" }]
+
+[[scenarios]]
+id = "embedded-constant"
+scenario = "A marker cannot introduce a second item inside the reader body."
+given.files."files/item.rs" = "pub(crate) struct FilesItem; ryo_language::reads! { FilesItem => Files, manifests(Linked) |i, s| { const X: Type = dep::make(); } }"
 then.findings = [{ path = "files/item.rs" }]
