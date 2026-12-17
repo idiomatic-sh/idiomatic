@@ -1,5 +1,4 @@
 //! walk_missing_capabilities: the compiler rejects this.
-use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use instrumentation::Off;
 use ryo_language::author::types::{SourcePath, SyntaxCompleteness};
 use ryo_language::connection::concepts::file_visit::interface::ParsedVisitServicePort;
@@ -18,6 +17,7 @@ use ryo_language::connection::types::{
 };
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::terms::types::{AbsenceCause, UnknownName};
@@ -38,7 +38,7 @@ impl Fillers for MissingCapabilities {
 
     ryo_relations::each_relation!(ryo_language::no_fillers);
 
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -49,18 +49,18 @@ impl Fillers for MissingCapabilities {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
 
-    fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
 
@@ -127,7 +127,12 @@ impl WalkProviderServicePort for MissingCapabilities {
 }
 
 impl<Tree: TreeRead, V: ParsedVisitServicePort<MissingCapabilities>> WalkServicePort
-    for WalkUseCaseImpl<(&MissingCapabilities, &mut Tree, &mut EmptyScratchReader, &mut V)>
+    for WalkUseCaseImpl<(
+        &MissingCapabilities,
+        &mut Tree,
+        &mut EmptyScratchReader,
+        &mut V,
+    )>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)

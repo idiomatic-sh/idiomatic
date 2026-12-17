@@ -119,6 +119,8 @@ pub(crate) enum KeyState {
     /// Freshly cleared; keys have not been built for this file yet.
     #[default]
     Fresh,
+    /// A pass has started and has not yet committed every classification.
+    Building,
     /// Complete index covering every eligible occurrence.
     Complete,
     /// Syntax diagnostics prevented building shape classes.

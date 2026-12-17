@@ -6,7 +6,7 @@ use ryo_relations::{
     cells::types::{NamePlace, TextHash},
     terms::types::Symbol,
 };
-use ryo_table::table::types::{NameText, Offset};
+use ryo_table::table::types::{Count, NameText, Offset};
 
 /// Outcome of resolving a cross-file or per-file `Name` to its stored `NamePlace`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +106,8 @@ pub(crate) struct SymbolsEngine {
     pub storage: Vec<SymbolStorage>,
     /// Owned byte arena for derived symbol spellings.
     pub derived: Bytes,
+    /// Bytes before this boundary already belong to published symbols.
+    pub committed: Count,
     /// Per-file notes attached to symbols or listed as words.
     pub notes: Notes,
     /// Cached symbols indexed by language kind number; `NO_SYMBOL` until populated.

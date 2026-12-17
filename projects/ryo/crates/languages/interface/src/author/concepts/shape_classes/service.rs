@@ -82,7 +82,7 @@ where
         match held.state {
             KeyState::Complete => PreparedShapes::Ready(ShapeClasses(held)),
             KeyState::IncompleteSyntax => PreparedShapes::IncompleteSyntax,
-            KeyState::Fresh | KeyState::Partial => PreparedShapes::Partial,
+            KeyState::Fresh | KeyState::Building | KeyState::Partial => PreparedShapes::Partial,
         }
     }
 }
@@ -113,6 +113,7 @@ where
                         held.state = KeyState::Partial;
                         return;
                     }
+                    held.state = KeyState::Building;
                     held.classes.resize(count, None);
                     let token_bit = u16::from(Flags::TOKEN);
                     for raw in (0_usize..count).rev() {
@@ -145,7 +146,10 @@ where
                             (ShapeStep::Built, KeyGrowth::Whole) => {
                                 match self.keys.intern_key(held, at) {
                                     InternedKey::Representative(class) => Some(class),
-                                    InternedKey::Refused => None,
+                                    InternedKey::Refused => {
+                                        held.state = KeyState::Partial;
+                                        None
+                                    }
                                 }
                             }
                         };
@@ -153,7 +157,7 @@ where
                             *slot = class;
                         }
                     }
-                    if held.state == KeyState::Fresh {
+                    if held.state == KeyState::Building {
                         held.state = KeyState::Complete;
                     }
                 })();

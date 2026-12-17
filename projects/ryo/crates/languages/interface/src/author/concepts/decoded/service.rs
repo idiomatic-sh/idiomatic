@@ -41,12 +41,6 @@ impl FloatBits {
     }
 }
 
-impl AsMut<FloatTextSlice> for FloatBuffer {
-    fn as_mut(&mut self) -> &mut FloatTextSlice {
-        &mut self.0
-    }
-}
-
 /// Shared property reader and binary64 decoder with the worker's recorder.
 #[derive(Clone, Debug)]
 pub(super) struct DecodedService<I: Instruments> {
@@ -122,7 +116,7 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
 /// Write the canonical decimal spelling directly into caller-owned storage.
 fn spell(bits: FloatBits, buffer: &mut FloatBuffer) -> NameText<'_> {
     let value = f64::from_bits(u64::from(bits));
-    let storage: &mut FloatTextSlice = buffer.as_mut();
+    let storage: &mut FloatTextSlice = &mut buffer.0;
     let mut written = {
         let mut rest: &mut [u8] = storage;
         if write!(rest, "{value}").is_err() {
@@ -189,7 +183,7 @@ fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         return Flag::Lowered;
     }
     let mut buffer = FloatBuffer::default();
-    let storage: &mut FloatTextSlice = buffer.as_mut();
+    let storage: &mut FloatTextSlice = &mut buffer.0;
     let printed_len = {
         let mut rest: &mut [u8] = storage;
         if write!(rest, "{value:.0$e}", significant - 1_usize).is_err() {

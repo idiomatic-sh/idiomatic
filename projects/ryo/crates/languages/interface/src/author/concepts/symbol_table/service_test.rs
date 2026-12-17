@@ -70,7 +70,10 @@ fn a_name_made_after_the_files_were_read_keeps_its_text_where_it_was_made() {
     let start = usize::try_from(u32::from(place.start)).unwrap_or(usize::MAX);
     let end = usize::try_from(u32::from(place.end)).unwrap_or(usize::MAX);
     assert_eq!(
-        author_fixture::names().derived_of(&symbols).as_ref().get(start..end),
+        author_fixture::names()
+            .derived_of(&symbols)
+            .as_ref()
+            .get(start..end),
         Some(b"crates/x".as_slice()),
         "cross-file derived slice should match the original text"
     );
@@ -101,7 +104,10 @@ fn the_same_text_twice_is_one_symbol_and_nothing_is_copied() {
         "only one symbol should be allocated"
     );
     assert!(
-        author_fixture::names().derived_of(&symbols).as_ref().is_empty(),
+        author_fixture::names()
+            .derived_of(&symbols)
+            .as_ref()
+            .is_empty(),
         "source-interned names should not copy into derived bytes"
     );
     assert_eq!(
@@ -349,7 +355,8 @@ fn lookup_of_term_text_returns_only_the_file_symbol() {
     let mut symbols = Symbols::default();
     let dynamic =
         author_fixture::table().intern_derived(&mut symbols, empty, NameText::from("class"));
-    let closed = crate::author::types_test::fixture_terms::new(Off).term_symbol(DeclarationKind::Class);
+    let closed =
+        crate::author::types_test::fixture_terms::new(Off).term_symbol(DeclarationKind::Class);
     let before_names = author_fixture::names().name_count(&symbols);
     let found = service::lookup_with_hash(
         symbols.as_ref(),
@@ -420,4 +427,39 @@ pub(crate) fn name_of(
 /// Resolve a retained spelling's hash for a completed syntax element.
 pub(crate) fn hash_of_symbol(engine: &SymbolsEngine, symbol: Symbol) -> Option<TextHash> {
     service::hash_of_symbol(engine, symbol)
+}
+
+#[test]
+fn commit_rejects_stale_and_inverted_offsets_without_changing_existing_symbols() {
+    let table = author_fixture::table();
+    let mut symbols = Symbols::default();
+    let source = ByteSlice::from(&[][..]);
+    assert_eq!(
+        table.commit_name(&mut symbols, source, Count::from(1_usize)),
+        Symbol::NO_SYMBOL
+    );
+    let first = table.intern_derived(&mut symbols, source, NameText::from("foo"));
+    for start in [0_usize, 1, 4] {
+        assert_eq!(
+            table.commit_name(&mut symbols, source, Count::from(start)),
+            Symbol::NO_SYMBOL
+        );
+    }
+    let second = table.intern_derived(&mut symbols, source, NameText::from("bar"));
+    assert_ne!(first, second);
+    assert_eq!(
+        table.text_of(&symbols, source, first),
+        SymbolText::Text(NameText::from("foo"))
+    );
+    assert_eq!(
+        author_fixture::names().derived_of(&symbols).as_ref(),
+        b"foobar"
+    );
+    table.clear_symbols(&mut symbols);
+    author_fixture::names().push_text(&mut symbols, NameText::from("ok"));
+    let fresh = table.commit_name(&mut symbols, source, Count::from(0_usize));
+    assert_eq!(
+        table.text_of(&symbols, source, fresh),
+        SymbolText::Text(NameText::from("ok"))
+    );
 }

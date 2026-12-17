@@ -1,5 +1,4 @@
 //! every_filled_relation_answered: the compiler accepts this.
-use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use instrumentation::Off;
 use ryo_language::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
 use ryo_language::author::types::{
@@ -24,11 +23,12 @@ use ryo_language::connection::types::{
     Coverage, FileCompleteness, FileRelation, Fill, FillCompleteness, ProjectUse, Recognition,
     WalkRequest,
 };
-use ryo_language::project::interface::ProjectUseCase;
-use ryo_language::project::concepts::provider::types::NoPerFileReader;
-use ryo_language::project::concepts::provider::interface::{PerFileHandle, };
 use ryo_language::project::concepts::project_entry::interface::ProjectEntrySource;
-use ryo_language::project::service::absent;
+use ryo_language::project::concepts::provider::interface::PerFileHandle;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::types::NoPerFileReader;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
+
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort;
 use ryo_operators::prepare::types::Demand;
@@ -63,8 +63,8 @@ macro_rules! no_manifests {
         engine { $( $engine:tt )* }
     ) => {
         $(
-            fn $module<Worker>(&self) -> Support<ManifestReader<ryo_language::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
-                absent(AbsenceCause::NoManifests)
+            fn $module<Worker>(&self) -> Support<ManifestReader<ryo_relations::catalog::schema::$variant, Self::Derived, Worker>> where Worker: instrumentation::Instruments {
+                Support::from(AbsenceCause::NoManifests)
             }
         )*
     };
@@ -97,18 +97,18 @@ impl Fillers for CompleteLanguage {
         demand: &Demand,
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
+        let item = FunctionItem {
+            instruments: self.instruments().clone(),
+        };
         FillDispatch::filled(
-            &FunctionItem {
-                instruments: self.instruments().clone(),
-            },
+            &mut ryo_language::fills!(@bind &item,rows),
             file,
             words,
             demand,
-            rows,
         )
     }
 
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -123,18 +123,18 @@ impl Fillers for CompleteLanguage {
         }
     }
 
-    fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
 
@@ -205,7 +205,12 @@ impl WalkProviderServicePort for CompleteLanguage {
 }
 
 impl<Tree: TreeRead, V: ParsedVisitServicePort<CompleteLanguage>> WalkServicePort
-    for WalkUseCaseImpl<(&CompleteLanguage, &mut Tree, &mut EmptyScratchReader, &mut V)>
+    for WalkUseCaseImpl<(
+        &CompleteLanguage,
+        &mut Tree,
+        &mut EmptyScratchReader,
+        &mut V,
+    )>
 {
     fn walk(&mut self, _: WalkRequest<'_>) -> Result<(), WalkError> {
         Err(WalkError::Unsupported)
@@ -218,7 +223,7 @@ impl ProjectUseCase for CompleteLanguage {
     type PerFile = NoPerFileReader;
 
     fn receipt<'a>(&'a self, observed: &'a ObservedEntries) -> &'a [EntryObservation] {
-        observed.as_slice()
+        observed.as_ref()
     }
 
     fn per_file(&self) -> PerFileHandle<'_, Self::PerFile> {

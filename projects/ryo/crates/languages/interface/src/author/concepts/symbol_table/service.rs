@@ -82,8 +82,13 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
             || {
                 let start_index = usize::from(start);
                 let engine = symbols.as_mut();
-                let text =
-                    ByteSlice::from(engine.derived.as_ref().get(start_index..).unwrap_or(&[]));
+                if start_index < usize::from(engine.committed) {
+                    return Symbol::NO_SYMBOL;
+                }
+                let Some(bytes) = engine.derived.as_ref().get(start_index..) else {
+                    return Symbol::NO_SYMBOL;
+                };
+                let text = ByteSlice::from(bytes);
                 let hash = hash_of(text);
                 let found = {
                     let known: &SymbolsEngine = engine;
@@ -114,6 +119,7 @@ impl<T: TermsServicePort, I: Instruments> SymbolTableServicePort for SymbolTable
         let trigger_sparse = Count::from(TRIGGER_SPARSE_SYMBOLS);
         let retain_sparse = Count::from(RETAIN_SPARSE_SYMBOLS);
         let engine = symbols.as_mut();
+        engine.committed = Count::from(0_usize);
         clear_and_shrink_vec(&mut engine.start, trigger_syms, retain_syms);
         clear_and_shrink_vec(&mut engine.end, trigger_syms, retain_syms);
         clear_and_shrink_vec(&mut engine.hash, trigger_syms, retain_syms);
@@ -321,6 +327,9 @@ fn insert_name(
     storage: SymbolStorage,
 ) -> Symbol {
     let symbol = Symbol::from(u32::try_from(engine.start.len()).unwrap_or(u32::MAX));
+    if storage == SymbolStorage::Derived {
+        engine.committed = Count::from(engine.derived.as_ref().len());
+    }
     engine.storage.push(storage);
     engine.start.push(place.start);
     engine.end.push(place.end);

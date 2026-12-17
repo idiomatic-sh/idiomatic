@@ -20,6 +20,7 @@ pub trait SymbolTableServicePort {
         end: Offset,
     ) -> Symbol;
     /// Commit the staged suffix or discard it when a symbol already exists.
+    /// Returns `Symbol::NO_SYMBOL` if the offset overlaps a published name or exceeds storage.
     fn commit_name(&self, symbols: &mut Symbols, source: ByteSlice<'_>, start: Count) -> Symbol;
 
     /// Empties the symbol table while retaining allocations for the next file.
