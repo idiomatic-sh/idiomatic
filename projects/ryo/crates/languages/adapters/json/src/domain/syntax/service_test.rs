@@ -134,7 +134,7 @@ fn check(service: &impl SyntaxServicePort) {
     let point = PointProbe::new(name);
     let reader = super::factory::new(
         point.worker().at_point(name),
-        ryo_provider_fixtures::cells(QuietKit),
+        ryo_provider_fixtures::cells(point.worker().at_point(name)),
         FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker().at_point(name))).clone(),
     );
     let actual = point
@@ -177,7 +177,7 @@ fn succeeds() {
             .verify_once(|| {
                 check(&super::factory::new(
                     point.worker().at_point(name),
-                    ryo_provider_fixtures::cells(QuietKit),
+                    ryo_provider_fixtures::cells(point.worker().at_point(name)),
                     FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker().at_point(name)))
                         .clone(),
                 ));

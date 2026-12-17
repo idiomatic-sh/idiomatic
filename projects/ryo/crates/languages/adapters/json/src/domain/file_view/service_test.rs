@@ -242,7 +242,7 @@ fn measured_open() {
                     ryo_provider_fixtures::dictionaries(point.worker()),
                     crate::domain::syntax::factory::new(
                         point.worker(),
-                        ryo_provider_fixtures::cells(QuietKit),
+                        ryo_provider_fixtures::cells(point.worker()),
                         FileTrees::lookup(&ryo_provider_fixtures::trees(point.worker())).clone(),
                     ),
                 ),

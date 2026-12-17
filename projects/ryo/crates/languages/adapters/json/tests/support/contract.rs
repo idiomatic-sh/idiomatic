@@ -5,7 +5,7 @@ use super::wiring;
 use ryo_language::ByteSpan;
 use ryo_language::CellKind;
 use ryo_language::CellWord;
-use ryo_language::CellsServicePort as _;
+use ryo_language::CellsServicePort;
 use ryo_language::ColumnNumber;
 use ryo_language::ColumnSet;
 use ryo_language::Demand;
@@ -25,7 +25,7 @@ use ryo_language::OutcomeName;
 use ryo_language::PointName;
 use ryo_language::Position;
 use ryo_language::Symbol;
-use ryo_language::TermsServicePort as _;
+use ryo_language::TermsServicePort;
 use ryo_language::TextBytes;
 use ryo_language::TextCarriage;
 use ryo_language::TextId;
@@ -386,7 +386,11 @@ pub(crate) fn offset_to_point(bytes: &[u8], offset: Offset) -> Point {
 }
 
 /// Borrowed context for decoding encoded `CellWord` values.
-struct DecodeContext<'a> {
+struct DecodeContext<'a, C, T> {
+    /// Quiet decoder so oracle work is kept outside the provider's measurements.
+    cells: C,
+    /// Terms for resolving reserved symbols in the expected vocabulary.
+    terms: T,
     /// Frozen dictionary snapshot for per-file symbols.
     lookup: &'a Dictionary,
     /// Source bytes for span decoding.
@@ -398,11 +402,13 @@ struct DecodeContext<'a> {
 }
 
 /// Decodes one `CellWord` of `kind` using `context`.
-fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> Cell {
-    match ryo_provider_fixtures::cells(QuietKit).decode(kind, word) {
-        Value::Node(node_id) => Cell::Node(u32::from(
-            ryo_provider_fixtures::cells(QuietKit).node_position(node_id),
-        )),
+fn decode_word(
+    kind: CellKind,
+    word: CellWord,
+    context: &DecodeContext<'_, impl CellsServicePort, impl TermsServicePort>,
+) -> Cell {
+    match context.cells.decode(kind, word) {
+        Value::Node(node_id) => Cell::Node(u32::from(context.cells.node_position(node_id))),
         Value::Symbol(symbol) => decode_symbol(symbol, context),
         Value::Name(_) => Cell::Name(String::new()),
         Value::File(file_id) => {
@@ -428,18 +434,22 @@ fn decode_word(kind: CellKind, word: CellWord, context: &DecodeContext<'_>) -> C
 }
 
 /// Decodes a `Symbol` into `Cell::Name` or `Cell::Unknown`.
-fn decode_symbol(symbol: Symbol, context: &DecodeContext<'_>) -> Cell {
+fn decode_symbol(
+    symbol: Symbol,
+    context: &DecodeContext<'_, impl CellsServicePort, impl TermsServicePort>,
+) -> Cell {
     if symbol == Symbol::NO_SYMBOL {
         return Cell::Name(String::new());
     }
-    if let Some(term) = ryo_provider_fixtures::terms(QuietKit)
+    if let Some(term) = context
+        .terms
         .declared_terms()
         .find(|each| each.symbol == symbol)
     {
         return Cell::Name(<&str>::from(term.text).to_owned());
     }
     for unknown in context.unknowns {
-        if ryo_provider_fixtures::terms(QuietKit).unknown_symbol(unknown.reason) == symbol {
+        if context.terms.unknown_symbol(unknown.reason) == symbol {
             return Cell::Unknown(<&str>::from(unknown.text).to_owned());
         }
     }
@@ -460,6 +470,8 @@ pub(crate) fn decode_columns(
     unknowns: &[UnknownName],
 ) -> Vec<Vec<Cell>> {
     let context = DecodeContext {
+        cells: ryo_provider_fixtures::cells(QuietKit),
+        terms: ryo_provider_fixtures::terms(QuietKit),
         lookup,
         bytes: text,
         shown,

@@ -41,7 +41,7 @@ use ryo_language::TextBytes;
 use ryo_language::TextId;
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::TreesServicePort as FileTrees;
-use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort as DiagnosticRows;
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use ryo_language::author::types::SourcePath;
 use ryo_language::connection::types::WalkRequest;
 use std::path::{Path, PathBuf};
@@ -264,7 +264,7 @@ fn reports(text: &str, dialect: Dialect) -> String {
         &FrozenDictionary::default(),
     );
     let mut kept = Kept(Vec::new());
-    for row in DiagnosticRows::write_diagnostics(
+    for row in DiagnosticsServicePort::write_diagnostics(
         &ryo_language::author::concepts::diagnostics::factory::new(
             QuietKit,
             ryo_provider_fixtures::dictionaries(QuietKit),
@@ -389,7 +389,7 @@ fn check_source_reader() {
         ryo_provider_fixtures::dictionaries(parser.clone()),
         crate::domain::syntax::factory::new(
             parser.clone(),
-            ryo_provider_fixtures::cells(QuietKit),
+            ryo_provider_fixtures::cells(parser.clone()),
             FileTrees::lookup(&ryo_provider_fixtures::trees(parser.clone())).clone(),
         ),
     );
@@ -520,11 +520,11 @@ fn check_recording_view() {
         ryo_provider_fixtures::dictionaries(kit),
         crate::domain::syntax::factory::new(
             kit,
-            ryo_provider_fixtures::cells(QuietKit),
+            ryo_provider_fixtures::cells(kit),
             FileTrees::lookup(&ryo_provider_fixtures::trees(kit)).clone(),
         ),
     );
-    let plain = super::factory::new(kit, view.clone(), wiring::source(QuietKit));
+    let plain = super::factory::new(kit, view.clone(), wiring::source(kit));
     let expected = fixtures::escaped_value();
     assert_eq!(
         crate::outbound::syntax::fixtures::contract::elements_of(
@@ -542,7 +542,7 @@ fn check_recording_view() {
             inner: view,
             records: Arc::clone(&records),
         },
-        wiring::source(QuietKit),
+        wiring::source(kit),
     );
     assert_eq!(
         crate::outbound::syntax::fixtures::contract::elements_of(

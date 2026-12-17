@@ -10,7 +10,7 @@ pub(crate) fn table(kit: impl Instruments) -> impl SymbolTableServicePort + Clon
     symbol_table::factory::new(ryo_provider_fixtures::terms(kit.clone()), kit)
 }
 
-/// Use the provider's own token stream when reading source text.
+/// Read the valid UTF-8 prefix. The JSON writer emits gaps directly from parser ranges.
 pub(crate) fn source(kit: impl Instruments) -> impl SourceTreesServicePort + Send + Sync {
     let builders = builders::factory::new(
         kit.clone(),

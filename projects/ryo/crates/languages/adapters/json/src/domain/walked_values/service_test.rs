@@ -349,7 +349,7 @@ fn measured_places() {
         ryo_provider_fixtures::dictionaries(point.storage()),
         crate::domain::syntax::factory::new(
             point.storage(),
-            ryo_provider_fixtures::cells(QuietKit),
+            ryo_provider_fixtures::cells(point.storage()),
             FileTrees::lookup(&ryo_provider_fixtures::trees(point.storage())).clone(),
         ),
     );

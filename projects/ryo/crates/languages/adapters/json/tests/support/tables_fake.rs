@@ -15,10 +15,7 @@ use ryo_language::connection::concepts::{
     },
     walk_engine::interface::NumberedReaderServicePort,
 };
-use ryo_language::connection::{
-    errors::WalkError,
-    types::{FactAnswer, VisitRequest},
-};
+use ryo_language::connection::types::{FactAnswer, VisitRequest};
 
 /// Columnar sink implementing `TableFill` with buffer reuse across files.
 #[derive(Debug, Default)]
@@ -92,13 +89,17 @@ pub(super) fn check_file<R>(
     request: VisitRequest<'_>,
     symbols: &mut Symbols,
     check: impl CheckFile,
-) -> Result<(), WalkError>
+) -> Result<(), String>
 where
     R: NumberedReaderServicePort,
 {
     let mut consumer = Check(Some(check));
-    R::Session::from((reader, &mut consumer)).visit(request, symbols)?;
-    assert!(consumer.0.is_none(), "visit must deliver one file");
+    R::Session::from((reader, &mut consumer))
+        .visit(request, symbols)
+        .map_err(|err| format!("{err:?}"))?;
+    if consumer.0.is_some() {
+        return Err("visit did not deliver a file".to_owned());
+    }
     Ok(())
 }
 /// Exercise the selected catalog writer against the fixture sink.

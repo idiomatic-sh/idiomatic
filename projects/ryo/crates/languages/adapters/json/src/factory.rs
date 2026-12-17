@@ -12,7 +12,7 @@ use ryo_language::Instruments;
 use ryo_language::InternServicePort as Dictionaries;
 use ryo_language::TreeLookupServicePort as TreeLookup;
 use ryo_language::author::concepts::decoded::interface::DecodedServicePort as DecodedPort;
-use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort as DiagnosticRows;
+use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
 use ryo_language::author::concepts::source_trees::interface::SourceTreesServicePort as Trees;
@@ -43,7 +43,7 @@ where
     Cells: CellsPort + Clone + Send + Sync + 'static,
     Text: Trees + Send + Sync + 'static,
     Decoded: DecodedPort + Clone + Send + Sync + 'static,
-    Diagnostics: DiagnosticRows + Send + Sync + 'static,
+    Diagnostics: DiagnosticsServicePort + Send + Sync + 'static,
 {
     let selected = ryo_language::walk::concepts::bound_walk::factory::new(
         instruments.clone(),
@@ -66,7 +66,7 @@ where
 /// Bind every reader to the worker's measuring kit.
 pub(crate) fn build_readers<I>(
     instruments: I,
-    diagnostics: impl DiagnosticRows + Send + Sync + 'static,
+    diagnostics: impl DiagnosticsServicePort + Send + Sync + 'static,
     view: impl FileViewServicePort<Instruments = I>,
     values: impl WalkedValuesServicePort<I>,
 ) -> impl RelationReadersServicePort<I>
@@ -143,6 +143,7 @@ pub fn new<
 ) -> Result<
     LanguageConnection<
         impl NumberedServicePort
+        + 'static
         + use<
             I,
             F,
@@ -161,6 +162,7 @@ pub fn new<
             Description,
         >,
         impl LinkedServicePort
+        + 'static
         + use<
             I,
             F,
@@ -200,7 +202,7 @@ where
     Cells: CellsPort + Clone + Send + Sync + 'static,
     Text: Trees + Send + Sync + 'static,
     Decoded: DecodedPort + Clone + Send + Sync + 'static,
-    Diagnostics: DiagnosticRows + Send + Sync + 'static,
+    Diagnostics: DiagnosticsServicePort + Send + Sync + 'static,
     R: RegistrarServicePort,
 {
     let project_inputs = dependencies.project();

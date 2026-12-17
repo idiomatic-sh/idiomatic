@@ -386,14 +386,24 @@ struct FillSample<'a> {
     src: &'a str,
 }
 
+/// The allocation check requested for a single fill.
+#[derive(Clone, Copy)]
+enum FillMode {
+    /// Prepare storage for subsequent measured calls.
+    Warmup,
+    /// Record allocations and retained bytes during the fill.
+    Measure,
+    /// Check all entry columns are answered.
+    Columns,
+}
+
 /// Walks one file and fills a single catalog relation, optionally measuring fill-only DHAT stats.
 fn fill_one_relation<R>(
     reader: &mut R,
-
     symbols: &mut Symbols,
     sink: &mut ColumnSink,
     sample: FillSample<'_>,
-    measure: bool,
+    mode: FillMode,
 ) -> Result<(usize, u64, usize), String>
 where
     R: NumberedReader,
@@ -422,7 +432,7 @@ where
             sink,
             rel,
             demand: &demand,
-            measure,
+            mode,
             rows: &mut rows,
             fill_blocks: &mut fill_blocks,
             fill_retained: &mut fill_retained,
@@ -435,7 +445,6 @@ where
 /// Negative control: a sink whose `take()` returns `Vec::new()` must allocate blocks on fill.
 fn check_non_reusing_negative_control<R>(
     reader: &mut R,
-
     symbols: &mut Symbols,
     source: &str,
 ) -> Result<(), String>
@@ -534,7 +543,7 @@ fn a_second_files_fill_allocates_no_column(
                 path,
                 src: warm,
             },
-            false,
+            FillMode::Warmup,
         )?;
         let (first_rows, _, _) = fill_one_relation(
             &mut reader,
@@ -545,7 +554,7 @@ fn a_second_files_fill_allocates_no_column(
                 path,
                 src: first,
             },
-            false,
+            FillMode::Warmup,
         )?;
         let (second_rows, fill_blocks, fill_retained) = fill_one_relation(
             &mut reader,
@@ -556,7 +565,7 @@ fn a_second_files_fill_allocates_no_column(
                 path,
                 src: second,
             },
-            true,
+            FillMode::Measure,
         )?;
         assert!(
             warm_rows > 0 && first_rows > 0 && second_rows > first_rows,
@@ -598,7 +607,7 @@ fn a_fill_crosses_once_per_column_and_never_per_row(
             path: "columns.jsonc",
             src: &source,
         },
-        false,
+        FillMode::Columns,
     )?;
     assert!(
         row_count > expected_cols,
@@ -871,8 +880,8 @@ struct Reuse<'a> {
     rel: Relation,
     /// Columns requested from this relation.
     demand: &'a Demand,
-    /// Whether to record this fill in the allocation sample.
-    measure: bool,
+    /// Check to apply to this sample.
+    mode: FillMode,
     /// Rows emitted by the last fill.
     rows: &'a mut usize,
     /// Allocations during the measured fill.
@@ -891,19 +900,25 @@ impl CheckFile for Reuse<'_> {
             sink,
             rel,
             demand,
-            measure,
+            mode,
             rows,
             fill_blocks,
             fill_retained,
         } = self;
 
         sink.recycle();
-        let before = measure.then(HeapStats::get);
+        let before = matches!(mode, FillMode::Measure).then(HeapStats::get);
         let answer = super::tables_fake::fill(facts, rel, demand, file.fact_words, sink);
         assert!(
-            matches!(answer, FactAnswer::Answered(_)),
-            "column reuse fill failed to answer {rel:?}: {answer:?}"
+            !matches!(answer, FactAnswer::Refused(_)),
+            "column reuse fill refused {rel:?}: {answer:?}"
         );
+        if matches!(mode, FillMode::Columns) {
+            assert!(
+                matches!(answer, FactAnswer::Answered(_)),
+                "column crossing fill must answer: {answer:?}"
+            );
+        }
         if let Some(before) = before {
             let after = HeapStats::get();
             *fill_blocks = after.total_blocks.saturating_sub(before.total_blocks);

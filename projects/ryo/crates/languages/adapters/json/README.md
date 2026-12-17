@@ -29,7 +29,7 @@ impl Instruments for Quiet {
 
 fn main() -> Result<(), FixedNamesError> {
     let kit = Quiet;
-    let project = move || ProjectDependencies {
+    let project = || ProjectDependencies {
         files: files::factory::new(kit),
         context: project_context::factory::new(kit),
     };
@@ -60,6 +60,9 @@ fn main() -> Result<(), FixedNamesError> {
         provider::description(kit),
         &registrar,
     )?;
+    // Project inputs are borrowed only until registration finishes.
+    fn owns_inputs<T: 'static>(_: &T) {}
+    owns_inputs(&json);
     let path = SourcePath::from("settings.jsonc");
     assert_eq!(json.as_ref().walk.recognizes(path), Recognition::Reads);
     Ok(())
