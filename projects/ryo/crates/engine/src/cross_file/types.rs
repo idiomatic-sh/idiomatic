@@ -1,9 +1,11 @@
 //! Public request, input, project authority, shard addressing, and answer types for `cross_file`.
 
 use super::concepts::carry::types::{FileHandoverRecord, FinalizeState, PackedSuffix, WordSlot};
+use super::concepts::framing::types::RequestIndex;
 use super::concepts::joined::types::DispatchedRequest;
 use super::concepts::joined::types::JoinedHandovers;
 use super::concepts::population::types::CachedPopulation;
+use super::concepts::population::types::InventoryInputsDigest;
 use super::concepts::population::types::{CollectedPopulation, ProjectPopulationSlot};
 use ryo_relations::catalog::types::Relation;
 use std::sync::Arc;
@@ -429,22 +431,29 @@ where
     pub(super) unread_by_req: Vec<Option<RequestUnread>>,
 }
 /// Mutable coordinator context passed when resolving coalesced closed-project population groups.
-pub(super) struct PopulationCollectContext<'a, S, H, O, C>
+pub(super) struct PopulationCollectContext<'a, S>
 where
     S: Tables,
 {
-    /// Collection bound to this coordinator.
-    pub(super) project_collect: &'a C,
-    /// Active cross-file run holding requests.
-    pub(super) run: &'a CrossFileRun<'a, H, O>,
     /// Per-request sorted wanted relation lists.
     pub(super) per_req_wanted: &'a [Vec<Relation>],
-    /// Coordinator store used for packing newly collected project relations.
-    pub(super) coord_store: &'a mut S,
     /// Coordinator-joined handovers supplying per-file notes and manifests.
     pub(super) joined: &'a JoinedHandovers<S>,
     /// Cross-run cache of retained closed project populations.
     pub(super) retained: &'a mut ClosedPopulations<S::Packed>,
     /// Output accumulators for the active cross-file run.
     pub(super) slots: CollectedRequestSlots<S::Packed>,
+}
+
+/// Group of requests sharing identical closed-project collection inputs whose wanted relations
+/// can be coalesced into one closed collection pass.
+pub(super) struct CoalescedCollectionGroup {
+    /// Representative request index supplying the shared [`ProjectInputs`] and `inventory_files`.
+    pub(super) representative: RequestIndex,
+    /// Content digest of the representative request's inventory inputs.
+    pub(super) inputs_digest: InventoryInputsDigest,
+    /// Indices into `run.requests` belonging to this group.
+    pub(super) members: Vec<RequestIndex>,
+    /// Sorted deduplicated union of wanted project relations across [`Self::members`].
+    pub(super) union_wanted: Vec<Relation>,
 }

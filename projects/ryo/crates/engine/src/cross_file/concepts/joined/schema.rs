@@ -1,4 +1,5 @@
 //! Validate file ordinals before numbering a path.
+use super::types::InventoryPresence;
 use super::types::ShardPaths;
 use crate::scan::errors::FileRefusal;
 use ryo_language::author::types::FilePath;
@@ -32,5 +33,15 @@ impl TryFrom<(&mut ShardPaths<'_>, &FilePath)> for CheckedFileId {
         paths.extra_paths.push(path.clone());
         let _prev = paths.extra_path_ids.insert(path.clone(), next);
         Ok(Self(next))
+    }
+}
+
+impl From<&[FilePath]> for InventoryPresence {
+    fn from(paths: &[FilePath]) -> Self {
+        if paths.is_empty() {
+            Self::Empty
+        } else {
+            Self::NonEmpty
+        }
     }
 }

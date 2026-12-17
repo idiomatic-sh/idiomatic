@@ -1,18 +1,18 @@
 //! `PlanInputs`, `Resources`, `RenderRows` implementations and joined population construction.
-use super::interface::{JoinedServicePort, JoinedSessionServicePort};
 use super::schema::CheckedFileId;
 use super::types::MappedCell;
 use super::types::{
     BlockKey, DispatchPresence, DispatchedRequest, FrontierSlotKey, InventoryPresence,
     JoinedHandovers, OwnedCutFrontier, PhaseInputs, PhaseResources, ShardPaths,
 };
+use crate::cross_file::concepts::joined::interface::{JoinedServicePort, JoinedSessionServicePort};
 use crate::cross_file::concepts::population::types::CollectedPopulation;
 use crate::cross_file::constants::{
     EMPTY_BYTES, MSG_ALL_EXCLUDED_INVENTORY, MSG_INCOMPLETE_FRONTIER, MSG_MISSING_FRONTIER,
     MSG_SOURCE_FRONTIER_OPEN, NULL_WORD,
 };
-use crate::scan::concepts::crossing_origins::types::CarriedInput;
 use crate::scan::types::BindingPlace;
+use crate::scan::types::CarriedInput;
 use std::ops::Deref;
 
 use crate::scan::constants::FILE_COLUMN_NAME;
@@ -88,10 +88,15 @@ impl<'a> IntoIterator for &'a ShardPaths<'_> {
     type Item = &'a FilePath;
     type IntoIter = Chain<Iter<'a, FilePath>, Iter<'a, FilePath>>;
     fn into_iter(self) -> Self::IntoIter {
-        self.base_paths.iter().chain(self.extra_paths.iter())
+        self.iter()
     }
 }
 impl<'a> ShardPaths<'a> {
+    /// Visit the shared paths first, followed by the shard's additions.
+    fn iter(&self) -> Chain<Iter<'_, FilePath>, Iter<'_, FilePath>> {
+        self.base_paths.iter().chain(self.extra_paths.iter())
+    }
+
     /// Creates a shard path table borrowing the coordinator's read-only joined path maps.
     #[must_use = "Pass ShardPaths to cross-file framing and evaluation."]
     pub(crate) fn borrowing(
@@ -191,7 +196,10 @@ where
 }
 
 impl<S: Tables> Extend<(BlockKey, S::Packed)> for JoinedHandovers<S> {
-    fn extend<T: IntoIterator<Item = (BlockKey, S::Packed)>>(&mut self, iter: T) {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = (BlockKey, S::Packed)>,
+    {
         self.blocks
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
@@ -199,10 +207,10 @@ impl<S: Tables> Extend<(BlockKey, S::Packed)> for JoinedHandovers<S> {
     }
 }
 impl<S: Tables> Extend<(FrontierSlotKey, Arc<OwnedCutFrontier>)> for JoinedHandovers<S> {
-    fn extend<T: IntoIterator<Item = (FrontierSlotKey, Arc<OwnedCutFrontier>)>>(
-        &mut self,
-        iter: T,
-    ) {
+    fn extend<T>(&mut self, iter: T)
+    where
+        T: IntoIterator<Item = (FrontierSlotKey, Arc<OwnedCutFrontier>)>,
+    {
         self.frontiers
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
@@ -550,7 +558,7 @@ where
     ) -> Result<S::Table, FileRefusal> {
         let buffers = self.instruments;
         let policy = self.catalog;
-        policy.observer().measure(
+        JoinedServicePort::observer(policy).measure(
             concat!(module_path!(), stringify!(::materialize_project_table)).into(),
             || {
                 let shape = {
@@ -602,7 +610,7 @@ where
                     for (col_idx, &kind) in kinds.iter().enumerate() {
                         let cn = ColumnNumber::from(u32::try_from(col_idx).unwrap_or(u32::MAX));
                         let raw = packed.cell(rn, cn);
-                        let mapped = MappedCell::from((kind, raw, &file_map[..], &word_map[..])).0;
+                        let mapped = MappedCell::from((kind, raw, (&*file_map), (&*word_map))).0;
                         row_cells.push(mapped);
                     }
                     tmp_writer.row(&row_cells);

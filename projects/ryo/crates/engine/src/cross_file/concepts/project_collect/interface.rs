@@ -31,7 +31,6 @@ pub trait CollectSessionServicePort<S: Tables> {
     /// # Errors
     ///
     /// Returns [`FileRefusal`] when closed collection fails; nothing is inserted into `retained`.
-
     fn ensure_closed_population(
         self,
         req: &ClosedCollectRequest<'_, S>,

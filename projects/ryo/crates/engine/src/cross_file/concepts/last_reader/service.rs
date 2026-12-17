@@ -6,7 +6,7 @@ use crate::cross_file::concepts::joined::types::{
 };
 use crate::cross_file::schema::CrossFileCount;
 use crate::cross_file::types::CrossFilePoint;
-use crate::scan::concepts::crossing_origins::types::CarriedInput;
+use crate::scan::types::CarriedInput;
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
 use ryo_language::author::types::FilePath;
@@ -232,7 +232,15 @@ where
                 dead_frontiers.push(slot_key);
             }
         }
-        joined.release_frontiers_batch(&dead_frontiers);
+        if !dead_frontiers.is_empty() {
+            let mut guard = joined
+                .frontiers
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            for key in dead_frontiers {
+                let _removed = guard.remove(&key);
+            }
+        }
         let mut dead_blocks = Vec::new();
         for &block_key in &usage.blocks {
             if let Some(counter) = tracker.block_refs.get(&block_key)
@@ -242,7 +250,15 @@ where
                 dead_blocks.push(block_key);
             }
         }
-        joined.release_blocks_batch(&dead_blocks);
+        if !dead_blocks.is_empty() {
+            let mut guard = joined
+                .blocks
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            for key in dead_blocks {
+                let _removed = guard.remove(&key);
+            }
+        }
         self.instruments.leave(start, &[]);
     }
     fn release_all<S>(&self, tracker: &ReaderTracker, joined: &JoinedHandovers<S>)
@@ -252,43 +268,13 @@ where
         for work_index in 0_usize..tracker.usage.len() {
             self.release_after_reader(tracker, Count::from(work_index), joined);
         }
-        joined.clear_unvisited();
-    }
-}
-
-impl<S: Tables> JoinedHandovers<S> {
-    /// Releases a batch of frontier slots under a single write lock.
-    fn release_frontiers_batch(&self, keys: &[FrontierSlotKey]) {
-        if keys.is_empty() {
-            return;
-        }
-        let mut guard = self
+        joined
             .frontiers
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        for &key in keys {
-            let _removed = guard.remove(&key);
-        }
-    }
-
-    /// Releases a batch of carried blocks under a single write lock.
-    fn release_blocks_batch(&self, keys: &[BlockKey]) {
-        if keys.is_empty() {
-            return;
-        }
-        let mut guard = self.blocks.write().unwrap_or_else(PoisonError::into_inner);
-        for &key in keys {
-            let _removed = guard.remove(&key);
-        }
-    }
-
-    /// Drops any remaining unvisited carried blocks and frontiers during final cleanup.
-    fn clear_unvisited(&self) {
-        self.frontiers
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
-        self.blocks
+        joined
+            .blocks
             .write()
             .unwrap_or_else(PoisonError::into_inner)
             .clear();

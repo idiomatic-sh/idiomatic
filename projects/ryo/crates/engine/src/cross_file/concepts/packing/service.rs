@@ -1,6 +1,8 @@
 //! Pack retained columns without materializing unrelated cells.
-use super::interface::{CarryNumbersServicePort, PackServicePort, PackingServicePort};
 use super::types::{CarryBlock, PackedBlock};
+use crate::cross_file::concepts::packing::interface::{
+    CarryNumbersServicePort, PackServicePort, PackingServicePort,
+};
 use instrumentation::Instruments;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
@@ -57,12 +59,20 @@ impl<S: Tables, I: Instruments, W: WorkerWriteServicePort<Store = S>, N: CarryNu
     where
         S::Table: 't,
     {
-        blocks.into_iter().map(move |item| {
-            self.pack(item.table, home, item.retained)
-                .map(|packed| PackedBlock {
-                    block: item.block,
-                    packed,
-                })
+        let mut remaining = blocks.into_iter().map(move |item| {
+            PackServicePort::pack(self, item.table, home, item.retained).map(|packed| PackedBlock {
+                block: item.block,
+                packed,
+            })
+        });
+        let mut failed = false;
+        std::iter::from_fn(move || {
+            if failed {
+                return None;
+            }
+            let result = remaining.next()?;
+            failed = result.is_err();
+            Some(result)
         })
     }
     fn pack(
@@ -72,10 +82,13 @@ impl<S: Tables, I: Instruments, W: WorkerWriteServicePort<Store = S>, N: CarryNu
         retained: &[ColumnNumber],
     ) -> Result<S::Packed, TableError> {
         let (store, numbers) = &mut self.binding;
-        self.policy.observer().measure_result(
+        PackingServicePort::observer(self.policy).measure_result(
             concat!(module_path!(), stringify!(::pack)).into(),
             || {
                 let origin = numbers.file(home)?;
+                if u64::from(origin) > u64::from(u32::MAX) {
+                    return Err(TableError::UnboundFile { file: home });
+                }
                 let reader = store.columns(table);
                 let width = usize::from(reader.width());
                 let rows = usize::from(reader.rows());
@@ -118,11 +131,18 @@ impl<S: Tables, I: Instruments, W: WorkerWriteServicePort<Store = S>, N: CarryNu
                             _ if word == absent => word,
                             CellKind::File if word == home => origin,
                             CellKind::File => numbers.file(word)?,
-                            CellKind::Symbol => numbers.word(word)?,
+                            CellKind::Symbol => {
+                                CarryNumbersServicePort::word(&mut **numbers, word)?
+                            }
                             CellKind::Node => {
                                 let node = u32::try_from(u64::from(word))
                                     .map_err(|_err| TableError::UnboundNode { node: word })?;
-                                CellWord::from((u64::from(origin) << 32_u32) | u64::from(node))
+                                let joined =
+                                    CellWord::from((u64::from(origin) << 32_u32) | u64::from(node));
+                                if joined == absent {
+                                    return Err(TableError::UnboundNode { node: word });
+                                }
+                                joined
                             }
                             CellKind::Span | CellKind::Number | CellKind::Flag => word,
                         };

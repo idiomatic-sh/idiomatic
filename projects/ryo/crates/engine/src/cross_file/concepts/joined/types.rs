@@ -1,6 +1,6 @@
 //! Cross-file joined handover state (`JoinedHandovers`) and operator phase input/resource types.
 
-use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
+use crate::scan::types::{CarriedBlock, CarriedInput};
 use crate::scan::types::{BindingPlace, PartialRead};
 
 use crate::scan::errors::FileRefusal;
@@ -43,7 +43,7 @@ pub(crate) struct BlockKey {
     pub block: CarriedBlock,
 }
 
-/// Owned copy of one per-file [`crate::scan::concepts::crossing_origins::types::CutFrontier`].
+/// Owned copy of one per-file [`crate::scan::types::CutFrontier`].
 #[derive(Clone, Debug)]
 pub(crate) enum OwnedCutFrontier {
     /// Cut inputs produced rows with optional per-file partial reads.

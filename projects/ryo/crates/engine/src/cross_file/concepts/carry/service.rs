@@ -1,15 +1,14 @@
 //! Worker-to-destination handover transfer (`Handover`, `FileHandoverWriter`, `WorkerTransfer`),
 //! `CrossFileSinkServicePort`, shard `receive` finalization, and deterministic file-order handover joining.
-use super::interface::CarryServicePort;
-use super::interface::JoinServicePort;
 use super::schema::SourceNumbers;
 use super::types::SeedPrefix;
 use super::types::{
     CarriedEntry, FileHandoverRecord, FileHandoverWriter, FinalizeState, FrontierRecord,
     IntakeState, PackedSuffix, SuffixEnd, WordSlot,
 };
+use crate::cross_file::concepts::carry::interface::CarryServicePort;
+use crate::cross_file::concepts::carry::interface::JoinServicePort;
 use crate::cross_file::concepts::carry::types::TransferSeed;
-use crate::cross_file::concepts::carry_writer::interface::CarryWriterServicePort;
 use crate::cross_file::concepts::joined::schema::CheckedFileId;
 use crate::cross_file::concepts::joined::types::{
     BlockCount, BlockKey, DispatchedRequest, FrontierSlotKey, JoinedHandovers, LanguageNotes,
@@ -22,11 +21,13 @@ use crate::cross_file::concepts::packing::types::CarryBlock;
 use crate::cross_file::schema::CrossFileCount;
 use crate::cross_file::types::{CrossFilePoint, Handovers};
 use crate::cross_file::types::{Handover, TransferVocabulary};
+use crate::scan::interface::CarryWriterServicePort;
 use crate::scan::types::AbsentWord;
+use std::collections::hash_map::Entry;
 use std::sync::PoisonError;
 
-use crate::scan::concepts::crossing_origins::types::{CarrySource, CarryTable, CutFrontier};
 use crate::scan::types::BindingPlace;
+use crate::scan::types::{CarrySource, CarryTable, CutFrontier};
 
 use crate::scan::interface::CrossFileSinkServicePort;
 use crate::scan::types::RequestPlace;
@@ -245,7 +246,7 @@ impl<S: Tables, D: InternServicePort, P: PackingServicePort, W: WorkerWriteServi
         });
         let blocks = &mut sink.blocks;
         let positions = &mut sink.block_positions;
-        for packed_block in transfer.carry(home, iter) {
+        for packed_block in PackServicePort::carry(&mut transfer, home, iter) {
             let item = packed_block?;
             let block = item.block;
             let packed = item.packed;
@@ -494,7 +495,12 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePor
                 .intern(&mut joined.words, TextBytes::from(word_bytes));
         }
         for path in distinct_paths {
-            let _id = joined.intern_path(SourcePath::from(path))?;
+            let owned = FilePath::from(path.to_owned());
+            if let Entry::Vacant(entry) = joined.path_ids.entry(owned) {
+                let id = CheckedFileId::try_from(Count::from(joined.paths.len()))?.0;
+                joined.paths.push(entry.key().clone());
+                let _stored = entry.insert(id);
+            }
         }
         Ok(())
     }
@@ -605,11 +611,17 @@ impl<I: Instruments, D: InternServicePort<Instruments = I>, P: PackingServicePor
         } else {
             0_usize
         };
-        joined.reserve_for_join(
-            Count::from(total_blocks),
-            Count::from(total_frontiers),
-            Count::from(reserve_dispatched),
-        );
+        joined
+            .blocks
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reserve(total_blocks);
+        joined
+            .frontiers
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner)
+            .reserve(total_frontiers);
+        joined.dispatched_requests.reserve(reserve_dispatched);
 
         let mut wmap: Vec<Half> = Vec::new();
         let mut fmap: Vec<Half> = Vec::new();
@@ -750,38 +762,5 @@ where
 impl<S: Tables, D, P> AsRef<IntakeState> for CarryService<FileHandoverWriter<'_, S, D, P>, (), ()> {
     fn as_ref(&self) -> &IntakeState {
         &self.instruments.intake
-    }
-}
-
-impl<S: Tables> JoinedHandovers<S> {
-    /// Interns `path` in the coordinator's joined file numbering and returns its ordinal.
-    ///
-    /// # Errors
-    ///
-    /// Returns [`TableError::TooManyRows`] when the distinct path count exceeds `u32::MAX`.
-    fn intern_path(&mut self, path: SourcePath<'_>) -> Result<FileId, TableError> {
-        let owned = FilePath::from(path.as_ref().to_owned());
-        if let Some(&existing) = self.path_ids.get(&owned) {
-            return Ok(existing);
-        }
-        let id = CheckedFileId::try_from(Count::from(self.paths.len()))?.0;
-        self.paths.push(owned.clone());
-        let _prev = self.path_ids.insert(owned, id);
-        Ok(id)
-    }
-    /// Pre-reserves `blocks`, `frontiers`, and multi-worker `dispatched_requests` capacities before
-    /// coordinator handover renumbering.
-    fn reserve_for_join(&mut self, blocks: Count, frontiers: Count, dispatched: Count) {
-        self.blocks
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .reserve(usize::from(blocks));
-        self.frontiers
-            .get_mut()
-            .unwrap_or_else(PoisonError::into_inner)
-            .reserve(usize::from(frontiers));
-        if usize::from(dispatched) > 0_usize {
-            self.dispatched_requests.reserve(usize::from(dispatched));
-        }
     }
 }

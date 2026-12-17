@@ -92,6 +92,8 @@ pub trait BoundHostsServicePort<S: Tables> {
 }
 /// Execute the selected worker pass.
 pub trait BoundFactsServicePort<S: Tables> {
+    /// Release all retained tables and reset the shard cache after the last request.
+    fn release_cached_tables(self);
     /// Pre-binds `filesystem.file` and project relations for a cross-file rule evaluation.
     ///
     /// # Errors

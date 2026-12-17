@@ -17,6 +17,7 @@ use ryo_relations::catalog::schema::ProjectNamespaceMembershipRow;
 use ryo_relations::form::interface::FormServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_table::table_fill::interface::TableFillServicePort;
+use std::cell::Cell;
 
 use super::types::PopulationParts;
 use super::types::ProjectSourceParts;
@@ -93,7 +94,7 @@ use ryo_relations::row_writer::types::Missing;
 use ryo_relations::rows::interface::RowsServicePort as Rows;
 use ryo_relations::terms::types::UnknownName;
 
-use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::fill_writer::interface::FillWriterServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
@@ -177,7 +178,10 @@ impl FileProject for EmptyObs {
 }
 
 /// Unavailable roots and empty inventory must never start in-visit reads.
-fn refused_population<S: PopulationServicePort<Instruments = Off>>(svc: &S) -> S::Population {
+fn refused_population<S>(svc: &S) -> S::Population
+where
+    S: PopulationServicePort<Instruments = Off>,
+{
     assert_eq!(
         svc.supports_in_visit(&[], &[Relation::ProjectNamespaceMembership]),
         ryo_tree::tree_read::types::Presence::Absent
@@ -219,6 +223,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
         catalog: Arc::new(crate::scan::service_test::catalog(Off)),
         dictionaries: crate::cross_file::service_test::dictionaries(Off),
     };
+    let bound = Cell::new(false);
     let svc = super::factory::new(
         PopulationParts {
             sources: selected.clone(),
@@ -226,6 +231,8 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
             projector: crate::scan::service_test::catalog(Off).form(),
         },
         |parts, kit| {
+            bound.set(true);
+            assert!(Arc::ptr_eq(&parts.catalog, &selected.catalog));
             crate::cross_file::concepts::project_writing::factory::new(
                 Arc::clone(&parts.catalog),
                 Arc::clone(&parts.symbols),
@@ -235,6 +242,7 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
         },
         Off,
     );
+    assert!(bound.get(), "the selected writer factory must run");
     let shared = svc.sources();
     assert!(Arc::ptr_eq(&shared.language, &selected.language));
     assert!(Arc::ptr_eq(&shared.catalog, &selected.catalog));
@@ -268,14 +276,18 @@ fn refused_project_root_answers_whole_project_and_unwanted_notes() {
     );
 }
 
-fn witness<P: ProjectTablesServicePort<Off>, W: TableFillServicePort>(
+fn witness<P, W>(
     pop: &P,
     out: &mut W,
     rel: Relation,
     path: SourcePath<'_>,
     file: FileId,
     words: &mut Dictionary,
-) -> WitnessAvailability {
+) -> WitnessAvailability
+where
+    P: ProjectTablesServicePort<Off>,
+    W: TableFillServicePort,
+{
     P::Witness::from((pop, out)).witness(rel, path, file, words)
 }
 fn sample_visit<Link>(files: Vec<FilePath>) -> VisitContext<Link> {
@@ -290,7 +302,10 @@ fn sample_visit<Link>(files: Vec<FilePath>) -> VisitContext<Link> {
     }
 }
 
-pub(crate) fn writing<I: Instruments>(kit: I) -> impl ProjectWritingServicePort<Kit = I> {
+pub(crate) fn writing<I>(kit: I) -> impl ProjectWritingServicePort<Kit = I>
+where
+    I: Instruments,
+{
     crate::cross_file::concepts::project_writing::factory::new(
         Arc::new(crate::scan::service_test::catalog(kit.clone())),
         Arc::new(crate::scan::service_test::symbols(kit.clone())),
@@ -313,35 +328,26 @@ fn catalog_snapshot() -> PopulationCatalog {
             .collect(),
     }
 }
-fn read_visit<W: TableFillServicePort, P: ProjectEngine, I: Instruments>(
-    kit: I,
-    catalog: &PopulationCatalog,
-    visit: &VisitContext<P>,
+fn read_visit<W, P, R>(
+    writer: &R,
+    (obs, fills, visit, catalog, projector): (
+        &EmptyObs,
+        &mut [W],
+        &VisitContext<P>,
+        &PopulationCatalog,
+        &impl FormServicePort,
+    ),
     req: &VisitReadRequest<'_>,
-    obs: &EmptyObs,
     words: &mut Dictionary,
-    fills: &mut [W],
     result: &mut ProjectFileRead,
-) -> Result<Count, FileRefusal> {
-    let projector = crate::scan::service_test::catalog(kit.clone()).form();
-    let writer = writing(kit);
-    fn run<R: ProjectWritingServicePort, W: TableFillServicePort, P: ProjectEngine>(
-        writer: &R,
-        projector: &impl FormServicePort,
-        catalog: &PopulationCatalog,
-        visit: &VisitContext<P>,
-        req: &VisitReadRequest<'_>,
-        obs: &EmptyObs,
-        words: &mut Dictionary,
-        fills: &mut [W],
-        result: &mut ProjectFileRead,
-    ) -> Result<Count, FileRefusal> {
-        R::Visit::from((writer, (obs, fills, visit, catalog, projector)))
-            .read_visit_tables(req, words, result)
-    }
-    run(
-        &writer, &projector, catalog, visit, req, obs, words, fills, result,
-    )
+) -> Result<Count, FileRefusal>
+where
+    R: ProjectWritingServicePort,
+    W: TableFillServicePort,
+    P: ProjectEngine,
+{
+    R::Visit::from((writer, (obs, fills, visit, catalog, projector)))
+        .read_visit_tables(req, words, result)
 }
 #[test]
 fn missing_inventory_path_returns_exact_inventory_refusal() {
@@ -373,7 +379,17 @@ fn missing_inventory_path_returns_exact_inventory_refusal() {
         visit_indices: &visit_indices,
     };
     let err = read_visit(
-        Off, &catalog, &visit, &req, &obs, &mut words, &mut fills, &mut res,
+        &writing(Off),
+        (
+            &obs,
+            &mut fills,
+            &visit,
+            &catalog,
+            &crate::scan::service_test::catalog(Off).form(),
+        ),
+        &req,
+        &mut words,
+        &mut res,
     )
     .expect_err("must refuse");
     assert!(
@@ -413,7 +429,17 @@ fn unclaimed_file_counts_one_successful_in_visit_read() {
         visit_indices: &visit_indices,
     };
     let rows = read_visit(
-        Off, &catalog, &visit, &req, &obs, &mut words, &mut fills, &mut res,
+        &writing(Off),
+        (
+            &obs,
+            &mut fills,
+            &visit,
+            &catalog,
+            &crate::scan::service_test::catalog(Off).form(),
+        ),
+        &req,
+        &mut words,
+        &mut res,
     )
     .expect("unclaimed succeeds");
     assert_eq!(rows, Count::from(0_usize));
@@ -457,11 +483,21 @@ fn read_visit_tables_uses_injected_catalog_kinds_not_hardcoded_service() {
         visit_indices: &visit_indices,
     };
     let rows = read_visit(
-        Off, &catalog, &visit, &req, &obs, &mut words, &mut fills, &mut res,
+        &writing(Off),
+        (
+            &obs,
+            &mut fills,
+            &visit,
+            &catalog,
+            &crate::scan::service_test::catalog(Off).form(),
+        ),
+        &req,
+        &mut words,
+        &mut res,
     )
     .expect("injected catalog succeeds");
     assert_eq!(rows, Count::from(0_usize));
-    // SingleColCatalog has 1 column vs CatalogService's multi-column SourceDependency;
+    // The injected snapshot has one column for the usual multi-column SourceDependency.
     // validating against the 1-column shape succeeds only when the injected catalog was used.
     let [filler] = fills;
     let validated =
@@ -658,7 +694,17 @@ fn unsupported_per_file_language_skips_file_entries_and_file_rows_without_counti
         visit_indices: &visit_indices,
     };
     let rows = read_visit(
-        Off, &catalog, &visit, &req, &obs, &mut words, &mut fills, &mut res,
+        &writing(Off),
+        (
+            &obs,
+            &mut fills,
+            &visit,
+            &catalog,
+            &crate::scan::service_test::catalog(Off).form(),
+        ),
+        &req,
+        &mut words,
+        &mut res,
     )
     .expect("unsupported per-file language short-circuits cleanly");
     assert_eq!(rows, Count::from(0_usize));
@@ -882,13 +928,16 @@ fn visit_delivers_partial_through_the_selected_projector_and_writer() {
         visit_indices: &[Count::from(0_usize)],
     };
     let rows = read_visit(
-        kit.clone(),
-        &catalog,
-        &visit,
+        &writing(kit.clone()),
+        (
+            &obs,
+            &mut fills,
+            &visit,
+            &catalog,
+            &crate::scan::service_test::catalog(kit.clone()).form(),
+        ),
         &request,
-        &obs,
         &mut words,
-        &mut fills,
         &mut result,
     )
     .expect("read namespace reports");

@@ -513,13 +513,17 @@ fn changed_notes_root_check_and_stale_observations_miss_closed_cache() {
     assert_eq!(retained.len(), before_len);
 }
 
-fn collect<T: ProjectCollectServicePort, O: FileProject>(
+fn collect<T, O>(
     svc: &T,
     store: &mut TestStore,
     obs: &O,
     req: &ClosedCollectRequest<'_, TestStore>,
     retained: &mut ClosedPopulations<StorePacked>,
-) -> Result<Arc<CollectedPopulation<StorePacked>>, FileRefusal> {
+) -> Result<Arc<CollectedPopulation<StorePacked>>, FileRefusal>
+where
+    T: ProjectCollectServicePort,
+    O: FileProject,
+{
     T::Session::from((svc, (store, obs)))
         .ensure_closed_population(req, retained)
         .map(|active| active.0)

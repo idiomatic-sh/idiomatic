@@ -1,8 +1,9 @@
 //! Cross-file coordination, project reuse and worker dispatch.
-use super::concepts::carry::interface::JoinServicePort;
+use super::concepts::carry::interface::JoinServicePort as _;
 use super::concepts::carry::types::SeedPrefix;
 use super::concepts::population::interface::PopulationReadServicePort as _;
 use super::interface::{CrossFileSessionServicePort, ProjectSessionServicePort};
+use super::types::CoalescedCollectionGroup;
 use super::types::PopulationCollectContext;
 use crate::cross_file::concepts::carry::types::TransferSeed;
 use crate::cross_file::concepts::evaluate::interface::ShardServicePort as _;
@@ -57,7 +58,6 @@ use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::types::Count;
 use ryo_table::tables::interface::TablesServicePort as StoreFactory;
 use ryo_table::tables::types::WorkerShare;
-use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 
 use super::types::CollectedRequestSlots;
 /// Whether two [`ProjectAuthority`] values denote the same repository authority.
@@ -118,19 +118,6 @@ fn same_collection_inputs(
     }
 }
 
-/// Group of requests sharing identical closed-project collection inputs whose wanted relations
-/// can be coalesced into one closed collection pass.
-struct CoalescedCollectionGroup {
-    /// Representative request index supplying the shared [`ProjectInputs`] and `inventory_files`.
-    representative: RequestIndex,
-    /// Content digest of the representative request's inventory inputs.
-    inputs_digest: InventoryInputsDigest,
-    /// Indices into `run.requests` belonging to this group.
-    members: Vec<RequestIndex>,
-    /// Sorted deduplicated union of wanted project relations across [`Self::members`].
-    union_wanted: Vec<Relation>,
-}
-
 impl<P> CollectedRequestSlots<P>
 where
     P: Send + Sync + 'static,
@@ -175,129 +162,6 @@ where
     }
 }
 
-impl<S: Tables, H, O: FileProject, C: ProjectCollectServicePort>
-    PopulationCollectContext<'_, S, H, O, C>
-{
-    /// Collects one coalesced request group using its union `wanted` set, falling back to exact
-    /// per-member collection if distinct subsets hit a refusal or unread file.
-    fn resolve_coalesced_group(&mut self, mut group: CoalescedCollectionGroup) {
-        group.union_wanted.sort_unstable();
-        group.union_wanted.dedup();
-        let Some(rep_req) = self.run.requests.get(group.representative.0) else {
-            return;
-        };
-        let has_distinct_subsets = group.members.iter().any(|&idx| {
-            self.per_req_wanted
-                .get(idx.0)
-                .is_some_and(|member_wanted| member_wanted != &group.union_wanted)
-        });
-        let union_will_refuse_files = has_distinct_subsets
-            && rep_req.inventory_files.iter().any(|file| {
-                matches!(
-                    file,
-                    crate::cross_file::types::RequestFile::Unread { .. }
-                        | crate::cross_file::types::RequestFile::Absent { .. }
-                )
-            });
-        let union_outcome = if union_will_refuse_files {
-            None
-        } else {
-            let union_collect = ClosedCollectRequest {
-                inputs: &rep_req.inputs,
-                inventory_files: rep_req.inventory_files,
-                joined: self.joined,
-                wanted: &group.union_wanted,
-            };
-            Some(
-                C::Session::<'_, S, O>::from((
-                    self.project_collect,
-                    (&mut *self.coord_store, rep_req.observe),
-                ))
-                .ensure_closed_population(&union_collect, self.retained),
-            )
-        };
-        match union_outcome {
-            Some(Ok(ActivePopulation(pop)))
-                if (!has_distinct_subsets || pop.refused.is_empty())
-                    && group.members.iter().all(|&member_idx| {
-                        member_idx == group.representative
-                            || self
-                                .run
-                                .requests
-                                .get(member_idx.0)
-                                .is_some_and(|member_req| {
-                                    ObservationFreshness::from((
-                                        member_req.observe,
-                                        pop.observed.as_slice(),
-                                    )) == ObservationFreshness::Fresh
-                                })
-                    }) =>
-            {
-                let slot = Count::from(self.slots.active_populations.len());
-                for &member_idx in &group.members {
-                    if let Some(member_req) = self.run.requests.get(member_idx.0) {
-                        self.slots.record_member(
-                            member_idx,
-                            member_req.request,
-                            slot,
-                            pop.as_ref(),
-                        );
-                    }
-                }
-                self.slots.active_populations.push(pop);
-            }
-            Some(Err(refusal)) if !has_distinct_subsets => {
-                // A refusal has no receipt to verify against a second observer.
-                // The group starts with its representative, whose result is already known.
-                if let Some((first, other)) = group.members.split_first() {
-                    if let Some(target) = self.slots.pop_slots.get_mut(first.0) {
-                        *target = ProjectPopulationSlot::Refused(refusal);
-                    }
-                    self.collect_group_members_individually(other);
-                }
-            }
-            None | Some(Ok(_) | Err(_)) => {
-                self.collect_group_members_individually(&group.members);
-            }
-        }
-    }
-
-    /// Collects each member request in `members` with its own exact `wanted` relation subset.
-    fn collect_group_members_individually(&mut self, members: &[RequestIndex]) {
-        for &member_idx in members {
-            let (Some(member_req), Some(member_wanted)) = (
-                self.run.requests.get(member_idx.0),
-                self.per_req_wanted.get(member_idx.0),
-            ) else {
-                continue;
-            };
-            let collect_req = ClosedCollectRequest {
-                inputs: &member_req.inputs,
-                inventory_files: member_req.inventory_files,
-                joined: self.joined,
-                wanted: member_wanted,
-            };
-            match C::Session::<'_, S, O>::from((
-                self.project_collect,
-                (&mut *self.coord_store, member_req.observe),
-            ))
-            .ensure_closed_population(&collect_req, self.retained)
-            {
-                Ok(ActivePopulation(pop)) => {
-                    let slot = Count::from(self.slots.active_populations.len());
-                    self.slots
-                        .record_member(member_idx, member_req.request, slot, pop.as_ref());
-                    self.slots.active_populations.push(pop);
-                }
-                Err(refusal) => {
-                    if let Some(target) = self.slots.pop_slots.get_mut(member_idx.0) {
-                        *target = ProjectPopulationSlot::Refused(refusal);
-                    }
-                }
-            }
-        }
-    }
-}
 /// An edge-selected policy and recorder, or a scoped loan on the selected policy.
 pub(super) struct CrossFileService<P, I> {
     /// Constant for the life of the service or loan.
@@ -493,6 +357,131 @@ where
     Spread: SpreadServicePort<F::Store>,
     I: Instruments,
 {
+    /// Collects one coalesced request group using its union `wanted` set, falling back to exact
+    /// per-member collection if distinct subsets hit a refusal or unread file.
+    fn resolve_coalesced_group(
+        &self,
+        coord_store: &mut F::Store,
+        ctx: &mut PopulationCollectContext<'_, F::Store>,
+        mut group: CoalescedCollectionGroup,
+    ) {
+        group.union_wanted.sort_unstable();
+        group.union_wanted.dedup();
+        let Some(rep_req) = self.binding.requests.get(group.representative.0) else {
+            return;
+        };
+        let has_distinct_subsets = group.members.iter().any(|&idx| {
+            ctx.per_req_wanted
+                .get(idx.0)
+                .is_some_and(|member_wanted| member_wanted != &group.union_wanted)
+        });
+        let union_will_refuse_files = has_distinct_subsets
+            && rep_req.inventory_files.iter().any(|file| {
+                matches!(
+                    file,
+                    crate::cross_file::types::RequestFile::Unread { .. }
+                        | crate::cross_file::types::RequestFile::Absent { .. }
+                )
+            });
+        let union_outcome = if union_will_refuse_files {
+            None
+        } else {
+            let union_collect = ClosedCollectRequest {
+                inputs: &rep_req.inputs,
+                inventory_files: rep_req.inventory_files,
+                joined: ctx.joined,
+                wanted: &group.union_wanted,
+            };
+            Some(
+                Collect::Session::<'_, F::Store, O>::from((
+                    &self.selected.selected.workers.project_collect,
+                    (&mut *coord_store, rep_req.observe),
+                ))
+                .ensure_closed_population(&union_collect, ctx.retained),
+            )
+        };
+        match union_outcome {
+            Some(Ok(ActivePopulation(pop)))
+                if (!has_distinct_subsets || pop.refused.is_empty())
+                    && group.members.iter().all(|&member_idx| {
+                        member_idx == group.representative
+                            || self
+                                .binding
+                                .requests
+                                .get(member_idx.0)
+                                .is_some_and(|member_req| {
+                                    ObservationFreshness::from((
+                                        member_req.observe,
+                                        pop.observed.as_slice(),
+                                    )) == ObservationFreshness::Fresh
+                                })
+                    }) =>
+            {
+                let slot = Count::from(ctx.slots.active_populations.len());
+                for &member_idx in &group.members {
+                    if let Some(member_req) = self.binding.requests.get(member_idx.0) {
+                        ctx.slots
+                            .record_member(member_idx, member_req.request, slot, pop.as_ref());
+                    }
+                }
+                ctx.slots.active_populations.push(pop);
+            }
+            Some(Err(refusal)) if !has_distinct_subsets => {
+                // A refusal has no receipt to verify against a second observer.
+                // The group starts with its representative, whose result is already known.
+                if let Some((first, other)) = group.members.split_first() {
+                    if let Some(target) = ctx.slots.pop_slots.get_mut(first.0) {
+                        *target = ProjectPopulationSlot::Refused(refusal);
+                    }
+                    self.collect_group_members_individually(coord_store, ctx, other);
+                }
+            }
+            None | Some(Ok(_) | Err(_)) => {
+                self.collect_group_members_individually(coord_store, ctx, &group.members);
+            }
+        }
+    }
+
+    /// Collects each member request in `members` with its own exact `wanted` relation subset.
+    fn collect_group_members_individually(
+        &self,
+        coord_store: &mut F::Store,
+        ctx: &mut PopulationCollectContext<'_, F::Store>,
+        members: &[RequestIndex],
+    ) {
+        for &member_idx in members {
+            let (Some(member_req), Some(member_wanted)) = (
+                self.binding.requests.get(member_idx.0),
+                ctx.per_req_wanted.get(member_idx.0),
+            ) else {
+                continue;
+            };
+            let collect_req = ClosedCollectRequest {
+                inputs: &member_req.inputs,
+                inventory_files: member_req.inventory_files,
+                joined: ctx.joined,
+                wanted: member_wanted,
+            };
+            match Collect::Session::<'_, F::Store, O>::from((
+                &self.selected.selected.workers.project_collect,
+                (&mut *coord_store, member_req.observe),
+            ))
+            .ensure_closed_population(&collect_req, ctx.retained)
+            {
+                Ok(ActivePopulation(pop)) => {
+                    let slot = Count::from(ctx.slots.active_populations.len());
+                    ctx.slots
+                        .record_member(member_idx, member_req.request, slot, pop.as_ref());
+                    ctx.slots.active_populations.push(pop);
+                }
+                Err(refusal) => {
+                    if let Some(target) = ctx.slots.pop_slots.get_mut(member_idx.0) {
+                        *target = ProjectPopulationSlot::Refused(refusal);
+                    }
+                }
+            }
+        }
+    }
     /// Collects or reuses closed project populations, coalescing requests that share identical
     /// inventory inputs into one union collection pass (falling back to per-request exact `wanted`
     /// collection if the union returns an error or refused files).
@@ -563,16 +552,13 @@ where
         }
 
         let mut ctx = PopulationCollectContext {
-            project_collect: &workers.project_collect,
-            run,
             per_req_wanted: &per_req_wanted,
-            coord_store,
             joined,
             retained,
             slots: CollectedRequestSlots::empty(Count::from(run.requests.len())),
         };
         for group in groups {
-            ctx.resolve_coalesced_group(group);
+            self.resolve_coalesced_group(coord_store, &mut ctx, group);
         }
 
         CollectedRequests {
@@ -671,7 +657,7 @@ where
 
         let spread_result = {
             let data = ShardData {
-                run: run,
+                run,
                 joined: &joined,
                 shared_words: &shared_words,
                 active_populations: &collected.active_populations,
@@ -688,7 +674,7 @@ where
             Spread::Session::from((&selected.spread, runner)).spread(jobs)
         };
 
-        workers.last_reader.release_all(&work_plan.tracker, &joined);
+        LastReaderServicePort::release_all(&workers.last_reader, &work_plan.tracker, &joined);
         drop(work_plan);
         drop(shared_words);
         drop(joined);

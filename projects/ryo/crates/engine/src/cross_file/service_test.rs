@@ -36,7 +36,7 @@ use crate::spread::interface::{DispatchServicePort, SpreadServicePort};
 use crate::spread::types::{CrossFileJobs, JobAnswers};
 
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
-use crate::scan::concepts::crossing_origins::types::{CarriedInput, CutFrontier};
+use crate::scan::types::{CarriedInput, CutFrontier};
 use crate::scan::types::{BindingPlace, RuleAnswer};
 
 use super::concepts::population::interface::{PopulationReadServicePort, PopulationServicePort};
@@ -111,7 +111,7 @@ use ryo_symbols::lookup::types::{FrozenDictionary, TextId};
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, ColumnName, Count, ShapeColumn};
 use ryo_tree::tree_read::types::Presence;
-use ryo_tree::trees::interface::TreesServicePort;
+use ryo_tree::trees::interface::TreesServicePort as _;
 use std::collections::HashMap;
 use std::iter::Empty;
 use std::path::Path;
@@ -325,12 +325,15 @@ fn make_binding(rule: u32) -> ScanBinding {
     }
 }
 
-fn make_service<L: LanguagePort<Instruments = Off>>(
+fn make_service<L>(
     language: L,
     spread: impl SpreadServicePort<TestStore>,
     budget: impl RuleBudgetServicePort,
     builds: Arc<AtomicUsize>,
-) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off> {
+) -> impl CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off>
+where
+    L: LanguagePort<Instruments = Off>,
+{
     let language = Arc::new(language);
     let stores = Arc::new(Store::default());
     let catalog = Arc::new(crate::scan::service_test::catalog(Off));
@@ -427,12 +430,15 @@ fn make_service<L: LanguagePort<Instruments = Off>>(
     )
 }
 
-fn run<C: CrossFileServicePort<Store = TestStore>>(
+fn run<C>(
     service: &C,
     run: CrossFileRun<'_, TestHost, TestObs>,
     handed: Handovers<TestStore>,
     retained: &mut ClosedPopulations<<TestStore as PackTablesServicePort>::Packed>,
-) -> Result<CrossFileAnswers<TestStore>, CrossFileError> {
+) -> Result<CrossFileAnswers<TestStore>, CrossFileError>
+where
+    C: CrossFileServicePort<Store = TestStore>,
+{
     C::Session::from((service, run)).cross_file(handed, retained)
 }
 fn make_programs(rule_count: u32) -> Programs {
@@ -514,10 +520,10 @@ fn cross_file_service_handles_refused_root_withheld_dependencies_spread_and_budg
     assert_eq!(populations.load(Ordering::Relaxed), 0_usize);
     check(&svc, &populations);
 }
-fn check<C: CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off>>(
-    svc: &C,
-    populations: &AtomicUsize,
-) {
+fn check<C>(svc: &C, populations: &AtomicUsize)
+where
+    C: CrossFileServicePort<Store = TestStore, Stores = TestStores, Instruments = Off>,
+{
     let progs = make_programs(2_u32);
     let root = RootPath::from("/repo".to_owned());
     let scope = ProjectSearchScope::Undeclared;
@@ -899,9 +905,10 @@ fn test_inputs<'a>(
 }
 
 /// Install one observed history for the dictionary and its lookup service.
-pub(crate) fn dictionaries<I: Instruments + Clone>(
-    kit: I,
-) -> impl InternServicePort<Instruments = I> {
+pub(crate) fn dictionaries<I>(kit: I) -> impl InternServicePort<Instruments = I>
+where
+    I: Instruments + Clone,
+{
     let history = ryo_symbols::history::factory::new(kit.clone());
     let lookup = ryo_symbols::lookup::factory::new(kit.clone(), history);
     ryo_symbols::factory::new(kit, lookup)

@@ -50,6 +50,9 @@ pub trait RepeatMemoServicePort<S: Tables> {
         candidate: &MemoCandidate<'_, S>,
     ) -> MemoAdmission;
     /// Retrieve a previously admitted answer with matching populations.
+    ///
+    /// # Errors
+    /// Returns a memo miss if the retained table cannot be reused.
     fn find_evaluated(
         &self,
         memo: &mut EvaluatedMemo<S>,
@@ -60,6 +63,9 @@ pub trait RepeatMemoServicePort<S: Tables> {
         hosted: &[HostedMemoTable<S::Table>],
     ) -> Result<S::Table, MemoMiss>;
     /// Look up a reusable node in this binding and request scope.
+    ///
+    /// # Errors
+    /// Returns a memo miss if the retained table cannot be reused.
     fn reuse_get(
         &self,
         memo: &NodeReuseMemo<S>,

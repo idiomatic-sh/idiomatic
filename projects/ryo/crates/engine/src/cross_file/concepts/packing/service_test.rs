@@ -1,5 +1,5 @@
 //! Retention, translation and failure ordering of packed blocks.
-use super::interface::{CarryNumbersServicePort, PackServicePort, PackingServicePort};
+use super::interface::{CarryNumbersServicePort, PackServicePort as _, PackingServicePort};
 use super::types::CarryBlock;
 use crate::scan::service_test::fake_store::Store;
 use instrumentation::Off;
@@ -67,9 +67,12 @@ fn sample_shape() -> Shape {
 fn worker_translates_only_the_retained_cells_and_validates_empty_home() {
     check(&super::factory::new(Off));
 }
-fn check<P: PackingServicePort>(policy: &P) {
-    let store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
-    let mut worker = crate::scan::service_test::worker(store);
+fn check<P>(policy: &P)
+where
+    P: PackingServicePort,
+{
+    let worker_store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
+    let mut worker = crate::scan::service_test::worker(worker_store);
     let mut store = worker.writes();
     let prepared = store.prepare(&sample_shape());
 
@@ -85,6 +88,20 @@ fn check<P: PackingServicePort>(policy: &P) {
         .err();
     assert_eq!(
         err,
+        Some(TableError::UnboundFile {
+            file: CellWord::from(9_u64)
+        })
+    );
+
+    let mut overflow = MapNumbers {
+        files: vec![(9, 1_u64 << 32_u32)],
+        words: Vec::new(),
+        fail_word: None,
+    };
+    assert_eq!(
+        P::Session::from((policy, store.reborrow(), &mut overflow))
+            .pack(&empty_table, CellWord::from(9_u64), &[])
+            .err(),
         Some(TableError::UnboundFile {
             file: CellWord::from(9_u64)
         })
@@ -138,9 +155,12 @@ fn a_source_publishes_each_block_before_polling_the_next_and_stops_on_refusal() 
     let selected = super::factory::new(Off);
     check_polling(&selected);
 }
-fn check_polling<P: PackingServicePort>(policy: &P) {
-    let store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
-    let mut worker = crate::scan::service_test::worker(store);
+fn check_polling<P>(policy: &P)
+where
+    P: PackingServicePort,
+{
+    let worker_store: TestStore = Store::default().worker(WorkerShare(Count::from(1_usize)));
+    let mut worker = crate::scan::service_test::worker(worker_store);
     let mut store = worker.writes();
     let prepared = store.prepare(&sample_shape());
     let mut w1 = store.write(&prepared, RowCount::from(1_usize));
@@ -179,9 +199,18 @@ fn check_polling<P: PackingServicePort>(policy: &P) {
         fail_word: None,
     };
     let mut published = Vec::new();
-    let result = P::Session::from((policy, store.reborrow(), &mut nums))
-        .carry(CellWord::from(0_u64), stream)
-        .try_for_each(|result| result.map(|item| published.push(item.block)));
+    let result = {
+        let mut session = P::Session::from((policy, store.reborrow(), &mut nums));
+        let mut blocks = session.carry(CellWord::from(0_u64), stream);
+        let result = blocks
+            .by_ref()
+            .try_for_each(|result| result.map(|item| published.push(item.block)));
+        assert!(
+            blocks.next().is_none(),
+            "refusal must terminate even when the consumer polls again"
+        );
+        result
+    };
     assert_eq!(
         result.err(),
         Some(TableError::UnboundWord {

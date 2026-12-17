@@ -1,6 +1,5 @@
 //! Unit tests for `EvaluateService` (`run_shard`, `publish_emit_answer`, budget checks, and
 //! early last-reader table release).
-use ryo_programs::load::types::Programs;
 use super::interface::EvaluateServicePort;
 use super::interface::{PublishServicePort as _, ShardServicePort as _};
 use super::types::{EvaluationServices, MemoAdmissionGate, PublishRequest};
@@ -29,15 +28,16 @@ use crate::cross_file::types::{
 use crate::host_tables::interface::HostTablesServicePort as HostTables;
 use crate::rule_budget::interface::RuleBudgetServicePort;
 use crate::rule_budget::types::BudgetCheck;
-use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
 use crate::scan::types::{AbsentWord, RowKeeping};
 use crate::scan::types::{BindingPlace, RuleAnswer};
+use crate::scan::types::{CarriedBlock, CarriedInput};
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
 use crate::spread::types::JobAnswers;
 use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
 use ryo_operators::prepare::types::LogicalProgram;
 use ryo_programs::load::types::ProgramParts;
+use ryo_programs::load::types::Programs;
 
 use crate::completeness::types::CompletenessParts;
 use crate::host_tables::types::HostValue;
@@ -145,11 +145,10 @@ fn publish_emit_answer_returns_empty_when_emit_node_is_absent() {
     );
     publish(&svc, trees.locate(), &factory);
 }
-fn publish<E: EvaluateServicePort<Store, Kit = Off>>(
-    service: &E,
-    locate: E::Locate,
-    factory: &Store,
-) {
+fn publish<E>(service: &E, locate: E::Locate, factory: &Store)
+where
+    E: EvaluateServicePort<Store, Kit = Off>,
+{
     let mut buffers =
         crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
     let shape = Shape::from(vec![ShapeColumn {
@@ -183,7 +182,7 @@ fn publish<E: EvaluateServicePort<Store, Kit = Off>>(
         key: Box::new([]),
     };
     let file_sources = FxHashMap::default();
-    let answer_words = AnswerWords::new();
+    let answer_words = AnswerWords::default();
     let empty_path_ids = FxHashMap::default();
     let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
     let req = PublishRequest::<TestStore> {
@@ -332,11 +331,10 @@ enum ExpectedFailure {
     OverBudget,
     Unreadable(ToolMessage),
 }
-fn check<E: EvaluateServicePort<Store>>(
-    service: &E,
-    data: &ShardData<'_, TestStore, NoHost, StubObs>,
-    budget: ExpectedFailure,
-) {
+fn check<E>(service: &E, data: &ShardData<'_, TestStore, NoHost, StubObs>, budget: ExpectedFailure)
+where
+    E: EvaluateServicePort<Store>,
+{
     match budget {
         ExpectedFailure::OverBudget => {
             let ans = Vec::from(
@@ -541,10 +539,13 @@ fn run_shard_releases_carried_tables_and_frontiers_before_run_ends() {
     assert_eq!(tracker.live_block_count(), Count::from(0_usize));
 }
 
-fn run_one<E: EvaluateServicePort<Store>>(
+fn run_one<E>(
     service: &E,
     data: &ShardData<'_, Store, NoHost, StubObs>,
-) -> Result<JobAnswers<Store>, CrossFileError> {
+) -> Result<JobAnswers<Store>, CrossFileError>
+where
+    E: EvaluateServicePort<Store>,
+{
     E::Shard::from((service, data)).run_shard(ShardOrdinal::from(0_u32), ShardCount::from(1_u32))
 }
 fn services(

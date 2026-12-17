@@ -91,7 +91,10 @@ fn evaluated_memo_enforces_entry_session_and_row_caps_and_matches_same_rows() {
     let service = super::factory::new(Arc::new(crate::scan::service_test::catalog(Off)), Off);
     check(&service);
 }
-fn check<Policy: RepeatsServicePort>(service: &Policy) {
+fn check<Policy>(service: &Policy)
+where
+    Policy: RepeatsServicePort,
+{
     let (plan, input, root) = crate::cross_file::service_test::ordered_plan();
     let file_name: &str = crate::scan::service_test::catalog(Off)
         .name(FilesystemFile::RELATION)
@@ -388,7 +391,7 @@ fn repeat_and_node_memos_distinguish_host_contents_and_charge_empty_entries() {
         bound(&service, &buffers).reuse_get(&reuse, node, ReuseDeps::HOST, scope, &host_b),
         Err(MemoMiss::DifferentInputs)
     ));
-    let _hit = bound(&service, &buffers)
+    let _reused = bound(&service, &buffers)
         .reuse_get(&reuse, node, ReuseDeps::HOST, scope, &host_a_copy)
         .expect("matching populations reuse the materialization");
 }

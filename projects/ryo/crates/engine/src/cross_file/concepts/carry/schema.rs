@@ -1,7 +1,7 @@
 //! Validate reserved vocabulary alignment before translating any cells.
 
 use crate::cross_file::types::Handover;
-use crate::scan::concepts::crossing_origins::types::CarrySource;
+use crate::scan::types::CarrySource;
 use crate::scan::types::FileLanguage;
 use rustc_hash::FxHashMap;
 use ryo_relations::cells::types::FileId;

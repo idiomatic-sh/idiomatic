@@ -4,7 +4,7 @@ use super::types::{ReaderItem, RepeatEligibility};
 use crate::cross_file::concepts::joined::types::{
     BlockKey, BlockPresence, FrontierSlotKey, JoinedHandovers, OwnedCutFrontier,
 };
-use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarriedInput};
+use crate::scan::types::{CarriedBlock, CarriedInput};
 use crate::scan::types::BindingPlace;
 use std::sync::Arc;
 

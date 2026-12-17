@@ -1,24 +1,20 @@
 //! Write validated project rows into worker tables and per-file slices.
-use super::interface::{
+use crate::cross_file::concepts::joined::schema::CheckedFileId;
+use crate::cross_file::concepts::population::types::{
+    CollectedPartial, PopulationCatalog, RelationFileSlice, VisitDrainTarget,
+};
+use crate::cross_file::concepts::population::types::{VisitContext, VisitReadRequest};
+use crate::cross_file::concepts::project_collect::types::{
+    ObservedBatch, OpenRelation, ProjectRowCollector, ReceiptCheck, SliceFailure,
+};
+use crate::cross_file::concepts::project_writing::interface::{
     ProjectTablesWriterServicePort, ProjectWritingServicePort, SliceServicePort,
     VisitWriterServicePort,
 };
-use crate::cross_file::concepts::joined::schema::CheckedFileId;
-use crate::cross_file::concepts::population::types::CollectedPartial;
-use crate::cross_file::concepts::population::types::PopulationCatalog;
-use crate::cross_file::concepts::population::types::RelationFileSlice;
-use crate::cross_file::concepts::population::types::VisitDrainTarget;
-use crate::cross_file::concepts::population::types::{VisitContext, VisitReadRequest};
-use crate::cross_file::concepts::project_collect::types::ObservedBatch;
-use crate::cross_file::concepts::project_collect::types::OpenRelation;
-use crate::cross_file::concepts::project_collect::types::ProjectRowCollector;
-use crate::cross_file::concepts::project_collect::types::ReceiptCheck;
-use crate::cross_file::concepts::project_collect::types::SliceFailure;
-use crate::cross_file::constants::EMPTY_RELATION_NAME;
-use crate::cross_file::constants::MSG_UNBOUND_PARTIAL_FILE;
-use crate::cross_file::constants::MSG_UNBOUND_PROJECT_FILE_PREFIX;
-use crate::cross_file::constants::MSG_UNREQUESTED_RELATION_PREFIX;
-use crate::cross_file::constants::NULL_WORD;
+use crate::cross_file::constants::{
+    EMPTY_RELATION_NAME, MSG_UNBOUND_PARTIAL_FILE, MSG_UNBOUND_PROJECT_FILE_PREFIX,
+    MSG_UNREQUESTED_RELATION_PREFIX, NULL_WORD,
+};
 use crate::cross_file::constants::{MSG_NOT_IN_INVENTORY_SUFFIX, MSG_RECEIPT_DIFFERS};
 use crate::cross_file::types::PartialPlace;
 use crate::project_tables::types::ProjectFileRead;
@@ -31,8 +27,7 @@ use rustc_hash::FxHashMap;
 use ryo_language::author::concepts::symbol_table::interface::SymbolTableServicePort as SymbolTable;
 use ryo_language::author::concepts::symbol_table::types::SymbolText;
 use ryo_language::author::concepts::symbol_table::types::Symbols;
-use ryo_language::author::types::ByteSlice;
-use ryo_language::author::types::FilePath;
+use ryo_language::author::types::{ByteSlice, FilePath};
 use ryo_language::author::types::{ObservedEntries, ProjectEntries};
 use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
 use ryo_language::connection::concepts::manifest::types::{PerFileSupport, ProjectRequest};
@@ -83,8 +78,11 @@ impl<P, B> From<(P, B)> for ProjectWritingService<P, B> {
 /// Selected spelling, symbol and metadata dependencies.
 #[derive(Clone)]
 pub(super) struct WritingParts<C, Y, D> {
+    /// Relation schemas.
     catalog: C,
+    /// Project symbol resolution.
     symbols: Y,
+    /// Dictionary operations.
     dictionaries: D,
 }
 impl<C, Y, D, I, Cat, Sym> ProjectWritingService<WritingParts<C, Y, D>, I>
@@ -265,6 +263,7 @@ where
     D: InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
+    /// Move staged project facts into the requested visit columns.
     fn drain_visit_rows(
         self,
         collector: ProjectRowCollector,
@@ -427,7 +426,7 @@ where
             let Ok(packed) = store.pack(
                 &sub_table,
                 CellWord::from(0_u64),
-                (0..kinds.len()).map(|_| PackedColumn::Original),
+                std::iter::repeat_with(|| PackedColumn::Original).take(kinds.len()),
             ) else {
                 store.release(sub_table);
                 store.release(table);
@@ -454,6 +453,8 @@ where
     I: Instruments + Clone,
 {
     fn open(&mut self, wanted: &[Relation]) {
+        let start = ProjectWritingServicePort::observer(self.policy)
+            .enter(concat!(module_path!(), stringify!(::open)).into());
         let store = &mut *self.binding.0;
         for &relation in wanted {
             let shape = self.policy.catalog_shape(relation);
@@ -467,6 +468,7 @@ where
                 },
             );
         }
+        ProjectWritingServicePort::observer(self.policy).leave(start, &[]);
     }
     fn drain_into_writers(
         &mut self,
@@ -560,7 +562,7 @@ where
                 let packed = match self.binding.0.pack(
                     &table,
                     CellWord::from(0_u64),
-                    (0..entry.kinds.len()).map(|_| PackedColumn::Original),
+                    std::iter::repeat_with(|| PackedColumn::Original).take(entry.kinds.len()),
                 ) {
                     Ok(packed) => packed,
                     Err(err) => {
@@ -662,6 +664,7 @@ where
     D: InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
+    /// Allocate empty columns for visits with no supplied rows.
     fn empty_visits(self, req: &VisitReadRequest<'_>) {
         let catalog = self.binding.3;
         for (&idx, &rel) in req.visit_indices.iter().zip(req.visit_rels) {

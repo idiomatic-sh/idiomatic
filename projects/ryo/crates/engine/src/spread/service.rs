@@ -24,8 +24,8 @@ impl<S: Tables> Default for JobAnswers<S> {
     }
 }
 impl<S: Tables> AddAssign for JobAnswers<S> {
-    fn add_assign(&mut self, mut other: Self) {
-        self.entries.append(&mut other.entries);
+    fn add_assign(&mut self, mut rhs: Self) {
+        self.entries.append(&mut rhs.entries);
     }
 }
 impl<S: Tables> From<JobAnswers<S>> for Vec<CrossFileAnswer<S>> {

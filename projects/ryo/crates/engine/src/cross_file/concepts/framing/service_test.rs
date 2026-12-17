@@ -9,7 +9,6 @@ use crate::cross_file::types::{
 };
 use crate::host_tables::types::HostValue;
 use crate::scan::types::RowKeeping;
-use ryo_operators::worker_write::interface::WorkerWriteServicePort as _;
 use ryo_plan::expansion::types::{EmitSubject, PlanEmit, RuleEmit};
 use ryo_programs::load::types::ProgramParts;
 
@@ -34,7 +33,6 @@ use ryo_operators::prepare::types::RuleOrdinal;
 use ryo_operators::steps::types::PlanNodeId;
 use ryo_operators::steps::types::RelationInput;
 use ryo_operators::steps::types::StepNumber;
-use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_plan::lower::types::{BindingSlice, Plan, PlannedRule};
 use ryo_plan::partition::types::{RuleCut, RuleSlice};
 use ryo_programs::load::types::Admission;
@@ -94,7 +92,10 @@ fn bind_request_hosts_fills_valid_tables_and_preserves_host_refusal() {
     check(&svc);
 }
 
-fn check<F: FramingServicePort<Off>>(svc: &F) {
+fn check<F>(svc: &F)
+where
+    F: FramingServicePort<Off>,
+{
     let programs = crate::cross_file::service_test::make_programs_with_bases(&[
         "file-package",
         "package-dependency",
@@ -147,13 +148,6 @@ fn check<F: FramingServicePort<Off>>(svc: &F) {
     let bound = F::Hosts::<'_, TestStore, _, _>::from((svc, (&mut buffers, &ok_req)))
         .bind_request_hosts_cached(&mut words, &mut cache)
         .expect("ok");
-    for table in std::mem::take(&mut cache.host_tables)
-        .into_values()
-        .chain(std::mem::take(&mut cache.project_tables).into_values())
-    {
-        buffers.writes().release(table);
-    }
-    cache.cached_cells = Count::from(0_usize);
     assert!(bound.contains_key(&HostedNumber::from(0_u32)));
 
     let err_host = [MockHost {
@@ -172,6 +166,8 @@ fn check<F: FramingServicePort<Off>>(svc: &F) {
         .bind_request_hosts_cached(&mut words, &mut cache)
         .expect_err("must fail");
     assert!(matches!(err, FileRefusal::Project(msg) if msg.as_ref() == "host failed"));
+    F::Facts::<'_, TestStore, _>::from((svc, (&mut buffers, &mut cache))).release_cached_tables();
+    assert_eq!(cache.cached_cells, Count::from(0_usize));
 }
 
 struct FileAndNumberHost {
@@ -201,7 +197,10 @@ impl HostTables for FileAndNumberHost {
 fn bind_request_hosts_remaps_file_cells_via_inv_numbers() {
     remap(&framing());
 }
-fn remap<F: FramingServicePort<Off>>(svc: &F) {
+fn remap<F>(svc: &F)
+where
+    F: FramingServicePort<Off>,
+{
     let factory = Store::default();
     let mut buffers =
         crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -243,13 +242,6 @@ fn remap<F: FramingServicePort<Off>>(svc: &F) {
     let bound = F::Hosts::<'_, TestStore, _, _>::from((svc, (&mut buffers, &req)))
         .bind_request_hosts_cached(&mut words, &mut cache)
         .expect("remap ok");
-    for table in std::mem::take(&mut cache.host_tables)
-        .into_values()
-        .chain(std::mem::take(&mut cache.project_tables).into_values())
-    {
-        buffers.writes().release(table);
-    }
-    cache.cached_cells = Count::from(0_usize);
     let table = bound
         .get(&HostedNumber::from(0_u32))
         .expect("hosted table present");
@@ -271,6 +263,8 @@ fn remap<F: FramingServicePort<Off>>(svc: &F) {
         u64::from(reader.cell(RowNumber::from(1_u32), ColumnNumber::from(1_u32))),
         20_u64
     );
+    F::Facts::<'_, TestStore, _>::from((svc, (&mut buffers, &mut cache))).release_cached_tables();
+    assert_eq!(cache.cached_cells, Count::from(0_usize));
 }
 
 struct EmptyHost;
@@ -485,7 +479,10 @@ fn plan_work_groups_orders_by_deterministic_load_index_not_heap_address() {
 fn bind_request_facts_keys_tables_by_pack_wide_relation_input() {
     check_facts(&framing());
 }
-fn check_facts<F: FramingServicePort<Off>>(svc: &F) {
+fn check_facts<F>(svc: &F)
+where
+    F: FramingServicePort<Off>,
+{
     let rule = RuleOrdinal::from(1_u32);
     let pack_input = RelationInput::from(2_u32);
     let mut indices = HashMap::new();
@@ -568,6 +565,9 @@ fn check_facts<F: FramingServicePort<Off>>(svc: &F) {
         !bound.facts.contains_key(&RelationInput::from(0_u32)),
         "facts must not be mis-keyed under local index 0"
     );
+    F::Facts::<'_, TestStore, _>::from((svc, (&mut buffers, &mut table_cache)))
+        .release_cached_tables();
+    assert_eq!(table_cache.cached_cells, Count::from(0_usize));
 }
 
 fn framing() -> impl FramingServicePort<Off> {

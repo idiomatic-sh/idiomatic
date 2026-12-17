@@ -3,7 +3,7 @@ use crate::cross_file::concepts::joined::types::{LanguageNotes, OwnedCutFrontier
 use crate::cross_file::types::Handover;
 use crate::scan::types::AbsentWord;
 
-use crate::scan::concepts::crossing_origins::types::CarriedBlock;
+use crate::scan::types::CarriedBlock;
 use crate::scan::types::BindingPlace;
 
 use crate::scan::types::RequestPlace;

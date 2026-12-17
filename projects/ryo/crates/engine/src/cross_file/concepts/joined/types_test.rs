@@ -30,7 +30,10 @@ fn phase_inputs_and_resources_expose_admitted_and_empty_render() {
         Off,
     ));
 }
-fn check_inputs<J: JoinedServicePort>(_: &J) {
+fn check_inputs<J>(_: &J)
+where
+    J: JoinedServicePort,
+{
     let facts = FxHashMap::default();
     let hosted = FxHashMap::default();
     let frontiers = FxHashMap::default();

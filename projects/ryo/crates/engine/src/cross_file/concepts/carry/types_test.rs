@@ -2,10 +2,10 @@
 use super::interface::CarryServicePort as _;
 use crate::cross_file::types::TransferVocabulary;
 
-use crate::cross_file::concepts::carry_writer::interface::CarryWriterServicePort;
+use crate::scan::interface::CarryWriterServicePort as _;
 use crate::scan::types::AbsentWord;
 
-use crate::scan::concepts::crossing_origins::types::{CarriedBlock, CarrySource, CarryTable};
+use crate::scan::types::{CarriedBlock, CarrySource, CarryTable};
 use crate::scan::service_test::fake_store::Store;
 use crate::scan::types::FileLanguage;
 use instrumentation::Off;

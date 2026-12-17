@@ -45,25 +45,25 @@ pub(crate) struct LoadIndex(pub usize);
 
 /// One admitted `(request, rule)` cross-file work item assigned a dense coordinator order.
 #[derive(Clone, Debug)]
-pub(crate) struct WorkEntry {
+pub struct WorkEntry {
     /// Original dense coordinator index for restoring output order across shards.
-    pub order: Count,
+    pub(crate) order: Count,
     /// Index into `CrossFileRun.requests`.
-    pub request_index: RequestIndex,
+    pub(crate) request_index: RequestIndex,
     /// Original request ordinal carried on answers.
-    pub request: RequestPlace,
+    pub(crate) request: RequestPlace,
     /// Canonical binding place indexing `CrossFileRun.bindings`.
-    pub binding: BindingPlace,
+    pub(crate) binding: BindingPlace,
     /// Rule ordinal within the request's `Programs`.
-    pub rule: RuleOrdinal,
+    pub(crate) rule: RuleOrdinal,
     /// Row deduplication policy for this request's rule.
-    pub rows: RowKeeping,
+    pub(crate) rows: RowKeeping,
     /// Repeat scope assigned by `last_reader`.
-    pub scope: WorkScope,
+    pub(crate) scope: WorkScope,
     /// Whether `last_reader` saw multiple work items sharing `scope`.
-    pub repeat: RepeatEligibility,
+    pub(crate) repeat: RepeatEligibility,
     /// Closed population resolution (cached key or call-local refusal) when this rule reads project relations.
-    pub project_slot: ProjectPopulationSlot,
+    pub(crate) project_slot: ProjectPopulationSlot,
 }
 
 /// Group key combining deterministic load index, rule ordinal, and canonical binding so compatible
@@ -187,14 +187,14 @@ where
 }
 
 /// Per-program-group repeat and intermediate-node reuse memos.
-pub(crate) struct GroupMemos<S>
+pub struct GroupMemos<S>
 where
     S: Tables,
 {
     /// Complete rule evaluation memo bounded by cell and answer-row caps.
-    pub evaluated: EvaluatedMemo<S>,
+    pub(crate) evaluated: EvaluatedMemo<S>,
     /// Small intermediate node reuse memo enabled when the group serves multiple requests.
-    pub reuse: NodeReuseMemo<S>,
+    pub(crate) reuse: NodeReuseMemo<S>,
 }
 
 /// Bound fact tables plus project tables captured in `RelationInput` order for repeat memo checks.
@@ -289,4 +289,11 @@ where
     pub(crate) hosted_for_memo: Vec<HostedMemoTable<S::Table>>,
     /// Resident bytes or deferred disk paths keyed by joined `FileId`.
     pub(crate) file_sources: FxHashMap<FileId, FileSource<'a>>,
+}
+
+impl<S: Tables> std::fmt::Debug for GroupMemos<S> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct(stringify!(GroupMemos))
+            .finish_non_exhaustive()
+    }
 }

@@ -61,7 +61,10 @@ fn serial_spread_runs_single_shard_and_balances_points() {
     );
 }
 
-fn check<Policy: SpreadServicePort<TestStore>>(spread: &Policy) {
+fn check<Policy>(spread: &Policy)
+where
+    Policy: SpreadServicePort<TestStore>,
+{
     let runner = |ordinal: ShardOrdinal, width: ShardCount| {
         assert_eq!(ordinal, ShardOrdinal::from(0_u32));
         assert_eq!(width, ShardCount::from(1_u32));
@@ -94,7 +97,10 @@ fn serial_spread_propagates_worker_failure() {
     let spread = super::factory::new::<TestStore>(Off);
     check_failure(&spread);
 }
-fn check_failure<Policy: SpreadServicePort<TestStore>>(spread: &Policy) {
+fn check_failure<Policy>(spread: &Policy)
+where
+    Policy: SpreadServicePort<TestStore>,
+{
     let runner = |_ordinal: ShardOrdinal,
                   _width: ShardCount|
      -> Result<JobAnswers<TestStore>, CrossFileError> {

@@ -180,7 +180,7 @@ where
                 .language
                 .connections()
                 .iter()
-                .map(|c| Arc::clone(&c.as_ref().project))
+                .map(|connection| Arc::clone(&connection.as_ref().project))
                 .collect(),
         })
     }
@@ -198,12 +198,13 @@ where
     R: ProjectWritingServicePort<Kit = I>,
     I: Instruments + Clone,
 {
+    /// Query the selected provider once to seed per-file lookups.
     fn query_precollected_provider(
         &self,
         inputs: &ProjectInputs<'_>,
         kept: &[Relation],
     ) -> Option<PrecollectedProviderOutput> {
-        let sources = &self.selected.selected.sources;
+        let sources = self.selected.sources();
         let kit = &self.selected.binding.1;
         let empty_notes = vec![FileNote::Unwritten; inputs.inventory.len()];
         let entry_start = kit.enter(CrossFilePoint::PopulationEntries.into());
@@ -292,13 +293,14 @@ where
         inputs: &ProjectInputs<'_>,
         kept: &[Relation],
         words: &mut Dictionary,
-    ) -> Option<Vec<RelationFileSlice<S::Packed>>> {
+    ) -> Result<Vec<RelationFileSlice<S::Packed>>, SliceFailure> {
         let PrecollectedProviderOutput {
             all_paths,
             symbols,
             collector,
         } = PopulationService::from((self.selected, self.binding.0))
-            .query_precollected_provider(inputs, kept)?;
+            .query_precollected_provider(inputs, kept)
+            .ok_or(SliceFailure::Unpackable)?;
         let all_sliceable = kept.iter().all(|&rel| {
             let kinds = self.selected.selected.sources.catalog.kinds(rel);
             kinds.iter().filter(|&&kind| kind == CellKind::File).count() == 1_usize
@@ -307,7 +309,7 @@ where
                     .any(|&kind| matches!(kind, CellKind::Node | CellKind::Span))
         });
         if !all_sliceable {
-            return None;
+            return Err(SliceFailure::Unpackable);
         }
 
         let mut writers = R::Tables::<'_, S>::from((
@@ -322,12 +324,9 @@ where
             || !partials.is_empty()
         {
             writers.release(kept);
-            return None;
+            return Err(SliceFailure::Unpackable);
         }
-        match writers.slice(kept, &all_paths) {
-            Ok(slices) => Some(slices),
-            Err(SliceFailure::MissingWriter | SliceFailure::Unpackable) => None,
-        }
+        writers.slice(kept, &all_paths)
     }
     /// Evaluates one distinct ordered relation set and records its parts on `PerFile` success.
     fn evaluate_relation_set(
@@ -336,7 +335,7 @@ where
         rels: &[Relation],
         build: &mut PopulationBuild<S::Packed>,
     ) -> ProjectReach {
-        let sources = &self.selected.selected.sources;
+        let sources = self.selected.sources();
         let mut in_visit = Vec::new();
         let mut kept = Vec::new();
         for &rel in rels {
@@ -365,7 +364,7 @@ where
         let new_slices = if kept.is_empty() {
             Vec::new()
         } else {
-            let Some(slices) =
+            let Ok(slices) =
                 PopulationService::from((self.selected, (self.binding.0, &mut *self.binding.1)))
                     .collect_precollected_slices(inputs, &kept, &mut build.words)
             else {
@@ -427,7 +426,7 @@ where
         ProjectPopulation<F, I, P, L::Project, <F::Store as PackTablesServicePort>::Packed>,
         R,
     > {
-        let sources = &self.selected.selected.sources;
+        let sources = self.selected.sources();
         let kit = &self.selected.binding.1;
         let start = kit.enter(CrossFilePoint::ProjectPopulation.into());
         let rule_rels = self.selected.selected_project_relations(programs, selected);

@@ -52,7 +52,10 @@ fn phase_inputs_reports_after_last_file_and_phase_render_reports_unsupported() {
         Off,
     ));
 }
-fn check_inputs<J: JoinedServicePort>(_: &J) {
+fn check_inputs<J>(_: &J)
+where
+    J: JoinedServicePort,
+{
     let facts = FxHashMap::default();
     let hosted = FxHashMap::default();
     let frontiers = FxHashMap::default();
@@ -125,7 +128,10 @@ fn build_inventory_table_excludes_absent_and_refuses_all_excluded() {
         Off,
     ));
 }
-fn check_inventory<J: JoinedServicePort>(service: &J) {
+fn check_inventory<J>(service: &J)
+where
+    J: JoinedServicePort,
+{
     let factory = Store::default();
     let mut buffers =
         crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -218,7 +224,10 @@ fn materialization_maps_inventory_paths_to_the_workers_file_numbers() {
     check(&service);
 }
 
-fn check<J: JoinedServicePort>(service: &J) {
+fn check<J>(service: &J)
+where
+    J: JoinedServicePort,
+{
     let mut store = Store::default().worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("path".to_owned()),

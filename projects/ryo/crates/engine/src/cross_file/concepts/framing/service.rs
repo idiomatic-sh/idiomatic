@@ -3,7 +3,7 @@
 use super::interface::{
     BoundFactsServicePort, BoundHostsServicePort, FrameEntryServicePort, FramingServicePort,
 };
-use super::schema::{NumberedInventory, RulePlan};
+use super::schema::{HostCell, InventoryNumbers, RulePlan};
 use super::types::{
     BoundRequestFacts, CacheAdmission, FactBindInput, FileSource, FrameEntryInput, FramedEval,
     HostBindRequest, LoadIndex, RequestIndex, ShardHostKey, ShardProjectKey, ShardScratch,
@@ -30,11 +30,11 @@ use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxHashMap, FxHashSet};
 use ryo_language::author::types::{FilePath, SourcePath};
 use ryo_operators::operator_catalog::errors::OperatorFault;
-use ryo_operators::prepare::types::RuleOrdinal;
-use ryo_operators::prepare::types::{HostedNumber, InputNumber};
+use ryo_operators::prepare::types::{HostedNumber, InputNumber, RuleOrdinal};
 use ryo_operators::run::interface::RunServicePort;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 use std::ops::Deref;
+use std::sync::Arc;
 
 use crate::scan::concepts::file_relations::interface::FileRelationsServicePort;
 use ryo_operators::steps::types::{PlanNodeId, RelationInput};
@@ -53,12 +53,11 @@ use ryo_table::fill_writer::interface::FillWriterServicePort;
 use ryo_table::pack_tables::interface::PackTablesServicePort;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, Count, RowNumber};
+use ryo_table::table::types::{CellKind, Count, RowNumber};
 use ryo_table::table_columns::interface::TableColumnsServicePort as _;
 use ryo_table::table_fill::interface::TableFillServicePort as _;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as Tables;
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
 
 impl<S> ShardTableCache<S>
 where
@@ -138,10 +137,13 @@ fn partition_accepted_files<'a>(
 }
 
 /// Collects bound host tables in sorted `HostedNumber` order for repeat and node-reuse memos.
-fn collect_hosted_for_memo<T: Clone>(
+fn collect_hosted_for_memo<T>(
     binding: &ScanBinding,
     hosted: &FxHashMap<HostedNumber, T>,
-) -> Vec<HostedMemoTable<T>> {
+) -> Vec<HostedMemoTable<T>>
+where
+    T: Clone,
+{
     let mut out: Vec<HostedMemoTable<T>> = Vec::with_capacity(hosted.len());
     for &source in &binding.hosted {
         if out.iter().any(|item| item.number == source.table) {
@@ -159,9 +161,10 @@ fn collect_hosted_for_memo<T: Clone>(
 }
 
 /// Collects joined frontier tables in sorted `InputNumber` order for repeat memo comparison.
-fn collect_carried_for_memo<T: Clone>(
-    frontiers: &FxHashMap<InputNumber, T>,
-) -> Vec<CarriedMemoTable<T>> {
+fn collect_carried_for_memo<T>(frontiers: &FxHashMap<InputNumber, T>) -> Vec<CarriedMemoTable<T>>
+where
+    T: Clone,
+{
     let mut out: Vec<CarriedMemoTable<T>> = frontiers
         .iter()
         .map(|(&input, table)| CarriedMemoTable {
@@ -220,6 +223,28 @@ where
     I: Instruments + Clone,
     D: FileRelationsServicePort + Send + Sync,
 {
+    /// Number one inventory and report the resolved path count, including cache hits.
+    fn number_inventory(
+        &self,
+        inventory: &[FilePath],
+        paths: &mut ShardPaths<'_>,
+        scope: Count,
+        retained: &mut FxHashMap<Count, Arc<[FileId]>>,
+    ) -> Result<InventoryNumbers, FileRefusal> {
+        let num_start = self.binding.enter(CrossFilePoint::JoinedNumber.into());
+        let inv_result = InventoryNumbers::try_from((inventory, paths, scope, retained));
+        let inv_count = inv_result
+            .as_ref()
+            .map_or(0_usize, |numbers| numbers.0.len());
+        self.binding.leave(
+            num_start,
+            &[MeasurementCount {
+                name: CrossFileCount::RowsIn.into(),
+                value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
+            }],
+        );
+        inv_result
+    }
     /// Constructs a framing service owning `catalog`, `operators`, and `instruments`.
     pub(super) fn new(
         catalog: C,
@@ -496,15 +521,7 @@ where
                         for row_idx in 0_usize..rc {
                             let rn = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
                             let cell = cursor.at(rn);
-                            let mapped = if col.kind == CellKind::File {
-                                let idx = usize::try_from(u64::from(cell)).unwrap_or(usize::MAX);
-                                inv_numbers
-                                    .get(idx)
-                                    .map_or(cell, |&id| CellWord::from(u64::from(u32::from(id))))
-                            } else {
-                                cell
-                            };
-                            out_col.push(mapped);
+                            out_col.push(HostCell::from((col.kind, cell, inv_numbers)).0);
                         }
                         remapped_filler.column(out_col);
                     }
@@ -554,6 +571,17 @@ where
     S: Tables + 'a,
     W: RunServicePort<S> + 'a,
 {
+    fn release_cached_tables(self) {
+        let (buffers, cache) = self.binding;
+        let retired = std::mem::take(cache);
+        for table in retired
+            .host_tables
+            .into_values()
+            .chain(retired.project_tables.into_values())
+        {
+            buffers.writes().release(table);
+        }
+    }
     fn bind_request_facts(
         self,
         input: &FactBindInput<'_, S>,
@@ -660,34 +688,12 @@ where
     fn frame_ready_entry(self) -> Result<FramedEval<'r, S>, FileRefusal> {
         let service = self.policy;
         let (scratch, input) = self.binding;
-        let inventory = input.req.inputs.inventory;
-        let inventory_scope = input.entry.scope.inventory;
-        let num_start = service.binding.enter(CrossFilePoint::JoinedNumber.into());
-        let inv_result: Result<Arc<[FileId]>, FileRefusal> =
-            if let Some(cached) = scratch.table_cache.inventory_numbers.get(&inventory_scope) {
-                Ok(Arc::clone(cached))
-            } else {
-                let computed = NumberedInventory::try_from((inventory, &mut scratch.paths))
-                    .map(|numbered| Arc::<[FileId]>::from(numbered.0));
-                if let Ok(numbers) = &computed
-                    && scratch.table_cache.inventory_numbers.len() < MAX_SHARD_CACHED_TABLES
-                {
-                    let _prev = scratch
-                        .table_cache
-                        .inventory_numbers
-                        .insert(inventory_scope, Arc::clone(numbers));
-                }
-                computed
-            };
-        let inv_count = inv_result.as_ref().map_or(0_usize, |slice| slice.len());
-        service.binding.leave(
-            num_start,
-            &[MeasurementCount {
-                name: CrossFileCount::RowsIn.into(),
-                value: CountAmount::from(u64::try_from(inv_count).unwrap_or(u64::MAX)),
-            }],
-        );
-        let inv_numbers = inv_result?;
+        let InventoryNumbers(inv_numbers) = service.number_inventory(
+            input.req.inputs.inventory,
+            &mut scratch.paths,
+            input.entry.scope.inventory,
+            &mut scratch.table_cache.inventory_numbers,
+        )?;
         let filtered_accepted: Vec<RequestFile<'r>>;
         let accepted: &[RequestFile<'r>] = if input.skipped.is_empty() {
             input.req.files
@@ -747,11 +753,7 @@ where
         )?;
 
         let accepted_slices = partition_accepted_files(accepted, &admitted_files);
-        let inventory_state = if input.req.inputs.inventory.is_empty() {
-            InventoryPresence::Empty
-        } else {
-            InventoryPresence::NonEmpty
-        };
+        let inventory_state = InventoryPresence::from(input.req.inputs.inventory);
         let population_slot = match input.entry.project_slot {
             ProjectPopulationSlot::Active(slot) => Some(slot),
             ProjectPopulationSlot::None | ProjectPopulationSlot::Refused(_) => None,

@@ -35,7 +35,10 @@ fn write_packed_slice_replaces_file_and_interns_symbols() {
     let words = crate::cross_file::service_test::dictionaries(Off);
     check(&super::factory::new(catalog, symbols, words, Off));
 }
-fn check<W: ProjectWritingServicePort>(service: &W) {
+fn check<W>(service: &W)
+where
+    W: ProjectWritingServicePort,
+{
     let factory = Store::default();
     let mut store = factory.worker(WorkerShare(Count::from(1_usize)));
     let shape = Shape::from(vec![
@@ -64,7 +67,7 @@ fn check<W: ProjectWritingServicePort>(service: &W) {
         .pack(
             &table,
             CellWord::from(0_u64),
-            (0..2).map(|_| PackedColumn::Original),
+            std::iter::repeat_with(|| PackedColumn::Original).take(2_usize),
         )
         .expect("pack");
 

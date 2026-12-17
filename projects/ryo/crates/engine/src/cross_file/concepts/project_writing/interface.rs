@@ -117,6 +117,9 @@ pub trait ProjectTablesWriterServicePort<S: Tables> {
     /// Releases remaining writers and propagates storage errors.
     fn pack(self, wanted: &[Relation]) -> Result<BTreeMap<Relation, S::Packed>, FileRefusal>;
     /// Slice the finished relations by the unique file column.
+    ///
+    /// # Errors
+    /// Returns the relation or storage failure preventing a valid slice.
     fn slice(
         self,
         kept: &[Relation],

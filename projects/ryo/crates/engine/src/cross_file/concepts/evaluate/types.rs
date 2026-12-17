@@ -24,7 +24,7 @@ use std::sync::Arc;
 
 /// Whether a finished emit table should be offered to the repeat memo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MemoAdmissionGate {
+pub enum MemoAdmissionGate {
     /// Do not admit into the repeat memo.
     Skip,
     /// Offer to the repeat memo subject to cell and answer-row caps.
@@ -42,7 +42,7 @@ pub(crate) enum PartialPresence {
 
 /// Whether a framed rule evaluation ran fresh or seeded directly from the repeat memo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum RepeatSeeded {
+pub enum RepeatSeeded {
     /// Plan executed in this request.
     Fresh,
     /// Emit output was seeded directly from [`crate::cross_file::concepts::repeats::types::EvaluatedMemo`].
@@ -50,28 +50,28 @@ pub(crate) enum RepeatSeeded {
 }
 
 /// Pure request inputs for evaluating one ready cross-file work entry.
-pub(crate) struct ReadyEntryInput<'a, S, H, O>
+pub struct ReadyEntryInput<'a, S, H, O>
 where
     S: Tables,
 {
     /// Coordinator-joined handovers holding per-file frontiers.
-    pub joined: &'a JoinedHandovers<S>,
+    pub(crate) joined: &'a JoinedHandovers<S>,
     /// Work entry being evaluated.
-    pub entry: &'a WorkEntry,
+    pub(crate) entry: &'a WorkEntry,
     /// Cross-file request owning the rule and files.
-    pub req: &'a CrossFileRequest<'a, H, O>,
+    pub(crate) req: &'a CrossFileRequest<'a, H, O>,
     /// Canonical binding descriptor.
-    pub binding: &'a ScanBinding,
+    pub(crate) binding: &'a ScanBinding,
     /// Rule cut classification.
-    pub cut: &'a RuleCut,
+    pub(crate) cut: &'a RuleCut,
     /// Optional closed project population collected for this request.
-    pub population: Option<&'a CollectedPopulation<S::Packed>>,
+    pub(crate) population: Option<&'a CollectedPopulation<S::Packed>>,
     /// Sorted syntax-rejected file paths excluded from evaluation.
-    pub skipped: &'a [FilePath],
+    pub(crate) skipped: &'a [FilePath],
     /// Plan-node incomplete reads fed to `restrict_uncertain`.
-    pub incomplete: &'a [IncompleteRead],
+    pub(crate) incomplete: &'a [IncompleteRead],
     /// Whether readiness reported any partial reads.
-    pub partial_presence: PartialPresence,
+    pub(crate) partial_presence: PartialPresence,
 }
 
 /// Parameters passed to [`super::service::EvaluateService::publish_emit_answer`] for locating,
@@ -126,4 +126,11 @@ pub struct EvaluationServices<F, Frame, Readers, Validation, Reuse, Answers> {
     pub readiness: Validation,
     /// Repeat analysis.
     pub repeats: Reuse,
+}
+
+impl<S: Tables, H, O> std::fmt::Debug for ReadyEntryInput<'_, S, H, O> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct(stringify!(ReadyEntryInput))
+            .finish_non_exhaustive()
+    }
 }

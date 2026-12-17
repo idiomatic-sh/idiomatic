@@ -58,7 +58,10 @@ fn cross_file_jobs_exposes_counts_and_dispatches_shards() {
     check_jobs(&super::factory::new::<TestStore>(Off));
 }
 
-fn check_jobs<Policy: SpreadServicePort<TestStore>>(policy: &Policy) {
+fn check_jobs<Policy>(policy: &Policy)
+where
+    Policy: SpreadServicePort<TestStore>,
+{
     let runner = |ordinal: ShardOrdinal, width: ShardCount| {
         let mut answers = JobAnswers::<TestStore>::default();
         answers.entries.push(TaggedAnswer {

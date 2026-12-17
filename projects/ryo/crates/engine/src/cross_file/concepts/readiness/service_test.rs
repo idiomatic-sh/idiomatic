@@ -125,10 +125,13 @@ fn locate_emit_candidates_rejects_reversed_span_and_falls_back_to_second_key() {
             Arc::new(crate::scan::service_test::test_catalog()),
             kit.clone(),
         ),
-        kit,
+        &kit,
     );
 }
-fn check_location<R: ReadinessServicePort>(service: &R, kit: LocationRows) {
+fn check_location<R>(service: &R, kit: &LocationRows)
+where
+    R: ReadinessServicePort,
+{
     let factory = Store::default();
     let mut buffers =
         crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));
@@ -401,7 +404,10 @@ fn locate_cache_negatively_caches_unavailable_and_evicts_over_byte_budget() {
         Off,
     ));
 }
-fn check_eviction<R: ReadinessServicePort>(service: &R) {
+fn check_eviction<R>(service: &R)
+where
+    R: ReadinessServicePort,
+{
     let factory = Store::default();
     let mut buffers =
         crate::scan::service_test::worker(factory.worker(WorkerShare(Count::from(1_usize))));

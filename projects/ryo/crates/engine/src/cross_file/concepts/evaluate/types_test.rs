@@ -61,7 +61,7 @@ fn publish_request_holds_bound_emit_and_scope() {
         key: Box::new([]),
     };
     let file_sources = FxHashMap::default();
-    let answer_words = AnswerWords::new();
+    let answer_words = AnswerWords::default();
     let empty_path_ids = FxHashMap::default();
     let shard_paths = ShardPaths::borrowing(&[], &empty_path_ids);
     let req = PublishRequest::<TestStore> {

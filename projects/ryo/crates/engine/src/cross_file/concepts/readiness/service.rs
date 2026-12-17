@@ -17,6 +17,7 @@ use crate::cross_file::types::{CrossFilePartial, CrossFilePoint, PartialPlace, R
 use crate::scan::types::PartialRead;
 use crate::source_read::interface::SourceReadServicePort;
 use crate::source_read::types::ProjectSource;
+use std::collections::hash_map::Entry;
 use std::fmt::{Debug, Formatter, Result as FmtResult};
 
 use super::interface::CandidateServicePort;
@@ -168,10 +169,8 @@ where
     ) -> Result<Vec<AnswerPlace>, FileRefusal> {
         let (store, observe) = self.operators;
         let cache = self.instruments;
-        let loc_start = self
-            .catalog
-            .instruments
-            .enter(CrossFilePoint::Locate.into());
+        let kit = &self.catalog.instruments;
+        let loc_start = kit.enter(CrossFilePoint::Locate.into());
         let located = (|| {
             let columns = Shape::as_ref(shape);
             let absent_span = (u64::from(u32::from(ByteSpan::NO_SPAN.start)) << 32_u32)
@@ -221,17 +220,13 @@ where
                 if let Some(file_id) = subj_file
                     && let Some(&source) = file_sources.get(&file_id)
                 {
-                    if let FileSource::OnDisk(path) = source {
-                        if !cache.on_disk_bytes.contains_key(&file_id) {
-                            match observe.read_bytes(path) {
-                                ProjectSource::Bytes(bytes) => {
-                                    cache.cache_disk_bytes(file_id, bytes)
-                                }
-                                ProjectSource::Unavailable => {
-                                    let _prev = cache
-                                        .on_disk_bytes
-                                        .insert(file_id, CachedDiskSource::Unavailable);
-                                }
+                    if let FileSource::OnDisk(path) = source
+                        && let Entry::Vacant(slot) = cache.on_disk_bytes.entry(file_id)
+                    {
+                        match observe.read_bytes(path) {
+                            ProjectSource::Bytes(bytes) => cache.cache_disk_bytes(file_id, bytes),
+                            ProjectSource::Unavailable => {
+                                let _stored = slot.insert(CachedDiskSource::Unavailable);
                             }
                         }
                     }

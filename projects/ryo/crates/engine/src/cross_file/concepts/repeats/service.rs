@@ -228,6 +228,7 @@ impl<P, W> From<(P, W)> for RepeatsService<(), P, W> {
 }
 impl<Cat, I, S, W> RepeatMemoServicePort<S> for RepeatsService<(), &RepeatsService<Cat, I>, &W>
 where
+    Cat: Deref<Target: Catalog> + Send + Sync,
     I: Instruments,
     S: Tables,
     W: WorkerFrameServicePort<S> + AsRef<S>,
@@ -249,18 +250,21 @@ where
             let mut total = 0_usize;
             for entry in candidate.inputs {
                 let reader = self.worker.as_ref().read(&entry.table);
-                total =
-                    total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
+                total = total.saturating_add(usize::from(
+                    self.instruments.cell_charge(reader.rows(), reader.width()),
+                ));
             }
             for entry in candidate.project {
                 let reader = self.worker.as_ref().read(&entry.table);
-                total =
-                    total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
+                total = total.saturating_add(usize::from(
+                    self.instruments.cell_charge(reader.rows(), reader.width()),
+                ));
             }
             for entry in candidate.hosted {
                 let reader = self.worker.as_ref().read(&entry.table);
-                total =
-                    total.saturating_add(usize::from(cell_charge(reader.rows(), reader.width())));
+                total = total.saturating_add(usize::from(
+                    self.instruments.cell_charge(reader.rows(), reader.width()),
+                ));
             }
             let charge = total.max(1_usize);
             let current = usize::from(memo.cells);
@@ -389,7 +393,7 @@ where
             };
             let charge = {
                 let reader = self.worker.as_ref().read(&table);
-                usize::from(cell_charge(reader.rows(), reader.width()))
+                usize::from(self.instruments.cell_charge(reader.rows(), reader.width()))
             };
             if charge > REUSE_NODE_CELL_LIMIT {
                 continue;
