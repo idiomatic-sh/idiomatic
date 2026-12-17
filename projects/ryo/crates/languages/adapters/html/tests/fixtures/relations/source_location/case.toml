@@ -14,7 +14,7 @@ sha256 = "e4e181007c2aecf8ea3a551acb7c132abdc22ed92b33ccf5cc74edc41fe8dac7"
 
 [components]
 "worker.reset" = "src/domain/buffers/service.rs"
-"html.lexical" = "src/outbound/syntax/adapters/swc_html_parser/writer.rs"
+"html.lexical" = "src/outbound/syntax/adapters/swc_html_parser/adapter.rs"
 "fill.source_location" = "src/domain/relations/collections/relations/source_location/item.rs"
 
 [operations]
@@ -35,11 +35,11 @@ counts = {}
 
 [entry_clocks]
 "worker.reset" = "ryo_html::domain::buffers::service::BuffersService.reset_after_file"
-"html.lexical" = "ryo_html::outbound::syntax::adapters::swc_html_parser::writer::service::LexicalWriter.lexical"
+"html.lexical" = "ryo_html::outbound::syntax::adapters::swc_html_parser::adapter::SyntaxSwcHtmlParserReader.lexical"
 
 [[points]]
 operation = "html.lexical"
-point = "ryo_html::outbound::syntax::adapters::swc_html_parser::writer::service::LexicalWriter.lexical"
+point = "ryo_html::outbound::syntax::adapters::swc_html_parser::adapter::SyntaxSwcHtmlParserReader.lexical"
 calls = 1
 counts = {}
 
