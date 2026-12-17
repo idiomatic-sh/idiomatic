@@ -1,5 +1,5 @@
 //! Check the fixture edge with actual kernel ports and a known one-column relation.
-use crate::{catalog, collect, dictionaries, trees};
+use crate::fixtures;
 use instrumentation::Off;
 use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::schema::AnalyzedSourceRow;
@@ -10,11 +10,11 @@ use ryo_relations::rows::interface::RowsServicePort;
 
 #[test]
 fn fixture_collector_distinguishes_values_and_partial_reports() {
-    let _words = dictionaries(Off);
-    let _trees = trees(Off);
+    let _words = fixtures::dictionaries(Off);
+    let _trees = fixtures::trees(Off);
     let relation = Relation::AnalyzedSource;
-    assert!(catalog(Off).all().contains(&relation));
-    let mut observed = collect(Off);
+    assert!(fixtures::catalog(Off).all().contains(&relation));
+    let mut observed = fixtures::collect(Off);
     observed.write(AnalyzedSourceRow {
         path: FileId::from(17_u32),
     });

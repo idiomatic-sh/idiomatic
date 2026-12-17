@@ -2,6 +2,8 @@
 
 Derive both workers from one registration kit, bind FillBindingServicePort readers and the selected registrar, and check typed replay routing, test builders and parser adapters.
 
+Use the Ryo provider fixtures crate for test and benchmark wiring through a development dependency.
+
 ## 0.5.69
 
 Check for temporary scaffold guidance as well as unfilled Rust slots.

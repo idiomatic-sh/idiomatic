@@ -1,3 +1,7 @@
+# 0.3.2
+
+Allow provider fixtures by package identity only in development dependencies. Reject runtime and build aliases.
+
 # 0.3.1
 
 Allow the verified replay runner in development dependencies.
