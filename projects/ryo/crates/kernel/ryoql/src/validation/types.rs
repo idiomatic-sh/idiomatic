@@ -1,7 +1,9 @@
 //! The types of the `validation` concept: plain data, public fields and derives, with no constructor and no inherent impl.
-use crate::check::types::{BoundObservationInput, NamedRelationSchema};
-use crate::query_tokens::types::{Linking, StepName};
-use crate::ryo_ql_syntax::types::QuerySpan;
+use crate::check::types::BoundObservationInput;
+use crate::check::types::NamedRelationSchema;
+use crate::query_tokens::types::Linking;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::StepName;
 use ryo_relations::description::types::HostedRelation;
 
 /// What a program's checks need to know about its inputs.

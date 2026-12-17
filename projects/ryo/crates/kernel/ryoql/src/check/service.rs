@@ -1,100 +1,121 @@
 //! Front checks composed with the caller's syntax, relation catalog, operator catalog and instruments.
 use super::errors::CheckError;
-use super::interface::Check;
-use super::types::{
-    BoundObservationInput, CheckedQuery, ObservationBindingName, ObservationName, QueryRequest,
-    QuerySummary,
-};
-use crate::binding::service::ArgumentBinder;
+use super::interface::CheckServicePort;
+use crate::binding::interface::BindingServicePort;
 use crate::binding::types::BoundArguments;
+use crate::check::types::BoundObservationInput;
+use crate::check::types::CheckedQuery;
 use crate::check::types::NamedRelationSchema;
-use crate::checking::service::FragmentChecker;
-use crate::checking::types::{FragmentChecks, ImportIndex};
-use crate::conditions::interface::Conditions;
-use crate::expanding::service as expanding;
-use crate::expanding::service::{
-    ExpansionState, FragmentInvocation, PreparedRootLink, RemapContext, RootLink,
-};
+use crate::check::types::QueryRequest;
+use crate::check::types::QuerySummary;
+use crate::checking::interface::CheckingServicePort;
+use crate::checking::types::FragmentChecks;
+use crate::conditions::interface::ConditionsServicePort;
+use crate::expanding::interface::ExpandingServicePort;
+use crate::expanding::types::ExpansionState;
+use crate::expanding::types::FragmentInvocation;
+use crate::expanding::types::PreparedRootLink;
+use crate::expanding::types::RemapContext;
 use crate::linking::errors::LinkingError;
-use crate::linking::service as linking;
-use crate::linking::service::{CallLinks, LinkedCall};
+use crate::linking::interface::LinkingServicePort;
+use crate::linking::types::LinkedCall;
+use crate::linking::types::Refusal;
 use crate::observation_inputs::errors::ObservationInputsError;
-use crate::observation_inputs::interface::ObservationInputs;
-use crate::operation_shapes::service as operation_shapes;
-use crate::operation_shapes::service::OperatorUses;
-use crate::operation_shapes::types::{ArgumentRole, OperationShape};
-use crate::parse::types::{ParsedModules, RyoqlOutcome, RyoqlPoint};
-use crate::program::types::{FragmentProgram, LetStep, WrittenProgram};
-use crate::query_syntax::types::{ArgumentValue, Call, Expression, Joining, SourceReference};
-use crate::query_tokens::types::{
-    Attribution, Linking, OperationName, QueryOrigin, QuerySourceId, QueryTrace, QueryTraceSite,
-    QueryView, StepIdentified, StepName,
-};
-use crate::remapping::service as remapping;
-use crate::remapping::service::SelectRemap;
+use crate::observation_inputs::interface::ObservationInputsServicePort;
+use crate::operation_shapes::constants as operation_shapes;
+use crate::operation_shapes::interface::OperationShapesServicePort;
+use crate::operation_shapes::types::ArgumentRole;
+use crate::operation_shapes::types::OperationShape;
+use crate::parse::types::ParsedModules;
+use crate::parse::types::RyoqlOutcome;
+use crate::parse::types::RyoqlPoint;
+use crate::program::types::FragmentProgram;
+use crate::program::types::LetStep;
+use crate::program::types::WrittenProgram;
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Call;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::Joining;
+use crate::query_syntax::types::SourceReference;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::Linking;
+use crate::query_tokens::types::OperationName;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QueryTrace;
+use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::StepIdentified;
+use crate::query_tokens::types::StepName;
+use crate::remapping::interface::RemappingServicePort;
 use crate::remapping::types::ParameterCheck;
-use crate::rooting::service as rooting;
-use crate::rooting::service::RootAttribution;
+use crate::rooting::interface::RootingServicePort;
 use crate::ryo_ql_syntax::errors::SyntaxError;
-use crate::ryo_ql_syntax::interface::Syntax;
-use crate::ryo_ql_syntax::types::RyoQlQuery;
-use crate::validation::interface::Validation;
-use instrumentation::{Instruments, PointName};
-use ryo_operators::{OperatorCatalog, OperatorLookup};
-use ryo_relations::catalog::interface::Catalog;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::schema::RyoQlQuery;
+use crate::validation::interface::ValidationServicePort;
+use instrumentation::Instruments;
+use instrumentation::PointName;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_operators::operator_catalog::types::OperatorLookup;
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::RelationLookup;
-use ryo_relations::description::types::{HostedRelation, RelationName};
-use std::collections::{BTreeMap, BTreeSet};
+use ryo_relations::description::types::HostedRelation;
+use ryo_relations::description::types::RelationName;
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
-/// The concrete services supplied by the construction edge.
-pub trait CheckEnv: Send + Sync {
-    /// Source reader.
-    type Syntax: Syntax;
-    /// Relation descriptors.
-    type Catalog: Catalog + Send + Sync;
-    /// Operator descriptors.
-    type Operators: OperatorCatalog + Send + Sync;
-    /// Source attribution for comparisons.
-    type Conditions: Conditions;
-    /// Local observation input admission.
-    type ObservationInputs: ObservationInputs;
-    /// Step and output checks.
-    type Validation: Validation;
-    /// Instruments covering this check.
-    type Instruments: Instruments;
-}
-
-/// Checks a request with collaborators retained at construction.
+/// Retains the dependencies selected by the caller.
 #[derive(Debug)]
-pub struct CheckService<E: CheckEnv> {
-    /// Reader supplied at composition.
-    syntax: E::Syntax,
-    /// Declared relation vocabulary.
-    catalog: E::Catalog,
-    /// Operator vocabulary and argument roles.
-    operators: E::Operators,
-    /// Source attribution for comparisons.
-    conditions: E::Conditions,
-    /// Local observation input admission.
-    inputs: E::ObservationInputs,
-    /// Step and output checks.
-    validation: E::Validation,
-    /// Recorder supplied when constructing this service.
-    instruments: E::Instruments,
+pub(super) struct CheckService<S, C, O, T, V, A, B, D, F, G, L, M, R, I> {
+    syntax: S,
+    catalog: C,
+    operators: O,
+    conditions: T,
+    inputs: V,
+    validation: A,
+    binding: B,
+    checking: D,
+    expanding: F,
+    linking: G,
+    operation_shapes: L,
+    remapping: M,
+    rooting: R,
+    instruments: I,
 }
-
-impl<E: CheckEnv> CheckService<E> {
-    /// Bind all dependencies of the checker.
-    #[must_use = "use the constructed checker to validate the request"]
-    pub const fn new(
-        syntax: E::Syntax,
-        catalog: E::Catalog,
-        operators: E::Operators,
-        conditions: E::Conditions,
-        inputs: E::ObservationInputs,
-        validation: E::Validation,
-        instruments: E::Instruments,
+impl<
+    S: RyoQlSyntaxServicePort,
+    C: CatalogServicePort + Send + Sync,
+    O: OperatorCatalogServicePort + Send + Sync,
+    T: ConditionsServicePort,
+    V: ObservationInputsServicePort,
+    A: ValidationServicePort,
+    B: BindingServicePort,
+    D: CheckingServicePort,
+    F: ExpandingServicePort,
+    G: LinkingServicePort,
+    L: OperationShapesServicePort,
+    M: RemappingServicePort,
+    R: RootingServicePort,
+    I: Instruments,
+> CheckService<S, C, O, T, V, A, B, D, F, G, L, M, R, I>
+{
+    pub(super) const fn new(
+        syntax: S,
+        catalog: C,
+        operators: O,
+        conditions: T,
+        inputs: V,
+        validation: A,
+        binding: B,
+        checking: D,
+        expanding: F,
+        linking: G,
+        operation_shapes: L,
+        remapping: M,
+        rooting: R,
+        instruments: I,
     ) -> Self {
         Self {
             syntax,
@@ -103,10 +124,16 @@ impl<E: CheckEnv> CheckService<E> {
             conditions,
             inputs,
             validation,
+            binding,
+            checking,
+            expanding,
+            linking,
+            operation_shapes,
+            remapping,
+            rooting,
             instruments,
         }
     }
-
     /// Resolve the operation shape of a written operator call name via `&self.operators`.
     fn shape_named(&self, name: &OperationName) -> Option<&'static OperationShape> {
         let OperatorLookup::Named(operator) = self.operators.find(name.as_ref().into()) else {
@@ -137,7 +164,7 @@ impl<E: CheckEnv> CheckService<E> {
                 schema.name.clone()
             }
         };
-        operation_shapes::record_unique_relation(relations, resolved);
+        record_unique_relation(relations, resolved);
     }
 
     /// Collect all catalog or named relations read by `program` in first-use order.
@@ -201,40 +228,6 @@ impl<E: CheckEnv> CheckService<E> {
         Ok(())
     }
 
-    /// Bind declared external observation inputs in root steps without shadowing local steps.
-    fn bind_declared_sources(
-        &self,
-        root: &mut WrittenProgram,
-        observations: &[BoundObservationInput],
-        imports: &ImportIndex,
-        fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
-        source: &QuerySourceId,
-    ) -> Result<(), LinkingError> {
-        let names: BTreeSet<_> = observations.iter().map(|input| &input.name).collect();
-        if names.is_empty() {
-            return Ok(());
-        }
-        rooting::check_declared_step_conflicts(root, &names, source)?;
-        for step in &mut root.steps {
-            match &mut step.expression {
-                Expression::Select(select) => {
-                    rooting::rewrite_select_declared_sources(select, &names);
-                }
-                Expression::Call(call) => {
-                    let shape = self.shape_named(&call.name);
-                    let fragment = imports
-                        .0
-                        .get(call.name.as_ref())
-                        .map(|import| linking::source_id(source, import))
-                        .transpose()?
-                        .and_then(|id| fragments.get(&id));
-                    rooting::rewrite_call_declared_arguments(call, shape, fragment, &names);
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Rewrite one fragment step's local identities, inputs, parameters, and nested calls.
     fn remap_step(
         &self,
@@ -251,7 +244,7 @@ impl<E: CheckEnv> CheckService<E> {
         }
         match &mut step.expression {
             Expression::Select(select) => {
-                SelectRemap::new(&self.instruments).remap_select(
+                self.remapping.remap_select(
                     select,
                     context.identities,
                     inputs,
@@ -287,7 +280,7 @@ impl<E: CheckEnv> CheckService<E> {
         let input_slots = self
             .shape_named(&call.name)
             .map_or(&[][..], |shape| shape.inputs);
-        remapping::remap_call_with_inputs(
+        self.binding.remap_call_with_inputs(
             input_slots,
             call,
             bindings,
@@ -306,7 +299,7 @@ impl<E: CheckEnv> CheckService<E> {
         fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
         observations: &[BoundObservationInput],
     ) -> Result<WrittenProgram, LinkingError> {
-        let checks = FragmentChecker::new(&self.instruments).fragments_checked(bundle, fragments);
+        let checks = self.checking.fragments_checked(bundle, fragments);
         self.link_checked(bundle, root, fragments, observations, &checks)
     }
 
@@ -323,11 +316,19 @@ impl<E: CheckEnv> CheckService<E> {
             root_id,
             root_imports,
             mut next,
-        } = RootLink::new(&self.instruments).prepare_root_link(bundle, &mut root, checks)?;
+        } = self
+            .expanding
+            .prepare_root_link(bundle, &mut root, checks)?;
         let mut linked = Vec::new();
         let mut root_visible = Vec::new();
         let mut contracts = Vec::new();
-        self.bind_declared_sources(&mut root, observations, &root_imports, fragments, &root_id)?;
+        self.rooting.bind_declared_sources(
+            &mut root,
+            observations,
+            &root_imports,
+            fragments,
+            &root_id,
+        )?;
         let mut expansion = ExpansionState {
             fragments,
             imports: &checks.imports,
@@ -342,12 +343,8 @@ impl<E: CheckEnv> CheckService<E> {
             if let Expression::Call(call) = &original.expression
                 && let Some(import) = root_imports.0.get(call.name.as_ref())
             {
-                let LinkedCall { target, trace } = CallLinks::new(&self.instruments).link_call(
-                    &root_id,
-                    import,
-                    call.span,
-                    &[],
-                )?;
+                let LinkedCall { target, trace } =
+                    self.linking.link_call(&root_id, import, call.span, &[])?;
                 let expanded = self.expand_fragment(
                     &mut expansion,
                     &FragmentInvocation {
@@ -379,7 +376,7 @@ impl<E: CheckEnv> CheckService<E> {
         root.linked = Linking::Linked;
         root.steps = linked;
         root.fragment_contracts = contracts;
-        RootAttribution::new(&self.instruments).attribute_root(&mut root, &root_id);
+        self.rooting.attribute_root(&mut root, &root_id);
         Ok(root)
     }
 
@@ -398,20 +395,30 @@ impl<E: CheckEnv> CheckService<E> {
             trace,
         } = *invocation;
         let fragment = state.fragments.get(source).ok_or_else(|| {
-            linking::located(
-                source,
-                call.span,
-                trace,
-                format!(
-                    "query module `{}` was not parsed",
-                    <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(source))
-                ),
-            )
+            LinkingError::from(Refusal {
+                source_id: source,
+                span: call.span,
+                trace: trace,
+                message: format!("query module `{}` was not parsed", source.as_ref()),
+            })
         })?;
-        let bound = ArgumentBinder::new(&self.instruments, state.root_parameters)
-            .bind_arguments(source, fragment, call, preceding, inherited, trace)?;
-        let step_identities =
-            expanding::identities(fragment, source, result_name, trace, state.next, call.span)?;
+        let bound = self.binding.bind_arguments(
+            state.root_parameters,
+            source,
+            fragment,
+            call,
+            preceding,
+            inherited,
+            trace,
+        )?;
+        let step_identities = self.expanding.identities(
+            fragment,
+            source,
+            result_name,
+            trace,
+            state.next,
+            call.span,
+        )?;
         let mut expanded = Vec::new();
         let mut visible = Vec::new();
         for original in &fragment.steps {
@@ -448,8 +455,7 @@ impl<E: CheckEnv> CheckService<E> {
                 let LinkedCall {
                     target,
                     trace: step_trace,
-                } = CallLinks::new(&self.instruments)
-                    .link_call(source, import, inner.span, trace)?;
+                } = self.linking.link_call(source, import, inner.span, trace)?;
                 expanded.extend(self.expand_fragment(
                     state,
                     &FragmentInvocation {
@@ -466,11 +472,13 @@ impl<E: CheckEnv> CheckService<E> {
             }
             visible.push(StepName(original.name.0.clone(), seen));
         }
-        state.contracts.push(expanding::contract(
+        state.contracts.push(self.expanding.contract(
             fragment,
             source,
             result_name,
-            trace,
+            &QueryTrace {
+                sites: Arc::clone(trace),
+            },
             &expanded,
             &bound.inputs,
         )?);
@@ -514,7 +522,7 @@ impl<E: CheckEnv> CheckService<E> {
         })?;
         let parameters = self.validation.validate(&linked, &request)?;
         Ok(CheckedQuery {
-            source: crate::ryo_ql_syntax::service::root_id(&request.text).clone(),
+            source: request.text.root.id.clone(),
             root,
             modules,
             linked,
@@ -540,7 +548,23 @@ fn syntax_error(value: SyntaxError) -> CheckError {
     }
 }
 
-impl<E: CheckEnv> Check for CheckService<E> {
+impl<
+    S: RyoQlSyntaxServicePort,
+    C: CatalogServicePort + Send + Sync,
+    O: OperatorCatalogServicePort + Send + Sync,
+    T: ConditionsServicePort,
+    V: ObservationInputsServicePort,
+    A: ValidationServicePort,
+    B: BindingServicePort,
+    D: CheckingServicePort,
+    F: ExpandingServicePort,
+    G: LinkingServicePort,
+    L: OperationShapesServicePort,
+    M: RemappingServicePort,
+    R: RootingServicePort,
+    I: Instruments,
+> CheckServicePort for CheckService<S, C, O, T, V, A, B, D, F, G, L, M, R, I>
+{
     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
         let point = PointName::from(RyoqlPoint::Check);
         let start = self.instruments.enter(point);
@@ -595,22 +619,19 @@ impl<E: CheckEnv> Check for CheckService<E> {
             .enter(PointName::from(RyoqlPoint::CheckSummary));
         let result = QuerySummary {
             relations: self.relations_read(&query.named, &query.linked),
-            operators: OperatorUses::new(&self.operators, &self.instruments)
-                .operators_used(&query.linked),
+            operators: self.operation_shapes.operators_used(&query.linked),
         };
         self.instruments.leave(start, &[]);
         result
     }
 }
 
-/// Borrow the name of an input binding.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn observation_binding_name_text(name: &ObservationBindingName) -> QueryView<'_> {
-    name.as_ref().into()
-}
-
-/// Borrow the name of a written observation.
-#[must_use = "inspect the borrowed spelling before dropping its owner"]
-pub fn observation_name_text(name: &ObservationName) -> QueryView<'_> {
-    name.as_ref().into()
+/// Keep the first occurrence of each resolved spelling in source order.
+fn record_unique_relation(relations: &mut Vec<RelationName>, resolved: RelationName) {
+    if !relations
+        .iter()
+        .any(|seen| seen.as_ref() == resolved.as_ref())
+    {
+        relations.push(resolved);
+    }
 }

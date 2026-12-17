@@ -1,12 +1,11 @@
 //! Every original grammar production, keyword and punctuation mark has a working example.
-use crate::program_line::interface::{DeclarationGrammar as _, ProgramLines as _};
-use crate::program_text::interface::ProgramGrammar as _;
-use crate::query_syntax::interface::{QueryExpressions as _, SelectGrammar as _};
-use crate::query_tokens::interface::{CallArgumentGrammar as _, QueryTokens as _};
+use crate::program_line::interface::ProgramLineServicePort as _;
+use crate::query_syntax::interface::QuerySyntaxServicePort as _;
+use crate::query_tokens::interface::QueryTokensServicePort as _;
+use crate::query_tokens::types::Keyword;
+use crate::query_tokens::types::Mark;
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
-use crate::ryo_ql_syntax::constants::{Keyword, Mark};
 use crate::ryo_ql_syntax::service_test::GRAMMAR;
-use crate::{ProgramLineService, QuerySyntaxService, QueryTokensService};
 use instrumentation::Off;
 use winnow::combinator;
 use winnow::combinator::eof;
@@ -84,11 +83,12 @@ fn misread(name: &str, text: &str) -> usize {
     }
 
     let documents = crate::cases::grammar(Off);
-    let tokens = QueryTokensService::new(Off);
-    let expressions = QuerySyntaxService::new(QueryTokensService::new(Off), Off);
-    let lines = ProgramLineService::new(
-        QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-        QueryTokensService::new(Off),
+    let tokens = crate::query_tokens::factory::new(Off);
+    let expressions =
+        crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off);
+    let lines = crate::program_line::factory::new(
+        crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off),
+        crate::query_tokens::factory::new(Off),
         Off,
     );
     match name {

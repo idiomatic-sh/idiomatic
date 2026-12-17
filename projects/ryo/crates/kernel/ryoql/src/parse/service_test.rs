@@ -1,11 +1,16 @@
 //! Exercise admission of an ordered rule batch and a shared module catalog.
-use super::types::{RuleProgram, RuleText};
-use crate::cases::{Environment, FRAGMENT, ROOT};
+use crate::cases;
+use crate::cases::FRAGMENT;
+use crate::cases::ROOT;
 use crate::parse::interface::ParseServicePort;
-use crate::{
-    QueryOrigin, QuerySourceId, QueryView, RefusalMessage, RyoQlSyntaxService, SyntaxError,
-    UnreadFragment, cases,
-};
+use crate::parse::types::RuleProgram;
+use crate::parse::types::RuleText;
+use crate::parse::types::UnreadFragment;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::RefusalMessage;
+use crate::ryo_ql_syntax::errors::SyntaxError;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
@@ -13,7 +18,7 @@ use instrumentation::recording::Recorder;
 fn ordered_rules_keep_parser_diagnostic_and_skip_missing_text() {
     let kit = Recorder::default();
     let service = crate::parse::factory::new(
-        RyoQlSyntaxService::<Environment<Recorder>>::new(cases::grammar(kit.clone()), kit.clone()),
+        crate::ryo_ql_syntax::factory::new(cases::grammar(kit.clone()), kit.clone()),
         kit.clone(),
     );
     let inputs = [
@@ -51,7 +56,7 @@ fn ordered_rules_keep_parser_diagnostic_and_skip_missing_text() {
 fn unread_fragment_refuses_the_catalog_and_retains_its_id_and_offset() {
     let kit = Recorder::default();
     let service = crate::parse::factory::new(
-        RyoQlSyntaxService::<Environment<Recorder>>::new(cases::grammar(kit.clone()), kit.clone()),
+        crate::ryo_ql_syntax::factory::new(cases::grammar(kit.clone()), kit.clone()),
         kit.clone(),
     );
     let error = service
@@ -93,7 +98,10 @@ fn check(service: &impl ParseServicePort) {
     let invalid = cases::catalog(&[("beta", "broken")]);
     let root = RuleText::Written(ROOT.to_owned().into());
     let missing = RuleText::Missing;
-    assert_eq!(service.modules(&valid), Ok(crate::ParsedModules::default()));
+    assert_eq!(
+        service.modules(&valid),
+        Ok(crate::parse::types::ParsedModules::default())
+    );
     let refusal = UnreadFragment {
         id: QuerySourceId::from(QueryView::from("beta")),
         error: SyntaxError::Located {

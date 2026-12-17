@@ -1,9 +1,16 @@
 //! Linking names where a refusal is and which module an import reads, calling no parser.
 use super::errors::LinkingError;
-use super::service;
-use super::service::CallLinks;
-use crate::ryo_ql_syntax::service::sites;
-use crate::{ImportDeclaration, QuerySourceId, QuerySpan, QueryView, WrittenLiteral, WrittenName};
+use super::interface::LinkingServicePort;
+use super::schema::ResolvedImport;
+use crate::linking::types::ImportSource;
+use crate::linking::types::Refusal;
+use crate::program::types::ImportDeclaration;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::WrittenLiteral;
+use crate::query_tokens::types::WrittenName;
 use instrumentation::recording::Recorder;
 use std::borrow::Cow;
 
@@ -39,13 +46,24 @@ fn import(module: &str) -> ImportDeclaration {
 fn subject(scenario: Input) -> Result<Value, Failure> {
     let root = QuerySourceId::from(QueryView::from("root"));
     match scenario {
-        Scenario::NamedModule => {
-            service::source_id(&root, &import("module")).map(|id| Cow::Owned(id.to_string()))
-        }
-        Scenario::BlankModule => {
-            service::source_id(&root, &import(" ")).map(|id| Cow::Owned(id.to_string()))
-        }
-        Scenario::LocatedRefusal => Err(service::located(&root, fixture_span(), &[], "refused")),
+        Scenario::NamedModule => ResolvedImport::try_from(ImportSource {
+            source: &root,
+            import: &import("module"),
+        })
+        .map(|target| target.0)
+        .map(|id| Cow::Owned(id.to_string())),
+        Scenario::BlankModule => ResolvedImport::try_from(ImportSource {
+            source: &root,
+            import: &import(" "),
+        })
+        .map(|target| target.0)
+        .map(|id| Cow::Owned(id.to_string())),
+        Scenario::LocatedRefusal => Err(LinkingError::from(Refusal {
+            source_id: &root,
+            span: fixture_span(),
+            trace: &[],
+            message: "refused",
+        })),
     }
 }
 
@@ -62,7 +80,7 @@ fn an_import_of_a_blank_module_id_is_refused_at_the_import() {
     let error = &subject(Scenario::BlankModule).expect_err("original case is refused");
     assert!(matches!(error, LinkingError::Located { origin, message }
         if origin.span == fixture_span()
-        && sites(&origin.trace).is_empty()
+        && AsRef::<[QueryTraceSite]>::as_ref(&origin.trace).is_empty()
         && message.as_ref() == "invalid module id: query source id is blank"
     ));
 }
@@ -71,14 +89,14 @@ fn an_import_of_a_blank_module_id_is_refused_at_the_import() {
 fn a_located_refusal_keeps_its_source_span_and_message() {
     let error = &subject(Scenario::LocatedRefusal).expect_err("original case is refused");
     assert!(
-        matches!(error, LinkingError::Located { origin, message } if origin.span == fixture_span() && <&str>::from(crate::ryo_ql_syntax::service::query_source_id_text(&origin.source_id)) == "root" && message.as_ref() == "refused")
+        matches!(error, LinkingError::Located { origin, message } if origin.span == fixture_span() && <&str>::from(QueryView::from((&origin.source_id).as_ref())) == "root" && message.as_ref() == "refused")
     );
 }
 
 #[test]
 fn nested_calls_append_both_sites_and_balance_failed_resolution() {
     let kit = Recorder::default();
-    let links = CallLinks::new(&kit);
+    let links = crate::linking::factory::new(kit.clone());
     let root = QuerySourceId::from(QueryView::from("root"));
     let parent = links
         .link_call(&root, &import("parent"), crate::cases::span(15, 20), &[])
@@ -97,16 +115,22 @@ fn nested_calls_append_both_sites_and_balance_failed_resolution() {
     assert_eq!(child.trace[3].span, crate::cases::span(24, 27));
     assert_eq!(child.trace[3].source_id, parent.target);
     assert_eq!(child.trace[3].target_id, child.target);
-    let refusal = service::located(
-        &child.target,
-        fixture_span(),
-        &child.trace,
-        "nested refusal",
-    );
+    let refusal = LinkingError::from(Refusal {
+        source_id: &child.target,
+        span: fixture_span(),
+        trace: &child.trace,
+        message: "nested refusal",
+    });
     let LinkingError::Located { origin, .. } = refusal;
     let copy = origin.clone();
-    assert_eq!(sites(&origin.trace), child.trace.as_ref());
-    assert!(std::ptr::eq(sites(&origin.trace), sites(&copy.trace)));
+    assert_eq!(
+        AsRef::<[QueryTraceSite]>::as_ref(&origin.trace),
+        child.trace.as_ref()
+    );
+    assert!(std::ptr::eq(
+        AsRef::<[QueryTraceSite]>::as_ref(&origin.trace),
+        AsRef::<[QueryTraceSite]>::as_ref(&copy.trace)
+    ));
     assert!(matches!(
         links.link_call(&root, &import(" "), fixture_span(), &[]),
         Err(LinkingError::Located { .. })

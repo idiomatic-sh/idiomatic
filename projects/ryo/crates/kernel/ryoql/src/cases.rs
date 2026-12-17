@@ -1,78 +1,123 @@
-//! The package's test-only composition with real collaborators and recorder.
-use crate::ryo_ql_syntax::service as ryo_ql_syntax;
-use crate::{
-    CheckEnv, CheckService, ConditionSitesService, ObservationInputsService,
-    ProgramIdentityService, ProgramLineService, ProgramTextService, QueryModuleCatalog,
-    QueryRequest, QuerySpan, QuerySyntaxService, QueryTokensService, RyoQlSyntaxEnv,
-    RyoQlSyntaxService, ValidationService,
+//! Compose the real grammar and checker over the selected instrument.
+use crate::check::interface::CheckServicePort;
+use crate::check::types::QueryRequest;
+use crate::expanding::interface::ExpandingServicePort;
+use crate::program_text::interface::ProgramTextServicePort;
+use crate::query_tokens::types::QuerySpan;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
+use crate::ryo_ql_syntax::schema::{
+    QueryBundle, QueryModuleCatalog, QueryModuleSource, RyoQlQuery,
 };
+use crate::ryo_ql_syntax::types::ModuleText;
 use instrumentation::{Instruments, Off};
-use ryo_operators::OperatorItems;
-use ryo_operators::operator_catalog::service::OperatorCatalogService;
-use ryo_relations::CatalogService;
-use std::marker::PhantomData;
-
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_relations::catalog::interface::CatalogServicePort;
 pub(crate) const ROOT: &str =
     "let hits = select * from \"function\"; emit hits subject file key(file);";
 pub(crate) const IMPORT: &str =
     "import pick from \"fragment\"; let hits=pick(); emit hits subject file key(file);";
 pub(crate) const PARAMETERIZED_FILTER: &str = "param wanted: string; output relation<file:file>; let hits=select file from \"function\" where kind=$wanted; return hits;";
 pub(crate) const FRAGMENT: &str = "output relation<file:file>; let hits=select file from \"function\" where kind=\"node\"; return hits;";
-pub(crate) struct Environment<I>(PhantomData<I>);
-impl<I: Instruments> RyoQlSyntaxEnv for Environment<I> {
-    type Documents = ProgramTextService<
-        ProgramLineService<
-            QuerySyntaxService<QueryTokensService<Self::Instruments>, Self::Instruments>,
-            QueryTokensService<Self::Instruments>,
-            Self::Instruments,
-        >,
-        ProgramIdentityService<Self::Instruments>,
-        Self::Instruments,
-    >;
-    type Instruments = I;
-}
-impl<I: Instruments> CheckEnv for Environment<I> {
-    type Syntax = RyoQlSyntaxService<Self>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<I>;
-    type Instruments = I;
-    type Conditions = ConditionSitesService<Self::Instruments>;
-    type ObservationInputs = ObservationInputsService<Self::Instruments>;
-    type Validation = ValidationService<Self::Catalog, Self::Operators, Self::Instruments>;
-}
-pub(crate) fn checker<I>(kit: I) -> CheckService<Environment<I>>
-where
-    I: Instruments,
-{
-    CheckService::new(
-        RyoQlSyntaxService::new(grammar(kit.clone()), kit.clone()),
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
-        ConditionSitesService::new(kit.clone()),
-        ObservationInputsService::new(kit.clone()),
-        ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), kit.clone()),
+pub(crate) fn relations<I: Instruments>(kit: I) -> impl CatalogServicePort + Send + Sync {
+    let description = ryo_relations::description::factory::new(kit.clone());
+    let terms = ryo_relations::terms::factory::new(
+        kit.clone(),
+        ryo_relations::terms::collections::vocabularies::declaration_kind::factory::new(
             kit.clone(),
         ),
+        ryo_relations::terms::collections::vocabularies::parameter_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::value_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::mapping_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::dependency_kind::factory::new(kit.clone()),
+        ryo_relations::terms::collections::vocabularies::dependency_origin::factory::new(
+            kit.clone(),
+        ),
+    );
+    let cells = ryo_relations::cells::factory::new(kit.clone());
+    let writer = ryo_relations::row_writer::factory::new(kit.clone());
+    let form = ryo_relations::form::factory::new(cells.clone(), writer.clone(), kit.clone());
+    ryo_relations::factory::new(description, terms, cells, writer, form, kit.clone())
+}
+pub(crate) fn operators<I: Instruments>(kit: I) -> impl OperatorCatalogServicePort + Send + Sync {
+    ryo_operators::operator_catalog::factory::new(
+        ryo_operators::operator_catalog::concepts::operator_bindings::factory::new(kit.clone()),
         kit,
     )
 }
-pub(crate) fn catalog(modules: &[(&str, &str)]) -> QueryModuleCatalog {
-    ryo_ql_syntax::query_module_catalog_try_new(modules.iter().map(|&(id, source)| {
-        ryo_ql_syntax::query_module_source_try_new(id.into(), source.into())
-            .expect("named fixture module")
-    }))
-    .expect("distinct fixture module ids")
+pub(crate) fn expansion<I: Instruments>(kit: I) -> impl ExpandingServicePort {
+    crate::expanding::factory::new(
+        crate::rooting::factory::new(operators(kit.clone()), kit.clone()),
+        crate::checking::factory::new(kit.clone()),
+        kit,
+    )
 }
-pub(crate) fn request(root: &str, modules: &QueryModuleCatalog) -> QueryRequest {
+pub(crate) fn checker<I: Instruments>(kit: I) -> impl CheckServicePort {
+    crate::check::factory::new(
+        crate::ryo_ql_syntax::factory::new(grammar(kit.clone()), kit.clone()),
+        relations(kit.clone()),
+        operators(kit.clone()),
+        crate::conditions::factory::new(kit.clone()),
+        crate::observation_inputs::factory::new(kit.clone()),
+        crate::validation::factory::new(
+            relations(kit.clone()),
+            operators(kit.clone()),
+            kit.clone(),
+        ),
+        crate::binding::factory::new(kit.clone()),
+        crate::checking::factory::new(kit.clone()),
+        expansion(kit.clone()),
+        crate::linking::factory::new(kit.clone()),
+        crate::operation_shapes::factory::new(operators(kit.clone()), kit.clone()),
+        crate::remapping::factory::new(kit.clone()),
+        crate::rooting::factory::new(operators(kit.clone()), kit.clone()),
+        kit,
+    )
+}
+pub(crate) fn grammar<I: Instruments>(kit: I) -> impl ProgramTextServicePort {
+    crate::program_text::factory::new(
+        crate::program_line::factory::new(
+            crate::query_syntax::factory::new(
+                crate::query_tokens::factory::new(kit.clone()),
+                kit.clone(),
+            ),
+            crate::query_tokens::factory::new(kit.clone()),
+            kit.clone(),
+        ),
+        crate::program::factory::new(kit.clone()),
+        kit,
+    )
+}
+
+pub(crate) fn catalog(modules: &[(&str, &str)]) -> QueryModuleCatalog {
+    QueryModuleCatalog::try_from(
+        modules
+            .iter()
+            .map(|&(id, text)| {
+                QueryModuleSource::try_from(ModuleText {
+                    id: id.into(),
+                    text: text.into(),
+                })
+                .expect("named fixture module")
+            })
+            .collect::<Vec<_>>(),
+    )
+    .expect("distinct module names")
+}
+pub(crate) fn request(root: &str, catalog: &QueryModuleCatalog) -> QueryRequest {
     QueryRequest {
-        text: ryo_ql_syntax::with_modules("<query>".into(), root.into(), modules)
-            .expect("named fixture root"),
+        text: RyoQlQuery::try_from(QueryBundle {
+            id: "<query>".into(),
+            text: root.into(),
+            catalog,
+        })
+        .expect("named root"),
         observations: vec![],
         hosted: vec![],
         named: vec![],
     }
+}
+pub(crate) fn parser() -> impl RyoQlSyntaxServicePort {
+    crate::ryo_ql_syntax::factory::new(grammar(Off), Off)
 }
 pub(crate) fn span(start: usize, end: usize) -> QuerySpan {
     QuerySpan {
@@ -81,27 +126,7 @@ pub(crate) fn span(start: usize, end: usize) -> QuerySpan {
     }
 }
 
-pub(crate) fn parser() -> RyoQlSyntaxService<Environment<Off>> {
-    RyoQlSyntaxService::new(grammar(Off), Off)
-}
-
 /// Compare the full half-open byte span produced by the front end with its independent oracle.
 pub(crate) fn check_span(actual: QuerySpan, expected: QuerySpan, case: &str) {
     assert_eq!(actual, expected, "{case}");
-}
-
-/// Bind every grammar stage to the recorder used by this fixture.
-pub(crate) fn grammar<I>(kit: I) -> <Environment<I> as RyoQlSyntaxEnv>::Documents
-where
-    I: Instruments,
-{
-    ProgramTextService::new(
-        ProgramLineService::new(
-            QuerySyntaxService::new(QueryTokensService::new(kit.clone()), kit.clone()),
-            QueryTokensService::new(kit.clone()),
-            kit.clone(),
-        ),
-        ProgramIdentityService::new(kit.clone()),
-        kit,
-    )
 }

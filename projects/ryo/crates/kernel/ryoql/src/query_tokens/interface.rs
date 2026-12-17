@@ -1,13 +1,16 @@
 //! Read operations, literals, operands and names.
-use super::types::{BareWord, WrittenLiteral, WrittenParameter};
-use crate::query_syntax::types::{
-    Argument, ArgumentValue, Call, ColumnReference, WrittenApplied, WrittenOperand,
-};
-use crate::ryo_ql_syntax::constants::{Keyword, Mark};
+use crate::query_syntax::types::Call;
+use crate::query_syntax::types::ColumnReference;
+use crate::query_syntax::types::WrittenApplied;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_tokens::types::BareWord;
+use crate::query_tokens::types::Keyword;
+use crate::query_tokens::types::Mark;
+use crate::query_tokens::types::WrittenLiteral;
 use ryo_relations::cells::types::Integer;
 
 /// Read operations, literals, operands and names.
-pub(crate) trait QueryTokens<'i, Cursor, Fault>: Send + Sync {
+pub trait QueryTokensServicePort<'i, Cursor, Fault>: Send + Sync {
     /// One side of a comparison: a parameter, a text, a number, a function's call or a column.
     fn operand(&self, input: &mut Cursor) -> Result<WrittenOperand, Fault>;
     /// `concat(a, b)`, `pascal(pkg)`: a function applied to operands.
@@ -31,15 +34,4 @@ pub(crate) trait QueryTokens<'i, Cursor, Fault>: Send + Sync {
     fn keyword(&self, expected: Keyword) -> impl FnMut(&mut Cursor) -> Result<BareWord<'i>, Fault>;
     /// A mark of more than one character.
     fn mark(&self, expected: Mark) -> impl FnMut(&mut Cursor) -> Result<BareWord<'i>, Fault>;
-}
-/// Supporting productions of this grammar.
-pub(crate) trait CallArgumentGrammar<'i, Cursor, Fault>:
-    QueryTokens<'i, Cursor, Fault>
-{
-    /// One named argument of a call, `name = value` or `name: value`.
-    fn argument(&self, input: &mut Cursor) -> Result<Argument, Fault>;
-    /// The value of an argument: a text, a number, a parameter, a list, a map or a word.
-    fn value(&self, input: &mut Cursor) -> Result<ArgumentValue, Fault>;
-    /// `$name`.
-    fn parameter(&self, input: &mut Cursor) -> Result<WrittenParameter, Fault>;
 }

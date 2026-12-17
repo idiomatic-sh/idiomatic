@@ -1,33 +1,66 @@
 //! Read complete root and fragment documents with their written steps and identities.
-use super::interface::{ProgramGrammar, ReadDocuments};
-use crate::program::interface::StepIdentities;
-use crate::program::types::{FragmentProgram, ImportDeclaration, LetStep, WrittenProgram};
-use crate::program_line::interface::ProgramLines;
-use crate::program_line::types::{FragmentLine, ProgramLine};
-use crate::query_syntax::types::{
-    ArgumentValue, Call, ColumnReference, Columns, Condition, Expression, Filter, Join, JoinKey,
-    Joining, QuerySource, Renaming, Select, SelectColumn, SelectedValue, SourceReference,
-    WrittenOperand, WrittenTest,
-};
-use crate::query_tokens::types::{
-    Attribution, ByteOffset, Linking, QuerySpan, StepIdentified, StepName, StepSpelling,
-    WrittenLiteral, WrittenRelation,
-};
+use super::interface::ProgramTextServicePort;
+use crate::program::interface::ProgramServicePort;
+use crate::program::types::FragmentProgram;
+use crate::program::types::ImportDeclaration;
+use crate::program::types::LetStep;
+use crate::program::types::WrittenProgram;
+use crate::program_line::interface::ProgramLineServicePort;
+use crate::program_line::types::FragmentLine;
+use crate::program_line::types::ProgramLine;
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Call;
+use crate::query_syntax::types::ColumnReference;
+use crate::query_syntax::types::Columns;
+use crate::query_syntax::types::Condition;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::Filter;
+use crate::query_syntax::types::Join;
+use crate::query_syntax::types::JoinKey;
+use crate::query_syntax::types::Joining;
+use crate::query_syntax::types::QuerySource;
+use crate::query_syntax::types::Renaming;
+use crate::query_syntax::types::Select;
+use crate::query_syntax::types::SelectColumn;
+use crate::query_syntax::types::SelectedValue;
+use crate::query_syntax::types::SourceReference;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_syntax::types::WrittenTest;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::ByteOffset;
+use crate::query_tokens::types::Linking;
+use crate::query_tokens::types::QueryGrammar;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::StepIdentified;
+use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::StepSpelling;
+use crate::query_tokens::types::WrittenLiteral;
+use crate::query_tokens::types::WrittenRelation;
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
-use crate::ryo_ql_syntax::constants::{
-    SYNTAX_CHILD_RELATION, SYNTAX_PATH_STEP_PREFIX, SYNTAX_PATH_STEP_SEP, SYNTAX_TREE_RELATION,
-    SyntaxPathAlias, SyntaxPathArg, SyntaxPathColumn, SyntaxPathRole,
-};
-use crate::ryo_ql_syntax::errors::{SyntaxError, SyntaxPathError, SyntaxPathFault};
-use crate::ryo_ql_syntax::types::QueryView;
+use crate::ryo_ql_syntax::constants::SYNTAX_CHILD_RELATION;
+use crate::ryo_ql_syntax::constants::SYNTAX_PATH_STEP_PREFIX;
+use crate::ryo_ql_syntax::constants::SYNTAX_PATH_STEP_SEP;
+use crate::ryo_ql_syntax::constants::SYNTAX_TREE_RELATION;
+use crate::ryo_ql_syntax::constants::SyntaxPathAlias;
+use crate::ryo_ql_syntax::constants::SyntaxPathArg;
+use crate::ryo_ql_syntax::constants::SyntaxPathColumn;
+use crate::ryo_ql_syntax::constants::SyntaxPathRole;
+use crate::ryo_ql_syntax::errors::SyntaxError;
+use crate::ryo_ql_syntax::errors::SyntaxPathError;
+use crate::ryo_ql_syntax::errors::SyntaxPathFault;
 use instrumentation::Instruments;
-use ryo_operators::{AliasName, SourceAlias};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::SourceAlias;
 use ryo_table::table::types::ColumnName;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use winnow::ascii::multispace0;
 use winnow::combinator;
 use winnow::combinator::eof;
-use winnow::error::{ContextError, ErrMode, ParseError};
+use winnow::error::ContextError;
+use winnow::error::ErrMode;
+use winnow::error::ParseError;
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
 
@@ -564,7 +597,7 @@ fn build_join_step(
 
 /// Read written documents and expand syntax paths.
 #[derive(Debug)]
-pub struct ProgramTextService<Lines, Ids, I> {
+pub(super) struct ProgramTextService<Lines, Ids, I> {
     /// Root and fragment statements.
     lines: Lines,
     /// Local definition binding.
@@ -575,7 +608,7 @@ pub struct ProgramTextService<Lines, Ids, I> {
 impl<Lines, Ids, I: Instruments> ProgramTextService<Lines, Ids, I> {
     /// Retain the line reader and identity binder for every document.
     #[must_use = "use this reader for syntax operations"]
-    pub const fn new(lines: Lines, identities: Ids, instruments: I) -> Self {
+    pub(super) const fn new(lines: Lines, identities: Ids, instruments: I) -> Self {
         Self {
             lines,
             identities,
@@ -584,14 +617,12 @@ impl<Lines, Ids, I: Instruments> ProgramTextService<Lines, Ids, I> {
     }
 }
 impl<
-    'i,
-    Lines: for<'source> ProgramLines<LocatingSlice<&'source str>, ErrMode<ContextError>>,
-    Ids: StepIdentities,
+    Lines: for<'source> ProgramLineServicePort<LocatingSlice<&'source str>, ErrMode<ContextError>>,
+    Ids: ProgramServicePort,
     I: Instruments,
-> ProgramGrammar<LocatingSlice<&'i str>, ErrMode<ContextError>>
-    for ProgramTextService<Lines, Ids, I>
+> ProgramTextService<Lines, Ids, I>
 {
-    fn program(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenProgram> {
+    fn program<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenProgram> {
         let point = concat!(module_path!(), stringify!(::program)).into();
         self.instruments.measure(point, || {
             let mut parameters = Vec::new();
@@ -637,7 +668,10 @@ impl<
             }
         })
     }
-    fn fragment_program(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<FragmentProgram> {
+    fn fragment_program<'i>(
+        &self,
+        input: &mut LocatingSlice<&'i str>,
+    ) -> ModalResult<FragmentProgram> {
         let point = concat!(module_path!(), stringify!(::fragment_program)).into();
         self.instruments.measure(point, || {
             let mut imports = Vec::new();
@@ -697,7 +731,7 @@ impl<Lines, Ids, I> ProgramTextService<Lines, Ids, I> {
     /// Expand a root syntax path and rebind any generated steps.
     fn desugar_program(&self, mut program: WrittenProgram) -> Result<WrittenProgram, SyntaxError>
     where
-        Ids: StepIdentities,
+        Ids: ProgramServicePort,
     {
         if has_syntax_path_call(&program.steps, &program.imports) == SyntaxPathPresence::Absent {
             return Ok(program);
@@ -717,7 +751,7 @@ impl<Lines, Ids, I> ProgramTextService<Lines, Ids, I> {
         mut fragment: FragmentProgram,
     ) -> Result<FragmentProgram, SyntaxError>
     where
-        Ids: StepIdentities,
+        Ids: ProgramServicePort,
     {
         if has_syntax_path_call(&fragment.steps, &fragment.imports) == SyntaxPathPresence::Absent {
             return Ok(fragment);
@@ -731,10 +765,10 @@ impl<Lines, Ids, I> ProgramTextService<Lines, Ids, I> {
 }
 
 impl<
-    Lines: for<'source> ProgramLines<LocatingSlice<&'source str>, ErrMode<ContextError>>,
-    Ids: StepIdentities,
+    Lines: for<'source> ProgramLineServicePort<LocatingSlice<&'source str>, ErrMode<ContextError>>,
+    Ids: ProgramServicePort,
     I: Instruments,
-> ReadDocuments for ProgramTextService<Lines, Ids, I>
+> ProgramTextServicePort for ProgramTextService<Lines, Ids, I>
 {
     fn read_program(&self, text: QueryView<'_>) -> Result<WrittenProgram, SyntaxError> {
         let program = (|input: &mut LocatingSlice<&str>| self.program(input))
@@ -748,4 +782,16 @@ impl<
             .map_err(|error| unreadable(&error))?;
         self.desugar_fragment(fragment)
     }
+}
+/// Type family used by all productions in a grammar.
+pub trait ProgramTextEnv: Send + Sync {
+    /// Current input position.
+    type Cursor<'i>;
+    /// Recoverable or committed failure.
+    type Fault;
+}
+
+impl ProgramTextEnv for QueryGrammar {
+    type Cursor<'i> = LocatingSlice<&'i str>;
+    type Fault = ErrMode<ContextError>;
 }

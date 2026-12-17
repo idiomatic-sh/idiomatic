@@ -1,9 +1,10 @@
 //! Refusals raised while linking a parsed query bundle.
-use crate::query_tokens::types::{QueryOrigin, RefusalMessage};
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::RefusalMessage;
 
 /// Why a parsed query bundle does not link.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-pub(crate) enum LinkingError {
+pub enum LinkingError {
     /// A module-linking error located in its original source and import/call trace.
     #[error("{message}")]
     Located {

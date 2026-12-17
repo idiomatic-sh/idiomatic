@@ -1,20 +1,16 @@
 //! A kind is attributable only when exactly one comparison names it.
-use crate::cases::Environment;
-use crate::{
-    Attribution, Check as _, CheckService, ConditionSitesService, Conditions as _,
-    ObservationInputsService, RyoQlSyntaxService, ValidationService, cases,
-};
+use crate::cases;
+use crate::check::interface::CheckServicePort as _;
+use crate::conditions::interface::ConditionsServicePort as _;
+use crate::query_tokens::types::Attribution;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::OperatorItems;
-use ryo_operators::operator_catalog::service::OperatorCatalogService;
-use ryo_relations::CatalogService;
 
 #[test]
 fn root_locations_require_exactly_one_matching_comparison() {
     let kit = Recorder::default();
     let check = cases::checker(kit.clone());
-    let owner = ConditionSitesService::new(Off);
+    let owner = crate::conditions::factory::new(Off);
     for (where_clause, found) in [
         ("kind=\"node\"", true),
         ("kind=\"other\"", false),
@@ -50,27 +46,8 @@ fn root_locations_require_exactly_one_matching_comparison() {
 }
 
 #[test]
-fn checker_accepts_its_collaborators_in_a_const_constructor() {
-    const fn bind(
-        syntax: RyoQlSyntaxService<Environment<Off>>,
-        operators: OperatorCatalogService<Off>,
-        validation_operators: OperatorCatalogService<Off>,
-    ) -> CheckService<Environment<Off>> {
-        CheckService::new(
-            syntax,
-            CatalogService,
-            operators,
-            ConditionSitesService::new(Off),
-            ObservationInputsService::new(Off),
-            ValidationService::new(CatalogService, validation_operators, Off),
-            Off,
-        )
-    }
-    let check = bind(
-        cases::parser(),
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-        OperatorCatalogService::new(OperatorItems::all(), Off),
-    );
+fn checker_accepts_the_callers_grammar_and_catalog() {
+    let check = cases::checker(Off);
     let query = check
         .check(cases::request(cases::ROOT, &cases::catalog(&[])))
         .expect("plain root");

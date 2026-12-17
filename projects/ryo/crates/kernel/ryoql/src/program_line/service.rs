@@ -1,27 +1,43 @@
 //! Read declarations, steps and outputs in a root or fragment document.
-use super::interface::{DeclarationGrammar, ProgramLines};
-use super::types::{FragmentLine, ProgramLine};
-use crate::check::types::ObservationName;
-use crate::program::types::{
-    FragmentInput, FragmentReturn, ImportDeclaration, LetStep, ParameterDeclaration,
-    RelationSignature, SignatureColumn, WrittenEmit, WrittenObservation,
-};
-use crate::query_syntax::interface::QueryExpressions;
-use crate::query_tokens::interface::QueryTokens;
-use crate::query_tokens::types::{Attribution, SourceExtent, StepIdentified, StepName};
-use crate::ryo_ql_syntax::constants::Keyword;
-use crate::ryo_ql_syntax::types::{StepSpelling, TypeName, WrittenName, WrittenParameter};
+use super::interface::ProgramLineServicePort;
+use crate::program::types::FragmentInput;
+use crate::program::types::FragmentReturn;
+use crate::program::types::ImportDeclaration;
+use crate::program::types::LetStep;
+use crate::program::types::ParameterDeclaration;
+use crate::program::types::RelationSignature;
+use crate::program::types::SignatureColumn;
+use crate::program::types::WrittenEmit;
+use crate::program::types::WrittenObservation;
+use crate::program_line::types::FragmentLine;
+use crate::program_line::types::ProgramLine;
+use crate::query_syntax::interface::QuerySyntaxServicePort;
+use crate::query_tokens::interface::QueryTokensServicePort;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::Keyword;
+use crate::query_tokens::types::ObservationName;
+use crate::query_tokens::types::QueryGrammar;
+use crate::query_tokens::types::SourceExtent;
+use crate::query_tokens::types::StepIdentified;
+use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::StepSpelling;
+use crate::query_tokens::types::TypeName;
+use crate::query_tokens::types::WrittenName;
+use crate::query_tokens::types::WrittenParameter;
 use instrumentation::Instruments;
 use ryo_table::table::types::ColumnName;
-use winnow::ascii::{multispace0, multispace1};
-use winnow::error::{ContextError, ErrMode};
+use winnow::ascii::multispace0;
+use winnow::ascii::multispace1;
+use winnow::combinator;
+use winnow::error::ContextError;
+use winnow::error::ErrMode;
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
-use winnow::{combinator, token};
+use winnow::token;
 
 /// Read one root or fragment statement.
 #[derive(Debug)]
-pub struct ProgramLineService<Expressions, Tokens, I> {
+pub(super) struct ProgramLineService<Expressions, Tokens, I> {
     /// Expressions in let statements.
     expressions: Expressions,
     /// Lexical grammar.
@@ -32,7 +48,7 @@ pub struct ProgramLineService<Expressions, Tokens, I> {
 impl<Expressions, Tokens, I: Instruments> ProgramLineService<Expressions, Tokens, I> {
     /// Retain the expression and token readers for all statements.
     #[must_use = "use this reader for syntax operations"]
-    pub const fn new(expressions: Expressions, tokens: Tokens, instruments: I) -> Self {
+    pub(super) const fn new(expressions: Expressions, tokens: Tokens, instruments: I) -> Self {
         Self {
             expressions,
             tokens,
@@ -42,10 +58,10 @@ impl<Expressions, Tokens, I: Instruments> ProgramLineService<Expressions, Tokens
 }
 impl<
     'i,
-    Expressions: QueryExpressions<LocatingSlice<&'i str>, ErrMode<ContextError>>,
-    Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
+    Expressions: for<'s> QuerySyntaxServicePort<LocatingSlice<&'s str>, ErrMode<ContextError>>,
+    Tokens: for<'s> QueryTokensServicePort<'s, LocatingSlice<&'s str>, ErrMode<ContextError>>,
     I: Instruments,
-> ProgramLines<LocatingSlice<&'i str>, ErrMode<ContextError>>
+> ProgramLineServicePort<LocatingSlice<&'i str>, ErrMode<ContextError>>
     for ProgramLineService<Expressions, Tokens, I>
 {
     fn line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ProgramLine> {
@@ -82,14 +98,12 @@ impl<
     }
 }
 impl<
-    'i,
-    Expressions: QueryExpressions<LocatingSlice<&'i str>, ErrMode<ContextError>>,
-    Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
+    Expressions: for<'i> QuerySyntaxServicePort<LocatingSlice<&'i str>, ErrMode<ContextError>>,
+    Tokens: for<'i> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
     I: Instruments,
-> DeclarationGrammar<LocatingSlice<&'i str>, ErrMode<ContextError>>
-    for ProgramLineService<Expressions, Tokens, I>
+> ProgramLineService<Expressions, Tokens, I>
 {
-    fn fragment_input_line(
+    fn fragment_input_line<'i>(
         &self,
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<FragmentInput> {
@@ -112,7 +126,7 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-    fn fragment_output_line(
+    fn fragment_output_line<'i>(
         &self,
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<FragmentLine> {
@@ -130,7 +144,7 @@ impl<
         })
         .parse_next(input)
     }
-    fn relation_signature(
+    fn relation_signature<'i>(
         &self,
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<RelationSignature> {
@@ -165,7 +179,7 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-    fn fragment_return_line(
+    fn fragment_return_line<'i>(
         &self,
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<FragmentReturn> {
@@ -183,7 +197,10 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-    fn observe_line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenObservation> {
+    fn observe_line<'i>(
+        &self,
+        input: &mut LocatingSlice<&'i str>,
+    ) -> ModalResult<WrittenObservation> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
         let parse_name_or_string =
             |cursor: &mut LocatingSlice<_>| self.tokens.name_or_string(cursor);
@@ -207,7 +224,10 @@ impl<
             origin: Attribution::Unlocated,
         })
     }
-    fn import_line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ImportDeclaration> {
+    fn import_line<'i>(
+        &self,
+        input: &mut LocatingSlice<&'i str>,
+    ) -> ModalResult<ImportDeclaration> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
         let parse_string = |cursor: &mut LocatingSlice<_>| self.tokens.string(cursor);
         let ((alias, module), span) = combinator::delimited(
@@ -229,7 +249,7 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-    fn parameter_line(
+    fn parameter_line<'i>(
         &self,
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<ParameterDeclaration> {
@@ -250,7 +270,7 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
-    fn emit_line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenEmit> {
+    fn emit_line<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenEmit> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
         let parse_name_or_string =
             |cursor: &mut LocatingSlice<_>| self.tokens.name_or_string(cursor);
@@ -294,7 +314,7 @@ impl<
             })
         })
     }
-    fn step_line(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<LetStep> {
+    fn step_line<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<LetStep> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
         let ((name, expression), span) = combinator::delimited(
             (self.tokens.keyword(Keyword::Let), multispace1),
@@ -312,4 +332,16 @@ impl<
             span: SourceExtent(span).into(),
         })
     }
+}
+/// Type family used by all productions in a grammar.
+pub trait ProgramLineEnv: Send + Sync {
+    /// Current input position.
+    type Cursor<'i>;
+    /// Recoverable or committed failure.
+    type Fault;
+}
+
+impl ProgramLineEnv for QueryGrammar {
+    type Cursor<'i> = LocatingSlice<&'i str>;
+    type Fault = ErrMode<ContextError>;
 }

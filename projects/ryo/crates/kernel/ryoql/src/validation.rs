@@ -1,10 +1,11 @@
-//! Validation of written RyoQL programs.
-pub(crate) mod errors;
+//! ValidationServicePort of written RyoQL programs.
+pub mod errors;
 #[cfg(test)]
 mod errors_test;
-pub(crate) mod interface;
-pub(crate) mod service;
-pub(crate) mod types;
+pub mod factory;
+pub mod interface;
+mod service;
+pub mod types;
 
 #[cfg(test)]
 mod service_test;

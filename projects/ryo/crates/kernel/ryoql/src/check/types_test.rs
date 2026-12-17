@@ -1,8 +1,12 @@
 //! Structured refusals preserve the local span, deep origin and display bytes.
-use crate::{
-    Attribution, CheckError, QueryOrigin, QuerySourceId, QueryView, RefusedKind, RefusedQuery,
-    cases,
-};
+use crate::cases;
+use crate::check::errors::CheckError;
+use crate::check::types::RefusedKind;
+use crate::check::types::RefusedQuery;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QueryView;
 
 #[test]
 fn refused_query_bytes_preserve_inner_span_and_attribution() {

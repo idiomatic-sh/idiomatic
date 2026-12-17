@@ -1,92 +1,8 @@
 //! The names of the winnow adapter: the words and marks RyoQL is written with. Text enters the
 //! engine here; the parsers match on these variants, never on text of their own.
+use crate::query_tokens::types::Keyword;
+use crate::query_tokens::types::Mark;
 use crate::query_tokens::types::QueryView;
-
-/// A word of the grammar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Keyword {
-    /// `param`.
-    Param,
-    /// `import`.
-    Import,
-    /// `input`.
-    Input,
-    /// `output`.
-    Output,
-    /// `return`.
-    Return,
-    /// `relation`.
-    Relation,
-    /// `let`.
-    Let,
-    /// `emit`.
-    Emit,
-    /// `observe`.
-    Observe,
-    /// `subject`.
-    Subject,
-    /// `key`.
-    Key,
-    /// `select`.
-    Select,
-    /// `from`.
-    From,
-    /// `as`.
-    As,
-    /// `join`.
-    Join,
-    /// `on`.
-    On,
-    /// `where`.
-    Where,
-    /// `and`.
-    And,
-    /// `or`.
-    Or,
-    /// `not`.
-    Not,
-    /// `in`.
-    In,
-    /// `glob_any`.
-    GlobAny,
-    /// `float_text_gte`.
-    FloatTextGte,
-    /// `numeric_gte`.
-    NumericGte,
-    /// `integer_successor`.
-    IntegerSuccessor,
-    /// `starts_with`.
-    StartsWith,
-    /// `matches`.
-    Matches,
-    /// `ends_with`.
-    EndsWith,
-    /// `concat`.
-    Concat,
-    /// `pascal`.
-    Pascal,
-    /// `camel`.
-    Camel,
-    /// `snake`.
-    Snake,
-    /// `kebab`.
-    Kebab,
-    /// `lower`.
-    Lower,
-    /// `natural_lt`.
-    NaturalLt,
-}
-
-/// A mark of the grammar made of more than one character.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Mark {
-    /// `!=`.
-    Different,
-    /// `<=`.
-    AtMost,
-    /// `>=`.
-    AtLeast,
-}
 
 /// The text of a keyword.
 #[must_use = "inspect the borrowed spelling before dropping its owner"]
@@ -238,7 +154,7 @@ pub(crate) enum SyntaxPathColumn {
     Parent,
     /// Edge child node (`child`).
     Child,
-    /// Syntax node kind (`kind`).
+    /// RyoQlSyntaxServicePort node kind (`kind`).
     Kind,
     /// Source file (`file`).
     File,

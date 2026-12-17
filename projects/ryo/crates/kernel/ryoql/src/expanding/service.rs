@@ -1,94 +1,54 @@
 //! Pure fragment-expansion helpers: hygienic identity allocation and contract recording.
-use crate::binding::types::{Bindings, BoundArguments};
-use crate::checking::service as checking;
-use crate::checking::types::{FragmentChecks, ImportIndex};
-use crate::linking::errors::{LinkFault, LinkingError};
-use crate::linking::service as linking;
-use crate::program::types::{
-    FragmentContract, FragmentContractInput, FragmentProgram, LetStep, ParameterDeclaration,
-    WrittenProgram,
-};
-use crate::query_syntax::types::Call;
-use crate::query_tokens::types::{
-    QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryTraceSite, StepIdentity, StepName,
-};
-use crate::rooting::service as rooting;
-use crate::ryo_ql_syntax::types::RyoQlQuery;
+use super::interface::ExpandingServicePort;
+use super::types::PreparedRootLink;
+use crate::binding::types::Bindings;
+use crate::checking::interface::CheckingServicePort;
+use crate::checking::types::FragmentChecks;
+use crate::linking::errors::LinkFault;
+use crate::linking::errors::LinkingError;
+use crate::linking::types::Refusal;
+use crate::program::types::FragmentContract;
+use crate::program::types::FragmentContractInput;
+use crate::program::types::FragmentProgram;
+use crate::program::types::LetStep;
+use crate::program::types::WrittenProgram;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryTrace;
+use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::StepIdentity;
+use crate::query_tokens::types::StepName;
+use crate::rooting::interface::RootingServicePort;
+use crate::ryo_ql_syntax::schema::RyoQlQuery;
 use instrumentation::Instruments;
 use std::collections::BTreeMap;
-use std::sync::Arc;
-
-/// Mutable work and immutable source lookup shared by all fragment expansions of one root.
-pub(crate) struct ExpansionState<'a> {
-    /// Parsed declarations indexed by source.
-    pub fragments: &'a BTreeMap<QuerySourceId, FragmentProgram>,
-    /// Import bindings in each document.
-    pub imports: &'a BTreeMap<QuerySourceId, ImportIndex>,
-    /// Parameter declarations in the root scope.
-    pub root_parameters: &'a [ParameterDeclaration],
-    /// Next unused hygienic identity.
-    pub next: &'a mut StepIdentity,
-    /// Origin in expansion order.
-    pub origins: &'a mut Vec<QueryOrigin>,
-    /// Origin by hygienic identity.
-    pub step_origins: &'a mut BTreeMap<StepIdentity, QueryOrigin>,
-    /// Collected typed fragment boundaries.
-    pub contracts: &'a mut Vec<FragmentContract>,
-}
-
-/// Call-site arguments for remapping one fragment step.
-pub(crate) struct RemapContext<'a> {
-    /// Local-to-hygienic step identity map for the current fragment invocation.
-    pub identities: &'a BTreeMap<StepIdentity, StepIdentity>,
-    /// Bound relation inputs and scalar parameters.
-    pub bindings: &'a BoundArguments,
-    /// Fragment source id for diagnostic attribution.
-    pub source: &'a QuerySourceId,
-    /// Preceding steps visible in this lexical frame.
-    pub preceding: &'a [StepName],
-    /// Import/call trace leading to this fragment invocation.
-    pub trace: &'a [QueryTraceSite],
-}
-
-/// Call-site invocation target for expanding one fragment call.
-pub(crate) struct FragmentInvocation<'a> {
-    /// Target module id being expanded.
-    pub source: &'a QuerySourceId,
-    /// Written call expression.
-    pub call: &'a Call,
-    /// Output step name bound at the call site.
-    pub result_name: &'a StepName,
-    /// Preceding steps visible in the caller's lexical frame.
-    pub preceding: &'a [StepName],
-    /// Inherited bindings from an enclosing fragment, if any.
-    pub inherited: &'a BoundArguments,
-    /// Shared import/call trace for origins emitted under this invocation.
-    pub trace: &'a Arc<[QueryTraceSite]>,
-}
-
-/// Validated root linking state before expanding fragment calls.
-pub(crate) struct PreparedRootLink {
-    /// Logical source id of the root query.
-    pub root_id: QuerySourceId,
-    /// Root import alias table.
-    pub root_imports: ImportIndex,
-    /// First unused hygienic step identity.
-    pub next: StepIdentity,
-}
 
 /// Validate root imports and reserve fresh identities for fragment expansion.
 #[derive(Debug)]
-pub(crate) struct RootLink<'i, I> {
+pub(super) struct ExpandingService<R, C, I> {
     /// Instruments supplied by the checker.
-    instruments: &'i I,
+    /// Selected by the caller.
+    checking: C,
+    /// Selected by the caller.
+    rooting: R,
+    instruments: I,
 }
-impl<'i, I: Instruments> RootLink<'i, I> {
+impl<R: RootingServicePort, C: CheckingServicePort, I: Instruments> ExpandingService<R, C, I> {
     /// Bind the checker instrumentation before any query is admitted.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
-        Self { instruments }
+    pub(super) const fn new(rooting: R, checking: C, instruments: I) -> Self {
+        Self {
+            rooting,
+            checking,
+            instruments,
+        }
     }
+}
+impl<R: RootingServicePort, C: CheckingServicePort, I: Instruments> ExpandingServicePort
+    for ExpandingService<R, C, I>
+{
     /// Validate root step names, imports, and acyclic target bindings before fragment expansion.
-    pub(crate) fn prepare_root_link(
+    fn prepare_root_link(
         &self,
         bundle: &RyoQlQuery,
         root: &mut WrittenProgram,
@@ -96,27 +56,9 @@ impl<'i, I: Instruments> RootLink<'i, I> {
     ) -> Result<PreparedRootLink, LinkingError> {
         let point = concat!(module_path!(), stringify!(::prepare_root_link)).into();
         self.instruments.measure(point, || {
-            let root_id = crate::ryo_ql_syntax::service::root_id(bundle).clone();
-            rooting::assign_root_identities(root);
-            checking::validate_step_names(&root_id, &root.steps)?;
-            let root_imports = checking::imports_for(&root_id, &root.imports)?;
-            if let Some(refused) = &checks.refused {
-                return Err(refused.clone());
-            }
-            let own = BTreeMap::from([(root_id.clone(), root_imports.clone())]);
-            let own_target = checking::validate_import_targets(bundle, &own);
-            match (&checks.target, own_target) {
-                (Some(target), Err(_)) if target.source < root_id => {
-                    return Err(target.error.clone());
-                }
-                (_, Err(target_error)) => return Err(target_error),
-                (Some(target), Ok(())) => return Err(target.error.clone()),
-                (None, Ok(())) => {}
-            }
-            checking::reject_root_cycles(&root_id, &root_imports, &checks.imports)?;
-            if let Some(cycle) = &checks.cycle {
-                return Err(cycle.clone());
-            }
+            let root_id = bundle.root.id.clone();
+            self.rooting.assign_root_identities(root);
+            let root_imports = self.checking.validate_root(bundle, root, checks)?;
             let next = StepIdentity::from(
                 root.steps
                     .iter()
@@ -132,106 +74,116 @@ impl<'i, I: Instruments> RootLink<'i, I> {
             })
         })
     }
-}
 
-/// Replace source-local identities, preserving the result identity visible at the call.
-pub(crate) fn identities(
-    fragment: &FragmentProgram,
-    source: &QuerySourceId,
-    result_name: &StepName,
-    trace: &[QueryTraceSite],
-    next: &mut StepIdentity,
-    call_span: QuerySpan,
-) -> Result<BTreeMap<StepIdentity, StepIdentity>, LinkingError> {
-    let result_identity =
-        Option::<StepIdentity>::from(fragment.result.step.1).ok_or_else(|| {
-            linking::located(
-                source,
-                fragment.result.span,
-                trace,
-                LinkFault::UndeclaredReturnedStep,
-            )
-        })?;
-    let mut identities = BTreeMap::new();
-    for step in &fragment.steps {
-        let identity = Option::<StepIdentity>::from(step.name.1).ok_or_else(|| {
-            linking::located(source, step.span, trace, LinkFault::MissingStepIdentity)
-        })?;
-        let replacement = if identity == result_identity {
-            Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
-                linking::located(source, call_span, trace, LinkFault::MissingCallIdentity)
-            })?
-        } else {
-            let fresh = *next;
-            *next = StepIdentity::from(u64::from(*next).saturating_add(1));
-            fresh
-        };
-        let _previous_identity = identities.insert(identity, replacement);
+    /// Replace source-local identities, preserving the result identity visible at the call.
+    fn identities(
+        &self,
+        fragment: &FragmentProgram,
+        source: &QuerySourceId,
+        result_name: &StepName,
+        trace: &[QueryTraceSite],
+        next: &mut StepIdentity,
+        call_span: QuerySpan,
+    ) -> Result<BTreeMap<StepIdentity, StepIdentity>, LinkingError> {
+        let result_identity =
+            Option::<StepIdentity>::from(fragment.result.step.1).ok_or_else(|| {
+                LinkingError::from(Refusal {
+                    source_id: source,
+                    span: fragment.result.span,
+                    trace: trace,
+                    message: LinkFault::UndeclaredReturnedStep,
+                })
+            })?;
+        let mut identities = BTreeMap::new();
+        for step in &fragment.steps {
+            let identity = Option::<StepIdentity>::from(step.name.1).ok_or_else(|| {
+                LinkingError::from(Refusal {
+                    source_id: source,
+                    span: step.span,
+                    trace: trace,
+                    message: LinkFault::MissingStepIdentity,
+                })
+            })?;
+            let replacement = if identity == result_identity {
+                Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
+                    LinkingError::from(Refusal {
+                        source_id: source,
+                        span: call_span,
+                        trace: trace,
+                        message: LinkFault::MissingCallIdentity,
+                    })
+                })?
+            } else {
+                let fresh = *next;
+                *next = StepIdentity::from(u64::from(*next).saturating_add(1));
+                fresh
+            };
+            let _previous_identity = identities.insert(identity, replacement);
+        }
+
+        Ok(identities)
     }
 
-    Ok(identities)
-}
-
-/// Save the fragment's input and output contract for the plan consumer.
-pub(crate) fn contract(
-    fragment: &FragmentProgram,
-    source: &QuerySourceId,
-    result_name: &StepName,
-    trace: &Arc<[QueryTraceSite]>,
-    expanded: &[LetStep],
-    inputs: &Bindings,
-) -> Result<FragmentContract, LinkingError> {
-    let first = expanded
-        .first()
-        .and_then(|step| Option::<StepIdentity>::from(step.name.1))
-        .ok_or_else(|| {
-            linking::located(
-                source,
-                fragment.output_span,
-                trace,
-                LinkFault::EmptyFragment,
-            )
-        })?;
-    let result = Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
-        linking::located(
-            source,
-            fragment.result.span,
-            trace,
-            LinkFault::MissingResultIdentity,
-        )
-    })?;
-    let input_contracts = fragment
-        .inputs
-        .iter()
-        .map(|input| {
-            let value = inputs.0.get(input.name.as_ref()).cloned().ok_or_else(|| {
-                linking::located(
-                    source,
-                    input.span,
-                    trace,
-                    format!("relation input `{}` was not bound", input.name.as_ref()),
-                )
+    /// Save the fragment's input and output contract for the plan consumer.
+    fn contract(
+        &self,
+        fragment: &FragmentProgram,
+        source: &QuerySourceId,
+        result_name: &StepName,
+        trace: &QueryTrace,
+        expanded: &[LetStep],
+        inputs: &Bindings,
+    ) -> Result<FragmentContract, LinkingError> {
+        let first = expanded
+            .first()
+            .and_then(|step| Option::<StepIdentity>::from(step.name.1))
+            .ok_or_else(|| {
+                LinkingError::from(Refusal {
+                    source_id: source,
+                    span: fragment.output_span,
+                    trace: trace.as_ref(),
+                    message: LinkFault::EmptyFragment,
+                })
             })?;
-            Ok(FragmentContractInput {
-                name: input.name.clone(),
-                value,
-                relation: input.relation.clone(),
-                span: input.span,
+        let result = Option::<StepIdentity>::from(result_name.1).ok_or_else(|| {
+            LinkingError::from(Refusal {
+                source_id: source,
+                span: fragment.result.span,
+                trace: trace.as_ref(),
+                message: LinkFault::MissingResultIdentity,
             })
-        })
-        .collect::<Result<Vec<_>, LinkingError>>()?;
-    Ok(FragmentContract {
-        first,
-        result,
-        inputs: input_contracts,
-        output: fragment.output.clone(),
-        output_span: fragment.output_span,
-        origin: QueryOrigin {
-            source_id: source.clone(),
-            span: fragment.output_span,
-            trace: QueryTrace {
-                sites: Arc::clone(trace),
+        })?;
+        let input_contracts = fragment
+            .inputs
+            .iter()
+            .map(|input| {
+                let value = inputs.0.get(input.name.as_ref()).cloned().ok_or_else(|| {
+                    LinkingError::from(Refusal {
+                        source_id: source,
+                        span: input.span,
+                        trace: trace.as_ref(),
+                        message: format!("relation input `{}` was not bound", input.name.as_ref()),
+                    })
+                })?;
+                Ok(FragmentContractInput {
+                    name: input.name.clone(),
+                    value,
+                    relation: input.relation.clone(),
+                    span: input.span,
+                })
+            })
+            .collect::<Result<Vec<_>, LinkingError>>()?;
+        Ok(FragmentContract {
+            first,
+            result,
+            inputs: input_contracts,
+            output: fragment.output.clone(),
+            output_span: fragment.output_span,
+            origin: QueryOrigin {
+                source_id: source.clone(),
+                span: fragment.output_span,
+                trace: trace.clone(),
             },
-        },
-    })
+        })
+    }
 }

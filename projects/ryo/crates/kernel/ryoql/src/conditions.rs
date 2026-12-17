@@ -1,5 +1,6 @@
 //! Locate comparisons inside a written syntax tree.
-pub(crate) mod interface;
-pub(crate) mod service;
+pub mod factory;
+pub mod interface;
+mod service;
 #[cfg(test)]
 mod service_test;

@@ -1,39 +1,50 @@
 //! The `binding` service: free functions named by verb over what a call binds its fragment's inputs and parameters to.
-use super::types::{Bindings, BoundArguments, FragmentBindingKey, ScalarMatch, SuppliedName};
+use super::interface::BindingServicePort;
+use super::types::SuppliedName;
+use crate::binding::types::Bindings;
+use crate::binding::types::BoundArguments;
+use crate::binding::types::FragmentBindingKey;
+use crate::binding::types::ScalarMatch;
 use crate::linking::errors::LinkingError;
-use crate::linking::service as linking;
+use crate::linking::types::Refusal;
 use crate::operation_shapes::constants as operation_shapes_constants;
 use crate::operation_shapes::constants::BOOLEAN_WORDS;
-use crate::program::types::{FragmentProgram, ParameterDeclaration};
-use crate::query_syntax::types::{Argument, ArgumentValue, Call};
-use crate::query_tokens::types::{QuerySourceId, QueryTraceSite, StepName};
-use crate::ryo_ql_syntax::types::{ParameterType, TypeName, WrittenParameter};
+use crate::operation_shapes::types::ArgumentRole;
+use crate::operation_shapes::types::ArgumentSlot;
+use crate::program::types::FragmentProgram;
+use crate::program::types::ParameterDeclaration;
+use crate::query_syntax::types::Argument;
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Call;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::TypeName;
+use crate::query_tokens::types::WrittenParameter;
+use crate::remapping::types::ParameterCheck;
+use crate::ryo_ql_syntax::types::ParameterType;
 use instrumentation::Instruments;
 use std::borrow::Borrow;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 /// Bind required relation inputs and scalar parameters for a fragment invocation.
 #[derive(Debug)]
-pub(crate) struct ArgumentBinder<'i, I> {
+pub(super) struct BindingService<I> {
     /// Instruments supplied by the checker.
-    instruments: &'i I,
-    /// Parameter declarations visible at the root of this expansion.
-    root_parameters: &'i [ParameterDeclaration],
+    instruments: I,
 }
-impl<'i, I: Instruments> ArgumentBinder<'i, I> {
+impl<I: Instruments> BindingService<I> {
     /// Bind the checker instrumentation before any query is admitted.
-    pub(crate) const fn new(
-        instruments: &'i I,
-        root_parameters: &'i [ParameterDeclaration],
-    ) -> Self {
-        Self {
-            instruments,
-            root_parameters,
-        }
+    pub(super) const fn new(instruments: I) -> Self {
+        Self { instruments }
     }
+}
+impl<I: Instruments> BindingServicePort for BindingService<I> {
     /// Binds a call's named inputs and scalar parameters to a fragment signature.
-    pub(crate) fn bind_arguments(
+    fn bind_arguments(
         &self,
+        root_parameters: &[ParameterDeclaration],
         source: &QuerySourceId,
         fragment: &FragmentProgram,
         call: &Call,
@@ -49,42 +60,42 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
                     .insert(SuppliedName(argument.name.as_ref()), &argument.value)
                     .is_some()
                 {
-                    return Err(linking::located(
-                        source,
-                        call.span,
-                        trace,
-                        format!(
+                    return Err(LinkingError::from(Refusal {
+                        source_id: source,
+                        span: call.span,
+                        trace: trace,
+                        message: format!(
                             "argument `{}` is given more than once",
                             argument.name.as_ref()
                         ),
-                    ));
+                    }));
                 }
             }
             validate_names(source, fragment, call, &given, trace)?;
             let mut inputs = Bindings::default();
             for input in &fragment.inputs {
                 let value = given.get(input.name.as_ref()).ok_or_else(|| {
-                    linking::located(
-                        source,
-                        call.span,
-                        trace,
-                        format!("missing relation input `{}`", input.name.as_ref()),
-                    )
+                    LinkingError::from(Refusal {
+                        source_id: source,
+                        span: call.span,
+                        trace: trace,
+                        message: format!("missing relation input `{}`", input.name.as_ref()),
+                    })
                 })?;
                 let value = bind_relation_argument(value, &inherited.inputs, preceding);
                 if !matches!(
                     value,
                     ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
                 ) {
-                    return Err(linking::located(
-                        source,
-                        call.span,
-                        trace,
-                        format!(
+                    return Err(LinkingError::from(Refusal {
+                        source_id: source,
+                        span: call.span,
+                        trace: trace,
+                        message: format!(
                             "relation input `{}` must name a relation or step",
                             input.name.as_ref()
                         ),
-                    ));
+                    }));
                 }
                 let _previous_input = inputs
                     .0
@@ -93,29 +104,28 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
             let mut parameters = Bindings::default();
             for parameter in &fragment.parameters {
                 let value = given.get(parameter.parameter.as_ref()).ok_or_else(|| {
-                    linking::located(
-                        source,
-                        call.span,
-                        trace,
-                        format!(
+                    LinkingError::from(Refusal {
+                        source_id: source,
+                        span: call.span,
+                        trace: trace,
+                        message: format!(
                             "missing scalar parameter `{}`",
                             parameter.parameter.as_ref()
                         ),
-                    )
+                    })
                 })?;
                 let value = substitute_value(value, &inherited.parameters);
-                if scalar_matches(&parameter.kind, &value, self.root_parameters)
-                    == ScalarMatch::Differs
+                if scalar_matches(&parameter.kind, &value, root_parameters) == ScalarMatch::Differs
                 {
-                    return Err(linking::located(
-                        source,
-                        call.span,
-                        trace,
-                        format!(
+                    return Err(LinkingError::from(Refusal {
+                        source_id: source,
+                        span: call.span,
+                        trace: trace,
+                        message: format!(
                             "parameter `{}` has a value of the wrong type",
                             parameter.parameter.as_ref()
                         ),
-                    ));
+                    }));
                 }
                 let _previous_parameter = parameters.0.insert(
                     FragmentBindingKey(parameter.parameter.as_ref().into()),
@@ -125,10 +135,78 @@ impl<'i, I: Instruments> ArgumentBinder<'i, I> {
             Ok(BoundArguments { inputs, parameters })
         })
     }
+
+    /// Substitutes fragment arguments and resolves relation inputs at a call site using pre-resolved input slots.
+    fn remap_call_with_inputs(
+        &self,
+        input_slots: &[ArgumentSlot],
+        call: &mut Call,
+        bindings: &BoundArguments,
+        preceding: &[StepName],
+        source: &QuerySourceId,
+        trace: &[QueryTraceSite],
+        strictness: ParameterCheck,
+    ) -> Result<(), LinkingError> {
+        let BoundArguments { inputs, parameters } = bindings;
+        if strictness == ParameterCheck::Strict
+            && let Some(parameter) = call
+                .arguments
+                .iter()
+                .find_map(|argument| unbound_parameter(&argument.value, parameters))
+        {
+            return Err(LinkingError::from(Refusal {
+                source_id: source,
+                span: call.span,
+                trace: trace,
+                message: format!(
+                    "fragment parameter `${}` is not declared",
+                    parameter.as_ref()
+                ),
+            }));
+        }
+        for argument in &mut call.arguments {
+            substitute_argument_value(&mut argument.value, parameters);
+        }
+        for argument in &mut call.arguments {
+            let is_input =
+                crate::operation_shapes::constants::is_input(input_slots, &argument.name)
+                    == ArgumentRole::Input;
+            if !is_input {
+                continue;
+            }
+            if let ArgumentValue::Word(word) = &argument.value {
+                argument.value = inputs.0.get(word.as_ref()).cloned().unwrap_or_else(|| {
+                    preceding
+                        .iter()
+                        .rev()
+                        .find(|name| name.0.as_ref() == word.as_ref())
+                        .map_or_else(
+                            || argument.value.clone(),
+                            |name| ArgumentValue::Step(name.clone()),
+                        )
+                });
+            }
+            if !matches!(
+                argument.value,
+                ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
+            ) {
+                return Err(LinkingError::from(Refusal {
+                    source_id: source,
+                    span: call.span,
+                    trace: trace,
+                    message: format!(
+                        "relation input `{}` must name a relation or step",
+                        argument.name.as_ref()
+                    ),
+                }));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Resolves a relation argument against inherited bindings and visible preceding steps.
-pub(crate) fn bind_relation_argument(
+fn bind_relation_argument(
     value: &ArgumentValue,
     inherited: &Bindings,
     preceding: &[StepName],
@@ -151,7 +229,7 @@ pub(crate) fn bind_relation_argument(
 }
 
 /// Checks a fragment scalar argument against its declared parameter type.
-pub(crate) fn scalar_matches(
+fn scalar_matches(
     kind: &TypeName,
     value: &ArgumentValue,
     root_parameters: &[ParameterDeclaration],
@@ -185,7 +263,7 @@ pub(crate) fn scalar_matches(
 }
 
 /// Recursively substitutes scalar parameters in an argument value.
-pub(crate) fn substitute_value(value: &ArgumentValue, bindings: &Bindings) -> ArgumentValue {
+fn substitute_value(value: &ArgumentValue, bindings: &Bindings) -> ArgumentValue {
     match value {
         ArgumentValue::Parameter(parameter) => bindings
             .0
@@ -215,13 +293,13 @@ pub(crate) fn substitute_value(value: &ArgumentValue, bindings: &Bindings) -> Ar
 }
 
 /// Replaces an argument with its recursively substituted value.
-pub(crate) fn substitute_argument_value(value: &mut ArgumentValue, bindings: &Bindings) {
+fn substitute_argument_value(value: &mut ArgumentValue, bindings: &Bindings) {
     *value = substitute_value(value, bindings);
 }
 
 /// The first parameter reference in a call value that has no local fragment binding.
 /// Finds the first parameter reference absent from the current fragment's declarations.
-pub(crate) fn unbound_parameter<'a>(
+fn unbound_parameter<'a>(
     value: &'a ArgumentValue,
     bindings: &Bindings,
 ) -> Option<&'a WrittenParameter> {
@@ -262,15 +340,15 @@ fn validate_names(
         )
         .collect::<BTreeSet<_>>();
     if let Some(unexpected) = given.keys().find(|name| !expected.contains(name.0)) {
-        return Err(linking::located(
-            source,
-            call.span,
-            trace,
-            format!(
+        return Err(LinkingError::from(Refusal {
+            source_id: source,
+            span: call.span,
+            trace: trace,
+            message: format!(
                 "fragment has no input or parameter named `{}`",
                 unexpected.0
             ),
-        ));
+        }));
     }
     Ok(())
 }

@@ -1,19 +1,38 @@
 //! Read queries, projections, joins and filter expressions.
-use super::interface::{QueryExpressions, SelectGrammar};
-use crate::query_syntax::types::{
-    Columns, Condition, Expression, Filter, Join, JoinKey, Joining, QuerySource, Renaming, Select,
-    SelectColumn, SelectedValue, SourceReference, WrittenOperand, WrittenTest,
-};
-use crate::query_tokens::interface::QueryTokens;
-use crate::query_tokens::types::{SourceExtent, StepIdentified, StepName};
-use crate::ryo_ql_syntax::constants::{Keyword, Mark};
-use crate::ryo_ql_syntax::types::{StepSpelling, WrittenRelation};
+use super::interface::QuerySyntaxServicePort;
+use crate::query_syntax::types::Columns;
+use crate::query_syntax::types::Condition;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::Filter;
+use crate::query_syntax::types::Join;
+use crate::query_syntax::types::JoinKey;
+use crate::query_syntax::types::Joining;
+use crate::query_syntax::types::QuerySource;
+use crate::query_syntax::types::Renaming;
+use crate::query_syntax::types::Select;
+use crate::query_syntax::types::SelectColumn;
+use crate::query_syntax::types::SelectedValue;
+use crate::query_syntax::types::SourceReference;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_syntax::types::WrittenTest;
+use crate::query_tokens::interface::QueryTokensServicePort;
+use crate::query_tokens::types::Keyword;
+use crate::query_tokens::types::Mark;
+use crate::query_tokens::types::QueryGrammar;
+use crate::query_tokens::types::SourceExtent;
+use crate::query_tokens::types::StepIdentified;
+use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::StepSpelling;
+use crate::query_tokens::types::WrittenRelation;
 use instrumentation::Instruments;
-use ryo_operators::{AliasName, SourceAlias};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::SourceAlias;
 use ryo_table::table::types::ColumnName;
-use winnow::ascii::{multispace0, multispace1};
+use winnow::ascii::multispace0;
+use winnow::ascii::multispace1;
 use winnow::combinator;
-use winnow::error::{ContextError, ErrMode};
+use winnow::error::ContextError;
+use winnow::error::ErrMode;
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
 
@@ -28,7 +47,7 @@ fn conditions_of(mut alternatives: Vec<Vec<Condition>>) -> Vec<Condition> {
 
 /// Parse a step expression.
 #[derive(Debug)]
-pub struct QuerySyntaxService<Tokens, I> {
+pub(super) struct QuerySyntaxService<Tokens, I> {
     /// Lexical grammar.
     tokens: Tokens,
     /// Root-selected instrumentation.
@@ -37,15 +56,18 @@ pub struct QuerySyntaxService<Tokens, I> {
 impl<Tokens, I: Instruments> QuerySyntaxService<Tokens, I> {
     /// Bind the token grammar used by calls and select expressions.
     #[must_use = "use this reader for syntax operations"]
-    pub const fn new(tokens: Tokens, instruments: I) -> Self {
+    pub(super) const fn new(tokens: Tokens, instruments: I) -> Self {
         Self {
             tokens,
             instruments,
         }
     }
 }
-impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>, I: Instruments>
-    QueryExpressions<LocatingSlice<&'i str>, ErrMode<ContextError>>
+impl<
+    'i,
+    Tokens: for<'s> QueryTokensServicePort<'s, LocatingSlice<&'s str>, ErrMode<ContextError>>,
+    I: Instruments,
+> QuerySyntaxServicePort<LocatingSlice<&'i str>, ErrMode<ContextError>>
     for QuerySyntaxService<Tokens, I>
 {
     fn expression(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Expression> {
@@ -60,10 +82,12 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
         })
     }
 }
-impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>, I: Instruments>
-    SelectGrammar<LocatingSlice<&'i str>, ErrMode<ContextError>> for QuerySyntaxService<Tokens, I>
+impl<
+    Tokens: for<'i> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
+    I: Instruments,
+> QuerySyntaxService<Tokens, I>
 {
-    fn select(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Select> {
+    fn select<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Select> {
         let parse_select_column = |cursor: &mut LocatingSlice<_>| self.select_column(cursor);
         let parse_join = |cursor: &mut LocatingSlice<_>| self.join(cursor);
         (self.tokens.keyword(Keyword::Select), multispace1)
@@ -90,7 +114,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             filters,
         })
     }
-    fn select_column(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<SelectColumn> {
+    fn select_column<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<SelectColumn> {
         let parse_function = |cursor: &mut LocatingSlice<_>| self.tokens.function(cursor);
         let parse_number = |cursor: &mut LocatingSlice<_>| self.tokens.number(cursor);
         let parse_column_reference =
@@ -111,7 +135,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
         .map_or(Renaming::Unchanged, Renaming::Renamed);
         Ok(SelectColumn { column, rename })
     }
-    fn source(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<QuerySource> {
+    fn source<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<QuerySource> {
         let parse_quoted = |cursor: &mut LocatingSlice<_>| self.tokens.quoted(cursor);
         let parse_word = |cursor: &mut LocatingSlice<_>| self.tokens.word(cursor);
         let ((reference, alias), span) = (
@@ -140,7 +164,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             span: SourceExtent(span).into(),
         })
     }
-    fn join(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Join> {
+    fn join<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Join> {
         let parse_join_key = |cursor: &mut LocatingSlice<_>| self.join_key(cursor);
         (multispace1, self.tokens.keyword(Keyword::Join), multispace1)
             .void()
@@ -157,13 +181,13 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
         .parse_next(input)?;
         Ok(Join { source, on })
     }
-    fn join_key(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<JoinKey> {
+    fn join_key<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<JoinKey> {
         let left = self.tokens.column_reference(input)?;
         (multispace0, '=', multispace0).void().parse_next(input)?;
         let right = self.tokens.column_reference(input)?;
         Ok(JoinKey { left, right })
     }
-    fn filters(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Vec<Condition>> {
+    fn filters<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Vec<Condition>> {
         let parse_condition = |cursor: &mut LocatingSlice<_>| self.condition(cursor);
         if combinator::opt((multispace1, self.tokens.keyword(Keyword::Where)))
             .parse_next(input)?
@@ -175,7 +199,10 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             .map(conditions_of)
             .parse_next(input)
     }
-    fn condition(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Vec<Vec<Condition>>> {
+    fn condition<'i>(
+        &self,
+        input: &mut LocatingSlice<&'i str>,
+    ) -> ModalResult<Vec<Vec<Condition>>> {
         let parse_conjunction = |cursor: &mut LocatingSlice<_>| self.conjunction(cursor);
         combinator::separated(
             1..,
@@ -184,7 +211,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
         )
         .parse_next(input)
     }
-    fn conjunction(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Vec<Condition>> {
+    fn conjunction<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Vec<Condition>> {
         let parse_factor = |cursor: &mut LocatingSlice<_>| self.factor(cursor);
         let factors: Vec<Vec<Condition>> = combinator::separated(
             1..,
@@ -194,7 +221,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
         .parse_next(input)?;
         Ok(factors.into_iter().flatten().collect())
     }
-    fn factor(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Vec<Condition>> {
+    fn factor<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Vec<Condition>> {
         let parse_condition = |cursor: &mut LocatingSlice<_>| self.condition(cursor);
         let parse_written_membership =
             |cursor: &mut LocatingSlice<_>| self.written_membership(cursor);
@@ -214,7 +241,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
         ))
         .parse_next(input)
     }
-    fn written_membership(
+    fn written_membership<'i>(
         &self,
         input: &mut LocatingSlice<&'i str>,
     ) -> ModalResult<Vec<Condition>> {
@@ -264,7 +291,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             tests.collect()
         })
     }
-    fn filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
+    fn filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
         let parse_glob_filter = |cursor: &mut LocatingSlice<_>| self.glob_filter(cursor);
         let parse_float_text_filter =
             |cursor: &mut LocatingSlice<_>| self.float_text_filter(cursor);
@@ -284,7 +311,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
         ))
         .parse_next(input)
     }
-    fn affix_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
+    fn affix_filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
         let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
         let ((test, left, right), span) = (
             combinator::terminated(
@@ -316,7 +343,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             span: SourceExtent(span).into(),
         })
     }
-    fn float_text_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
+    fn float_text_filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
         let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
         let ((left, right), span) = (
             combinator::preceded(
@@ -339,7 +366,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             span: SourceExtent(span).into(),
         })
     }
-    fn numeric_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
+    fn numeric_filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
         let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
         let ((left, right), span) = (
             combinator::preceded(
@@ -362,7 +389,10 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             span: SourceExtent(span).into(),
         })
     }
-    fn integer_successor_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
+    fn integer_successor_filter<'i>(
+        &self,
+        input: &mut LocatingSlice<&'i str>,
+    ) -> ModalResult<Filter> {
         let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
         let ((left, right), span) = (
             combinator::preceded(
@@ -385,7 +415,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             span: SourceExtent(span).into(),
         })
     }
-    fn glob_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
+    fn glob_filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
         let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
         let ((negated, left, right), span) = (
             combinator::opt((self.tokens.keyword(Keyword::Not), multispace1))
@@ -414,7 +444,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             span: SourceExtent(span).into(),
         })
     }
-    fn comparison_filter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
+    fn comparison_filter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Filter> {
         let parse_operand = |cursor: &mut LocatingSlice<_>| self.tokens.operand(cursor);
         let parse_test = |cursor: &mut LocatingSlice<_>| self.test(cursor);
         let ((left, test, right), span) = (
@@ -433,7 +463,7 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
             span: SourceExtent(span).into(),
         })
     }
-    fn test(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenTest> {
+    fn test<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenTest> {
         combinator::alt((
             self.tokens
                 .mark(Mark::Different)
@@ -457,4 +487,16 @@ impl<'i, Tokens: QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>,
         ))
         .parse_next(input)
     }
+}
+/// Type family used by all productions in a grammar.
+pub trait QuerySyntaxEnv: Send + Sync {
+    /// Current input position.
+    type Cursor<'i>;
+    /// Recoverable or committed failure.
+    type Fault;
+}
+
+impl QuerySyntaxEnv for QueryGrammar {
+    type Cursor<'i> = LocatingSlice<&'i str>;
+    type Fault = ErrMode<ContextError>;
 }

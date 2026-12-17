@@ -1,11 +1,13 @@
 //! Front-check operations available to planning and admission callers.
 use crate::check::errors::CheckError;
-use crate::check::types::{CheckedQuery, QueryRequest, QuerySummary};
+use crate::check::types::CheckedQuery;
+use crate::check::types::QueryRequest;
+use crate::check::types::QuerySummary;
 use crate::parse::types::ParsedModules;
 use crate::query_tokens::types::Attribution;
 use crate::query_tokens::types::QueryView;
 /// Link and validate a request without lowering or running its expressions.
-pub trait Check: Send + Sync {
+pub trait CheckServicePort: Send + Sync {
     /// Parse all documents and check the request.
     ///
     /// # Errors

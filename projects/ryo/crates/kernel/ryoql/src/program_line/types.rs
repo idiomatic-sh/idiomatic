@@ -1,12 +1,16 @@
 //! Written statements before assembly.
-
-use crate::program::types::{
-    FragmentInput, FragmentReturn, ImportDeclaration, LetStep, ParameterDeclaration,
-    RelationSignature, WrittenEmit, WrittenObservation,
-};
+use crate::program::types::FragmentInput;
+use crate::program::types::FragmentReturn;
+use crate::program::types::ImportDeclaration;
+use crate::program::types::LetStep;
+use crate::program::types::ParameterDeclaration;
+use crate::program::types::RelationSignature;
+use crate::program::types::WrittenEmit;
+use crate::program::types::WrittenObservation;
 use crate::query_tokens::types::QuerySpan;
+
 /// One line of a program, before the lines are put together.
-pub(crate) enum ProgramLine {
+pub enum ProgramLine {
     /// An import declaration.
     Import(ImportDeclaration),
     /// A `param` line: a parameter the program is given.
@@ -20,7 +24,7 @@ pub(crate) enum ProgramLine {
 }
 
 /// One fragment module line before the module document is assembled.
-pub(crate) enum FragmentLine {
+pub enum FragmentLine {
     /// A module dependency declaration.
     Import(ImportDeclaration),
     /// A declared relation input.

@@ -1,100 +1,44 @@
 //! The `remapping` service: free functions named by verb over the rewriting of a fragment step's identities, inputs and parameters at a call site.
-use super::types::ParameterCheck;
-use crate::binding::service as binding;
-use crate::binding::types::{Bindings, BoundArguments, FragmentBindingKey};
-use crate::linking::errors::{LinkFault, LinkingError};
-use crate::linking::service as linking;
-use crate::operation_shapes::types::{ArgumentRole, ArgumentSlot};
-use crate::query_syntax::types::{
-    ArgumentValue, Call, Condition, Filter, Joining, Select, SourceReference, WrittenApplied,
-    WrittenOperand,
-};
-use crate::query_tokens::types::{
-    QuerySourceId, QuerySpan, QueryTraceSite, StepIdentified, StepIdentity, StepName,
-};
-use crate::ryo_ql_syntax::types::{StepSpelling, WrittenRelation};
+use super::interface::RemappingServicePort;
+use crate::binding::types::Bindings;
+use crate::binding::types::FragmentBindingKey;
+use crate::linking::errors::LinkFault;
+use crate::linking::errors::LinkingError;
+use crate::linking::types::Refusal;
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Condition;
+use crate::query_syntax::types::Filter;
+use crate::query_syntax::types::Joining;
+use crate::query_syntax::types::Select;
+use crate::query_syntax::types::SourceReference;
+use crate::query_syntax::types::WrittenApplied;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryTraceSite;
+use crate::query_tokens::types::StepIdentified;
+use crate::query_tokens::types::StepIdentity;
+use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::StepSpelling;
+use crate::query_tokens::types::WrittenRelation;
 use instrumentation::Instruments;
 use std::collections::BTreeMap;
 
-/// Substitutes fragment arguments and resolves relation inputs at a call site using pre-resolved input slots.
-pub(crate) fn remap_call_with_inputs(
-    input_slots: &[ArgumentSlot],
-    call: &mut Call,
-    bindings: &BoundArguments,
-    preceding: &[StepName],
-    source: &QuerySourceId,
-    trace: &[QueryTraceSite],
-    strictness: ParameterCheck,
-) -> Result<(), LinkingError> {
-    let BoundArguments { inputs, parameters } = bindings;
-    if strictness == ParameterCheck::Strict
-        && let Some(parameter) = call
-            .arguments
-            .iter()
-            .find_map(|argument| binding::unbound_parameter(&argument.value, parameters))
-    {
-        return Err(linking::located(
-            source,
-            call.span,
-            trace,
-            format!(
-                "fragment parameter `${}` is not declared",
-                parameter.as_ref()
-            ),
-        ));
-    }
-    for argument in &mut call.arguments {
-        binding::substitute_argument_value(&mut argument.value, parameters);
-    }
-    for argument in &mut call.arguments {
-        let is_input = crate::operation_shapes::service::is_input(input_slots, &argument.name)
-            == ArgumentRole::Input;
-        if !is_input {
-            continue;
-        }
-        if let ArgumentValue::Word(word) = &argument.value {
-            argument.value = inputs.0.get(word.as_ref()).cloned().unwrap_or_else(|| {
-                preceding
-                    .iter()
-                    .rev()
-                    .find(|name| name.0.as_ref() == word.as_ref())
-                    .map_or_else(
-                        || argument.value.clone(),
-                        |name| ArgumentValue::Step(name.clone()),
-                    )
-            });
-        }
-        if !matches!(
-            argument.value,
-            ArgumentValue::Text(_) | ArgumentValue::Step(_) | ArgumentValue::Word(_)
-        ) {
-            return Err(linking::located(
-                source,
-                call.span,
-                trace,
-                format!(
-                    "relation input `{}` must name a relation or step",
-                    argument.name.as_ref()
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
 /// Resolve relation and step inputs and substitute bound filter parameters.
 #[derive(Debug)]
-pub(crate) struct SelectRemap<'i, I> {
+pub(super) struct RemappingService<I> {
     /// Instruments supplied by the checker.
-    instruments: &'i I,
+    instruments: I,
 }
-impl<'i, I: Instruments> SelectRemap<'i, I> {
+impl<I: Instruments> RemappingService<I> {
     /// Bind the checker instrumentation before any query is admitted.
-    pub(crate) const fn new(instruments: &'i I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
+impl<I: Instruments> RemappingServicePort for RemappingService<I> {
     /// Rewrites step and relation sources in a select to their caller bindings.
-    pub(crate) fn remap_select(
+    fn remap_select(
         &self,
         select: &mut Select,
         identities: &BTreeMap<StepIdentity, StepIdentity>,
@@ -156,9 +100,8 @@ impl<'i, I: Instruments> SelectRemap<'i, I> {
         })
     }
 }
-
 /// Rewrites parameters through a nested boolean condition.
-pub(crate) fn remap_condition(
+fn remap_condition(
     condition: &mut Condition,
     parameters: &Bindings,
     source: &QuerySourceId,
@@ -184,7 +127,7 @@ pub(crate) fn remap_condition(
 }
 
 /// Rewrites both operands in one filter.
-pub(crate) fn remap_filter(
+fn remap_filter(
     filter: &mut Filter,
     parameters: &Bindings,
     source: &QuerySourceId,
@@ -195,7 +138,7 @@ pub(crate) fn remap_filter(
 }
 
 /// Rewrites a parameter operand using the current fragment bindings.
-pub(crate) fn remap_operand(
+fn remap_operand(
     operand: &mut WrittenOperand,
     parameters: &Bindings,
     span: QuerySpan,
@@ -205,12 +148,12 @@ pub(crate) fn remap_operand(
     match operand {
         WrittenOperand::Parameter(parameter) => {
             let value = parameters.0.get(parameter.as_ref()).ok_or_else(|| {
-                linking::located(
-                    source,
-                    span,
-                    trace,
-                    format!("fragment parameter `${}` was not bound", parameter.as_ref()),
-                )
+                LinkingError::from(Refusal {
+                    source_id: source,
+                    span: span,
+                    trace: trace,
+                    message: format!("fragment parameter `${}` was not bound", parameter.as_ref()),
+                })
             })?;
             *operand = match value {
                 ArgumentValue::Text(value) => WrittenOperand::Text(value.clone()),
@@ -220,12 +163,12 @@ pub(crate) fn remap_operand(
                 | ArgumentValue::Step(_)
                 | ArgumentValue::List(_)
                 | ArgumentValue::Map(_) => {
-                    return Err(linking::located(
-                        source,
-                        span,
-                        trace,
-                        LinkFault::InvalidFilterParameter,
-                    ));
+                    return Err(LinkingError::from(Refusal {
+                        source_id: source,
+                        span: span,
+                        trace: trace,
+                        message: LinkFault::InvalidFilterParameter,
+                    }));
                 }
             };
         }

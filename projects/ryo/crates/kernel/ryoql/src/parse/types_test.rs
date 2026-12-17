@@ -1,7 +1,9 @@
 //! Retained parsed values can cross workers without cloning the fragment map.
+use crate::cases;
 use crate::cases::FRAGMENT;
 use crate::parse::interface::ParseServicePort as _;
-use crate::{ParsedModules, SharedProgram, cases};
+use crate::parse::types::ParsedModules;
+use crate::parse::types::SharedProgram;
 use instrumentation::Off;
 
 #[test]

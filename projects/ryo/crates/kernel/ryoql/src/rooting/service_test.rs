@@ -1,13 +1,27 @@
 //! The root of a bundle is given identities for its steps and an origin for its emit.
-use super::service;
-use crate::cases::{FRAGMENT, IMPORT};
-use crate::{
-    Attribution, Check as _, Columns, Expression, Joining, LetStep, Linking, QuerySource,
-    QuerySpan, Select, SourceReference, StepIdentified, StepName, StepSpelling, WrittenEmit,
-    WrittenProgram, WrittenRelation, cases,
-};
+use super::interface::RootingServicePort;
+use crate::cases;
+use crate::cases::FRAGMENT;
+use crate::cases::IMPORT;
+use crate::check::interface::CheckServicePort as _;
+use crate::program::types::LetStep;
+use crate::program::types::WrittenEmit;
+use crate::program::types::WrittenProgram;
+use crate::query_syntax::types::Columns;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::Joining;
+use crate::query_syntax::types::QuerySource;
+use crate::query_syntax::types::Select;
+use crate::query_syntax::types::SourceReference;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::Linking;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::StepIdentified;
+use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::StepSpelling;
+use crate::query_tokens::types::WrittenRelation;
 use instrumentation::recording::Recorder;
-use ryo_operators::SourceAlias;
+use ryo_operators::compare::types::SourceAlias;
 use ryo_table::table::types::ColumnName;
 use std::collections::BTreeMap;
 
@@ -72,7 +86,8 @@ fn subject(scenario: Input) -> Value {
             span: fixture_span(),
         },
     };
-    service::assign_root_identities(&mut program);
+    super::factory::new(cases::operators(instrumentation::Off), instrumentation::Off)
+        .assign_root_identities(&mut program);
     program
         .steps
         .iter()

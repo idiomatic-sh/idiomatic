@@ -1,23 +1,39 @@
 //! Read arguments, operands, calls, literals and punctuation.
-use super::interface::{CallArgumentGrammar, QueryTokens};
-use super::types::BareWord;
-use crate::query_syntax::types::{
-    Argument, ArgumentValue, Call, ColumnReference, WrittenApplied, WrittenFunction, WrittenOperand,
-};
-use crate::query_tokens::types::{QuerySpan, SourceExtent, WrittenLiteral, WrittenParameter};
+use super::interface::QueryTokensServicePort;
+use crate::query_tokens::types::QueryGrammar;
+
+use crate::query_syntax::types::Argument;
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Call;
+use crate::query_syntax::types::ColumnReference;
+use crate::query_syntax::types::WrittenApplied;
+use crate::query_syntax::types::WrittenFunction;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_tokens::types::ArgumentName;
+use crate::query_tokens::types::BareWord;
+use crate::query_tokens::types::Keyword;
+use crate::query_tokens::types::Mark;
+use crate::query_tokens::types::OperationName;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::SourceExtent;
+use crate::query_tokens::types::WordText;
+use crate::query_tokens::types::WrittenLiteral;
+use crate::query_tokens::types::WrittenParameter;
 use crate::ryo_ql_syntax::constants as ryo_ql_syntax_constants;
-use crate::ryo_ql_syntax::constants::{Keyword, Mark};
-use crate::ryo_ql_syntax::types::{ArgumentName, OperationName, WordText};
 use instrumentation::Instruments;
-use ryo_operators::{AliasName, SourceAlias};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::SourceAlias;
 use ryo_relations::cells::types::Integer;
 use ryo_table::table::types::ColumnName;
 use std::ops::RangeInclusive;
-use winnow::ascii::{digit1, multispace0};
-use winnow::error::{ContextError, ErrMode};
+use winnow::ascii::digit1;
+use winnow::ascii::multispace0;
+use winnow::combinator;
+use winnow::error::ContextError;
+use winnow::error::ErrMode;
 use winnow::prelude::*;
 use winnow::stream::LocatingSlice;
-use winnow::{combinator, token};
+use winnow::token;
 
 /// Winnow's byte predicate for an unquoted RyoQL name.
 const WORD_BYTES: (
@@ -40,18 +56,18 @@ impl From<SourceExtent> for QuerySpan {
 
 /// Read operations, literals, operands and names.
 #[derive(Debug)]
-pub struct QueryTokensService<I> {
+pub(super) struct QueryTokensService<I> {
     /// Root-selected instrumentation.
     instruments: I,
 }
 impl<I: Instruments> QueryTokensService<I> {
     /// Record operation calls with the selected instruments.
     #[must_use = "use this reader for syntax operations"]
-    pub const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>
+impl<'i, I: Instruments> QueryTokensServicePort<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>
     for QueryTokensService<I>
 {
     fn operand(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenOperand> {
@@ -198,10 +214,8 @@ impl<'i, I: Instruments> QueryTokens<'i, LocatingSlice<&'i str>, ErrMode<Context
         }
     }
 }
-impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode<ContextError>>
-    for QueryTokensService<I>
-{
-    fn argument(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Argument> {
+impl<I: Instruments> QueryTokensService<I> {
+    fn argument<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<Argument> {
         let parse_name_or_string = |cursor: &mut LocatingSlice<_>| self.name_or_string(cursor);
         let parse_value = |cursor: &mut LocatingSlice<_>| self.value(cursor);
         let (name, value) = (
@@ -217,7 +231,7 @@ impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode
             value,
         })
     }
-    fn value(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ArgumentValue> {
+    fn value<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<ArgumentValue> {
         let parse_string = |cursor: &mut LocatingSlice<_>| self.string(cursor);
         let parse_number = |cursor: &mut LocatingSlice<_>| self.number(cursor);
         let parse_parameter = |cursor: &mut LocatingSlice<_>| self.parameter(cursor);
@@ -244,10 +258,23 @@ impl<'i, I: Instruments> CallArgumentGrammar<'i, LocatingSlice<&'i str>, ErrMode
         ))
         .parse_next(input)
     }
-    fn parameter(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenParameter> {
+    fn parameter<'i>(&self, input: &mut LocatingSlice<&'i str>) -> ModalResult<WrittenParameter> {
         let parse_word = |cursor: &mut LocatingSlice<_>| self.word(cursor);
         combinator::preceded('$', parse_word)
             .map(|name| WrittenParameter(Box::from(name.0)))
             .parse_next(input)
     }
+}
+
+/// Type family used by all productions in a grammar.
+pub trait QueryTokensEnv: Send + Sync {
+    /// Current input position.
+    type Cursor<'i>;
+    /// Recoverable or committed failure.
+    type Fault;
+}
+
+impl QueryTokensEnv for QueryGrammar {
+    type Cursor<'i> = LocatingSlice<&'i str>;
+    type Fault = ErrMode<ContextError>;
 }

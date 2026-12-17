@@ -1,11 +1,18 @@
 //! A fragment's parameters are replaced by what its call binds them to, and a parameter nothing binds is refused.
-use super::service;
-use crate::binding::types::{Bindings, FragmentBindingKey};
+use super::interface::RemappingServicePort;
+use crate::binding::types::Bindings;
+use crate::binding::types::FragmentBindingKey;
+use crate::cases;
+use crate::check::interface::CheckServicePort as _;
 use crate::linking::errors::LinkingError;
-use crate::{
-    ArgumentValue, Check as _, Condition, Expression, QuerySourceId, QuerySpan, QueryView,
-    WrittenOperand, WrittenParameter, cases,
-};
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Condition;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryView;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort;
 use instrumentation::recording::Recorder;
 use ryo_relations::cells::types::Integer;
 
@@ -35,11 +42,24 @@ fn subject(scenario: Input) -> Result<Value, Failure> {
             ArgumentValue::Number(Integer::from(3)),
         );
     }
-    let mut operand = WrittenOperand::Parameter(WrittenParameter::from(String::from("limit")));
-    service::remap_operand(
-        &mut operand,
+    let mut parsed = cases::parser()
+        .read(
+            r#"let a=select * from "function" where id=$limit; emit a subject file key(file);"#
+                .into(),
+        )
+        .expect("valid filter");
+    let Expression::Select(select) = &mut parsed.steps[0].expression else {
+        panic!("select")
+    };
+    let Condition::Test(filter) = &mut select.filters[0] else {
+        panic!("filter")
+    };
+    filter.span = fixture_span();
+    super::factory::new(instrumentation::Off).remap_select(
+        select,
+        &std::collections::BTreeMap::new(),
+        &Bindings::default(),
         &bindings,
-        fixture_span(),
         &QuerySourceId::from(QueryView::from("module")),
         &[],
     )

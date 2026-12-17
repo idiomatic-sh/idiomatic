@@ -1,13 +1,23 @@
 //! Linking consumes parsed programs and a bundle of sources through `CheckService`.
-use super::service;
-use super::service::RootLink;
-use crate::checking::types::{FragmentChecks, ImportAlias};
+use super::interface::ExpandingServicePort;
+use crate::cases;
+use crate::check::errors::CheckError;
+use crate::check::interface::CheckServicePort as _;
+use crate::checking::types::FragmentChecks;
+use crate::checking::types::ImportAlias;
 use crate::linking::errors::LinkingError;
-use crate::{
-    Check as _, CheckError, FragmentProgram, FragmentReturn, Linking, QuerySourceId, QuerySpan,
-    QueryView, RelationSignature, StepIdentified, StepIdentity, StepName, StepSpelling,
-    Syntax as _, cases,
-};
+use crate::program::types::FragmentProgram;
+use crate::program::types::FragmentReturn;
+use crate::program::types::RelationSignature;
+use crate::query_tokens::types::Linking;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::StepIdentified;
+use crate::query_tokens::types::StepIdentity;
+use crate::query_tokens::types::StepName;
+use crate::query_tokens::types::StepSpelling;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
 
@@ -83,15 +93,16 @@ fn identities_refuses_undeclared_returned_step() {
         StepSpelling::from(String::from("out")),
         StepIdentified::Assigned(StepIdentity::from(0)),
     );
-    let error = service::identities(
-        &fragment,
-        &QuerySourceId::from(QueryView::from("mod")),
-        &result_name,
-        &[],
-        &mut next,
-        fixture_span(),
-    )
-    .expect_err("unidentified returned step is refused");
+    let error = cases::expansion(Off)
+        .identities(
+            &fragment,
+            &QuerySourceId::from(QueryView::from("mod")),
+            &result_name,
+            &[],
+            &mut next,
+            fixture_span(),
+        )
+        .expect_err("unidentified returned step is refused");
     assert!(matches!(error, LinkingError::Located { origin, .. } if origin.span == fixture_span()));
 }
 
@@ -120,9 +131,9 @@ fn root_imports_preserve_the_alias_and_reserve_the_first_unused_identity() {
     let modules = cases::catalog(&[("fragment", cases::FRAGMENT)]);
     let bundle = cases::request(cases::IMPORT, &modules).text;
     let mut root = cases::parser()
-        .read(crate::ryo_ql_syntax::service::root(&bundle))
+        .read(QueryView::from(&bundle))
         .expect("valid root");
-    let prepared = RootLink::new(&Off)
+    let prepared = cases::expansion(Off)
         .prepare_root_link(&bundle, &mut root, &FragmentChecks::default())
         .expect("resolved root import");
     assert_eq!(prepared.next, StepIdentity::from(1));

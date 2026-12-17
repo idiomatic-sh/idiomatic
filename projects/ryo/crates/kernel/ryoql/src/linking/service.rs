@@ -1,84 +1,33 @@
 //! Resolve imported calls and retain their source trace in linked programs and diagnostics.
 use super::errors::LinkingError;
+use super::interface::LinkingServicePort;
+use super::types::LinkedCall;
+use crate::linking::schema::ResolvedImport;
+use crate::linking::types::ImportSource;
+use crate::linking::types::Refusal;
 use crate::program::types::ImportDeclaration;
-use crate::query_tokens::types::{
-    QueryOrigin, QuerySourceId, QuerySpan, QueryTrace, QueryTraceSite, QueryView,
-};
-use crate::ryo_ql_syntax::schema::CheckedSourceId;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryTrace;
+use crate::query_tokens::types::QueryTraceSite;
 use instrumentation::Instruments;
 use std::fmt::Display;
 use std::sync::Arc;
-
-/// Resolves the target module identifier written by an import.
-pub(crate) fn source_id(
-    source: &QuerySourceId,
-    import: &ImportDeclaration,
-) -> Result<QuerySourceId, LinkingError> {
-    let module = QueryView::from(import.module.as_ref());
-    CheckedSourceId::try_from(module)
-        .map(|id| QuerySourceId::from(*id.as_ref()))
-        .map_err(|error| {
-            located(
-                source,
-                import.span,
-                &[],
-                format!("invalid module id: {error}"),
-            )
-        })
-}
-
-/// Records one source-to-target import location in a diagnostic trace.
-pub(crate) fn trace_site(
-    source: &QuerySourceId,
-    target: &QuerySourceId,
-    span: QuerySpan,
-) -> QueryTraceSite {
-    QueryTraceSite {
-        source_id: source.clone(),
-        target_id: target.clone(),
-        span,
-    }
-}
-
-/// Builds a link error with its source and import trace.
-pub(crate) fn located(
-    source_id: &QuerySourceId,
-    span: QuerySpan,
-    trace: &[QueryTraceSite],
-    message: impl Display,
-) -> LinkingError {
-    LinkingError::Located {
-        origin: QueryOrigin {
-            source_id: source_id.clone(),
-            span,
-            trace: QueryTrace {
-                sites: trace.into(),
-            },
-        },
-        message: message.to_string().into(),
-    }
-}
-
-/// Target and complete trace for a call crossing a module boundary.
-pub(crate) struct LinkedCall {
-    /// Resolved module identity.
-    pub target: QuerySourceId,
-    /// Import and invocation sites from the root through this call.
-    pub trace: Arc<[QueryTraceSite]>,
-}
-
 /// Resolve imports for root and nested fragment invocations.
-pub(crate) struct CallLinks<'a, I> {
+pub(super) struct LinkingService<I> {
     /// Instruments bound to the caller.
-    instruments: &'a I,
+    instruments: I,
 }
-impl<'a, I: Instruments> CallLinks<'a, I> {
+impl<I: Instruments> LinkingService<I> {
     /// Borrow the checker instruments for call resolution.
-    pub(crate) const fn new(instruments: &'a I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
+}
+impl<I: Instruments> LinkingServicePort for LinkingService<I> {
     /// Resolve the target once and append the import and call in traversal order.
-    pub(crate) fn link_call(
+    fn link_call(
         &self,
         source: &QuerySourceId,
         import: &ImportDeclaration,
@@ -87,7 +36,7 @@ impl<'a, I: Instruments> CallLinks<'a, I> {
     ) -> Result<LinkedCall, LinkingError> {
         let point = concat!(module_path!(), stringify!(::link_call)).into();
         self.instruments.measure(point, || {
-            let target = source_id(source, import)?;
+            let ResolvedImport(target) = ResolvedImport::try_from(ImportSource { source, import })?;
             let sites = [
                 trace_site(source, &target, import.span),
                 trace_site(source, &target, span),
@@ -99,5 +48,37 @@ impl<'a, I: Instruments> CallLinks<'a, I> {
             };
             Ok(LinkedCall { target, trace })
         })
+    }
+}
+
+/// Records one source-to-target import location in a diagnostic trace.
+fn trace_site(source: &QuerySourceId, target: &QuerySourceId, span: QuerySpan) -> QueryTraceSite {
+    QueryTraceSite {
+        source_id: source.clone(),
+        target_id: target.clone(),
+        span,
+    }
+}
+
+/// Builds a link error with its source and import trace.
+impl<T: Display> From<Refusal<'_, T>> for LinkingError {
+    fn from(
+        Refusal {
+            source_id,
+            span,
+            trace,
+            message,
+        }: Refusal<'_, T>,
+    ) -> Self {
+        LinkingError::Located {
+            origin: QueryOrigin {
+                source_id: source_id.clone(),
+                span,
+                trace: QueryTrace {
+                    sites: trace.into(),
+                },
+            },
+            message: message.to_string().into(),
+        }
     }
 }

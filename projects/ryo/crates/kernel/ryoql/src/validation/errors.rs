@@ -1,9 +1,12 @@
 //! The `validation` concept's failures.
 use crate::operation_shapes::types::ArgumentSlot;
-use crate::query_tokens::types::{
-    ObservationName, OperationName, QueryOrigin, QuerySpan, StepSpelling, TypeName,
-    WrittenParameter,
-};
+use crate::query_tokens::types::ObservationName;
+use crate::query_tokens::types::OperationName;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::StepSpelling;
+use crate::query_tokens::types::TypeName;
+use crate::query_tokens::types::WrittenParameter;
 use ryo_relations::description::types::RelationName;
 
 /// Why a program is not valid.

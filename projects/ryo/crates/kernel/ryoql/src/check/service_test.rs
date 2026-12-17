@@ -1,28 +1,36 @@
 //! Real source checks, origin projection and recording across admission services.
 use super::errors::CheckError;
 use super::interface::Check as _;
-use crate::cases::{Environment, FRAGMENT, IMPORT, ROOT};
+use crate::cases;
+use crate::cases::FRAGMENT;
+use crate::cases::IMPORT;
+use crate::cases::ROOT;
+use crate::check::types::BoundObservationInput;
+use crate::check::types::NamedRelationSchema;
+use crate::check::types::RefusedQuery;
+use crate::conditions::interface::ConditionsServicePort;
 use crate::parse::interface::ParseServicePort as _;
-use crate::{
-    Attribution, BoundObservationInput, CatalogIdentity, CheckEnv, CheckService, Conditions,
-    Expression, NamedRelationSchema, ObservationInputsService, ParameterType, QueryView,
-    RefusedQuery, RuleText, RyoQlSyntaxService, ValidationService, WrittenProgram, cases,
-};
+use crate::parse::types::RuleText;
+use crate::program::types::WrittenProgram;
+use crate::query_syntax::types::Expression;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::QueryView;
+use crate::ryo_ql_syntax::schema::CatalogIdentity;
+use crate::ryo_ql_syntax::types::ParameterType;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use ryo_operators::operator_catalog::service::OperatorCatalogService;
-use ryo_operators::{OperatorItems, StepScope};
-use ryo_relations::CatalogService;
+use ryo_operators::prepare::types::StepScope;
 use ryo_relations::description::types::HostedRelation;
 use ryo_table::table::types::CellKind;
 use std::collections::hash_map::DefaultHasher;
-use std::hash::{Hash as _, Hasher as _};
+use std::hash::Hash as _;
+use std::hash::Hasher as _;
 
 #[test]
 fn check_parsed_equals_check_and_reads_only_the_root() {
     let kit = Recorder::default();
     let parser = crate::factory::new(
-        RyoQlSyntaxService::<Environment<Recorder>>::new(cases::grammar(kit.clone()), kit.clone()),
+        crate::ryo_ql_syntax::factory::new(cases::grammar(kit.clone()), kit.clone()),
         kit.clone(),
     );
     let check = cases::checker(kit.clone());
@@ -60,7 +68,7 @@ fn check_parsed_equals_check_and_reads_only_the_root() {
     let skipped = parser.rules(&[&RuleText::Missing]);
     assert!(matches!(
         skipped.as_slice(),
-        [crate::RuleProgram::Unread(_)]
+        [crate::parse::types::RuleProgram::Unread(_)]
     ));
     let snapshot = kit.snapshot().expect("balanced nested spans");
     let points = &snapshot.threads[&std::thread::current().id()].points;
@@ -307,8 +315,8 @@ fn syntax_path_passes_front_check_summary_locate_and_fragment_expansion() {
     assert_eq!(
         summary.operators,
         [
-            ryo_operators::OperatorName::Select,
-            ryo_operators::OperatorName::Join,
+            ryo_operators::operator_catalog::types::OperatorName::Select,
+            ryo_operators::operator_catalog::types::OperatorName::Join,
         ]
     );
     assert!(matches!(
@@ -355,7 +363,7 @@ fn syntax_path_passes_front_check_summary_locate_and_fragment_expansion() {
             "let r = select id from \"syntax-tree\"; let o = syntax_path(from=r, kinds=[]); emit o subject file key(span);",
             &cases::catalog(&[]),
         ))
-        .expect_err("empty kinds list is refused through Check::check");
+        .expect_err("empty kinds list is refused through CheckServicePort::check");
     assert!(matches!(
         refused,
         CheckError::Located { error, .. } if matches!(*error, CheckError::Syntax { .. })
@@ -404,8 +412,14 @@ fn syntax_path_matches_hand_written_syntax_child_chain_and_parameter_from_in_fra
                 assert_eq!(left_sel.from.alias, right_sel.from.alias);
                 assert_eq!(left_sel.filters.len(), right_sel.filters.len());
                 assert_eq!(
-                    matches!(left_sel.join, crate::Joining::Joined(_)),
-                    matches!(right_sel.join, crate::Joining::Joined(_))
+                    matches!(
+                        left_sel.join,
+                        crate::query_syntax::types::Joining::Joined(_)
+                    ),
+                    matches!(
+                        right_sel.join,
+                        crate::query_syntax::types::Joining::Joined(_)
+                    )
                 );
             }
             _ => panic!("desugared and manual steps must both be selects"),
@@ -452,9 +466,9 @@ fn catalog_identity_uses_deterministic_precomputed_content_digest() {
         "output relation<id: node>; let y = select id from \"syntax-tree\"; return y;",
     )]);
 
-    let id_first = crate::ryo_ql_syntax::service::identity(&first);
-    let id_second = crate::ryo_ql_syntax::service::identity(&second);
-    let id_different = crate::ryo_ql_syntax::service::identity(&different);
+    let id_first = CatalogIdentity::from(&first);
+    let id_second = CatalogIdentity::from(&second);
+    let id_different = CatalogIdentity::from(&different);
 
     assert_eq!(id_first, id_second);
     assert_ne!(id_first, id_different);
@@ -468,37 +482,34 @@ fn catalog_identity_uses_deterministic_precomputed_content_digest() {
     assert_ne!(hash_of(&id_first), hash_of(&id_different));
 }
 
-struct AlternateCheckEnv;
 struct EmitOriginLocator;
-impl Conditions for EmitOriginLocator {
+impl ConditionsServicePort for EmitOriginLocator {
     fn located(&self, program: &WrittenProgram, _: QueryView<'_>) -> Attribution {
         program.emit_origin.clone()
     }
-}
-impl CheckEnv for AlternateCheckEnv {
-    type Syntax = RyoQlSyntaxService<Environment<Off>>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<Off>;
-    type Conditions = EmitOriginLocator;
-    type ObservationInputs = ObservationInputsService<Recorder>;
-    type Validation = ValidationService<Self::Catalog, Self::Operators, Recorder>;
-    type Instruments = Off;
 }
 
 #[test]
 fn checker_uses_the_selected_locator_input_and_validation_services() {
     let recording = Recorder::default();
-    let check = CheckService::<AlternateCheckEnv>::new(
-        RyoQlSyntaxService::new(cases::grammar(Off), Off),
-        CatalogService,
-        OperatorCatalogService::new(OperatorItems::all(), Off),
+    let check = crate::check::factory::new(
+        crate::ryo_ql_syntax::factory::new(cases::grammar(Off), Off),
+        cases::relations(Off),
+        cases::operators(Off),
         EmitOriginLocator,
-        ObservationInputsService::new(recording.clone()),
-        ValidationService::new(
-            CatalogService,
-            OperatorCatalogService::new(OperatorItems::all(), Off),
+        crate::observation_inputs::factory::new(recording.clone()),
+        crate::validation::factory::new(
+            cases::relations(Off),
+            cases::operators(Off),
             recording.clone(),
         ),
+        crate::binding::factory::new(Off),
+        crate::checking::factory::new(Off),
+        cases::expansion(Off),
+        crate::linking::factory::new(Off),
+        crate::operation_shapes::factory::new(cases::operators(Off), Off),
+        crate::remapping::factory::new(Off),
+        crate::rooting::factory::new(cases::operators(Off), Off),
         Off,
     );
     let mut input = cases::request(ROOT, &cases::catalog(&[]));

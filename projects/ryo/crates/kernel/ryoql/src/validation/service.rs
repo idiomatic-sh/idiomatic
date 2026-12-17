@@ -1,28 +1,44 @@
-//! Check step references, parameters, observations, and non-catalog relation declarations.
+//! CheckServicePort step references, parameters, observations, and non-catalog relation declarations.
 use super::errors;
 use super::errors::ValidationError;
-use super::interface::Validation;
-use super::types::{DeclaredRelationStatus, Known};
+use super::interface::ValidationServicePort;
 use crate::check::errors::CheckError;
-use crate::check::types::{
-    BoundObservationInput, NamedRelationSchema, PlanParameter, QueryRequest,
-};
-use crate::operation_shapes::types::{ArgumentRole, OperationShape};
-use crate::operation_shapes::{
-    constants as operation_shapes_constants, service as operation_shapes,
-};
+use crate::check::types::BoundObservationInput;
+use crate::check::types::NamedRelationSchema;
+use crate::check::types::PlanParameter;
+use crate::check::types::QueryRequest;
+use crate::operation_shapes::constants as operation_shapes_constants;
+use crate::operation_shapes::constants as operation_shapes;
+use crate::operation_shapes::types::ArgumentRole;
+use crate::operation_shapes::types::OperationShape;
 use crate::parse::types::RyoqlPoint;
-use crate::program::types::{ParameterDeclaration, WrittenProgram};
-use crate::query_syntax::types::{
-    ArgumentValue, Call, Columns, Condition, Expression, Filter, Joining, QuerySource, Select,
-    SourceReference, WrittenOperand,
-};
-use crate::query_tokens::types::{
-    Attribution, Linking, QuerySpan, QueryView, StepIdentity, StepName,
-};
+use crate::program::types::ParameterDeclaration;
+use crate::program::types::WrittenProgram;
+use crate::query_syntax::types::ArgumentValue;
+use crate::query_syntax::types::Call;
+use crate::query_syntax::types::Columns;
+use crate::query_syntax::types::Condition;
+use crate::query_syntax::types::Expression;
+use crate::query_syntax::types::Filter;
+use crate::query_syntax::types::Joining;
+use crate::query_syntax::types::QuerySource;
+use crate::query_syntax::types::Select;
+use crate::query_syntax::types::SourceReference;
+use crate::query_syntax::types::WrittenOperand;
+use crate::query_tokens::types::Attribution;
+use crate::query_tokens::types::Linking;
+use crate::query_tokens::types::QuerySpan;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::StepIdentified;
+use crate::query_tokens::types::StepIdentity;
+use crate::query_tokens::types::StepName;
+use crate::validation::errors::ValidationError;
+use crate::validation::types::DeclaredRelationStatus;
+use crate::validation::types::Known;
 use instrumentation::Instruments;
-use ryo_operators::{OperatorCatalog, OperatorLookup};
-use ryo_relations::catalog::interface::Catalog;
+use ryo_operators::operator_catalog::interface::OperatorCatalogServicePort;
+use ryo_operators::operator_catalog::types::OperatorLookup;
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::catalog::types::RelationLookup;
 use ryo_relations::description::types::HostedRelation;
 use std::collections::BTreeSet;
@@ -57,7 +73,7 @@ impl From<ValidationError> for CheckError {
 
 /// Validate references and outputs with the relation and operator catalogs selected at the edge.
 #[derive(Debug)]
-pub struct ValidationService<C, O, I> {
+pub(super) struct ValidationService<C, O, I> {
     /// Relations available to query sources.
     catalog: C,
     /// Operations and their argument signatures.
@@ -65,10 +81,12 @@ pub struct ValidationService<C, O, I> {
     /// Instruments supplied by the checker.
     instruments: I,
 }
-impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> {
+impl<C: CatalogServicePort, O: OperatorCatalogServicePort, I: Instruments>
+    ValidationService<C, O, I>
+{
     /// Bind both catalogs and the recorder before admitting queries.
     #[must_use = "use the validator to check linked programs"]
-    pub const fn new(catalog: C, operators: O, instruments: I) -> Self {
+    pub(super) const fn new(catalog: C, operators: O, instruments: I) -> Self {
         Self {
             catalog,
             operators,
@@ -84,7 +102,7 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
         root_span: QuerySpan,
         observations: &[BoundObservationInput],
     ) -> Result<(), ValidationError> {
-        crate::checking::service::validate_identities(program)?;
+        validate_identities(program)?;
         let mut known = Known {
             linking: program.linked,
             steps: Vec::new(),
@@ -255,8 +273,11 @@ impl<C: Catalog, O: OperatorCatalog, I: Instruments> ValidationService<C, O, I> 
     }
 }
 
-impl<C: Catalog + Send + Sync, O: OperatorCatalog + Send + Sync, I: Instruments> Validation
-    for ValidationService<C, O, I>
+impl<
+    C: CatalogServicePort + Send + Sync,
+    O: OperatorCatalogServicePort + Send + Sync,
+    I: Instruments,
+> ValidationServicePort for ValidationService<C, O, I>
 {
     fn validate(
         &self,
@@ -271,9 +292,7 @@ impl<C: Catalog + Send + Sync, O: OperatorCatalog + Send + Sync, I: Instruments>
                     &request.named,
                     QuerySpan {
                         start: 0.into(),
-                        end: <&str>::from(crate::ryo_ql_syntax::service::root(&request.text))
-                            .len()
-                            .into(),
+                        end: <&str>::from(QueryView::from(&request.text)).len().into(),
                     },
                     &request.observations,
                 )?;
@@ -333,7 +352,7 @@ fn check_step_reference(
     }
 }
 
-/// Check all matching declarations before falling back to the built-in catalog.
+/// CheckServicePort all matching declarations before falling back to the built-in catalog.
 fn check_declared_relation(
     text: QueryView<'_>,
     known: &Known<'_>,
@@ -432,7 +451,7 @@ fn check_required_arguments(call: &Call, shape: &OperationShape) -> Result<(), V
     Ok(())
 }
 
-/// Check parameter declarations throughout a filter expression.
+/// CheckServicePort parameter declarations throughout a filter expression.
 fn check_conditions(
     conditions: &[Condition],
     parameters: &[ParameterDeclaration],
@@ -451,7 +470,7 @@ fn check_conditions(
     Ok(())
 }
 
-/// Check parameter references in a scalar, list or map argument.
+/// CheckServicePort parameter references in a scalar, list or map argument.
 fn check_value(
     value: &ArgumentValue,
     parameters: &[ParameterDeclaration],
@@ -544,4 +563,25 @@ fn check_operand(
         }
         WrittenOperand::Column(_) | WrittenOperand::Text(_) | WrittenOperand::Number(_) => Ok(()),
     }
+}
+/// Reject missing or duplicate step identities in a linked program.
+fn validate_identities(program: &WrittenProgram) -> Result<(), ValidationError> {
+    if program.linked == Linking::Linked {
+        let mut identities = BTreeSet::new();
+        for step in &program.steps {
+            let StepIdentified::Assigned(identity) = step.name.1 else {
+                return Err(ValidationError::UnknownStep {
+                    name: step.name.0.clone(),
+                    span: step.span,
+                });
+            };
+            if !identities.insert(identity) {
+                return Err(ValidationError::DuplicateStep {
+                    name: step.name.0.clone(),
+                    span: step.span,
+                });
+            }
+        }
+    }
+    Ok(())
 }

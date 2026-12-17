@@ -1,7 +1,9 @@
 //! Bound input names inhabit the same explicit source namespace as catalog and hosted inputs.
 use super::errors::ObservationInputsError;
-use super::interface::ObservationInputs;
-use crate::check::types::{BoundObservationInput, NamedRelationSchema, ObservationBindingName};
+use super::interface::ObservationInputsServicePort;
+use crate::check::types::BoundObservationInput;
+use crate::check::types::NamedRelationSchema;
+use crate::check::types::ObservationBindingName;
 use instrumentation::Instruments;
 use ryo_relations::description::types::HostedRelation;
 use std::collections::BTreeSet;
@@ -20,20 +22,20 @@ fn validate_input_columns(input: &BoundObservationInput) -> Result<(), Observati
     Ok(())
 }
 
-/// Check bound names and column uniqueness within the request.
+/// CheckServicePort bound names and column uniqueness within the request.
 #[derive(Debug)]
-pub struct ObservationInputsService<I> {
+pub(super) struct ObservationInputsService<I> {
     /// Instruments supplied by the checker.
     instruments: I,
 }
 impl<I: Instruments> ObservationInputsService<I> {
     /// Bind the checker instrumentation before any query is admitted.
     #[must_use = "use the admission service to check observation bindings"]
-    pub const fn new(instruments: I) -> Self {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-impl<I: Instruments> ObservationInputs for ObservationInputsService<I> {
+impl<I: Instruments> ObservationInputsServicePort for ObservationInputsService<I> {
     fn validate_local_input<'a>(
         &self,
         seen_bindings: &mut BTreeSet<&'a ObservationBindingName>,

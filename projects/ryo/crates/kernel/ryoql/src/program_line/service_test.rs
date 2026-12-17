@@ -1,15 +1,17 @@
 //! A generic written call preserves the order of its key list.
-use super::interface::DeclarationGrammar as _;
-use crate::query_syntax::interface::QueryExpressions;
-use crate::{
-    ArgumentValue as Argument, Expression, ProgramLineService, QuerySyntaxService,
-    QueryTokensService, Syntax as _,
-};
+use crate::program_line::interface::ProgramLineServicePort as _;
+use crate::program_line::types::ProgramLine;
+use crate::query_syntax::interface::QuerySyntaxServicePort;
+use crate::query_syntax::types::ArgumentValue as Argument;
+use crate::query_syntax::types::Expression;
+use crate::ryo_ql_syntax::interface::RyoQlSyntaxServicePort as _;
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
-use winnow::error::{ContextError, ErrMode};
+use winnow::ModalResult;
+use winnow::Parser as _;
+use winnow::error::ContextError;
+use winnow::error::ErrMode;
 use winnow::stream::LocatingSlice;
-use winnow::{ModalResult, Parser as _};
 
 #[test]
 fn ordered_dfs_uses_generic_call_and_key_list_grammar() {
@@ -32,15 +34,18 @@ fn ordered_dfs_uses_generic_call_and_key_list_grammar() {
 fn step_line_reports_the_original_span_and_emits_the_written_name() {
     let text = "let rows=project(from=items);";
     let row = (|cursor: &mut LocatingSlice<&str>| {
-        ProgramLineService::new(
-            QuerySyntaxService::new(QueryTokensService::new(Off), Off),
-            QueryTokensService::new(Off),
+        crate::program_line::factory::new(
+            crate::query_syntax::factory::new(crate::query_tokens::factory::new(Off), Off),
+            crate::query_tokens::factory::new(Off),
             Off,
         )
-        .step_line(cursor)
+        .line(cursor)
     })
     .parse(LocatingSlice::new(text))
     .expect("valid step");
+    let ProgramLine::Step(row) = row else {
+        panic!("unexpected line")
+    };
     assert_eq!(row.name.0.to_string(), "rows");
     assert_eq!(row.span, crate::cases::span(0, text.len()));
 }
@@ -48,22 +53,28 @@ fn step_line_reports_the_original_span_and_emits_the_written_name() {
 #[test]
 fn emit_requires_a_key_and_preserves_column_order() {
     let kit = Recorder::default();
-    let reader = ProgramLineService::new(
-        QuerySyntaxService::new(QueryTokensService::new(kit.clone()), kit.clone()),
-        QueryTokensService::new(kit.clone()),
+    let reader = crate::program_line::factory::new(
+        crate::query_syntax::factory::new(
+            crate::query_tokens::factory::new(kit.clone()),
+            kit.clone(),
+        ),
+        crate::query_tokens::factory::new(kit.clone()),
         kit.clone(),
     );
     let emit = reader
-        .emit_line(&mut LocatingSlice::new(
+        .line(&mut LocatingSlice::new(
             "emit hits subject file key(path, span);",
         ))
         .expect("ordered keys");
+    let ProgramLine::Emit(emit) = emit else {
+        panic!("unexpected line")
+    };
     assert_eq!(
         emit.key.iter().map(AsRef::as_ref).collect::<Vec<&str>>(),
         ["path", "span"]
     );
     assert!(matches!(
-        reader.emit_line(&mut LocatingSlice::new("emit hits subject file key();")),
+        reader.line(&mut LocatingSlice::new("emit hits subject file key();")),
         Err(ErrMode::Backtrack(_))
     ));
     let snapshot = kit.snapshot().expect("balanced emit reads");
@@ -76,7 +87,7 @@ fn emit_requires_a_key_and_preserves_column_order() {
 
 /// Interpret a marker as the fixture expression, independent of the normal call syntax.
 struct Marker(Expression);
-impl QueryExpressions<LocatingSlice<&str>, ErrMode<ContextError>> for Marker {
+impl QuerySyntaxServicePort<LocatingSlice<&str>, ErrMode<ContextError>> for Marker {
     fn expression(&self, input: &mut LocatingSlice<&str>) -> ModalResult<Expression> {
         '?'.void().parse_next(input)?;
         Ok(self.0.clone())
@@ -89,10 +100,15 @@ fn line_reader_uses_the_selected_expression_grammar() {
         .read(crate::cases::ROOT.into())
         .expect("fixture");
     let expected = &fixture.steps[0].expression;
-    let reader =
-        ProgramLineService::new(Marker(expected.clone()), QueryTokensService::new(Off), Off);
+    let reader = crate::program_line::factory::new(
+        Marker(expected.clone()),
+        crate::query_tokens::factory::new(Off),
+        Off,
+    );
     let mut cursor = LocatingSlice::new("let replacement=?; next");
-    let step = reader.step_line(&mut cursor).expect("marker accepted");
+    let ProgramLine::Step(step) = reader.line(&mut cursor).expect("marker accepted") else {
+        panic!("unexpected line")
+    };
     assert_eq!(&step.expression, expected);
     assert_eq!(cursor.as_ref(), &" next");
 }

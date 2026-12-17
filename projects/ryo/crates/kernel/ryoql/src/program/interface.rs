@@ -1,9 +1,10 @@
 //! Bind references to local step identities.
-use super::types::{LetStep, WrittenObservation};
+use crate::program::types::LetStep;
+use crate::program::types::WrittenObservation;
 use crate::query_tokens::types::StepName;
 
 /// Bind references to local step identities.
-pub(crate) trait StepIdentities: Send + Sync {
+pub trait ProgramServicePort: Send + Sync {
     /// Resolve the emit and every observation after assigning local step identities.
     fn assign_root(
         &self,

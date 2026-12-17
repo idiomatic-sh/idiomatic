@@ -1,6 +1,9 @@
 //! Source attribution retains the actual validation fault and optional source.
-use super::errors::{ValidationError, attributed};
-use crate::{QueryOrigin, QueryView, cases};
+use super::errors::ValidationError;
+use super::errors::attributed;
+use crate::cases;
+use crate::query_tokens::types::QueryOrigin;
+use crate::query_tokens::types::QueryView;
 
 #[test]
 fn origin_attaches_to_the_original_error_only_when_supplied() {

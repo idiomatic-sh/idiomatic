@@ -1,7 +1,8 @@
 //! Observation inputs of written RyoQL programs.
-pub(crate) mod errors;
-pub(crate) mod interface;
-pub(crate) mod service;
+pub mod errors;
+pub mod factory;
+pub mod interface;
+mod service;
 
 #[cfg(test)]
 mod service_test;

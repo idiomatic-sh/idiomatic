@@ -1,17 +1,18 @@
 //! Every nominal query spelling round-trips its original UTF-8.
-use crate::check::service::{observation_binding_name_text, observation_name_text};
-use crate::ryo_ql_syntax::service::*;
-use crate::{QueryView, RefusalMessage};
+use super::types::*;
+use crate::check::types::ObservationBindingName;
+use crate::query_tokens::types::QueryView;
+use crate::query_tokens::types::RefusalMessage;
 #[test]
 fn every_written_name_lends_its_exact_utf8_spelling() {
-    fn round_trip<T>(borrow: fn(&T) -> QueryView<'_>)
+    fn round_trip<T>()
     where
         T: From<String> + AsRef<str>,
         String: From<T>,
     {
         let word = "Django/Δ";
         let name = T::from(word.to_owned());
-        let view = <&str>::from(borrow(&name));
+        let view = <&str>::from(QueryView::from(name.as_ref()));
         assert_eq!(view, word);
         assert!(std::ptr::eq(view, name.as_ref()));
         let bytes = view.as_ptr();
@@ -20,18 +21,18 @@ fn every_written_name_lends_its_exact_utf8_spelling() {
         assert_eq!(owned.as_ptr(), bytes);
     }
 
-    round_trip(query_text_text);
-    round_trip(step_spelling_text);
-    round_trip(written_relation_text);
-    round_trip(operation_name_text);
-    round_trip(argument_name_text);
-    round_trip(written_literal_text);
-    round_trip(word_text_text);
-    round_trip(written_name_text);
-    round_trip(written_parameter_text);
-    round_trip(type_name_text);
-    round_trip(observation_binding_name_text);
-    round_trip(observation_name_text);
+    round_trip::<QueryText>();
+    round_trip::<StepSpelling>();
+    round_trip::<WrittenRelation>();
+    round_trip::<OperationName>();
+    round_trip::<ArgumentName>();
+    round_trip::<WrittenLiteral>();
+    round_trip::<WordText>();
+    round_trip::<WrittenName>();
+    round_trip::<WrittenParameter>();
+    round_trip::<TypeName>();
+    round_trip::<ObservationBindingName>();
+    round_trip::<ObservationName>();
 }
 
 #[test]
