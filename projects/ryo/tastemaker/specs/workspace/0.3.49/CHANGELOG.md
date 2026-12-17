@@ -1,3 +1,7 @@
+## 0.3.49
+
+Check the ownership of borrowed session types at their component factories.
+
 ## 0.3.48
 
 Place the provider fixture library above the application edges. Only development dependencies can point back to it.

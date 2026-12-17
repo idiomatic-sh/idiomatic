@@ -388,7 +388,17 @@ let receiver-types = select receiver as path from reciprocal-impls;
 let operation-types = union(left=alias-types, right=receiver-types);
 let trait-paths = select path from param-traits;
 let primary-paths = union(left=operation-types, right=trait-paths);
-let specialized-paths = union(left=primary-paths,right=lending-types);
+let component-types = capture(from=declared-types,path="file",pattern="{*folder}/{unit}.rs",captures=["folder","unit"]);
+let eligible-factories = select l.file as file,l.scope as scope from factories as l join returned as r on l.id=r.id;
+let factory-types = select l.file as file, r.unit as unit, r.leaf as leaf from eligible-factories as l join component-types as r on l.scope=r.folder where r.unit != "factory";
+let adjacent-types = select l.file as file,r.binding as binding,r.target as target from factory-types as l join imports as r on l.file=r.file where r.target=concat("super::",l.unit,"::",l.leaf);
+let session-owners = select l.impl as impl,l.file as file from owners as l join adjacent-types as r on l.file=r.file and l.target=r.target;
+let mapped-sessions = select l.file as file,r.alias as alias from session-owners as l join enabled-aliases as r on l.impl=r.impl;
+let session-outputs = select l.file as file,l.alias as alias,r.id as id from mapped-sessions as l join children-of as r on l.alias=r.parent where r.kind="path-type";
+let session-paths = select l.file as file,l.alias as alias,r.id as path from session-outputs as l join children-of as r on l.id=r.parent where r.kind="path";
+let ordinary-paths = union(left=primary-paths,right=lending-types);
+let projected-sessions = select path from session-paths;
+let specialized-paths = union(left=ordinary-paths,right=projected-sessions);
 let direct-segments = select l.path as path, r.id as segment from specialized-paths as l join children-of as r on l.path = r.parent where r.kind = "path-segment";
 let argument-lists = select l.path as path, r.id as id from direct-segments as l join children-of as r on l.segment = r.parent where r.kind = "generic-arg-list";
 let argument-nodes = select l.id as list, r.id as id, r.kind as kind from argument-lists as l join children-of as r on l.id = r.parent where glob_any(r.kind, "{type-arg,lifetime-arg,const-arg,assoc-type-arg}");
@@ -683,7 +693,12 @@ let definitions = select id, name from "defines" where glob_any(kind, "{struct,e
 let recursive = axis(from=typed, relation="syntax-child", direction=ancestor, domain=definitions);
 let own-types = select l.id as id, r.name as leaf from recursive as l join definitions as r on l.related = r.id;
 let own = union(left=local, right=own-types);
-let violations = antijoin(left=production, right=own, left-on=["id","leaf"], right-on=["id","leaf"]);
+let session-names = select l.path as id,l.file as file,l.alias as alias,r.target as leaf from session-paths as l join type-refs as r on l.path=r.id;
+let session-slots = select l.id as id,l.alias as alias,l.leaf as leaf from session-names as l join adjacent-types as r on l.file=r.file and l.leaf=r.binding;
+let lifetime-slots = select l.id as id,l.leaf as leaf,r.name as name from session-slots as l join lifetime-params as r on l.alias=r.item;
+let session-maps = select l.id as id,l.leaf as leaf from lifetime-slots as l join lifetime-words as r on l.id=r.path and l.name=r.name;
+let local-sites = union(left=own,right=session-maps);
+let violations = antijoin(left=production, right=local-sites, left-on=["id","leaf"], right-on=["id","leaf"]);
 
 let rust-files = select id, file from nodes where kind = "source-file";
 let source-names = capture(from=rust-files, path="file", pattern="{*dir}/{name}.rs", captures=["dir","name"]);
@@ -4058,3 +4073,54 @@ then.findings = [
   { path = "crates/client/src/service.rs", line = 6 },
   { path = "crates/client/src/service.rs", line = 7 },
 ]
+
+[[scenarios]]
+id = "factory-borrowed-session"
+scenario = "The selecting factory can name its worker's lifetime-indexed session."
+given.files.'crates/sample/src/local/adapter.rs' = 'pub(super) struct Owner; impl EnginePort for Owner {}'
+given.files.'crates/sample/src/local/session.rs' = "pub(super) struct View<'a>(&'a Data); impl ReadPort for View<'_> {}"
+given.files.'crates/sample/src/local/factory.rs' = '''
+use super::adapter::Owner;
+use super::session::View;
+pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(data) }
+impl Views for Owner { type Output<'a> = View<'a>; }
+'''
+
+[[scenarios]]
+id = "factory-owned-option"
+scenario = "A factory cannot smuggle a concrete owned dependency into a type alias."
+given.files.'crates/sample/src/local/adapter.rs' = 'pub(super) struct Owner; impl EnginePort for Owner {}'
+given.files.'crates/sample/src/local/session.rs' = 'pub(super) struct View; impl ReadPort for View {}'
+given.files.'crates/sample/src/local/factory.rs' = '''
+use super::adapter::Owner;
+use super::session::View;
+pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(data) }
+impl Views for Owner { type Output = View; }
+'''
+then.findings = [{path="crates/sample/src/local/factory.rs",line=4}]
+
+[[scenarios]]
+id = "factory-foreign-session"
+scenario = "A borrowed implementation from another component stays behind its own contract."
+given.files.'crates/sample/src/local/adapter.rs' = 'pub(super) struct Owner; impl EnginePort for Owner {}'
+given.files.'crates/sample/src/other/session.rs' = "pub(super) struct View<'a>(&'a Data); impl ReadPort for View<'_> {}"
+given.files.'crates/sample/src/local/factory.rs' = '''
+use super::adapter::Owner;
+use crate::other::session::View;
+pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(data) }
+impl Views for Owner { type Output<'a> = View<'a>; }
+'''
+then.findings = [{path="crates/sample/src/local/factory.rs",line=4}]
+
+[[scenarios]]
+id = "factory-nested-lifetime"
+scenario = "A nested argument lifetime cannot authorize an owned wrapper."
+given.files.'crates/sample/src/local/adapter.rs' = 'pub(super) struct Owner; impl EnginePort for Owner {}'
+given.files.'crates/sample/src/local/session.rs' = 'pub(super) struct Wrapper<T>(T); impl<T> ReadPort for Wrapper<T> {}'
+given.files.'crates/sample/src/local/factory.rs' = '''
+use super::adapter::Owner;
+use super::session::Wrapper;
+pub(crate) fn new(data: Data) -> impl EnginePort { super::adapter::Owner::new(data) }
+impl Views for Owner { type Output<'a> = Wrapper<&'a Data>; }
+'''
+then.findings = [{path="crates/sample/src/local/factory.rs",line=4}]
