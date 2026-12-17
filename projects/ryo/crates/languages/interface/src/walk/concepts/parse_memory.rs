@@ -4,9 +4,9 @@ pub mod constants;
 pub mod errors;
 #[cfg(test)]
 mod errors_test;
+pub mod factory;
 pub mod interface;
 mod service;
-pub mod factory;
 #[cfg(test)]
 mod service_test;
 pub mod types;

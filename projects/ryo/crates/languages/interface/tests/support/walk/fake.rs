@@ -1,8 +1,5 @@
 //! Primary local walk language double and `FileProject` double for `ryo_language` contract suites.
-use instrumentation::Off;
-use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use crate::recorder::PointLog;
-use crate::subject::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use crate::subject::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
 use crate::subject::author::types::{
     ByteSlice, Bytes, FilePath, FixedNames, FixedWord, ObservedEntries, ObservedEntryState,
@@ -22,11 +19,14 @@ use crate::subject::connection::types::{
     Coverage, FileColumn, FileCompleteness, FileRelation, FileRows, Fill, FillCompleteness,
     FillExtent, ProjectUse, Recognition, WalkRequest,
 };
+use crate::subject::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
 use crate::subject::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use crate::subject::walk::concepts::walk_provider::interface::WalkServicePort;
+use instrumentation::Off;
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort;
 use ryo_language::connection::concepts::fillers::interface::NamedFills;
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use ryo_operators::prepare::types::Demand;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::schema::{
@@ -135,7 +135,9 @@ impl<D: Dictionaries> FixtureWalk<D, ()> {
     pub(crate) fn factory(
         kit: PointLog,
         dictionaries: D,
-    ) -> impl WalkFactoryServicePort<Worker=FixtureWalk<D,impl DiagnosticsServicePort+Clone+Send+Sync+'static>> + Clone {
+    ) -> impl WalkFactoryServicePort<
+        Worker = FixtureWalk<D, impl DiagnosticsServicePort + Clone + Send + Sync + 'static>,
+    > + Clone {
         move || Self::new(kit.clone(), dictionaries.clone())
     }
 
@@ -163,7 +165,9 @@ impl<D: Dictionaries> FixtureWalk<D, ()> {
         error: WalkError,
         kit: PointLog,
         dictionaries: D,
-    ) -> impl WalkFactoryServicePort<Worker=FixtureWalk<D,impl DiagnosticsServicePort+Clone+Send+Sync+'static>> + Clone {
+    ) -> impl WalkFactoryServicePort<
+        Worker = FixtureWalk<D, impl DiagnosticsServicePort + Clone + Send + Sync + 'static>,
+    > + Clone {
         move || FixtureWalk {
             force_error: Some(error),
             ..Self::new(kit.clone(), dictionaries.clone())
@@ -419,7 +423,13 @@ impl<
     D: Dictionaries,
     Q: DiagnosticsServicePort + Clone + Send + Sync + 'static,
     V: ParsedVisitServicePort<FixtureWalk<D, Q>>,
-> WalkServicePort for WalkUseCaseImpl<(&FixtureWalk<D, Q>, &mut Tree, &mut EmptyScratchReader, &mut V)>
+> WalkServicePort
+    for WalkUseCaseImpl<(
+        &FixtureWalk<D, Q>,
+        &mut Tree,
+        &mut EmptyScratchReader,
+        &mut V,
+    )>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
         let (provider, tree, _, visit) = &mut self.0;

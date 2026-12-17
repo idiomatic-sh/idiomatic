@@ -1,6 +1,6 @@
 //! Registration inputs selected by the caller.
 use super::interface::ProjectServicePort;
-use super::types::{WalkSelection,WorkerSelection};
+use super::types::{WalkSelection, WorkerSelection};
 use crate::author::types::ProjectDependencies;
 
 use instrumentation::{Instruments, PointName};

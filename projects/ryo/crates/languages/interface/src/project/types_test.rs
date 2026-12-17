@@ -24,7 +24,7 @@ fn standalone_input_preserves_its_recorder() {
     let inputs = TextRoles {
         dictionaries: crate::author::types_test::fixture_symbols::new(instruments.clone()),
         lookup: crate::author::types_test::fixture_trees::new(instruments.clone()),
-        cells:ryo_relations::cells::factory::new(Off),
+        cells: ryo_relations::cells::factory::new(Off),
         source: crate::author::concepts::trees::factory::new(
             instruments.clone(),
             author_fixture::writer(Off),
@@ -37,7 +37,9 @@ fn standalone_input_preserves_its_recorder() {
         ),
         relations: TargetRoles {
             targets: crate::author::concepts::targets::factory::new(Off),
-            unknown_symbol: |reason| Terms::unknown_symbol(&crate::author::types_test::fixture_terms::new(Off), reason),
+            unknown_symbol: |reason| {
+                Terms::unknown_symbol(&crate::author::types_test::fixture_terms::new(Off), reason)
+            },
         },
     };
     let text = inputs

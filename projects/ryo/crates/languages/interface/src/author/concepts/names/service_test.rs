@@ -146,11 +146,7 @@ fn a_name_leaves_its_file_as_a_place_or_a_copy() {
     assert!(in_file_name.is_some(), "source symbol leaves as a place");
     assert!(copied.is_some(), "derived symbol leaves as a copy");
     assert_eq!(places.len(), 2_usize, "two places were logged");
-    assert_eq!(
-        arena.as_ref(),
-        b"made",
-        "arena copies only derived bytes"
-    );
+    assert_eq!(arena.as_ref(), b"made", "arena copies only derived bytes");
     assert_eq!(
         author_fixture::names().derived_of(&symbols).as_ref(),
         b"made",

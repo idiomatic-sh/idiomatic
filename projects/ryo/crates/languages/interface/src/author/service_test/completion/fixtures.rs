@@ -65,8 +65,12 @@ fn intern_decoded_from(
         }
         let start = usize::try_from(u32::from(decoded.from)).unwrap_or(usize::MAX);
         let end = usize::try_from(u32::from(decoded.to)).unwrap_or(usize::MAX);
-        let Some(bytes) =
-            elements.as_ref().engine.decoded_text.as_ref().get(start..end)
+        let Some(bytes) = elements
+            .as_ref()
+            .engine
+            .decoded_text
+            .as_ref()
+            .get(start..end)
         else {
             continue;
         };

@@ -37,12 +37,11 @@ mod connection_builder;
 #[path = "support/symbols/builder.rs"]
 mod fixture_symbols;
 
-
 #[path = "support/visit/builder.rs"]
 mod visit_fixture;
 
-#[path="support/numbering/builder.rs"]
+#[path = "support/numbering/builder.rs"]
 mod numbering;
 
-#[path="support/visit/fake.rs"]
+#[path = "support/visit/fake.rs"]
 mod refusal;

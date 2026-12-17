@@ -124,13 +124,7 @@ fn check(service: &impl DecodedServicePort) {
         DecodedText::Unrecorded,
         "node without property has no decoded text"
     );
-    if let Some(byte) = elements
-        .as_mut()
-        .engine
-        .decoded_text
-        .as_mut()
-        .first_mut()
-    {
+    if let Some(byte) = elements.as_mut().engine.decoded_text.as_mut().first_mut() {
         *byte = 0xff_u8;
     }
     assert_eq!(

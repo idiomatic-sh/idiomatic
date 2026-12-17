@@ -1,6 +1,5 @@
 //! Typed selection of a registration policy.
 
-
 /// Registration policy supplied to the language factory at the edge.
 #[derive(Clone, Debug)]
 pub struct WalkSelection<I, P, W> {
@@ -11,8 +10,6 @@ pub struct WalkSelection<I, P, W> {
     /// Supply the roles for each provider worker.
     pub worker: W,
 }
-
-
 
 /// Roles for a text parser and its relation readers.
 #[derive(Clone, Debug)]

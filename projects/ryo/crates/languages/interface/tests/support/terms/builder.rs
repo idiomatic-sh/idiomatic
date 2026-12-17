@@ -1,6 +1,6 @@
 //! Supply the full closed vocabulary at the test boundary.
-use ryo_relations::catalog::interface::CatalogServicePort;
 use instrumentation::Instruments;
+use ryo_relations::catalog::interface::CatalogServicePort;
 use ryo_relations::terms::collections::vocabularies;
 use ryo_relations::terms::interface::TermsServicePort;
 /// Bind the test recorder to each vocabulary.

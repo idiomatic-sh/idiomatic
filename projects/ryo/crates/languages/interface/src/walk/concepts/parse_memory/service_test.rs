@@ -377,7 +377,13 @@ fn worker_checks_the_larger_probe_at_the_inclusive_ceiling() {
         *kit.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner),
-        [PointName::from("ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table"),point, point]
+        [
+            PointName::from(
+                "ryo_language::walk::concepts::registrar::service::RegistrarService.symbol_table"
+            ),
+            point,
+            point
+        ]
     );
 }
 

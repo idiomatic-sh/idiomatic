@@ -55,7 +55,6 @@ mod fixture_symbols;
 #[path = "support/batch/builder.rs"]
 mod sample_rows;
 
-
 #[path = "support/visit/builder.rs"]
 mod visit_fixture;
 
@@ -65,5 +64,5 @@ mod fill_fixture;
 #[path = "support/language/fake.rs"]
 mod language_fixture;
 
-#[path="support/numbering/builder.rs"]
+#[path = "support/numbering/builder.rs"]
 mod numbering;

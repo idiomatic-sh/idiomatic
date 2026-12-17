@@ -53,11 +53,7 @@ fn interleaved_source_and_derived_names_keep_text_and_retention() {
         service::fingerprint(ByteSlice::from(b"x.A".as_slice())),
         "retained hash matches"
     );
-    assert_eq!(
-        arena.as_ref(),
-        b"x.A",
-        "arena holds derived bytes"
-    );
+    assert_eq!(arena.as_ref(), b"x.A", "arena holds derived bytes");
     let PlaceLookup::Found(derived_place) =
         author_fixture::table().place_of(retained, &places, &symbols)
     else {
@@ -174,7 +170,10 @@ fn interleaved_names_compose_and_clear_without_changing_storage() {
         "fresh source symbol reads back"
     );
     assert!(
-        author_fixture::names().derived_of(&symbols).as_ref().is_empty(),
+        author_fixture::names()
+            .derived_of(&symbols)
+            .as_ref()
+            .is_empty(),
         "derived bytes stay empty after clear"
     );
 }
@@ -241,12 +240,13 @@ fn cross_file_names_require_derived_storage_and_report_missing_places() {
         "cross-file origin"
     );
     let non_utf8 = ByteSlice::from(&[0xff_u8][..]);
-    let bad = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off).intern_source(
-        &mut symbols,
-        non_utf8,
-        Offset::from(0_u32),
-        Offset::from(1_u32),
-    );
+    let bad = super::factory::new(crate::author::types_test::fixture_terms::new(Off), Off)
+        .intern_source(
+            &mut symbols,
+            non_utf8,
+            Offset::from(0_u32),
+            Offset::from(1_u32),
+        );
     assert_eq!(
         author_fixture::table().text_of(&symbols, non_utf8, bad),
         SymbolText::NotUtf8,

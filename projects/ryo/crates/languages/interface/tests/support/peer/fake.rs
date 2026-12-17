@@ -1,5 +1,4 @@
 //! Second local language double with distinct vocabulary and shared skip directory.
-use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use crate::recorder::PointLog;
 use crate::subject::author::concepts::decoded::constants::FLOAT_TEXT_BYTES;
 use crate::subject::author::types::{FixedNames, SourcePath, SyntaxCompleteness};
@@ -20,6 +19,7 @@ use crate::subject::walk::concepts::walk_provider::interface::WalkServicePort;
 use crate::walk_fixture::{SECOND_SKIP, SHARED_SKIP};
 use ryo_language::connection::concepts::fillers::interface::{FileNotes, NamedFills};
 use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
 use ryo_operators::run::types::TextCarriage;
 use ryo_relations::catalog::types::{Expansions, OptionalCapability, Relation};
 use ryo_relations::terms::types::{AbsenceCause, ReasonName, UnknownName, UnknownReason};
@@ -68,7 +68,7 @@ impl Fillers for SecondWalk {
 
     ryo_relations::each_relation!(ryo_language::no_fillers);
 
-    fn completeness(&self,&(): &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, &(): &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -77,7 +77,7 @@ impl Fillers for SecondWalk {
     fn coverage(&self, _: Relation) -> Coverage {
         Coverage::Absent(AbsenceCause::NoSuchConstruct)
     }
-    fn fills_are_complete(&self,&(): &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, &(): &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
     fn named<Sink>(&self) -> NamedFills<Self, Sink>
