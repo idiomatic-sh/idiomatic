@@ -41,10 +41,8 @@ impl FloatBits {
     }
 }
 
-impl FloatBuffer {
-    /// Borrows the underlying stack byte slice mutably inside the concept.
-    #[inline]
-    pub(super) const fn as_mut_slice(&mut self) -> &mut FloatTextSlice {
+impl AsMut<FloatTextSlice> for FloatBuffer {
+    fn as_mut(&mut self) -> &mut FloatTextSlice {
         &mut self.0
     }
 }
@@ -124,7 +122,7 @@ impl<I: Instruments> DecodedServicePort for DecodedService<I> {
 /// Write the canonical decimal spelling directly into caller-owned storage.
 fn spell(bits: FloatBits, buffer: &mut FloatBuffer) -> NameText<'_> {
     let value = f64::from_bits(u64::from(bits));
-    let storage = buffer.as_mut_slice();
+    let storage: &mut FloatTextSlice = buffer.as_mut();
     let mut written = {
         let mut rest: &mut [u8] = storage;
         if write!(rest, "{value}").is_err() {
@@ -191,7 +189,7 @@ fn decimal_exact(written: NameText<'_>, bits: FloatBits) -> Flag {
         return Flag::Lowered;
     }
     let mut buffer = FloatBuffer::default();
-    let storage = buffer.as_mut_slice();
+    let storage: &mut FloatTextSlice = buffer.as_mut();
     let printed_len = {
         let mut rest: &mut [u8] = storage;
         if write!(rest, "{value:.0$e}", significant - 1_usize).is_err() {

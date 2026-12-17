@@ -16,7 +16,7 @@ fn float_bits_round_trip_u64_and_bytes() {
 fn float_buffer_and_constants_match_expected_sizes() {
     let mut buffer = FloatBuffer::default();
     assert_eq!(
-        buffer.as_mut_slice().len(),
+        buffer.as_mut().len(),
         usize::from(FLOAT_TEXT_BYTES),
         "FloatBuffer length equals FLOAT_TEXT_BYTES"
     );

@@ -1,8 +1,9 @@
 //! Resolving relative and external link targets written inside source files.
 
 mod constants;
+pub mod factory;
 pub mod interface;
-pub mod service;
+mod service;
 #[cfg(test)]
 mod service_test;
 pub mod types;

@@ -1,12 +1,10 @@
 //! Verify that typed text policies keep each caller-selected capability.
 use super::types::{BaseRoles, ExpansionRoles, FlowRoles, TargetRoles, TextRoles, WalkSelection};
-use crate::author::concepts::targets::service::TargetResolutionService;
 use crate::{
     BuildersService, ByteSlice, CellsService, DiagnosticRowsService, ElementReadsService,
     ExpansionMarksService, KeysService, LosslessTreesService, NameText, Names as _, NamesService,
     ProjectInputsServicePort as _, ShapesService, SourcePath, SourceTextService,
-    SymbolTableService, Targets as _, TargetsService, Terms, TermsService, Trees as _,
-    WrittenTarget,
+    SymbolTableService, Targets as _, Terms, TermsService, Trees as _, WrittenTarget,
 };
 use instrumentation::Off;
 use instrumentation::recording::Recorder;
@@ -30,7 +28,7 @@ fn standalone_input_preserves_its_recorder() {
             crate::testing::dictionaries::factory::new(instruments),
         ),
         relations: TargetRoles {
-            targets: TargetsService,
+            targets: crate::author::concepts::targets::factory::new(Off),
             unknown_symbol: |reason| Terms::unknown_symbol(&TermsService, reason),
         },
     };
@@ -49,13 +47,13 @@ fn link_and_document_policies_resolve_the_selected_path() {
     let recorder = Recorder::default();
     let calls = || {
         recorder.snapshot().expect("closed target resolution").threads.values()
-            .filter_map(|thread| thread.points.get("ryo_language::author::concepts::targets::service::TargetResolutionService.resolve_target"))
+            .filter_map(|thread| thread.points.get("ryo_language::author::concepts::targets::service::TargetsService.resolve_target"))
             .map(|point| point.calls)
             .sum::<u64>()
     };
     let roles = BaseRoles {
-        links: TargetsService,
-        base: TargetResolutionService::owned(recorder.clone()),
+        links: crate::author::concepts::targets::factory::new(Off),
+        base: crate::author::concepts::targets::factory::new(recorder.clone()),
     };
     let link = WrittenTarget(NameText::from("next"));
     let file = SourcePath::from("site/index.html");

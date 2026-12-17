@@ -9,7 +9,7 @@ producer = "Handwritten request and independent expected answers from the langua
 "language.flow.edge_word" = "src/author/concepts/flow/service.rs"
 
 [entry_clocks]
-"language.flow.edge_word" = "ryo_language::author::concepts::flow::service::FlowWordsService.flow_edge_word"
+"language.flow.edge_word" = "ryo_language::author::concepts::flow::service::FlowService.flow_edge_word"
 
 [operations]
 "language.flow.edge_word" = 1
@@ -19,7 +19,7 @@ producer = "Handwritten request and independent expected answers from the langua
 
 [[points]]
 operation = "language.flow.edge_word"
-point = "ryo_language::author::concepts::flow::service::FlowWordsService.flow_edge_word"
+point = "ryo_language::author::concepts::flow::service::FlowService.flow_edge_word"
 calls = 1
 counts = {}
 

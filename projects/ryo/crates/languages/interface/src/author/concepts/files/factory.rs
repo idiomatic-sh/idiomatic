@@ -5,7 +5,7 @@ use super::service::FilesService;
 use instrumentation::Instruments;
 
 /// Classify paths with the worker's instruments.
-pub(crate) fn new<I>(instruments: I) -> impl FilesServicePort + Send + Sync + 'static
+pub fn new<I>(instruments: I) -> impl FilesServicePort + Send + Sync + 'static
 where
     I: Instruments,
 {

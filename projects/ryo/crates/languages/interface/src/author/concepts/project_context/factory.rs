@@ -5,7 +5,7 @@ use super::service::ProjectContextService;
 use instrumentation::Instruments;
 
 /// Read the original sorted observation batch without allocating a second copy.
-pub(crate) fn new<I>(instruments: I) -> impl ProjectContextServicePort + Send + Sync + 'static
+pub fn new<I>(instruments: I) -> impl ProjectContextServicePort + Send + Sync + 'static
 where
     I: Instruments,
 {

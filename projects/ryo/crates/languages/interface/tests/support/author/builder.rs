@@ -1,20 +1,17 @@
 //! Prepare independent author requests, invoke the public author services and check their answers.
 use crate::language_capture;
+use instrumentation::Off;
 use ryo_language::Decoded;
 use ryo_language::author::concepts::builders::service::TableBuilderService;
 use ryo_language::author::concepts::element_reads::service::FirstTokenService;
 use ryo_language::author::concepts::expansion_marks::service::ExpansionAdoptionService;
-use ryo_language::author::concepts::flow::service::FlowWordsService;
 use ryo_language::author::concepts::names::service::NameCompletionService;
-use ryo_language::author::concepts::notes::service::NoteAssignmentService;
-use ryo_language::author::concepts::targets::service::TargetResolutionService;
 use ryo_language::{
     Builders as _, BuildersService, ByteSlice, ElementReads as _, ElementReadsService, Elements,
     ExpansionMarks as _, FirstToken, FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind,
-    KindBits, NameNote, NameStart, NameText, Names as _, NamesService, Noted, Notes as _,
-    NotesService, Offset, Position, ReportText, ResolvedTarget, SourcePath, Symbol,
-    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TableBuilder, Targets as _,
-    WrittenTarget,
+    KindBits, NameNote, NameStart, NameText, Names as _, NamesService, Noted, Notes as _, Offset,
+    Position, ReportText, ResolvedTarget, SourcePath, Symbol, SymbolTable as _, SymbolTableService,
+    SymbolText, Symbols, TableBuilder, Targets as _, WrittenTarget,
 };
 use ryo_replay::{
     Capture, ComponentKit, OperationId, OracleChecks, Preparation, RecordingKit, ReplayCase,
@@ -39,7 +36,9 @@ impl ReplayCase<RecordingKit> for TargetReplay {
             String::from_utf8(capture.file(path)?.to_vec())
                 .map_err(|error| ReplayError::new(error.to_string()))
         };
-        let kit = kit.at_point("ryo_language::author::concepts::targets::service::TargetResolutionService.resolve_target");
+        let kit = kit.at_point(
+            "ryo_language::author::concepts::targets::service::TargetsService.resolve_target",
+        );
         Ok(Preparation {
             prepared: (
                 text("source.txt.capture")?,
@@ -51,7 +50,7 @@ impl ReplayCase<RecordingKit> for TargetReplay {
     }
 
     fn run((source, written, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        TargetResolutionService::new(kit).resolve_target(
+        ryo_language::author::concepts::targets::factory::new(kit.clone()).resolve_target(
             SourcePath::from(source.as_str()),
             WrittenTarget(NameText::from(written.as_str())),
         )
@@ -90,7 +89,7 @@ impl ReplayCase<RecordingKit> for NoteReplay {
             ));
         };
         let mut symbols = Symbols::default();
-        NotesService.set_note(
+        ryo_language::author::concepts::notes::factory::new(Off).set_note(
             &mut symbols,
             Symbol::from(u32::from(seed)),
             NameNote::from(u32::from(initial)),
@@ -99,9 +98,8 @@ impl ReplayCase<RecordingKit> for NoteReplay {
             .file("notes.bin")?
             .try_into()
             .map_err(|error| ReplayError::new(format!("expected six indexed notes {error}")))?;
-        let kit = kit.at_point(
-            "ryo_language::author::concepts::notes::service::NoteAssignmentService.set_note",
-        );
+        let kit =
+            kit.at_point("ryo_language::author::concepts::notes::service::NotesService.set_note");
         Ok(Preparation {
             prepared: (
                 symbols,
@@ -114,7 +112,8 @@ impl ReplayCase<RecordingKit> for NoteReplay {
     }
 
     fn run((symbols, name, value, kit): &mut Self::Prepared) -> Self::Output<'_> {
-        NoteAssignmentService::new(kit).set_note(symbols, *name, *value);
+        ryo_language::author::concepts::notes::factory::new(kit.clone())
+            .set_note(symbols, *name, *value);
         symbols
     }
 
@@ -122,8 +121,12 @@ impl ReplayCase<RecordingKit> for NoteReplay {
     where
         Self::Prepared: 'a,
     {
-        let observed = [0_u32, 1, 2, 3, 4, 5]
-            .map(|at| u32::from(NotesService.note_of(actual, Symbol::from(at))));
+        let observed = [0_u32, 1, 2, 3, 4, 5].map(|at| {
+            u32::from(
+                ryo_language::author::concepts::notes::factory::new(Off)
+                    .note_of(actual, Symbol::from(at)),
+            )
+        });
         checks.check(
             "indexed-notes",
             (observed == expected.map(u32::from))
@@ -132,7 +135,8 @@ impl ReplayCase<RecordingKit> for NoteReplay {
         );
         checks.check(
             "listed-words",
-            (NotesService.has_noted_words(actual) == Noted::Nothing)
+            (ryo_language::author::concepts::notes::factory::new(Off).has_noted_words(actual)
+                == Noted::Nothing)
                 .then_some(())
                 .ok_or_else(|| {
                     ReplayError::new("indexed note unexpectedly appended a listed word")
@@ -531,7 +535,7 @@ macro_rules! flow_case {
                 })
             }
             fn run((kind, kit): &mut Self::Prepared) -> Self::Output<'_> {
-                FlowWordsService::new(kit).$method(*kind)
+                ryo_language::author::concepts::flow::factory::new(kit.clone()).$method(*kind)
             }
             fn verify<'a>(
                 expected: &Self::Expected,
@@ -556,7 +560,7 @@ macro_rules! flow_case {
 flow_case!(
     FlowStepReplay,
     "language.flow.step_word",
-    "ryo_language::author::concepts::flow::service::FlowWordsService.flow_step_word",
+    "ryo_language::author::concepts::flow::service::FlowService.flow_step_word",
     FlowStepKind,
     Statement,
     flow_step_word
@@ -565,7 +569,7 @@ flow_case!(
 flow_case!(
     FlowEdgeReplay,
     "language.flow.edge_word",
-    "ryo_language::author::concepts::flow::service::FlowWordsService.flow_edge_word",
+    "ryo_language::author::concepts::flow::service::FlowService.flow_edge_word",
     FlowEdgeKind,
     ErrorImplicit,
     flow_edge_word

@@ -9,7 +9,7 @@ producer = "Handwritten request and independent expected answers from the langua
 "language.targets.resolve" = "src/author/concepts/targets/service.rs"
 
 [entry_clocks]
-"language.targets.resolve" = "ryo_language::author::concepts::targets::service::TargetResolutionService.resolve_target"
+"language.targets.resolve" = "ryo_language::author::concepts::targets::service::TargetsService.resolve_target"
 
 [operations]
 "language.targets.resolve" = 1
@@ -19,7 +19,7 @@ producer = "Handwritten request and independent expected answers from the langua
 
 [[points]]
 operation = "language.targets.resolve"
-point = "ryo_language::author::concepts::targets::service::TargetResolutionService.resolve_target"
+point = "ryo_language::author::concepts::targets::service::TargetsService.resolve_target"
 calls = 1
 counts = {}
 

@@ -12,7 +12,7 @@ use ryo_language::{
     Builders as _, BuildersService, ByteSlice, Decoded as _, Dictionaries, Elements, FileTrees,
     FloatBits, FloatBuffer, KindBits, NameText, Offset, OrdinaryRegistration, Position,
     ProjectInputsServicePort as _, RetainedKeyIndex, ShapeIndex, SourcePath, SymbolTableService,
-    Symbols, Targets as _, TargetsService, WrittenTarget,
+    Symbols, Targets as _, WrittenTarget,
 };
 use ryo_replay::{ReplayError, Suite};
 use std::io::{BufRead, Error as IoError, ErrorKind, Result as IoResult, Write as _};
@@ -258,7 +258,7 @@ fn bench_author_build_and_index(bencher: Bencher<'_, '_>, count: u32) {
             builders.leave_node(&mut table, total_end);
         }
         let (classed, distinct) = author::index_shapes_and_keys(&elements, &mut shapes, &mut keys);
-        let target_svc = TargetsService;
+        let target_svc = ryo_language::author::concepts::targets::factory::new(Off);
         let decoded_svc = ryo_language::factory::new(Off).decoded();
         let mut float_buf = FloatBuffer::default();
         let mut resolved_len = 0_usize;

@@ -8,9 +8,14 @@ use super::types::{Elements, FirstToken};
 use crate::author::concepts::builders::interface::Builders as _;
 use crate::author::concepts::builders::service as builders;
 use crate::author::concepts::builders::service::BuildersService;
+use crate::author::concepts::flow::types::{
+    BlockNumber, EdgeOrdinal, FlowBlockFact, FlowEdgeFact, FlowEdgeKind, FlowGraph, FlowMemberFact,
+    FlowStepFact, FlowStepKind, StepOrdinal,
+};
 use crate::author::concepts::symbol_table::types::Symbols;
 use crate::author::types::ByteSlice;
 use instrumentation::Off;
+use ryo_relations::cells::types::Flag;
 use ryo_table::table::types::{Offset, Position};
 use ryo_tree::tree_read::types::{
     EmbeddedMapping, EmbeddedSource, Extent, KindBits, SyntaxAcceptance,
@@ -187,5 +192,38 @@ fn an_embedded_source_is_found_in_logarithmic_comparisons() {
     assert!(
         comparisons <= u64::from(rows) * (depth + 2_u64),
         "embedded source lookups stay logarithmic"
+    );
+}
+
+#[test]
+fn a_cleared_graph_writes_no_row() {
+    let mut graph = FlowGraph {
+        blocks: vec![FlowBlockFact {
+            reachable: Flag::Raised,
+            live: Flag::Raised,
+            implicit_return: Flag::Lowered,
+        }],
+        edges: vec![FlowEdgeFact {
+            source: BlockNumber::from(0_u32),
+            target: BlockNumber::from(0_u32),
+            kind: FlowEdgeKind::Backedge,
+            ordinal: EdgeOrdinal::from(0_u32),
+        }],
+        steps: vec![FlowStepFact {
+            block: BlockNumber::from(0_u32),
+            ordinal: StepOrdinal::from(0_u32),
+            kind: FlowStepKind::Statement,
+            node: Position::from(1_u32),
+        }],
+        members: vec![FlowMemberFact {
+            node: Position::from(1_u32),
+            block: BlockNumber::from(0_u32),
+        }],
+    };
+    super::service::clear_flow(&mut graph);
+    assert_eq!(
+        graph.blocks.len() + graph.edges.len() + graph.steps.len() + graph.members.len(),
+        0_usize,
+        "clearing empties every flow vector"
     );
 }

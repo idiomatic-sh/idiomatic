@@ -8,7 +8,7 @@ use super::types::{
 };
 use crate::author::concepts::diagnostics::service as diagnostics;
 use crate::author::concepts::diagnostics::types::SyntaxCompleteness;
-use crate::author::concepts::flow::service as flow;
+use crate::author::concepts::flow::types::FlowGraph;
 #[cfg(test)]
 use core::ops::Range;
 use instrumentation::{Instruments, PointName};
@@ -285,7 +285,7 @@ pub(crate) fn clear_elements(elements: &mut Elements) {
         clear_and_shrink_vec(&mut inner.engine.kind_order, trigger_sparse, retain_sparse);
         clear_and_shrink_vec(&mut inner.engine.field_names, trigger_sparse, retain_sparse);
     }
-    flow::clear_flow(&mut inner.engine.flow);
+    clear_flow(&mut inner.engine.flow);
     clear_and_shrink_vec(&mut inner.kind.values, trigger_elem, retain_elem);
     clear_and_shrink_vec(&mut inner.flags.values, trigger_elem, retain_elem);
     clear_and_shrink_vec(&mut inner.start.values, trigger_elem, retain_elem);
@@ -405,4 +405,27 @@ pub(crate) fn holding(
         .and_then(|index| sources.get(index))
         .filter(|source| at < bounds(source).end)
         .copied()
+}
+
+/// Control-flow vector capacity above which buffers shrink back to `RETAIN_FLOW` (hysteresis).
+const TRIGGER_FLOW: usize = 8_192;
+
+/// Retained control-flow vector capacity after shrinking an oversized graph.
+const RETAIN_FLOW: usize = 512;
+
+/// Clears `vec` and shrinks it back to `RETAIN_FLOW` when oversized past `TRIGGER_FLOW`.
+#[inline]
+fn shrink_flow_vec<T>(vec: &mut Vec<T>) {
+    vec.clear();
+    if vec.capacity() > TRIGGER_FLOW {
+        vec.shrink_to(RETAIN_FLOW);
+    }
+}
+
+/// Empties all vectors in `graph` and shrinks oversized allocations back to soft caps.
+fn clear_flow(graph: &mut FlowGraph) {
+    shrink_flow_vec(&mut graph.blocks);
+    shrink_flow_vec(&mut graph.edges);
+    shrink_flow_vec(&mut graph.steps);
+    shrink_flow_vec(&mut graph.members);
 }

@@ -5,18 +5,18 @@ use super::concepts::decoded::types::{FloatBits, FloatBuffer};
 use super::concepts::element_reads::interface::ElementReads as _;
 use super::concepts::element_reads::types::{Elements, TableBuilder};
 use super::concepts::files::interface::FilesServicePort as _;
-use super::concepts::flow::interface::Flow as _;
+use super::concepts::flow::interface::FlowServicePort as _;
 use super::concepts::flow::types::FlowEdgeKind;
 use super::concepts::keys::interface::Keys as _;
 use super::concepts::keys::types::{KeyWordPush, RetainedKeyIndex, ShapeWord};
 use super::concepts::names::interface::Names as _;
-use super::concepts::notes::interface::Notes as _;
+use super::concepts::notes::interface::NotesServicePort as _;
 use super::concepts::notes::types::Noted;
 use super::concepts::project_context::interface::ProjectContextServicePort as _;
 use super::concepts::shapes::types::{PreparedShapes, ShapeExtent, ShapeIndex, ShapeStep};
 use super::concepts::symbol_table::interface::SymbolTable as _;
 use super::concepts::symbol_table::types::{SymbolText, Symbols};
-use super::concepts::targets::interface::Targets as _;
+use super::concepts::targets::interface::TargetsServicePort as _;
 use super::concepts::targets::types::{TargetReach, WrittenTarget};
 use super::concepts::trees::interface::Trees as _;
 use super::service::{count_to_u16, kind_bits_from_le_bytes};
@@ -27,9 +27,9 @@ use super::types::{
 use crate::FrozenDictionary;
 use crate::walk::interface::AuthorServicePort;
 use crate::{
-    BuildersService, Dictionaries as _, ElementReadsService, FlowService, KeysService,
-    LosslessTreesService, NamesService, NotesService, ProjectInputsServicePort as _, Shapes as _,
-    ShapesServicePort as _, SymbolTableService, TargetsService,
+    BuildersService, Dictionaries as _, ElementReadsService, KeysService, LosslessTreesService,
+    NamesService, ProjectInputsServicePort as _, Shapes as _, ShapesServicePort as _,
+    SymbolTableService,
 };
 use instrumentation::Off;
 use ryo_relations::terms::types::Symbol;
@@ -77,9 +77,10 @@ fn author_components_share_tree_symbols_and_names() {
     NamesService.push_text(&mut symbols, NameText::from("xy"));
     let _named = NamesService.end_name(&mut symbols, source, start);
 
-    NotesService.note_word(&mut symbols, CellWord::from(1_u64));
+    crate::author::concepts::notes::factory::new(Off)
+        .note_word(&mut symbols, CellWord::from(1_u64));
     assert_eq!(
-        NotesService.has_noted_words(&symbols),
+        crate::author::concepts::notes::factory::new(Off).has_noted_words(&symbols),
         Noted::Words,
         "notes track noted words"
     );
@@ -103,7 +104,9 @@ fn author_components_share_tree_symbols_and_names() {
         "files classifies manifest"
     );
     assert_eq!(
-        <&str>::from(FlowService.flow_edge_word(FlowEdgeKind::Normal)),
+        <&str>::from(
+            crate::author::concepts::flow::factory::new(Off).flow_edge_word(FlowEdgeKind::Normal)
+        ),
         "normal",
         "flow maps edge kind"
     );
@@ -139,7 +142,8 @@ fn author_components_share_tree_symbols_and_names() {
         "empty batch reports Unknown"
     );
     assert_eq!(
-        TargetsService.reach_of(WrittenTarget(NameText::from("docs/a.txt"))),
+        crate::author::concepts::targets::factory::new(Off)
+            .reach_of(WrittenTarget(NameText::from("docs/a.txt"))),
         TargetReach::Inside,
         "relative target reaches inside"
     );

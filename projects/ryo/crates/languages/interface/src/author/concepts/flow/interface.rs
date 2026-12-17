@@ -4,7 +4,7 @@ use super::types::{FlowEdgeKind, FlowStepKind};
 use ryo_table::table::types::NameText;
 
 /// Translates control-flow edge and step kinds to their catalog spellings.
-pub trait Flow {
+pub trait FlowServicePort {
     /// Returns the catalog spelling for `kind` in `flow-edge.edge-kind`.
     fn flow_edge_word(&self, kind: FlowEdgeKind) -> NameText<'static>;
 

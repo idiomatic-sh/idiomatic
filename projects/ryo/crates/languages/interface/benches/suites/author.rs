@@ -8,15 +8,15 @@ use ryo_language::{
     DiagnosticRows as _, DiagnosticRowsService, Dictionaries, ElementReads as _,
     ElementReadsService, Elements, ExpansionId, ExpansionMarks as _, ExpansionMarksService,
     FieldCode, FileDiagnostics, FileId, FilePath, FileTrees, FilesServicePort as _, Flag,
-    FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowService, FlowStepKind, InternedKey,
-    KeyBatch, KeyBatchService, KeyBatches as _, Keys as _, KeysService, KindBits,
-    LosslessTreesService, ManifestName, NameNote, NameText, Names as _, NamesService, Noted,
-    Notes as _, NotesService, ObservedEntries, ObservedEntryState, Offset, PlaceLookup, Position,
-    PreparedShapes, PrimaryFileRole, ProjectContextServicePort as _, ProjectInputsServicePort as _,
-    PropertyId, ReportText, RetainedKeyIndex, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep,
-    ShapeWord, Shapes as _, ShapesServicePort as _, SourcePath, SourceTextService,
-    StructuralKeySlot, Symbol, SymbolTable as _, SymbolTableService, SymbolText, Symbols,
-    TableBuilder, TargetReach, Targets as _, TargetsService, Trees as _, WrittenTarget,
+    FloatBits, FloatBuffer, Flow as _, FlowEdgeKind, FlowStepKind, InternedKey, KeyBatch,
+    KeyBatchService, KeyBatches as _, Keys as _, KeysService, KindBits, LosslessTreesService,
+    ManifestName, NameNote, NameText, Names as _, NamesService, Noted, Notes as _, ObservedEntries,
+    ObservedEntryState, Offset, PlaceLookup, Position, PreparedShapes, PrimaryFileRole,
+    ProjectContextServicePort as _, ProjectInputsServicePort as _, PropertyId, ReportText,
+    RetainedKeyIndex, ShapeClass, ShapeExtent, ShapeIndex, ShapeStep, ShapeWord, Shapes as _,
+    ShapesServicePort as _, SourcePath, SourceTextService, StructuralKeySlot, Symbol,
+    SymbolTable as _, SymbolTableService, SymbolText, Symbols, TableBuilder, TargetReach,
+    Targets as _, Trees as _, WrittenTarget,
 };
 use ryo_relations::cells::types::{Name, PlaceNumber, TextHash};
 use ryo_replay::{
@@ -149,7 +149,7 @@ fn verify_file_elements(elements: &Elements, symbols: &mut Symbols, source: Byte
     let reads = ElementReadsService;
     let sym_svc = SymbolTableService;
     let name_svc = NamesService;
-    let note_svc = NotesService;
+    let note_svc = ryo_language::author::concepts::notes::factory::new(Off);
     let decoded_svc = ryo_language::factory::new(Off).decoded();
 
     assert_eq!(
@@ -219,8 +219,9 @@ fn verify_file_elements(elements: &Elements, symbols: &mut Symbols, source: Byte
         );
     }
     if noted_any {
+        let noted = note_svc.has_noted_words(symbols);
         assert_eq!(
-            note_svc.has_noted_words(symbols),
+            noted,
             Noted::Words,
             "has_noted_words reports Words after note_word"
         );
@@ -236,10 +237,10 @@ fn exercise_file_services(
     fixed_names: &[String],
 ) -> (u64, u64, u64) {
     let sym_svc = SymbolTableService;
-    let note_svc = NotesService;
-    let target_svc = TargetsService;
+    let note_svc = ryo_language::author::concepts::notes::factory::new(Off);
+    let target_svc = ryo_language::author::concepts::targets::factory::new(Off);
     let decoded_svc = ryo_language::factory::new(Off).decoded();
-    let flow_svc = FlowService;
+    let flow_svc = ryo_language::author::concepts::flow::factory::new(Off);
     let source = ByteSlice::from(file.source.as_slice());
 
     for (idx, fixed) in fixed_names.iter().enumerate() {
@@ -252,9 +253,9 @@ fn exercise_file_services(
         );
         let expected_note = NameNote::from(u32::try_from(idx).unwrap_or(u32::MAX));
         note_svc.set_note(symbols, sym, expected_note);
+        let assigned = note_svc.note_of(symbols, sym);
         assert_eq!(
-            note_svc.note_of(symbols, sym),
-            expected_note,
+            assigned, expected_note,
             "note_of returns note stored by set_note"
         );
     }

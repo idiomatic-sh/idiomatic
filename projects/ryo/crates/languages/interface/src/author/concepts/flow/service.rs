@@ -4,8 +4,8 @@ use super::constants::{
     ERROR_IMPLICIT, FINALIZE, ITERATION_IN, ITERATION_OF, JOIN, JUMP, NEW_FUNCTION, NORMAL, RETURN,
     RETURN_UNDEFINED, STATEMENT, THROW, UNREACHABLE,
 };
-use super::interface::Flow;
-use super::types::{BlockNumber, EdgeOrdinal, FlowEdgeKind, FlowGraph, FlowStepKind, StepOrdinal};
+use super::interface::FlowServicePort;
+use super::types::{BlockNumber, EdgeOrdinal, FlowEdgeKind, FlowStepKind, StepOrdinal};
 use instrumentation::Instruments;
 use ryo_table::table::types::NameText;
 
@@ -39,104 +39,65 @@ impl EdgeOrdinal {
     }
 }
 
-/// Stateless unit service for `Flow` operations.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct FlowService;
-
-impl Flow for FlowService {
-    fn flow_edge_word(&self, kind: FlowEdgeKind) -> NameText<'static> {
-        NameText::from(match kind {
-            FlowEdgeKind::Normal => NORMAL,
-            FlowEdgeKind::Jump => JUMP,
-            FlowEdgeKind::Backedge => BACKEDGE,
-            FlowEdgeKind::Join => JOIN,
-            FlowEdgeKind::Finalize => FINALIZE,
-            FlowEdgeKind::NewFunction => NEW_FUNCTION,
-            FlowEdgeKind::Unreachable => UNREACHABLE,
-            FlowEdgeKind::ErrorExplicit => ERROR_EXPLICIT,
-            FlowEdgeKind::ErrorImplicit => ERROR_IMPLICIT,
-        })
-    }
-
-    fn flow_step_word(&self, kind: FlowStepKind) -> NameText<'static> {
-        NameText::from(match kind {
-            FlowStepKind::Statement => STATEMENT,
-            FlowStepKind::Return => RETURN,
-            FlowStepKind::ReturnUndefined => RETURN_UNDEFINED,
-            FlowStepKind::Break => BREAK,
-            FlowStepKind::BreakLabeled => BREAK_LABELED,
-            FlowStepKind::Continue => CONTINUE,
-            FlowStepKind::ContinueLabeled => CONTINUE_LABELED,
-            FlowStepKind::Throw => THROW,
-            FlowStepKind::Condition => CONDITION,
-            FlowStepKind::IterationOf => ITERATION_OF,
-            FlowStepKind::IterationIn => ITERATION_IN,
-        })
-    }
+/// Records flow operations on the caller's worker.
+#[derive(Clone, Debug)]
+pub(super) struct FlowService<I: Instruments> {
+    /// The recorder selected at composition.
+    instruments: I,
 }
-
-/// Project flow vocabulary on the kit supplied by the relation writer.
-#[derive(Debug)]
-pub struct FlowWordsService<'i, I: Instruments> {
-    /// Only interested observers pay for an individual word measurement.
-    instruments: &'i I,
-}
-
-impl<'i, I: Instruments> FlowWordsService<'i, I> {
-    /// Borrow the worker kit for a batch of rows.
-    #[must_use = "use the bound reader to project flow words"]
-    pub const fn new(instruments: &'i I) -> Self {
+impl<I: Instruments> FlowService<I> {
+    pub(super) const fn new(instruments: I) -> Self {
         Self { instruments }
     }
 }
-
-impl<I: Instruments> Flow for FlowWordsService<'_, I> {
-    #[inline]
+impl<I: Instruments> FlowServicePort for FlowService<I> {
     fn flow_edge_word(&self, kind: FlowEdgeKind) -> NameText<'static> {
         self.instruments.measure_leaf(
             concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(FlowWordsService.flow_edge_word)
+                stringify!(FlowService.flow_edge_word)
             )
             .into(),
-            || FlowService.flow_edge_word(kind),
+            || {
+                NameText::from(match kind {
+                    FlowEdgeKind::Normal => NORMAL,
+                    FlowEdgeKind::Jump => JUMP,
+                    FlowEdgeKind::Backedge => BACKEDGE,
+                    FlowEdgeKind::Join => JOIN,
+                    FlowEdgeKind::Finalize => FINALIZE,
+                    FlowEdgeKind::NewFunction => NEW_FUNCTION,
+                    FlowEdgeKind::Unreachable => UNREACHABLE,
+                    FlowEdgeKind::ErrorExplicit => ERROR_EXPLICIT,
+                    FlowEdgeKind::ErrorImplicit => ERROR_IMPLICIT,
+                })
+            },
         )
     }
 
-    #[inline]
     fn flow_step_word(&self, kind: FlowStepKind) -> NameText<'static> {
         self.instruments.measure_leaf(
             concat!(
                 module_path!(),
                 stringify!(::),
-                stringify!(FlowWordsService.flow_step_word)
+                stringify!(FlowService.flow_step_word)
             )
             .into(),
-            || FlowService.flow_step_word(kind),
+            || {
+                NameText::from(match kind {
+                    FlowStepKind::Statement => STATEMENT,
+                    FlowStepKind::Return => RETURN,
+                    FlowStepKind::ReturnUndefined => RETURN_UNDEFINED,
+                    FlowStepKind::Break => BREAK,
+                    FlowStepKind::BreakLabeled => BREAK_LABELED,
+                    FlowStepKind::Continue => CONTINUE,
+                    FlowStepKind::ContinueLabeled => CONTINUE_LABELED,
+                    FlowStepKind::Throw => THROW,
+                    FlowStepKind::Condition => CONDITION,
+                    FlowStepKind::IterationOf => ITERATION_OF,
+                    FlowStepKind::IterationIn => ITERATION_IN,
+                })
+            },
         )
     }
-}
-
-/// Control-flow vector capacity above which buffers shrink back to `RETAIN_FLOW` (hysteresis).
-const TRIGGER_FLOW: usize = 8_192;
-
-/// Retained control-flow vector capacity after shrinking an oversized graph.
-const RETAIN_FLOW: usize = 512;
-
-/// Clears `vec` and shrinks it back to `RETAIN_FLOW` when oversized past `TRIGGER_FLOW`.
-#[inline]
-fn shrink_flow_vec<T>(vec: &mut Vec<T>) {
-    vec.clear();
-    if vec.capacity() > TRIGGER_FLOW {
-        vec.shrink_to(RETAIN_FLOW);
-    }
-}
-
-/// Empties all vectors in `graph` and shrinks oversized allocations back to soft caps.
-pub(crate) fn clear_flow(graph: &mut FlowGraph) {
-    shrink_flow_vec(&mut graph.blocks);
-    shrink_flow_vec(&mut graph.edges);
-    shrink_flow_vec(&mut graph.steps);
-    shrink_flow_vec(&mut graph.members);
 }
