@@ -1,11 +1,13 @@
 //! Fact-backed predicates and text evaluation using the caller-selected comparator.
-use super::interface::{FactWordsServicePort, FactWordsSessionServicePort};
 use super::types::{
     CachedFactReader, FactKeyColumn, FactPredicate, FactWordTarget, ScanPolicy, SeenMark,
 };
 use crate::screen::concepts::compile::types::{
     FactColumnFilter, FactScalarTest, FactSlot, FlagTarget, PatternSlot, Polarity, ScreenDomain,
     WitnessProgram,
+};
+use crate::screen::concepts::fact_words::interface::{
+    FactWordsServicePort, FactWordsSessionServicePort,
 };
 use crate::screen::concepts::probe::types::{CompiledWordMatcher, LastWordHit, PatternCheck};
 use crate::screen::concepts::witness_run::constants::{
@@ -163,7 +165,7 @@ impl<'a, W: FactWordsServicePort, F> From<(&'a W, F)>
     fn from((owner, file): (&'a W, F)) -> Self {
         Self {
             patterns: owner.patterns(),
-            instruments: owner.instruments(),
+            instruments: FactWordsServicePort::instruments(owner),
             file,
         }
     }
@@ -382,12 +384,12 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                 DirectSlice::Contiguous(slice) => slice.get(idx).copied(),
                 DirectSlice::Translated => Some(keys.at(row)),
             };
-            let Some(pos) = key
-                .and_then(cell_number)
-                .filter(|key| *key < MAX_FACT_BITMASK_KEY)
-            else {
+            let Some(Ok(pos)) = key.map(|value| u32::try_from(u64::from(value))) else {
                 return DomainMemoAnswer::Unconstrained;
             };
+            if pos >= MAX_FACT_BITMASK_KEY {
+                return DomainMemoAnswer::Unconstrained;
+            }
             mask.extend([Position::from(pos)]);
         }
         DomainMemoAnswer::exact(mask)
@@ -422,8 +424,13 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         let mut uncacheable = mode == ScanPolicy::Direct;
         let mut found = false;
         let mut last = None;
+        let mut malformed = false;
         let mut visit = |cell: ScreenWord<'_>| {
             let hit = match cell {
+                ScreenWord::Unknown => {
+                    malformed = true;
+                    return true;
+                }
                 ScreenWord::Known(word) => {
                     if mode == ScanPolicy::Direct {
                         if last == Some(word) {
@@ -455,7 +462,6 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
             found |= hit != PatternMatch::Misses;
             found && (uncacheable || mode != ScanPolicy::Complete)
         };
-        let mut malformed = false;
         let stopped = match self.file.word_column(target.relation, target.column) {
             Facts::Rows(mut cells) => cells.any(visit),
             Facts::Unknown => match self.fact_reader(target.relation) {
@@ -471,9 +477,9 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
                                 row_number(Count::from(idx)).map(|row| cursor.at(row))
                             }
                         };
-                        let Some(raw) = cell.and_then(cell_number) else {
-                            malformed = true;
-                            return true;
+                        let Some(Ok(raw)) = cell.map(|value| u32::try_from(u64::from(value)))
+                        else {
+                            return visit(ScreenWord::Unknown);
                         };
                         visit(ScreenWord::Known(TextId::from(raw)))
                     })
@@ -776,12 +782,4 @@ impl<P: WordPatternsServicePort, I: Instruments, F: ScreenFileServicePort>
         );
         answer
     }
-}
-
-/// Reject a key or word wider than its identifier.
-fn cell_number(cell: CellWord) -> Option<u32> {
-    let Ok(raw) = u32::try_from(u64::from(cell)) else {
-        return None;
-    };
-    Some(raw)
 }

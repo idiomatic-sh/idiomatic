@@ -1,13 +1,13 @@
 //! Requirement extraction, clause atom binding, and per-file contents-pass evaluation service.
 use super::constants::CLAUSE_CAP;
-use super::interface::ClausesServicePort;
-use super::interface::ClausesSessionServicePort;
 use super::types::{
     BindingClausePlan, BoundShapeClause, BoundWordClause, ClauseAnswer, ClauseList, ClauseSpelling,
     ClauseTable, CutStatus, EarlyRetireEligibility, FieldProjectionState, FieldWordKey,
     FileClauseState, FileStamp, RawClause, UnsatisfiableFlag, WordClauseOrigin,
 };
 use crate::screen::concepts::clause_evaluation::interface::ClauseEvaluationServicePort;
+use crate::screen::concepts::clauses::interface::ClausesServicePort;
+use crate::screen::concepts::clauses::interface::ClausesSessionServicePort;
 use crate::screen::concepts::witness_run::constants::BITS_PER_WORD;
 use crate::screen::concepts::witness_run::types::BitHit;
 use crate::screen::interface::ScreenFileServicePort;
@@ -93,7 +93,7 @@ impl<'a, W: ClausesServicePort, F, B> From<(&'a W, F, B)>
 {
     fn from((owner, file, buffers): (&'a W, F, B)) -> Self {
         Self {
-            instruments: owner.instruments(),
+            instruments: ClausesServicePort::instruments(owner),
             file,
             buffers,
         }

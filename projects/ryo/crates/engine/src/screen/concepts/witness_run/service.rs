@@ -5,8 +5,6 @@ use super::constants::{
     BITS_PER_WORD, LITERAL_LIST_END, PREDICATE_HASH_MUL, SCOPE_HASH_MUL, TAG_CACHE_SLOTS,
     UNSUPPORTED_SCOPE,
 };
-use super::interface::WitnessRunServicePort;
-use super::interface::WitnessRunSessionServicePort;
 use super::types::CutBindingOutcome;
 use super::types::LiteralIdSet;
 use super::types::RemainingWords;
@@ -25,6 +23,8 @@ use crate::screen::concepts::fact_words::interface::FactWordsSessionServicePort;
 use crate::screen::concepts::probe::interface::{ProbeServicePort, ProbeSessionServicePort as _};
 use crate::screen::concepts::witness_evaluation::interface::WitnessEvaluationServicePort;
 use crate::screen::concepts::witness_policies::interface::WitnessPoliciesServicePort;
+use crate::screen::concepts::witness_run::interface::WitnessRunServicePort;
+use crate::screen::concepts::witness_run::interface::WitnessRunSessionServicePort;
 use core::ops::{BitAnd, BitOr};
 
 use crate::screen::concepts::fact_words::interface::FactWordsServicePort;
@@ -1334,7 +1334,7 @@ impl<'a, W: WitnessRunServicePort + WitnessPoliciesServicePort, F: ScreenFileSer
     fn from((owner, file, buffers): (&'a W, &'a F, B)) -> Self {
         let words = owner.words();
         Self {
-            instruments: owner.instruments(),
+            instruments: WitnessRunServicePort::instruments(owner),
             guards: owner.guards(),
             evaluator: WitnessEvaluator::with(
                 words,

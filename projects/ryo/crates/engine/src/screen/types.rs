@@ -257,6 +257,8 @@ pub enum RowsKnown {
 /// One word in the file projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ScreenWord<'a> {
+    /// The value cannot be decoded. Keep the file eligible for evaluation.
+    Unknown,
     /// Numbered word eligible for the tagged worker cache.
     Known(TextId),
     /// The cell's text, when its word has no number; tested directly, never kept.
@@ -426,4 +428,13 @@ pub enum LocationColumn {
     Node,
     /// A byte span column.
     Span,
+}
+
+/// Location proofs for a binding, retaining a gap for every uncertified root.
+#[derive(Debug)]
+pub struct RootColumnsIter<'a> {
+    /// Program holding the sorted certificates.
+    pub(super) program: &'a WitnessProgram,
+    /// Remaining roots in emit order.
+    pub(super) roots: Iter<'a, RootIndex>,
 }

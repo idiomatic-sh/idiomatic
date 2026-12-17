@@ -3,18 +3,20 @@ use super::concepts::clause_binding::interface::ClauseBindingServicePort;
 use super::concepts::clauses::interface::ClausesServicePort;
 use super::concepts::clauses::interface::ClausesSessionServicePort as _;
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
-use super::concepts::compile::interface::CompileServicePort;
 use super::concepts::compile::types::{
     CompileTarget, FactAvailability, ScopeTag, TargetOffer, WitnessProgram,
 };
 use super::concepts::cost::interface::CostServicePort;
 use super::concepts::exact::interface::ExactServicePort;
+use super::concepts::exact::types::Proof;
 use super::concepts::roots::interface::RootsServicePort;
 use super::concepts::witness_run::constants::{
     SOFT_CAP_ACTIVE_BINDINGS, SOFT_CAP_DISTINCT_SEEN_WORDS, SOFT_CAP_DISTINCT_UNIQUE,
     SOFT_CAP_FACT_COLUMNS, SOFT_CAP_LITERAL_HEADS, SOFT_CAP_LITERAL_PREVIOUS,
 };
 use super::types::ScreenText;
+use super::types::{LocationColumn, RootColumnsIter};
+use crate::screen::concepts::compile::interface::CompileServicePort;
 use crate::screen::concepts::witness_run::constants::SOFT_CAP_CLAUSE_SCRATCH;
 use core::ops::Index;
 
@@ -46,7 +48,7 @@ use ryo_programs::bind::types::BoundGateReadsView;
 use ryo_programs::bind::types::BoundReadsView;
 
 use crate::screen::interface::ScreenCleanupServicePort;
-use core::fmt::{Debug, Formatter, Result as FmtResult};
+
 use instrumentation::{CountAmount, Instruments, MeasurementCount};
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use ryo_operators::prepare::types::RuleOrdinal;
@@ -91,36 +93,6 @@ where
     instruments: I,
     /// Per-instance salted monotonic scope counter tagging each prepared `Screens` for worker caches.
     next_scope: AtomicU64,
-}
-
-impl<P, D, C, W, Compiler, Certificates, I> Debug
-    for ScreenService<ScreenPolicies<P, D, C, W, Compiler, Certificates, I>>
-where
-    P: CostServicePort,
-    D: ClauseBindingServicePort,
-    C: ClausesServicePort,
-    W: WitnessRunServicePort,
-    Compiler: CompileServicePort<Analysis: ExactServicePort>,
-    Certificates: RootsServicePort,
-    I: Instruments,
-    P: Debug,
-    C: Debug,
-    W: Debug,
-    Compiler: Debug,
-    Certificates: Debug,
-    I: Debug,
-{
-    fn fmt(&self, f: &mut Formatter<'_>) -> FmtResult {
-        f.debug_struct(stringify!(ScreenService))
-            .field(stringify!(price), &self.owner.price)
-            .field(stringify!(clauses), &self.owner.clauses)
-            .field(stringify!(witness_run), &self.owner.witness_run)
-            .field(stringify!(compiler), &self.owner.compiler)
-            .field(stringify!(certificates), &self.owner.certificates)
-            .field(stringify!(instruments), &self.owner.instruments)
-            .field(stringify!(next_scope), &self.owner.next_scope)
-            .finish_non_exhaustive()
-    }
 }
 
 impl<P, D, C, W, Compiler, Certificates, I>
@@ -322,7 +294,8 @@ where
 
         self.owner.price.arrange(&mut program);
 
-        let derived = self.owner.compiler.derive_binding_requirements(
+        let derived = CompileServicePort::derive_binding_requirements(
+            &self.owner.compiler,
             programs,
             requirements,
             bound,
@@ -784,5 +757,39 @@ impl AsRef<[u8]> for ScreenText<'_> {
             Self::Direct(bytes) => bytes,
             Self::Lent(loan) => loan,
         }
+    }
+}
+
+impl<'a> From<(&'a Screens, BindingNumber)> for RootColumnsIter<'a> {
+    fn from((screens, binding): (&'a Screens, BindingNumber)) -> Self {
+        let program = &screens.program;
+        let roots = program
+            .by_binding
+            .get(&binding)
+            .map_or(&[][..], |plan| plan.roots.as_ref());
+        Self {
+            program,
+            roots: roots.iter(),
+        }
+    }
+}
+impl<'a> Iterator for RootColumnsIter<'a> {
+    type Item = Proof<&'a [LocationColumn]>;
+    fn next(&mut self) -> Option<Self::Item> {
+        let root = self.roots.next()?;
+        Some(
+            match self
+                .program
+                .exact
+                .binary_search_by_key(root, |cert| cert.root)
+            {
+                Ok(index) => self
+                    .program
+                    .exact
+                    .get(index)
+                    .map_or(Proof::Unproven, |cert| Proof::Proven(&cert.columns)),
+                Err(_) => Proof::Unproven,
+            },
+        )
     }
 }

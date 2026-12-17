@@ -138,7 +138,9 @@ impl<T: TreeReadServicePort> ScreenFileServicePort for CountingWordFile<T> {
         self.any_word_calls
             .set(self.any_word_calls.get().saturating_add(1_usize));
         Facts::Rows(self.words.iter().map(|&id| {
-            if self.emit_raw_text == Presence::Present {
+            if id == u32::MAX {
+                ScreenWord::Unknown
+            } else if self.emit_raw_text == Presence::Present {
                 let raw = self
                     .texts
                     .get(usize::try_from(id).unwrap_or(0_usize))
@@ -597,4 +599,24 @@ fn word_worker() -> impl FactWordsServicePort {
         crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
         Off,
     )
+}
+
+#[test]
+fn malformed_words_cannot_certify_a_miss() {
+    let worker = word_worker();
+    let program = make_program(8_u64, &["^target$"]);
+    let mut file = collision_fixture();
+    file.words = vec![0, 1];
+    let evaluate = |file: &_| {
+        bound_words(&worker, file).evaluate(
+            &program,
+            FactSlot(0),
+            ColumnNumber::from(1),
+            positive(0),
+            &mut WitnessEvalState::default(),
+        )
+    };
+    assert_eq!(evaluate(&file), NeedMemoAnswer::Empty);
+    file.words.push(u32::MAX);
+    assert_eq!(evaluate(&file), NeedMemoAnswer::MayHold);
 }

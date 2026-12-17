@@ -33,8 +33,8 @@ Setup, impl CrossFileSetup<ComponentKit>+'static, cross_file_workers,Setup:Cross
     };
     ($case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr) => {
         single_dispatch!(@impl $case, $batch, $op, $point, $prepare,
-                (S,O,T), (impl ryo_engine::ScreenServicePort+'static,impl Words<Instruments=Off>,impl TreesServicePort),
-                |kit| crate::screening::bind_screen(crate::workers::bind(kit)), O:Words<Instruments=Off>,T:TreesServicePort,S:ryo_engine::ScreenServicePort);
+                (S,O,T), (impl ryo_engine::screen::interface::ScreenServicePort+'static,impl Words<Instruments=Off>,impl TreesServicePort),
+                |kit| crate::screening::bind_screen(crate::workers::bind(kit)), O:Words<Instruments=Off>,T:TreesServicePort,S:ryo_engine::screen::interface::ScreenServicePort);
     };
     (@impl $case:ident, $batch:path, $op:expr, $point:literal, $prepare:expr, $input:ty, $return:ty, $bind:expr $(,$binder:ident:$port:path)*) => {
         #[doc = concat!("One production dispatch of ", $point, ".")]
@@ -235,6 +235,7 @@ single_dispatch!(
     "engine.cross_file.materialize",
     "ryo_engine::cross_file::concepts::joined::service::materialize_project_table"
 );
+single_dispatch!(BindAtoms, screen::ScreenReplay, "screen.prepare.bind_atoms");
 single_dispatch!(
     BindClauses,
     screen::ScreenReplay,

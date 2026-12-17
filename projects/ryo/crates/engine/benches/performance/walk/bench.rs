@@ -2,30 +2,116 @@
 use crate::corpus;
 use crate::corpus::FixtureFile;
 use crate::fake_store::{Store, TestTable};
+use crate::graph;
 use instrumentation::{Instruments, Off};
-use ryo_engine::{
-    BindingPlace, CarrySource, CarryTable, CrossFileSink, CutFrontier, EnabledRule, EnabledRules,
-    ExecutablePermission, FileBytes, FileLanguage, FileRead, FileRefusal, FileTablesRequest,
-    HostTables, HostValue, ProjectFileRead, ProjectNotes, ProjectTables, RequestPlace, ScanFile,
-    SelectionNumber, WitnessAvailability,
+use ryo_engine::cross_file::concepts::carry_writer::interface::CarryWriterServicePort;
+use ryo_engine::host_tables::interface::HostTablesServicePort;
+use ryo_engine::host_tables::types::HostValue;
+use ryo_engine::project_tables::interface::{
+    FileTablesServicePort, ProjectTablesServicePort as ProjectTables, WitnessServicePort,
 };
-use ryo_language::connection::concepts::vocabulary::types::{
-    FieldNames, ParseConfigurationIdentity, SkippedDirectory, WalkKinds,
+use ryo_engine::project_tables::types::FileTablesRequest;
+use ryo_engine::project_tables::types::ProjectFileRead;
+use ryo_engine::project_tables::types::WitnessAvailability;
+use ryo_engine::scan::concepts::crossing_origins::types::CarrySource;
+use ryo_engine::scan::concepts::crossing_origins::types::CarryTable;
+use ryo_engine::scan::concepts::crossing_origins::types::CutFrontier;
+use ryo_engine::scan::errors::FileRefusal;
+use ryo_engine::scan::interface::CrossFileSinkServicePort;
+use ryo_engine::scan::types::BindingPlace;
+use ryo_engine::scan::types::EnabledRule;
+use ryo_engine::scan::types::EnabledRules;
+use ryo_engine::scan::types::ExecutablePermission;
+use ryo_engine::scan::types::FileBytes;
+use ryo_engine::scan::types::FileLanguage;
+use ryo_engine::scan::types::FileRead;
+use ryo_engine::scan::types::ProjectNotes;
+use ryo_engine::scan::types::RequestPlace;
+use ryo_engine::scan::types::ScanFile;
+use ryo_engine::scan::types::SelectionNumber;
+use ryo_language::AbsenceCause;
+use ryo_language::CellsServicePort;
+use ryo_language::Demand;
+use ryo_language::Expansions;
+use ryo_language::author::types::Bytes;
+use ryo_language::connection::concepts::facts::interface::{
+    CatalogFillServicePort as _, FactsServicePort, FileFactsServicePort,
+    WorkerFactsServicePort as _,
 };
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Expansions, FactSource as _,
-    FileColumns, FileCompleteness, FileNotes, FilePath, FileProject, FileRelation, Fill,
-    FillCompleteness, FillDispatch, FillItem, Fillers, FixedNames, Function, FunctionRow, KindBits,
-    LanguageNaming, LanguageNumber, ManifestName, ManifestText, NameText, NamedFills,
-    NoSyntaxRenderer, NoteRequest, ObservedEntries, ObservedEntryState, OptionalCapability,
-    ParsedFile, ParsedVisitServicePort, PerFileSupport, PrimaryFileRole, ProjectEngine,
-    ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest, ProjectSearchScope, ProjectUse,
-    Recognition, Relation, RenderContext, RenderRequest, Resolved, RootPath, Rows, SourcePath,
-    SourceWords, Symbol, Symbols, SyntaxCompleteness, TableFill, TextBytes, TextCarriage,
-    TokenLink, TokenLinkRow, TreeRead, UnknownName, WalkError, WalkRequest, WalkVocabulary,
-};
-use ryo_operators::{ColumnSet, FileBuffers, HostedNumber};
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
+use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
+use ryo_language::connection::types::Coverage;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::numbered::schema::{CheckedVocabulary, ReaderParts};
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
+use ryo_operators::worker_write::interface::WorkerWriteServicePort;
+use ryo_tree::trees::interface::TreesServicePort;
+
+use ryo_language::FileColumns;
+use ryo_language::Function;
+use ryo_language::FunctionRow;
+use ryo_language::KindBits;
+use ryo_language::NameText;
+use ryo_language::OptionalCapability;
+use ryo_language::Relation;
+use ryo_language::RenderContext;
+use ryo_language::RenderRequest;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::Symbol;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::TextBytes;
+use ryo_language::TextCarriage;
+use ryo_language::TokenLink;
+use ryo_language::TokenLinkRow;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::UnknownName;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::FixedNames;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::ProjectEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::RootPath;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
+use ryo_language::connection::concepts::fillers::interface::FileNotes;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use ryo_language::connection::concepts::fillers::interface::NamedFills;
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::manifest::types::ManifestText;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Resolved;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::FillCompleteness;
+use ryo_language::connection::types::LanguageNaming;
+use ryo_language::connection::types::NoteRequest;
+use ryo_language::connection::types::ProjectUse;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{FactAnswer, Fill};
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::HostedNumber;
 use ryo_relations::cells::types::FileId;
 use ryo_replay::ReplayError;
 use ryo_symbols::intern::interface::InternServicePort as Words;
@@ -46,10 +132,10 @@ pub(crate) const UNDECLARED_SCOPE: ProjectSearchScope = ProjectSearchScope::Unde
 /// Project engine result alias keeping trait signatures concise.
 type ProjRes = Result<Resolved, ProjectError>;
 
-/// Empty `HostTables`, `FileProject`, `ProjectTables`, and `ProjectEngine` double.
+/// Empty `HostTablesServicePort`, `FileProject`, `ProjectTables`, and `ProjectEngine` double.
 #[derive(Clone, Copy, Default)]
 pub(crate) struct EmptyHost;
-impl HostTables for EmptyHost {
+impl HostTablesServicePort for EmptyHost {
     fn shapes(&self) -> &[Shape] {
         &[]
     }
@@ -76,27 +162,36 @@ impl<K: Instruments> ProjectTables<K> for EmptyHost {
     fn reads_in_visit(&self) -> NoteRequest {
         NoteRequest::Unwanted
     }
-    fn witness<W>(
-        &self,
+    type Witness<'a, W>
+        = EmptyHost
+    where
+        Self: 'a,
+        W: TableFill + 'a;
+    type File<'a, O, W>
+        = EmptyHost
+    where
+        Self: 'a,
+        O: FileProject + 'a,
+        W: TableFill + 'a;
+}
+impl<T> From<(&Self, T)> for EmptyHost {
+    fn from((&host, _): (&Self, T)) -> Self {
+        host
+    }
+}
+impl WitnessServicePort for EmptyHost {
+    fn witness(
+        self,
         _: Relation,
         _: SourcePath<'_>,
         _: FileId,
         _: &mut Dictionary,
-        _: &mut W,
-    ) -> WitnessAvailability
-    where
-        W: TableFill,
-    {
+    ) -> WitnessAvailability {
         WitnessAvailability::Unavailable
     }
-    fn file_tables<O, W>(
-        &self,
-        _request: FileTablesRequest<'_, O, W>,
-    ) -> Result<ProjectFileRead, FileRefusal>
-    where
-        O: FileProject,
-        W: TableFill,
-    {
+}
+impl FileTablesServicePort for EmptyHost {
+    fn file_tables(self, _: FileTablesRequest<'_>) -> Result<ProjectFileRead, FileRefusal> {
         Ok(ProjectFileRead::default())
     }
 }
@@ -151,22 +246,16 @@ macro_rules! fill_only_bench_relations {
 /// Per-file state `(file_id, token_links, tree, source)` held during one `ScanWalk` visit.
 pub(crate) struct WalkFile<'f>(FileId, &'f [(u32, u32)], Option<&'f FileColumns>, &'f [u8]);
 /// Function filler for [`ScanWalk`] emitting one [`FunctionRow`] per token in the corpus tree.
-struct FunctionFill<'a, I, D>(&'a I, &'a D);
-impl<I: Instruments, D: Words<Instruments = I>> FillItem for FunctionFill<'_, I, D> {
-    type Instruments = I;
-    type File<'f> = WalkFile<'f>;
-    type Relation = Function;
-    ryo_language::fills! {
-        method FunctionFill, self, kit = self.0;
-        fn fill(
-            file: &mut Self::File<'_>,
-            words: &mut Dictionary,
-            rows: &mut impl Rows<FunctionRow>,
-        ) {
+struct FunctionFill<I, D, C> {
+    instruments: I,
+    dictionaries: D,
+    cells: C,
+}
+ryo_language::fills! {FunctionFill<I,D:Words,C:CellsServicePort> => Function,file<'f>(WalkFile<'f>) |file,words,rows,_kit,owner| {
             let Some(tree) = file.2 else {
                 return;
             };
-            let empty = Symbol::from(u32::from(self.1.intern(words,TextBytes::from(b"".as_slice()))));
+            let empty = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(b"".as_slice()))));
             // Corpus events never embed roots. Tokens follow all nodes.
             let summary=ryo_language::FileSummary::from(tree);
             for pos_idx in usize::from(summary.nodes)..usize::from(summary.elements) {
@@ -176,35 +265,27 @@ impl<I: Instruments, D: Words<Instruments = I>> FillItem for FunctionFill<'_, I,
                 let start = usize::try_from(u32::from(span.start)).unwrap_or(usize::MAX);
                 let end = usize::try_from(u32::from(span.end)).unwrap_or(usize::MAX);
                 let name = file.3.get(start..end).map_or(empty, |slice| {
-                    Symbol::from(u32::from(self.1.intern(words,TextBytes::from(slice))))
+                    Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(slice))))
                 });
                 rows.write(FunctionRow {
-                    id: CellsService.node_id(file.0, pos),
+                    id: owner.cells.node_id(file.0, pos),
                     name,
                     file: file.0,
                     span,
                 });
             }
-        }
-    }
-}
+}}
+
 /// Token-link filler for [`ScanWalk`].
-struct TokenLinkFill<'a, I>(&'a I);
-impl<I: Instruments> FillItem for TokenLinkFill<'_, I> {
-    type Instruments = I;
-    type File<'f> = WalkFile<'f>;
-    type Relation = TokenLink;
-    ryo_language::fills! {
-        method TokenLinkFill, self, kit = self.0;
-        fn fill(
-            file: &mut Self::File<'_>,
-            _words: &mut Dictionary,
-            rows: &mut impl Rows<TokenLinkRow>,
-        ) {
+struct TokenLinkFill<I, C> {
+    instruments: I,
+    cells: C,
+}
+ryo_language::fills! {TokenLinkFill<I,C:CellsServicePort> => TokenLink,file<'f>(WalkFile<'f>) |file,_words,rows,_kit,owner| {
             for &(src, dst) in file.1 {
                 let (source, target) = (
-                    CellsService.node_id(file.0, Position::from(src)),
-                    CellsService.node_id(file.0, Position::from(dst)),
+                    owner.cells.node_id(file.0, Position::from(src)),
+                    owner.cells.node_id(file.0, Position::from(dst)),
                 );
                 let span = ByteSpan {
                     start: Offset::from(src),
@@ -218,9 +299,7 @@ impl<I: Instruments> FillItem for TokenLinkFill<'_, I> {
                     span,
                 });
             }
-        }
-    }
-}
+}}
 
 /// Fills one pooled local fake `token-link` table via `ConnectionService`.
 pub(crate) fn fill_token_links(
@@ -231,11 +310,17 @@ pub(crate) fn fill_token_links(
     dict: &mut Dictionary,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, links, None, &[]);
-    let selected = ScanWalk((), Off, ryo_symbols::factory::new(Off));
-    let mut source = ryo_language::connection::factory::new(&selected, &mut state);
+    let cells = ryo_relations::cells::factory::new(Off);
+    let selected = ScanWalk::from(((), Off, crate::worker::dictionaries(Off), cells.clone()));
+    let facts = ryo_language::connection::concepts::facts::factory::new(
+        ryo_language::connection::concepts::filler_writer::factory::new(cells, Off),
+        Off,
+    );
+    let session = bind_facts(&facts, &selected);
+    let mut source = session.open(&mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([ColumnNumber::from(0)])));
     let mut sink = store.write_filled(shape);
-    let _answer = source.fill(Relation::TokenLink, &demand, dict, &mut sink);
+    write_rows(&mut source, &mut sink, Relation::TokenLink, &demand, dict)?;
     FillWriterServicePort::filled(sink)
         .map(|slot| store.bound(&slot))
         .map_err(|err| ReplayError::new(err.to_string()))
@@ -251,8 +336,14 @@ pub(crate) fn fill_functions(
     dict: &mut Dictionary,
 ) -> Result<TestTable, ReplayError> {
     let mut state = WalkFile(file, &[], tree, source_bytes);
-    let selected = ScanWalk((), Off, ryo_symbols::factory::new(Off));
-    let mut source = ryo_language::connection::factory::new(&selected, &mut state);
+    let cells = ryo_relations::cells::factory::new(Off);
+    let selected = ScanWalk::from(((), Off, crate::worker::dictionaries(Off), cells.clone()));
+    let facts = ryo_language::connection::concepts::facts::factory::new(
+        ryo_language::connection::concepts::filler_writer::factory::new(cells, Off),
+        Off,
+    );
+    let session = bind_facts(&facts, &selected);
+    let mut source = session.open(&mut state);
     let demand = Demand::Columns(ColumnSet(Box::new([
         ColumnNumber::from(0),
         ColumnNumber::from(1),
@@ -260,7 +351,7 @@ pub(crate) fn fill_functions(
         ColumnNumber::from(3),
     ])));
     let mut sink = store.write_filled(shape);
-    let _answer = source.fill(Relation::Function, &demand, dict, &mut sink);
+    write_rows(&mut source, &mut sink, Relation::Function, &demand, dict)?;
     let render_context = RenderContext::from(String::new());
     let _render = source.render(
         RenderRequest {
@@ -275,16 +366,35 @@ pub(crate) fn fill_functions(
 }
 
 /// Corpus-backed [`WalkProviderServicePort`] replaying file trees, `function`, and `token-link` rows.
-#[derive(Clone)]
-pub(crate) struct ScanWalk<I, D, Corpus = Arc<HashMap<u32, FixtureFile>>>(pub Corpus, pub I, pub D);
-impl<I, D: Words<Instruments = I>, Corpus> Fillers for ScanWalk<I, D, Corpus>
+pub(crate) struct ScanWalk<I, D, C, Corpus = Arc<HashMap<u32, FixtureFile>>>(
+    Corpus,
+    FunctionFill<I, D, C>,
+    TokenLinkFill<I, C>,
+);
+impl<I: Instruments, D: Words, C: Clone, Corpus> From<(Corpus, I, D, C)>
+    for ScanWalk<I, D, C, Corpus>
+{
+    fn from((corpus, instruments, dictionaries, cells): (Corpus, I, D, C)) -> Self {
+        Self(
+            corpus,
+            FunctionFill {
+                instruments: instruments.clone(),
+                dictionaries,
+                cells: cells.clone(),
+            },
+            TokenLinkFill { instruments, cells },
+        )
+    }
+}
+impl<I, D: Words<Instruments = I>, C: CellsServicePort + Send + Sync + 'static, Corpus> Fillers
+    for ScanWalk<I, D, C, Corpus>
 where
     I: Instruments,
     Corpus: Send + Sync + 'static,
 {
     type Instruments = I;
-    fn instruments(&self) -> &Self::Instruments {
-        &self.1
+    fn instruments(&self) -> &I {
+        &self.1.instruments
     }
     type File<'f> = WalkFile<'f>;
     type Renderer = NoSyntaxRenderer;
@@ -297,11 +407,10 @@ where
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
         FillDispatch::filled(
-            &FunctionFill(self.instruments(), &self.2),
+            &mut ryo_language::fills!(@bind &self.1,rows),
             file,
             words,
             demand,
-            rows,
         )
     }
     fn token_link(
@@ -312,14 +421,13 @@ where
         rows: &mut impl Rows<TokenLinkRow>,
     ) -> Fill {
         FillDispatch::filled(
-            &TokenLinkFill(self.instruments()),
+            &mut ryo_language::fills!(@bind &self.2,rows),
             file,
             words,
             demand,
-            rows,
         )
     }
-    fn completeness(_: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, _: &Self::File<'_>) -> FileCompleteness {
         FileCompleteness {
             syntax: SyntaxCompleteness::Complete,
             lexical: SyntaxCompleteness::Complete,
@@ -332,16 +440,16 @@ where
             Coverage::Absent(AbsenceCause::NoSuchConstruct)
         }
     }
-    fn fills_are_complete(_: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, _: &Self::File<'_>) -> FillCompleteness {
         FillCompleteness::Complete
     }
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::Absent
     }
     fn spells(&self, kind: KindBits) -> TextCarriage {
@@ -376,8 +484,13 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<I: Instruments, D: Words<Instruments = I>> WalkProviderServicePort for ScanWalk<I, D> {
-    type Scratch = ();
+impl<I: Instruments, C: CellsServicePort + Send + Sync + 'static, D: Words<Instruments = I>>
+    WalkProviderServicePort for ScanWalk<I, D, C>
+{
+    type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     const KIND_COUNT: Count = Count(512_usize);
@@ -413,12 +526,19 @@ impl<I: Instruments, D: Words<Instruments = I>> WalkProviderServicePort for Scan
 impl<
     I: Instruments,
     D: Words<Instruments = I>,
+    C: CellsServicePort + Send + Sync + 'static,
     Tree: TreeRead,
-    V: ParsedVisitServicePort<ScanWalk<I, D>>,
-> WalkUseCase for WalkUseCaseImpl<(&ScanWalk<I, D>, &mut Tree, &mut (), &mut V)>
+    V: ParsedVisitServicePort<ScanWalk<I, D, C>>,
+> WalkUseCase
+    for WalkUseCaseImpl<(
+        &ScanWalk<I, D, C>,
+        &mut Tree,
+        &mut EmptyScratchReader,
+        &mut V,
+    )>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (provider, tree, (), visit) = &mut self.0;
+        let (provider, tree, _, visit) = &mut self.0;
         let Some(rec) = provider.0.get(&u32::from(request.file)) else {
             return Err(WalkError::Unsupported);
         };
@@ -435,25 +555,15 @@ impl<
     }
 }
 
-/// Counting [`CrossFileSink`] recording carried `(blocks, frontiers)` during `ScanReplay`.
+/// Counting [`CrossFileSinkServicePort`] recording carried `(blocks, frontiers)` during `ScanReplay`.
 #[derive(Default)]
 pub(crate) struct CountingSink(pub u64, pub u64);
-impl<K: Instruments> CrossFileSink<Store, K> for CountingSink {
-    fn carry<'t>(
-        &mut self,
-        _: CarrySource<'_>,
-        _: &mut FileBuffers<Store>,
-        _: FileId,
-        tables: impl IntoIterator<Item = CarryTable<'t, TestTable>>,
-    ) -> Result<(), TableError>
+impl<K: Instruments> CrossFileSinkServicePort<Store, K> for CountingSink {
+    type Writer<'a, W>
+        = CountingWriter<'a>
     where
-        TestTable: 't,
-    {
-        self.0 = self
-            .0
-            .saturating_add(u64::try_from(tables.into_iter().count()).unwrap_or(0));
-        Ok(())
-    }
+        Self: 'a,
+        W: WorkerWriteServicePort<Store = Store> + 'a;
     fn frontier(&mut self, _: FileId, _: BindingPlace, _: RequestPlace, _: CutFrontier<'_>) {
         self.1 = self.1.saturating_add(1);
     }
@@ -490,4 +600,118 @@ pub(crate) fn mk_scan_file<'a>(
         executable: Ok(perm),
         root,
     }
+}
+
+/// Count transferred blocks without persisting tables.
+pub(crate) struct CountingWriter<'a>(&'a mut CountingSink);
+impl<'a, W> From<(&'a mut CountingSink, W)> for CountingWriter<'a> {
+    fn from((sink, _): (&'a mut CountingSink, W)) -> Self {
+        Self(sink)
+    }
+}
+impl CarryWriterServicePort<Store> for CountingWriter<'_> {
+    fn carry<'t>(
+        self,
+        _: CarrySource<'_>,
+        _: FileId,
+        tables: impl IntoIterator<Item = CarryTable<'t, TestTable>>,
+    ) -> Result<(), TableError>
+    where
+        TestTable: 't,
+    {
+        self.0.0 = self
+            .0
+            .0
+            .saturating_add(u64::try_from(tables.into_iter().count()).unwrap_or(0));
+        Ok(())
+    }
+}
+/// Bind one corpus provider to the measured file policy.
+fn bind_facts<'a, S, W>(facts: &'a S, worker: &'a W) -> S::Session<'a, W>
+where
+    S: FactsServicePort<Off>,
+    W: Fillers<Instruments = Off>,
+{
+    S::Session::from((facts, worker))
+}
+/// Preserve the requested table shape and verify the fill outcome.
+fn write_rows<F, T>(
+    source: &mut F,
+    sink: &mut T,
+    relation: Relation,
+    demand: &Demand,
+    dict: &mut Dictionary,
+) -> Result<(), ReplayError>
+where
+    F: FileFactsServicePort,
+    T: TableFill,
+{
+    let answer = F::Fill::from((source, sink)).fill(relation, demand, dict);
+    match answer {
+        FactAnswer::Answered(_) => Ok(()),
+        other @ (FactAnswer::Partial(_) | FactAnswer::Refused(_)) => Err(ReplayError::new(
+            format!("incomplete corpus table: {other:?}"),
+        )),
+    }
+}
+/// Share immutable files and the selected encoder with each worker.
+struct ScanWalkFactory<I, D, C>(Arc<HashMap<u32, FixtureFile>>, I, D, C);
+impl<I, D, C> WalkFactoryServicePort for ScanWalkFactory<I, D, C>
+where
+    I: Instruments,
+    D: Words<Instruments = I>,
+    C: CellsServicePort + Clone + Send + Sync + 'static,
+{
+    type Worker = ScanWalk<I, D, C>;
+    fn worker(&self) -> Self::Worker {
+        ScanWalk::from((
+            Arc::clone(&self.0),
+            self.1.clone(),
+            self.2.clone(),
+            self.3.clone(),
+        ))
+    }
+}
+/// Validate a corpus grammar and select the worker-local tree reader.
+pub(crate) fn corpus_numbered<I, D>(
+    map: Arc<HashMap<u32, FixtureFile>>,
+    kit: I,
+    dictionaries: D,
+    trees: impl TreesServicePort,
+) -> Result<impl NumberedServicePort, ReplayError>
+where
+    I: Instruments,
+    D: Words<Instruments = I>,
+{
+    let cells = ryo_relations::cells::factory::new(kit.clone());
+    let table = ryo_language::author::concepts::symbol_table::factory::new(
+        graph::terms(kit.clone()),
+        kit.clone(),
+    );
+    let tokens = ryo_language::author::concepts::token_words::factory::new(table, kit.clone());
+    let writers =
+        ryo_language::connection::concepts::filler_writer::factory::new(cells.clone(), kit.clone());
+    let visits = ryo_language::connection::concepts::parsed_file_visit::factory::new(
+        ryo_language::connection::concepts::facts::factory::new(writers, kit.clone()),
+        kit.clone(),
+    );
+    let checked = CheckedVocabulary::try_from((
+        ScanWalkFactory(map, kit.clone(), dictionaries.clone(), cells),
+        ryo_language::author::factory::new(dictionaries, kit.clone()),
+        &kit,
+    ))
+    .map_err(|error| ReplayError::new(error.to_string()))?;
+    let catalog = graph::relations(kit.clone());
+    let description = ryo_relations::description::factory::new(kit.clone());
+    Ok(ryo_language::walk::concepts::numbered::factory::new(
+        checked,
+        ReaderParts {
+            tokens,
+            trees,
+            visits,
+        },
+        kit,
+        catalog,
+        description,
+    ))
 }

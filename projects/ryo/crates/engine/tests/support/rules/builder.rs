@@ -1,24 +1,57 @@
 //! Contract-only expression, projection, and split cross-file rule builders.
 use crate::program_builder;
 use crate::program_builder::{base, col_glob_any, select_where};
+use crate::workers;
 use instrumentation::Off;
-use ryo_operators::{
-    AliasName, AntijoinArguments, ColumnSet, Comparator, CountMark, ExpressionColumn,
-    ExpressionPair, FrontierPlace, Function, FunctionCall, HostedNumber, InputNumber, LiteralText,
-    LogicalNode, LogicalProgram, OperatorCall, PlanConstant, PlanExpression, PlanInput,
-    PlanInputList, PlanNodeId, Prepare as _, PreparedProgram, ProbeMark, ProjectArguments,
-    RelationInput, RowComparison, RowCondition, RuleOrdinal, SelectArguments, SelectItem,
-    SelectSource, SelectedColumns, SharedItems, SourceAlias, StepNumber, StepScope, SubjectScope,
-};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::ExpressionPair;
+use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::FunctionCall;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::SharedItems;
+use ryo_operators::operator_catalog::types::AntijoinArguments;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::interface::PrepareServicePort as _;
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::HostedNumber;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::SubjectScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit};
 use ryo_plan::lower::interface::LowerServicePort as _;
 use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-    RelationSource, RuleEmit, WorkerRule,
+    BindingNumber, BindingSlice, LogicalInputs, Plan, PlannedRule, WorkerRule,
 };
 use ryo_plan::partition::types::{
     Crossing, CrossingBound, CrossingKey, Cut, KeyBytes, NodeDemand, RuleCut, RuleSlice,
 };
-use ryo_programs::Programs;
+use ryo_programs::load::types::ProgramParts;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::RelationName;
 use ryo_symbols::intern::interface::InternServicePort as _;
@@ -303,6 +336,7 @@ fn split_step_inputs<'p>(
     logical: &mut LogicalProgram<'p>,
     declared_rels: &mut Vec<RelationInput>,
 ) -> Vec<PlanInput<'p>> {
+    let operations = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
     match call {
         OperatorCall::Base(rel_in) => {
             if let Some(cross_idx) = cut
@@ -317,11 +351,7 @@ fn split_step_inputs<'p>(
             } else {
                 if !declared_rels.contains(rel_in) {
                     let rel = &relations[usize::try_from(u32::from(*rel_in)).unwrap_or(0)];
-                    ryo_operators::prepare::service::input(
-                        logical,
-                        PlanInput::Relation(*rel_in),
-                        rel.shape.clone(),
-                    );
+                    operations.input(logical, PlanInput::Relation(*rel_in), rel.shape.clone());
                     declared_rels.push(*rel_in);
                 }
                 vec![PlanInput::Relation(*rel_in)]
@@ -394,10 +424,11 @@ fn prepare_split_rule(
     kind_words: &[CellWord],
     dict: &mut Dictionary,
 ) -> PreparedProgram {
-    let mut logical = ryo_operators::prepare::service::logical_program();
+    let operations = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let mut logical = LogicalProgram::default();
     let mut declared_rels: Vec<RelationInput> = Vec::new();
     for (cross_idx, crossing) in cut.crossing.iter().enumerate() {
-        ryo_operators::prepare::service::input(
+        operations.input(
             &mut logical,
             PlanInput::Frontier(FrontierPlace {
                 rule: planned.rule,
@@ -428,7 +459,7 @@ fn prepare_split_rule(
             .get(step_idx)
             .copied()
             .unwrap_or(StepScope::CrossFile);
-        let _id = ryo_operators::prepare::service::node(
+        let _id = operations.node(
             &mut logical,
             LogicalNode {
                 call,
@@ -438,7 +469,7 @@ fn prepare_split_rule(
         );
     }
     if let RuleEmit::Written(em) = &planned.emit {
-        ryo_operators::prepare::service::emit(
+        operations.emit(
             &mut logical,
             RuleOrdinal::from(0_u32),
             PlanNodeId::from(u32::try_from(usize::from(em.step)).unwrap_or(u32::MAX)),
@@ -456,7 +487,7 @@ pub(crate) fn build_mixed_programs(
     rules: &[PlannedRule],
     kind_names: &[&str],
 ) -> Programs {
-    let dict_service = ryo_symbols::factory::new(Off);
+    let dict_service = workers::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(&b""[..]));
     let kind_words = program_builder::intern_kind_words(&mut dict, kind_names);
@@ -491,13 +522,11 @@ pub(crate) fn build_mixed_programs(
                     slice: BindingSlice::Ordinary,
                     given: Vec::new(),
                 }];
-                let prep = lower.logical(&plan, &worker, |logical, _step_nodes| {
-                    prepare
-                        .prepare(logical, &kind_words, &mut dict)
-                        .unwrap_or_else(|err| {
-                            panic!("prepare rule {:?} failed: {err}", planned.rule)
-                        })
-                });
+                let logical = lower.logical(&plan, &worker);
+                let inputs = LogicalInputs::from(&logical);
+                let prep = prepare
+                    .prepare(&lower.program(&inputs), &kind_words, &mut dict)
+                    .unwrap_or_else(|err| panic!("prepare rule {:?} failed: {err}", planned.rule));
                 (scope, prep)
             }
         };
@@ -509,7 +538,12 @@ pub(crate) fn build_mixed_programs(
         ));
     }
     let frozen = dict_service.freeze(dict);
-    ryo_programs::programs(frozen, absent, vec![plan], entries)
+    Programs::from(ProgramParts {
+        symbols: frozen,
+        absent,
+        catalogs: vec![plan],
+        rules: entries,
+    })
 }
 
 /// Builds a file-local program joining `SyntaxTree.text` against hosted relation 0 column `entry`.

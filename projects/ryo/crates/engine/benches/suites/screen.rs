@@ -1,47 +1,71 @@
-//! Replay and synthetic growth workloads for [`ryo_engine::ScreenServicePort`].
+//! Replay and synthetic growth workloads for [`ryo_engine::screen::interface::ScreenServicePort`].
 use crate::corpus::{Branch, FixtureFile};
 use crate::fake_store::{Store, TestReader as FakeReader, TestTable};
 use crate::{corpus, programs, screening, walk};
 use divan::Bencher;
 use instrumentation::{Instruments, Off};
-use rustc_hash::FxHashMap;
-use ryo_engine::screen::concepts::clauses::types::ClauseBinding;
-use ryo_engine::screen::concepts::compile::types::{
-    DOMAIN_EMPTY, ExactProjectionSpec, NEED_EMPTY, RootIndex,
+
+use ryo_engine::screen::concepts::exact::types::Proof;
+use ryo_engine::screen::concepts::probe::interface::{
+    ProbeServicePort, ProbeSessionServicePort as _,
 };
-use ryo_engine::screen::concepts::exact::types::{
-    ColumnProvenance, DomainColumnAlignment, FactKeyColumn, Proof, SourceColumnInfo,
-};
-use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_engine::{
-    Completeness, DomainDemand, ExactServicePort, Facts, LocationColumn, Occupancy, ParseRecovery,
-    PositionWords, ProbeServicePort as _, ProjectionCoverage, ProvedNodes as _, RowsKnown,
-    ScreenFile, ScreenPlan as _, ScreenRequirements, ScreenResults as _, ScreenScratch,
-    ScreenServicePort, ScreenTarget, ScreenWord, Verdict, WitnessProgram, WordMatch, WordScan,
-};
-use ryo_language::{ByteSlice, SourcePath};
-use ryo_operators::{
-    BoundSource, FrontierPlace, InputNumber, OperatorName, PlanNodeId, PreparedProgram,
-    RuleOrdinal, TreeForm,
-};
+use ryo_engine::screen::interface::{ScreenCleanupServicePort as _, ScreenSessionServicePort as _};
+use ryo_engine::screen::types::Completeness;
+use ryo_engine::screen::types::DomainDemand;
+use ryo_engine::screen::types::Facts;
+use ryo_engine::screen::types::LocatedNodesIter;
+use ryo_engine::screen::types::LocationColumn;
+use ryo_engine::screen::types::Occupancy;
+use ryo_engine::screen::types::ParseRecovery;
+use ryo_engine::screen::types::PositionWords;
+use ryo_engine::screen::types::ScreenText;
+use ryo_engine::screen::types::{RootColumnsIter, ScreenDemand, ScreenPlan, ScreenResults};
+
+use ryo_programs::load::types::ProgramSymbolsView;
+
+use ryo_engine::screen::interface::ScreenFileServicePort;
+use ryo_engine::screen::interface::ScreenServicePort;
+use ryo_engine::screen::types::ProjectionCoverage;
+use ryo_engine::screen::types::RowsKnown;
+use ryo_engine::screen::types::ScreenRequirements;
+use ryo_engine::screen::types::ScreenScratch;
+use ryo_engine::screen::types::ScreenTarget;
+use ryo_engine::screen::types::ScreenWord;
+use ryo_engine::screen::types::Verdict;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+
+use ryo_operators::prepare::types::FrontierPlace;
+
+use ryo_operators::prepare::types::RuleOrdinal;
+
 use ryo_plan::lower::types::{BindingNumber, BindingSlice, WorkerRule};
 use ryo_programs::bind::interface::BindServicePort as _;
-use ryo_programs::{BindLanguage, BindRequest, BoundPrograms, Programs, TreeNeed};
-use ryo_relations::catalog::types::{
-    Expansions, FactForm, FilledKey, Relation, RowScope, TreeCoverage, TreeReading,
-};
+use ryo_programs::bind::types::BindLanguage;
+use ryo_programs::bind::types::BindRequest;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::bind::types::TreeNeed;
+use ryo_programs::load::types::Programs;
+use ryo_relations::catalog::types::Relation;
 use ryo_relations::cells::types::FileId;
 use ryo_replay::{
     Capture, Counterexample, OperationId, OracleChecks, Preparation, ReplayCase, ReplayError,
 };
 use ryo_symbols::intern::interface::InternServicePort as Words;
 use ryo_symbols::intern::types::Dictionary;
+use ryo_symbols::lookup::interface::LookupServicePort as _;
+use ryo_symbols::lookup::types::TextCount;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::{ColumnNumber, Shape};
-use ryo_table::table::types::{CellKind, CellWord, ColumnName, Count, Position, RowNumber};
-use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::CellWord;
+use ryo_table::table::types::Count;
+use ryo_table::table::types::Position;
+use ryo_table::table::types::RowNumber;
+
+use ryo_engine::screen::types::Screens;
 use ryo_table::tables::interface::TablesServicePort as _;
 use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort as _;
@@ -69,7 +93,7 @@ struct PreparedFile<R>(
     BenchTable,
     BenchTable,
 );
-/// Borrowed [`ScreenFile`] view `(file, store, dict, empty_table)`.
+/// Borrowed [`ScreenFileServicePort`] view `(file, store, dict, empty_table)`.
 struct CorpusScreenFile<'a, O, R>(
     &'a PreparedFile<R>,
     &'a BenchStore,
@@ -78,7 +102,7 @@ struct CorpusScreenFile<'a, O, R>(
     &'a O,
 );
 
-impl<R: TreeReadServicePort, O: Words<Instruments = Off>> ScreenFile
+impl<R: TreeReadServicePort, O: Words<Instruments = Off>> ScreenFileServicePort
     for CorpusScreenFile<'_, O, R>
 {
     type Reader<'r>
@@ -138,33 +162,35 @@ impl<R: TreeReadServicePort, O: Words<Instruments = Off>> ScreenFile
         };
         Facts::Rows(self.1.read(table))
     }
-    fn any_word(
+    fn word_column(
         &self,
         relation: Relation,
         column: ColumnNumber,
-        mut test: impl FnMut(ScreenWord<'_>) -> WordMatch,
-    ) -> WordScan {
-        if relation != Relation::Function {
-            return WordScan::NoneMatched;
+    ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
+        let reader = match self.facts(relation) {
+            Facts::Unknown => return Facts::Unknown,
+            Facts::Rows(reader) => reader,
+        };
+        let rows = usize::from(reader.rows());
+        if usize::try_from(u32::from(column)).unwrap_or(usize::MAX) >= usize::from(reader.width())
+            || reader.kind(column) != CellKind::Symbol
+        {
+            return Facts::Unknown;
         }
-        let reader = self.1.read(&self.0.5);
-        let cursor = reader.column(column);
-        for row_idx in 0_usize..usize::from(reader.rows()) {
-            let row = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-            if let Ok(word_id) = u32::try_from(u64::from(cursor.at(row)))
-                && test(ScreenWord::Known(TextId::from(word_id))) == WordMatch::Matches
-            {
-                return WordScan::Matched;
-            }
-        }
-        WordScan::NoneMatched
+        let cursor = reader.into_column(column);
+        Facts::Rows((0..rows).map(move |idx| {
+            let Ok(index) = u32::try_from(idx) else {
+                return ScreenWord::Unknown;
+            };
+            let row = RowNumber::from(index);
+            let Ok(raw) = u32::try_from(u64::from(cursor.at(row))) else {
+                return ScreenWord::Unknown;
+            };
+            ScreenWord::Known(TextId::from(raw))
+        }))
     }
-    fn test_text(
-        &self,
-        word: TextId,
-        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
-    ) -> WordMatch {
-        test(self.4.text(self.2, word))
+    fn word_text(&self, word: TextId) -> ScreenText<'_> {
+        ScreenText::Direct(self.4.text(self.2, word).into())
     }
     fn field_words(&self) -> &[CellWord] {
         &[]
@@ -271,150 +297,6 @@ pub(crate) struct ScreenPrepared<S, O: Words<Instruments = Off>, R>(
     O,
 );
 
-/// Check fixture expectations on a separate instance outside the measured screen pass.
-fn verify_exact_analysis(
-    exact: &impl ExactServicePort,
-    programs: &Programs,
-    bound: &BoundPrograms,
-) -> Result<(), ReplayError> {
-    let binding = BindingNumber(Count::from(0_usize));
-    let plan = ryo_programs::bound_plan(bound);
-    let node = ryo_programs::bound_emit(bound, binding).node;
-    let function = Relation::Function;
-    let form = exact.fact_form(function);
-    if exact.scope_of(function) != RowScope::File
-        || !matches!(
-            form,
-            FactForm::Filled {
-                key: FilledKey::Unique(_),
-                ..
-            }
-        )
-        || exact.key_column_for(function, form) != FactKeyColumn::Indexed(ColumnNumber::from(0_u32))
-        || exact.covers_own_tree(Relation::SyntaxTree, Expansions::Excluded)
-            != TreeCoverage::OwnTree
-        || exact.tree_reading(Relation::SyntaxTree) != TreeReading::Nodes
-        || exact.operator_name(ryo_operators::prepare::service::call(plan, node))
-            != OperatorName::Project
-    {
-        return Err(ReplayError::new(
-            "screen fixture relation metadata mismatch",
-        ));
-    }
-    let admitted = [ClauseBinding {
-        rule: RuleOrdinal::from(0_u32),
-        binding,
-    }];
-    let requirements = ScreenRequirements::for_programs(programs);
-    let derived = exact.derive_binding_requirements(
-        programs,
-        &requirements,
-        bound,
-        &admitted,
-        ScreenTarget::Unclaimed,
-    );
-    if derived.entries.len() != 1
-        || derived.entries.first().map(|entry| entry.binding) != Some(binding)
-        || usize::from(derived.insertions) != 1
-    {
-        return Err(ReplayError::new(
-            "screen fixture must derive one fresh binding",
-        ));
-    }
-    let source = BoundSource::Catalog {
-        relation: function,
-        slot: Count::from(0_usize),
-    };
-    let name = ColumnNumber::from(1_u32);
-    let input = InputNumber::from(0_usize);
-    let offers = FxHashMap::default();
-    if exact.find_source_column(plan, &source, &ColumnName::from("name".to_owned()))
-        != Proof::Proven(SourceColumnInfo {
-            column: name,
-            kind: CellKind::Symbol,
-        })
-        || exact.input_column_kind(plan, &source, name) != Proof::Proven(CellKind::Symbol)
-        || exact.trace_column_provenance(plan, node, input, name, &offers)
-            != (ColumnProvenance::FactColumn {
-                relation: function,
-                column: name,
-            })
-        || exact.domain_column_alignment(
-            plan,
-            node,
-            input,
-            name,
-            ColumnNumber::from(0_u32),
-            &offers,
-        ) != DomainColumnAlignment::Different
-    {
-        return Err(ReplayError::new("function.name must trace to the catalog"));
-    }
-    verify_projections(exact, plan, node)
-}
-
-/// Apply the fixture projection to a tree row with the same location ordinals as a function.
-fn verify_projections(
-    exact: &impl ExactServicePort,
-    plan: &PreparedProgram,
-    node: PlanNodeId,
-) -> Result<(), ReplayError> {
-    let program = WitnessProgram::empty();
-    let tree = BoundSource::Tree {
-        relation: Relation::SyntaxTree,
-        slot: Count::from(0_usize),
-        form: TreeForm::Elements,
-        columns: [0_u32, 1, 3, 4].map(ColumnNumber::from).into(),
-    };
-    let Proof::Proven(row) = exact.source_exact_row(&tree, DOMAIN_EMPTY, &program) else {
-        return Err(ReplayError::new("tree input must have exact provenance"));
-    };
-    let projection = ExactProjectionSpec {
-        node,
-        kept_input: InputNumber::from(0_usize),
-        parent_row: &row,
-        out_domain: DOMAIN_EMPTY,
-        guard: NEED_EMPTY,
-        extra_facts: Box::new([]),
-        require_node_id: Presence::Present,
-    };
-    let expected = [
-        LocationColumn::Node,
-        LocationColumn::File,
-        LocationColumn::Span,
-    ];
-    for result in [
-        exact.propagate_exact_row(plan, node, DOMAIN_EMPTY, &[&row]),
-        exact.project_exact_from_input(plan, projection),
-        exact.project_exact_same_node(
-            plan,
-            node,
-            [&row, &row],
-            DOMAIN_EMPTY,
-            NEED_EMPTY,
-            Box::new([]),
-        ),
-    ] {
-        let Proof::Proven(projected) = result else {
-            return Err(ReplayError::new("function projection lost node identity"));
-        };
-        let Proof::Proven(certificate) =
-            exact.build_certificate(&program, RootIndex(0_usize), &projected)
-        else {
-            return Err(ReplayError::new(
-                "location projection must produce a certificate",
-            ));
-        };
-        if certificate.columns.as_ref() != expected
-            || certificate.nodes != DOMAIN_EMPTY
-            || !certificate.facts.is_empty()
-        {
-            return Err(ReplayError::new("screen fixture certificate mismatch"));
-        }
-    }
-    Ok(())
-}
-
 /// Shared setup helper creating `Programs`, `BoundPrograms`, store, dictionary, and files.
 fn build_screen_state<O, T, S>(
     present: &str,
@@ -428,7 +310,7 @@ where
 {
     let (screen, unmeasured, trees) = kit;
     let programs = programs::build_engine_programs(present);
-    let mut dict = unmeasured.seeded(ryo_programs::symbols(&programs));
+    let mut dict = unmeasured.seeded(ProgramSymbolsView::from(&programs).0);
     let linked = screening::bench_linked_language();
     let workers = [0_u32, 1].map(|ord| WorkerRule {
         rule: RuleOrdinal::from(ord),
@@ -466,7 +348,7 @@ where
             )
         })
         .collect::<Result<Vec<_>, _>>()?;
-    verify_exact_analysis(&screening::build_exact_service(Off), &programs, &bound)?;
+    screening::verify_exact_analysis(&screening::build_exact_service(Off), &programs, &bound)?;
 
     Ok(ScreenPrepared(
         screen,
@@ -504,21 +386,20 @@ fn verify_screen_views() -> Result<(), ReplayError> {
         LocationColumn::File,
         LocationColumn::Span,
     ];
-    if screens.requirement_programs() != Count::from(2_usize)
-        || screens.certified_roots() != Count::from(2_usize)
+    if ScreenPlan::from(&screens).requirement_programs != Count::from(2_usize)
+        || ScreenPlan::from(&screens).certified_roots != Count::from(2_usize)
         || bindings.iter().any(|&binding| {
-            screens.tree_needs(binding) != [TreeNeed::Words]
-                || !screens
-                    .root_columns(binding)
+            ScreenDemand::from((&screens, binding)).tree_needs != [TreeNeed::Words]
+                || !RootColumnsIter::from((&screens, binding))
                     .eq([Proof::Proven(columns.as_slice())])
         })
     {
         return Err(ReplayError::new(format!(
             "unexpected function plans {:?} {:?} {:?} {:?}",
-            screens.requirement_programs(),
-            screens.certified_roots(),
-            bindings.map(|binding| screens.tree_needs(binding)),
-            bindings.map(|binding| screens.root_columns(binding).collect::<Vec<_>>())
+            ScreenPlan::from(&screens).requirement_programs,
+            ScreenPlan::from(&screens).certified_roots,
+            bindings.map(|binding| ScreenDemand::from((&screens, binding)).tree_needs),
+            bindings.map(|binding| RootColumnsIter::from((&screens, binding)).collect::<Vec<_>>())
         )));
     }
     let file = state
@@ -531,13 +412,12 @@ fn verify_screen_views() -> Result<(), ReplayError> {
     let mut guarded = [Verdict::Skip, Verdict::ExactCandidate];
     let unknown = BindingNumber(Count::from(2_usize));
     let mut probe_scratch = ScreenScratch::default();
-    let survivors = ryo_engine::factory::new(Off).probe().resolve(
-        &screens,
-        &[bindings[0], unknown],
+    let survivors = probe_session(
+        &ryo_engine::screen::concepts::probe::factory::new(Off),
         &view,
         &mut probe_scratch,
-        &mut guarded,
-    );
+    )
+    .resolve(&screens, &[bindings[0], unknown], &mut guarded);
     if survivors != Count::from(1_usize) || guarded != [Verdict::Skip, Verdict::Run] {
         return Err(ReplayError::new(
             "row guards changed a skip or lost an unknown binding",
@@ -545,34 +425,33 @@ fn verify_screen_views() -> Result<(), ReplayError> {
     }
     let mut scratch = ScreenScratch::default();
     let mut verdicts = [Verdict::Run; 2];
-    state
-        .0
-        .contents(&screens, &bindings, &view, &mut scratch, &mut verdicts);
-    state
-        .0
-        .checks(&screens, &bindings, &view, &mut scratch, &mut verdicts);
+    {
+        let mut pass = session(&state.0, &view, &mut scratch);
+        pass.contents(&screens, &bindings, &mut verdicts);
+        pass.checks(&screens, &bindings, &mut verdicts);
+    }
     if verdicts != [Verdict::ExactCandidate; 2]
-        || scratch.distinct_pairs() != Count::from(2_usize)
-        || scratch.literal_positions() != Count::from(0_usize)
+        || ScreenResults::from(&scratch).distinct_pairs != Count::from(2_usize)
+        || ScreenResults::from(&scratch).literal_positions != Count::from(0_usize)
     {
         return Err(ReplayError::new(format!(
             "unexpected witness pass {:?} {:?} {:?}",
             verdicts,
-            scratch.distinct_pairs(),
-            scratch.literal_positions()
+            ScreenResults::from(&scratch).distinct_pairs,
+            ScreenResults::from(&scratch).literal_positions
         )));
     }
     for (binding, positions) in bindings.into_iter().zip([&[2_u32, 3, 4][..], &[2_u32][..]]) {
-        let mut locations = scratch.located(&screens, binding);
+        let mut locations = LocatedNodesIter::from((&scratch, &screens, binding));
         let first = locations
             .next()
             .ok_or_else(|| ReplayError::new("missing certified location"))?;
         if locations.next().is_some()
             || first.columns != columns
-            || first.nodes.occupancy() != Occupancy::Occupied
+            || Occupancy::from(&first.nodes) != Occupancy::Occupied
             || !first
                 .nodes
-                .iter()
+                .into_iter()
                 .eq(positions.iter().copied().map(Position::from))
         {
             return Err(ReplayError::new(format!(
@@ -580,7 +459,42 @@ fn verify_screen_views() -> Result<(), ReplayError> {
             )));
         }
     }
+    verify_cleanup(
+        &state.0,
+        &mut scratch,
+        state.7.count(state.7.base(&state.4)),
+        &screens,
+        &bindings,
+    )
+}
+/// Releasing a file must invalidate all its located nodes.
+fn verify_cleanup(
+    screen: &impl ScreenServicePort,
+    scratch: &mut ScreenScratch,
+    base_count: TextCount,
+    screens: &Screens,
+    bindings: &[BindingNumber],
+) -> Result<(), ReplayError> {
+    finish_file(screen, scratch, base_count);
+    if bindings.iter().any(|&binding| {
+        LocatedNodesIter::from((&*scratch, screens, binding))
+            .next()
+            .is_some()
+    }) {
+        return Err(ReplayError::new(
+            "screening retained the preceding file's witness state",
+        ));
+    }
     Ok(())
+}
+/// Release state before the worker receives another file.
+fn finish_file<S>(screen: &S, scratch: &mut ScreenScratch, base_count: TextCount)
+where
+    S: ScreenServicePort,
+{
+    let mut cleanup = S::Cleanup::from((screen, scratch));
+    cleanup.clear_ephemeral_words(base_count);
+    cleanup.end_file_and_shrink();
 }
 
 /// Executes `prepare_screens` plus per-file `contents` and `checks`, optionally inside `bencher`.
@@ -612,6 +526,7 @@ where
     );
     let mut scratch = ScreenScratch::default();
     let retain = bencher.is_none();
+    let base_count = state.7.count(state.7.base(&state.4));
     let mut pass_once = || {
         let mut decisions = Vec::new();
         let mut obs = [
@@ -619,17 +534,17 @@ where
             0,
             0,
             0,
-            u64::try_from(screens.asked_first().len()).unwrap_or(u64::MAX),
+            u64::try_from(ScreenPlan::from(&screens).asked_first.len()).unwrap_or(u64::MAX),
         ];
         for file in &state.6 {
             let mut verdicts = [Verdict::Run; 2];
             let view = CorpusScreenFile(file, &state.3, &state.4, &state.5, &state.7);
-            state
-                .0
-                .contents(&screens, &bindings, &view, &mut scratch, &mut verdicts);
-            state
-                .0
-                .checks(&screens, &bindings, &view, &mut scratch, &mut verdicts);
+            {
+                let mut pass = session(&state.0, &view, &mut scratch);
+                pass.contents(&screens, &bindings, &mut verdicts);
+                pass.checks(&screens, &bindings, &mut verdicts);
+            }
+            finish_file(&state.0, &mut scratch, base_count);
             obs[0] = obs[0].saturating_add(1);
             if retain {
                 decisions.push(verdicts);
@@ -647,7 +562,7 @@ where
             obs,
             decisions,
             if retain {
-                screens.asked_first().to_vec()
+                ScreenPlan::from(&screens).asked_first.to_vec()
             } else {
                 Vec::new()
             },
@@ -782,4 +697,25 @@ where
         prepared: build_screen_state(&word, &[file], kit)?,
         expected: ScreenObserved(counts, vec![verdicts], vec![Relation::Function]),
     })
+}
+
+/// Borrow the selected guard for this fixture.
+fn probe_session<'a, S, F>(
+    owner: &'a S,
+    file: &'a F,
+    buffers: &'a mut ScreenScratch,
+) -> S::Session<'a, F>
+where
+    S: ProbeServicePort,
+    F: ScreenFileServicePort,
+{
+    S::Session::from((owner, file, buffers))
+}
+/// Bind the fixture without changing worker selection.
+fn session<'a, S, F>(owner: &'a S, file: &'a F, buffers: &'a mut ScreenScratch) -> S::Session<'a, F>
+where
+    S: ScreenServicePort,
+    F: ScreenFileServicePort,
+{
+    S::Session::from((owner, file, buffers))
 }

@@ -1,36 +1,68 @@
 //! engine's programs workload.
 use crate::{corpus, screening};
+use crate::{prepare, worker};
 use instrumentation::Off;
-use ryo_operators::prepare::service as op_prep;
-use ryo_operators::{
-    AliasName, ColumnSet, Comparator, CompareService, CountMark, ExpressionColumn, FrontierPlace,
-    Function, FunctionCall, FunctionItems, InputNumber, KernelsService, LiteralText, LogicalNode,
-    OperatorCall, OperatorCatalogService, OperatorItems, PlanConstant, PlanExpression, PlanInput,
-    PlanInputList, PlanNodeId, Prepare as _, PrepareService, ProbeMark, ProjectArguments,
-    RelationInput, RowComparison, RowCondition, RuleOrdinal, SelectArguments, SelectItem,
-    SelectSource, SelectedColumns, SharedExpression, SharedItems, SourceAlias, StepNumber,
-    StepScope, SubjectScope,
-};
+use ryo_operators::compare::types::AliasName;
+use ryo_operators::compare::types::Comparator;
+use ryo_operators::compare::types::ExpressionColumn;
+use ryo_operators::compare::types::Function;
+use ryo_operators::compare::types::FunctionCall;
+use ryo_operators::compare::types::LiteralText;
+use ryo_operators::compare::types::PlanConstant;
+use ryo_operators::compare::types::PlanExpression;
+use ryo_operators::compare::types::RowComparison;
+use ryo_operators::compare::types::SharedExpression;
+use ryo_operators::compare::types::SourceAlias;
+use ryo_operators::operands::types::CountMark;
+use ryo_operators::operands::types::ProbeMark;
+use ryo_operators::operands::types::RowCondition;
+use ryo_operators::operands::types::SelectItem;
+use ryo_operators::operands::types::SelectSource;
+use ryo_operators::operands::types::SelectedColumns;
+use ryo_operators::operands::types::SharedItems;
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::operator_catalog::types::SelectArguments;
+use ryo_operators::prepare::concepts::logical_program::interface::LogicalProgramServicePort as _;
+use ryo_operators::prepare::interface::PrepareServicePort;
+use ryo_operators::prepare::types::ColumnSet;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::LogicalNode;
+use ryo_operators::prepare::types::LogicalProgram;
+use ryo_operators::prepare::types::PlanInput;
+use ryo_operators::prepare::types::PlanInputList;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::StepScope;
+use ryo_operators::prepare::types::SubjectScope;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_operators::steps::types::RelationInput;
+use ryo_operators::steps::types::StepNumber;
+use ryo_plan::expansion::types::{EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit};
 use ryo_plan::lower::interface::LowerServicePort;
 use ryo_plan::lower::types::{
-    BindingNumber, BindingSlice, EmitSubject, Plan, PlanEmit, PlanRelation, PlannedRule,
-    RelationSource, RuleEmit, WorkerRule,
+    BindingNumber, BindingSlice, LogicalInputs, Plan, PlannedRule, WorkerRule,
 };
 use ryo_plan::partition::types::{Crossing, CrossingBound, Cut, RuleCut, RuleSlice};
-use ryo_programs::{
-    Admission, AdmittedRule, HostFiles, HostSlicing, InventoryNeed, LayoutUse, LoadEntry,
-    ProgramBase, Programs, RuleCoverage,
-};
+use ryo_programs::load::errors::RuleRefusal;
+use ryo_programs::load::types::Admission;
+use ryo_programs::load::types::AdmittedRule;
+use ryo_programs::load::types::HostFiles;
+use ryo_programs::load::types::HostSlicing;
+use ryo_programs::load::types::InventoryNeed;
+use ryo_programs::load::types::LayoutUse;
+use ryo_programs::load::types::LoadEntry;
+use ryo_programs::load::types::ProgramBase;
+use ryo_programs::load::types::ProgramParts;
+use ryo_programs::load::types::Programs;
+use ryo_programs::load::types::RuleCoverage;
 use ryo_relations::catalog::types::Relation;
 use ryo_relations::description::types::RelationName;
-use ryo_symbols::intern::interface::InternServicePort;
+use ryo_symbols::intern::interface::InternServicePort as _;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{FrozenDictionary, TextBytes};
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::{ColumnName, Count};
-
-/// Concrete operator prepare service alias used by program construction.
-type BenchPrepare<O> = PrepareService<KernelsService<CompareService<Off>, Off, O>, Off, O>;
 
 /// Builds a column expression with optional source alias.
 fn col_expr(name: &str, alias: Option<&str>) -> PlanExpression {
@@ -129,7 +161,7 @@ fn split_join_call() -> OperatorCall {
 
 /// Builds the prepared [`LoadEntry`] for split Rule 2 over `token-link` frontier + `workspace-member`.
 fn build_split_entry(
-    prepare: &BenchPrepare<impl InternServicePort<Instruments = Off>>,
+    prepare: &impl PrepareServicePort,
     dict: &mut Dictionary,
     base_l: &OperatorCall,
     base_w: &OperatorCall,
@@ -144,18 +176,19 @@ fn build_split_entry(
         relation: Relation::WorkspaceMember,
         slot: Count::from(0),
     };
-    let (front_arr, ws_arr, mut log) = ([front_in], [ws_in], op_prep::logical_program());
-    op_prep::input(
+    let logical = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
+    let (front_arr, ws_arr, mut log) = ([front_in], [ws_in], LogicalProgram::default());
+    logical.input(
         &mut log,
         front_in,
         corpus::relation_shape(Relation::TokenLink),
     );
-    op_prep::input(
+    logical.input(
         &mut log,
         ws_in,
         corpus::relation_shape(Relation::WorkspaceMember),
     );
-    let _n0 = op_prep::node(
+    let _n0 = logical.node(
         &mut log,
         LogicalNode {
             call: base_l,
@@ -163,7 +196,7 @@ fn build_split_entry(
             scope: StepScope::PerFile,
         },
     );
-    let n1 = op_prep::node(
+    let n1 = logical.node(
         &mut log,
         LogicalNode {
             call: base_w,
@@ -172,7 +205,7 @@ fn build_split_entry(
         },
     );
     let join_in = [front_in, PlanInput::Node(n1)];
-    let n2 = op_prep::node(
+    let n2 = logical.node(
         &mut log,
         LogicalNode {
             call: join_call,
@@ -180,7 +213,7 @@ fn build_split_entry(
             scope: StepScope::CrossFile,
         },
     );
-    op_prep::emit(&mut log, RuleOrdinal::from(2), n2, ColumnNumber::from(1));
+    logical.emit(&mut log, RuleOrdinal::from(2), n2, ColumnNumber::from(1));
     let ws_name = RelationName::from("workspace-member".to_owned());
     let cov = RuleCoverage {
         emit: StepScope::CrossFile,
@@ -207,7 +240,7 @@ fn build_split_entry(
 
 /// Builds split Rule 2 `(PlannedRule, LoadEntry)`.
 fn build_split_rule(
-    prepare: &BenchPrepare<impl InternServicePort<Instruments = Off>>,
+    prepare: &impl PrepareServicePort,
     dict: &mut Dictionary,
 ) -> (PlannedRule, LoadEntry) {
     let (base_l, base_w, join_call) = (
@@ -253,7 +286,7 @@ fn build_split_rule(
 /// Lowers and admits one file-local rule from `plan`.
 fn admit_local_rule(
     lower: &impl LowerServicePort,
-    prepare: &BenchPrepare<impl InternServicePort<Instruments = Off>>,
+    prepare: &impl PrepareServicePort,
     plan: &Plan,
     dict: &mut Dictionary,
     ord: u32,
@@ -273,15 +306,15 @@ fn admit_local_rule(
         negative_file: Box::new([]),
         negative_project: Box::new([]),
     };
-    let prepared = lower
-        .logical(plan, &[worker], |logical, _| {
-            prepare.prepare(logical, &[], dict)
-        })
-        .unwrap_or_default();
+    let logical = lower.logical(plan, &[worker]);
+    let inputs = LogicalInputs::from(&logical);
+    let prepared = prepare
+        .prepare(&lower.program(&inputs), &[], dict)
+        .map_err(RuleRefusal::Operator);
     LoadEntry {
         rule: RuleOrdinal::from(ord),
-        result: Ok(AdmittedRule {
-            plan: prepared,
+        result: prepared.map(|compiled| AdmittedRule {
+            plan: compiled,
             bases: Box::from([ProgramBase {
                 name: rel_name,
                 input: RelationInput::from(0),
@@ -314,20 +347,9 @@ pub(crate) fn build_folded_programs(present_word: &str) -> Programs {
 
 /// Bind the local projection, filtered projection and split join together.
 fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Programs {
-    let (lower, prepare) = (
-        screening::build_lower(),
-        PrepareService::new(
-            KernelsService::new(
-                &OperatorCatalogService::new(OperatorItems::all(), Off),
-                CompareService::new(FunctionItems::all(), Off),
-                ryo_symbols::factory::new(Off),
-                Off,
-            ),
-            ryo_symbols::factory::new(Off),
-            Off,
-        ),
-    );
-    let dict_service = ryo_symbols::factory::new(Off);
+    let lower = screening::build_lower();
+    let prepare = prepare::preparation(worker::dictionaries(Off), Off);
+    let dict_service = worker::dictionaries(Off);
     let mut dict = dict_service.layer(&FrozenDictionary::default());
     let absent = dict_service.reserve(&mut dict, TextBytes::from(b"".as_slice()));
     let (split_rule, split_entry) = build_split_rule(&prepare, &mut dict);
@@ -380,5 +402,10 @@ fn programs_with_filter(present_word: &str, filter_name: PlanExpression) -> Prog
         admit_local_rule(&lower, &prepare, &plan, &mut dict, 1, "function"),
         split_entry,
     ];
-    ryo_programs::programs(dict_service.freeze(dict), absent, vec![plan], entries)
+    Programs::from(ProgramParts {
+        symbols: dict_service.freeze(dict),
+        absent,
+        catalogs: vec![plan],
+        rules: entries,
+    })
 }

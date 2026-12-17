@@ -1,32 +1,38 @@
-//! `ScreenFile` double backed by a real `TreeReadServicePort` and pooled local fake tables, plus `ScreenServicePort` factory.
+//! `ScreenFileServicePort` double backed by a real `TreeReadServicePort` and pooled local fake tables, plus `ScreenServicePort` factory.
 use crate::fake_store::{CrossingCounter, NoCount, Store, TestTable};
-use crate::subject::screen::types::{CostInputs, ExactInputs};
-use crate::subject::selection::interface::SelectionServicePort as _;
-use crate::subject::selection::types::WitnessRunInputs;
-use crate::subject::{
+use crate::graph;
+use crate::subject::screen;
+use crate::subject::screen::concepts::{
+    clause_binding, clauses, compact, compile, cost, exact, fact_words, probe, roots, witness_run,
+    word_patterns,
+};
+use crate::subject::screen::interface::{ScreenFileServicePort, ScreenServicePort};
+use crate::subject::screen::types::ScreenScratch;
+use crate::subject::screen::types::ScreenText;
+use crate::subject::screen::types::{
     Availability, Completeness, DomainDemand, Facts, Numbering, Offered, ParseRecovery,
-    PositionWords, Presence, ProjectionCoverage, RelationOffer, RowsKnown, ScreenFile,
-    ScreenLanguage, ScreenParts, ScreenServicePort, ScreenWord, WordMatch, WordScan,
+    PositionWords, ProjectionCoverage, RelationOffer, RowsKnown, ScreenLanguage, ScreenWord,
 };
+use crate::workers;
 use instrumentation::{Instruments, Off};
-use ryo_language::{ByteSlice, IdentifierTest, LanguageNumber, SourcePath, SourceWords, WordForm};
-use ryo_operators::{
-    CompareService, FrontierPlace, FunctionItems, OperatorCatalogService, OperatorItems,
-};
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_operators::prepare::types::FrontierPlace;
 use ryo_plan::lower::types::BindingNumber;
 use ryo_relations::catalog::types::{Expansions, Relation};
-use ryo_relations::{CatalogService, DescriptionService};
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::intern::types::Dictionary;
 use ryo_symbols::lookup::types::{TextBytes, TextId, TextLookup};
 use ryo_table::column_read::interface::ColumnReadServicePort as _;
 use ryo_table::fill_writer::interface::FillWriterServicePort;
-use ryo_table::row_lookup::types::IndexSpare;
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::schema::{ColumnNumber, Shape};
 use ryo_table::table::types::{CellKind, CellWord, Count, NameText, Offset, RowCount, RowNumber};
-use ryo_table::table_columns::interface::TableColumnsServicePort as _;
+
 use ryo_table::table_fill::interface::TableFillServicePort;
 use ryo_table::table_write::interface::TableWriteServicePort as _;
 use ryo_table::tables::interface::TablesServicePort as _;
@@ -34,6 +40,7 @@ use ryo_table::tables::types::WorkerShare;
 use ryo_table::worker_tables::interface::WorkerTablesServicePort;
 use ryo_tree::tree_events::interface::TreeEventsServicePort as _;
 use ryo_tree::tree_read::interface::TreeReadServicePort;
+use ryo_tree::tree_read::types::Presence;
 use ryo_tree::tree_read::types::{FieldCode, FileColumns, KindBits, KindsPresent};
 use ryo_tree::trees::interface::TreesServicePort as _;
 use std::borrow::Cow;
@@ -68,7 +75,7 @@ pub(crate) fn screen_service<I>(instruments: I) -> impl ScreenServicePort
 where
     I: Instruments,
 {
-    screen_with(instruments.clone(), ryo_symbols::factory::new(instruments))
+    screen_with(instruments.clone(), workers::dictionaries(instruments))
 }
 /// Screen with the selected dictionary worker.
 pub(crate) fn screen_with<I, D>(instruments: I, dictionaries: D) -> impl ScreenServicePort
@@ -76,31 +83,29 @@ where
     D: InternServicePort<Instruments = I>,
     I: Instruments + Clone,
 {
-    crate::subject::factory::new(ScreenParts {
-        dictionaries,
-        price: crate::subject::factory::new(CostInputs {
-            compactor: crate::subject::factory::new(instruments.clone()).compact(),
-            price: Count::from,
-            instruments: instruments.clone(),
-        })
-        .cost(),
-        clauses: crate::subject::factory::new(instruments.clone()).clauses(),
-        witness_run: crate::subject::factory::new(WitnessRunInputs {
-            guards: crate::subject::factory::new(instruments.clone()).probe(),
-            instruments: instruments.clone(),
-        })
-        .witness_run(),
-        compare: CompareService::new(FunctionItems::all(), Off),
-        exact: crate::subject::factory::new(ExactInputs {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-            instruments: instruments.clone(),
-        })
-        .exact(),
-        description: DescriptionService,
-        instruments,
-    })
-    .screen()
+    let kit = instruments;
+    let exact = exact::factory::new(graph::relations(Off), graph::operators(Off), kit.clone());
+    screen::factory::new(
+        cost::factory::new(compact::factory::new(kit.clone()), Count::from, kit.clone()),
+        clause_binding::factory::new(dictionaries, kit.clone()),
+        clauses::factory::new(kit.clone()),
+        witness_run::factory::new(
+            probe::factory::new(kit.clone()),
+            fact_words::factory::new(
+                word_patterns::factory::new(graph::compare(Off), kit.clone()),
+                kit.clone(),
+            ),
+            kit.clone(),
+        ),
+        compile::factory::new(
+            word_patterns::factory::new(graph::compare(Off), kit.clone()),
+            exact,
+            ryo_relations::description::factory::new(Off),
+            kit.clone(),
+        ),
+        roots::factory::new(kit.clone()),
+        kit,
+    )
 }
 
 /// Returns the 4 standard demo grammar kind names as `NameText`.
@@ -156,11 +161,7 @@ pub(crate) fn build_tree(
     source_len: u32,
     tokens: &[(u16, Option<u16>, u32, u32)],
 ) -> impl TreeReadServicePort + use<> {
-    let mut tree = ryo_tree::factory::new(
-        Off,
-        TableServicePort::row_lookup(ryo_table::factory::new(Off, IndexSpare::default())),
-    )
-    .empty();
+    let mut tree = crate::fake_store::trees(Off).empty();
     {
         let writer = tree.writer(Count::from(4_usize));
         writer.enter_node(
@@ -183,7 +184,7 @@ pub(crate) fn build_tree(
     tree
 }
 
-/// Real `ScreenFile` double backed by `TreeReadServicePort`, `Dictionary`, and pooled local fake tables.
+/// Real `ScreenFileServicePort` double backed by `TreeReadServicePort`, `Dictionary`, and pooled local fake tables.
 pub(crate) struct FakeScreenFile<D, T, C = NoCount>
 where
     C: CrossingCounter,
@@ -293,7 +294,7 @@ where
     }
 }
 
-impl<D: InternServicePort<Instruments = Off>, T: TreeReadServicePort, C> ScreenFile
+impl<D: InternServicePort<Instruments = Off>, T: TreeReadServicePort, C> ScreenFileServicePort
     for FakeScreenFile<D, T, C>
 where
     C: CrossingCounter,
@@ -345,42 +346,36 @@ where
             Facts::Unknown
         }
     }
-    fn any_word(
+    fn word_column(
         &self,
         relation: Relation,
         column: ColumnNumber,
-        mut test: impl FnMut(ScreenWord<'_>) -> WordMatch,
-    ) -> WordScan {
-        let Some(table) = self.tables.get(&relation) else {
-            return if self.rows_known(relation) == RowsKnown::NoRows {
-                WordScan::NoneMatched
-            } else {
-                WordScan::Unknown
-            };
+    ) -> Facts<impl Iterator<Item = ScreenWord<'_>>> {
+        let reader = match self.facts(relation) {
+            Facts::Unknown => return Facts::Unknown,
+            Facts::Rows(reader) => reader,
         };
-        let reader = self.store.read(table);
-        let col_idx = usize::try_from(u32::from(column)).unwrap_or(usize::MAX);
-        if col_idx >= usize::from(reader.width()) || reader.kind(column) != CellKind::Symbol {
-            return WordScan::Unknown;
+        let rows = usize::from(reader.rows());
+        if usize::try_from(u32::from(column)).unwrap_or(usize::MAX) >= usize::from(reader.width())
+            || reader.kind(column) != CellKind::Symbol
+        {
+            return Facts::Unknown;
         }
-        let cursor = reader.column(column);
-        for row_idx in 0_usize..usize::from(reader.rows()) {
-            let row = RowNumber::from(u32::try_from(row_idx).unwrap_or(u32::MAX));
-            if let Ok(word_u32) = u32::try_from(u64::from(cursor.at(row)))
-                && test(ScreenWord::Known(TextId::from(word_u32))) == WordMatch::Matches
-            {
-                return WordScan::Matched;
-            }
-        }
-        WordScan::NoneMatched
+        let cursor = reader.into_column(column);
+        Facts::Rows((0..rows).map(move |idx| {
+            let Ok(index) = u32::try_from(idx) else {
+                return ScreenWord::Unknown;
+            };
+            let row = RowNumber::from(index);
+            let Ok(raw) = u32::try_from(u64::from(cursor.at(row))) else {
+                return ScreenWord::Unknown;
+            };
+            ScreenWord::Known(TextId::from(raw))
+        }))
     }
-    fn test_text(
-        &self,
-        word: TextId,
-        test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch,
-    ) -> WordMatch {
+    fn word_text(&self, word: TextId) -> ScreenText<'_> {
         self.text_probes.set(self.text_probes.get() + 1_usize);
-        test(self.dictionaries.text(&self.dict, word))
+        ScreenText::Direct(self.dictionaries.text(&self.dict, word).into())
     }
     fn field_words(&self) -> &[CellWord] {
         self.field_words.as_ref()
@@ -399,7 +394,7 @@ pub(crate) fn project_words(
     source: &[u8],
     tokens: &[(u16, Option<u16>, u32, u32)],
 ) -> Vec<TextId> {
-    let dictionaries = ryo_symbols::factory::new(Off);
+    let dictionaries = workers::dictionaries(Off);
     let mut out = Vec::with_capacity(tokens.len() + 1_usize);
     out.push(dictionaries.intern(dict, TextBytes::from(&b""[..])));
     for &(_, _, start, end) in tokens {
@@ -409,4 +404,17 @@ pub(crate) fn project_words(
         out.push(dictionaries.intern(dict, TextBytes::from(slice)));
     }
     out
+}
+
+/// Open a file on the selected worker and the caller's reusable state.
+pub(crate) fn session<'a, S, F>(
+    owner: &'a S,
+    file: &'a F,
+    buffers: &'a mut ScreenScratch,
+) -> S::Session<'a, F>
+where
+    S: ScreenServicePort,
+    F: ScreenFileServicePort,
+{
+    S::Session::from((owner, file, buffers))
 }

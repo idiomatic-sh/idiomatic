@@ -25,14 +25,39 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 mod builder;
 
-/// Bind table operations for the fixture at its construction site.
+/// Allocate one spare for this worker's row lookup.
 pub(crate) fn table(kit: impl Instruments) -> impl TableServicePort {
-    ryo_table::factory::new(kit, IndexSpare::default())
+    let keys = ryo_table::row_key::factory::new(kit.clone());
+    let lookup = ryo_table::row_lookup::factory::new(kit.clone(), IndexSpare::default());
+    ryo_table::factory::new(kit, keys, lookup)
 }
 
-/// Construct a worker with the same recorder for storage and indexing.
-pub(crate) fn trees(kit: impl Instruments) -> impl TreesServicePort {
-    ryo_tree::factory::new(kit.clone(), table(kit).row_lookup())
+/// Select the same grammar, text and posting services for every replay in this suite.
+pub(crate) fn trees<I>(kit: I) -> impl TreesServicePort
+where
+    I: Instruments,
+{
+    let indexes = table(kit.clone()).row_lookup();
+    let lookup = ryo_tree::tree_lookup::factory::new(
+        kit.clone(),
+        indexes,
+        ryo_tree::numbering::factory::new(kit.clone()),
+        ryo_tree::tree_text::factory::new(kit.clone()),
+    );
+    let cursor = kit.clone();
+    ryo_tree::factory::new(
+        kit.clone(),
+        lookup.clone(),
+        move || {
+            ryo_tree::tree_read::factory::new(
+                kit.clone(),
+                ryo_tree::numbering::factory::new(kit.clone()),
+                lookup.clone(),
+                ryo_tree::tree_write::factory::new(kit.clone()),
+            )
+        },
+        move || ryo_tree::locate::factory::new(cursor.clone()),
+    )
 }
 
 /// Boundary counter hook observed by [`FakeStore`] readers and writers.
@@ -651,6 +676,19 @@ impl<'t, C> TestReader<'t, C>
 where
     C: CrossingCounter,
 {
+    /// Retain the table borrow in an owned cursor for an escaping row iterator.
+    pub(crate) fn into_column(self, column: ColumnNumber) -> TestCursor<'t, C> {
+        let col_idx = slot_index(u32::from(column));
+        if matches!(self.source, Source::Local(_, true)) {
+            self.counter.on_raw_column();
+        }
+        self.maybe_cache(col_idx, 4_usize);
+        TestCursor {
+            reader: self,
+            col_idx,
+        }
+    }
+
     /// Opens a reader over a local table in raw or bound mode.
     pub(crate) fn local(table: &'t LocalTable<C>, raw: bool) -> Self {
         Self {
@@ -879,15 +917,7 @@ where
         Self: 'c;
 
     fn column(&self, column: ColumnNumber) -> Self::Cursor<'_> {
-        let col_idx = slot_index(u32::from(column));
-        if matches!(self.source, Source::Local(_, true)) {
-            self.counter.on_raw_column();
-        }
-        self.maybe_cache(col_idx, 4_usize);
-        TestCursor {
-            reader: *self,
-            col_idx,
-        }
+        self.into_column(column)
     }
 }
 

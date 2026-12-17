@@ -1,9 +1,14 @@
 //! engine's corpus workload.
+use crate::graph;
 use core::fmt::Display;
 use core::str::{FromStr, Split};
-use ryo_language::{FieldCode, KindBits, NameText, Offset, TreeRead};
-use ryo_relations::CatalogService;
-use ryo_relations::catalog::interface::Catalog as _;
+use instrumentation::Off;
+use ryo_language::FieldCode;
+use ryo_language::KindBits;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_relations::catalog::interface::CatalogServicePort as _;
 use ryo_relations::catalog::types::Relation;
 use ryo_replay::{Capture, Counterexample, OperationId, OracleChecks, ReplayError};
 use ryo_table::table::schema::Shape;
@@ -188,12 +193,13 @@ pub(crate) fn write_file_tree(writer: &mut impl TreeRead, events: &[TreeEvent]) 
 
 /// Builds the catalog [`Shape`] of a built-in relation.
 pub(crate) fn relation_shape(rel: Relation) -> Shape {
-    let cols: Vec<_> = CatalogService
+    let catalog = graph::relations(Off);
+    let cols: Vec<_> = catalog
         .columns(rel)
         .iter()
         .map(|&col| ShapeColumn {
-            name: ColumnName::from(<&str>::from(CatalogService.column_name(col)).to_owned()),
-            kind: CatalogService.kind(col),
+            name: ColumnName::from(<&str>::from(catalog.column_name(col)).to_owned()),
+            kind: catalog.kind(col),
         })
         .collect();
     Shape::from(cols)

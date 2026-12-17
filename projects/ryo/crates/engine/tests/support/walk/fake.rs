@@ -1,32 +1,93 @@
 //! Local `WalkProviderServicePort`, `Fillers`, `LanguageConnection`, and `FileProject` doubles.
 use crate::screen_fixture::DEMO_IDENTIFIERS;
+use crate::subject::source_read::interface::SourceReadServicePort as CrossFileSource;
+use crate::subject::source_read::types::ProjectSource;
+use crate::{fake_store, graph, workers};
 use instrumentation::Instruments;
-use ryo_engine::{CrossFileSource, ProjectSource};
-use ryo_language::walk::interface::{WalkProviderServicePort, WalkUseCase};
-use ryo_language::{
-    AbsenceCause, Bytes, Cells as _, CellsService, Coverage, Demand, Dictionary, EntryObservation,
-    Expansions, FieldNames, FileColumns, FileCompleteness, FileNotes, FilePath, FileProject,
-    FileRelation, Fill, FillCompleteness, FillDispatch, Fillers, FixedNames, Function, FunctionRow,
-    IdentifierTest as _, KindBits, LanguageBuild, LanguageConnection, LanguageRegistration,
-    ManifestName, Missing, NameText, NamedFills, NoSyntaxRenderer, NumberedWalk, ObservedEntries,
-    ObservedEntryState, Offset, OptionalCapability, OrdinaryRegistration,
-    ParseConfigurationIdentity, ParsedFile, ParsedVisitServicePort, PerFileSupport, Position,
-    PrimaryFileRole, ProjectEngine, ProjectEntries, ProjectError, ProjectFileRows, ProjectRequest,
-    ProjectSearchScope, ProjectUse, Recognition, RegistrationServicePort, Relation, ReportText,
-    Resolved, Rows, SkippedDirectory, SourcePath, SourceWords, Symbol, SymbolTableService, Symbols,
-    SyntaxCompleteness, TableFill, TextBytes, TextCarriage, TreeRead, UnknownName, WalkError,
-    WalkFactoryServicePort, WalkKinds, WalkRequest, WalkVocabulary,
-};
-use ryo_relations::DescriptionService;
+use ryo_language::AbsenceCause;
+use ryo_language::CellsServicePort;
+use ryo_language::Demand;
+use ryo_language::Dictionary;
+use ryo_language::Expansions;
+use ryo_language::FileColumns;
+use ryo_language::Function;
+use ryo_language::FunctionRow;
+use ryo_language::KindBits;
+use ryo_language::Missing;
+use ryo_language::NameText;
+use ryo_language::Offset;
+use ryo_language::OptionalCapability;
+use ryo_language::Position;
+use ryo_language::Relation;
+use ryo_language::ReportText;
+use ryo_language::RowsServicePort as Rows;
+use ryo_language::Symbol;
+use ryo_language::TableFillServicePort as TableFill;
+use ryo_language::TextBytes;
+use ryo_language::TextCarriage;
+use ryo_language::TreeReadServicePort as TreeRead;
+use ryo_language::UnknownName;
+use ryo_language::author::concepts::symbol_table::types::Symbols;
+use ryo_language::author::types::Bytes;
+use ryo_language::author::types::EntryObservation;
+use ryo_language::author::types::FilePath;
+use ryo_language::author::types::FixedNames;
+use ryo_language::author::types::ManifestName;
+use ryo_language::author::types::ObservedEntries;
+use ryo_language::author::types::ObservedEntryState;
+use ryo_language::author::types::PrimaryFileRole;
+use ryo_language::author::types::ProjectEntries;
+use ryo_language::author::types::ProjectSearchScope;
+use ryo_language::author::types::SourcePath;
+use ryo_language::author::types::SyntaxCompleteness;
+use ryo_language::connection::concepts::file_project::interface::FileProjectServicePort as FileProject;
+use ryo_language::connection::concepts::fill_dispatch::interface::FillDispatchServicePort as FillDispatch;
+use ryo_language::connection::concepts::fillers::interface::FileNotes;
+use ryo_language::connection::concepts::fillers::interface::FillersServicePort as Fillers;
+use ryo_language::connection::concepts::fillers::interface::NamedFills;
+use ryo_language::connection::concepts::fillers::types::NoSyntaxRenderer;
+use ryo_language::connection::concepts::manifest::types::PerFileSupport;
+use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Resolved;
+use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
+use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
+use ryo_language::connection::concepts::project_rows::types::ProjectFileRows;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as _;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::FieldNames;
+use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
+use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
+use ryo_language::connection::concepts::vocabulary::types::WalkKinds;
+use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
+use ryo_language::connection::errors::ProjectError;
+use ryo_language::connection::errors::WalkError;
+use ryo_language::connection::interface::ConnectionServicePort as _;
+use ryo_language::connection::types::Coverage;
+use ryo_language::connection::types::FileCompleteness;
+use ryo_language::connection::types::FileRelation;
+use ryo_language::connection::types::Fill;
+use ryo_language::connection::types::FillCompleteness;
+use ryo_language::connection::types::LanguageBuild;
+use ryo_language::connection::types::LanguageConnection;
+use ryo_language::connection::types::ProjectUse;
+use ryo_language::connection::types::Recognition;
+use ryo_language::connection::types::WalkRequest;
+use ryo_language::project::concepts::linked::interface::LinkedServicePort as ProjectEngine;
+use ryo_language::walk::concepts::numbered::interface::NumberedServicePort;
+use ryo_language::walk::concepts::numbered::schema::{CheckedVocabulary, ReaderParts};
+use ryo_language::walk::concepts::walk_factory::interface::WalkFactoryServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
+use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::walk::concepts::walk_provider::types::EmptyScratchReader;
+
 use ryo_relations::catalog::types::Provenance;
 use ryo_relations::cells::types::FileId;
-use ryo_relations::description::interface::Description as _;
+use ryo_relations::description::interface::DescriptionServicePort;
 use ryo_relations::description::types::LanguageName;
 use ryo_symbols::intern::interface::InternServicePort as Words;
-use ryo_table::row_lookup::types::IndexSpare;
-use ryo_table::table::interface::TableServicePort;
 use ryo_table::table::types::{ByteSpan, Count};
 use ryo_tree::tree_read::types::FieldCode;
+use ryo_tree::trees::interface::TreesServicePort;
 use std::path::Path;
 
 /// Grammar kind for the file root.
@@ -39,17 +100,29 @@ pub(crate) const KIND_CALL: u16 = 3;
 pub(crate) const FIELD_NAME: u16 = 1;
 
 /// Local language walk double supporting complete, syntax-recovered, partial, duplicate, and faulted files.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct DemoWalk<I, D>(I, D);
+pub(crate) struct DemoWalk<I, D, C, A>(DemoFunctionItem<I, D, C>, A);
 
 /// Creates a demo walk for each scan worker with the shared instrument type.
-pub(crate) struct DemoWalkFactory<I, D>(pub(crate) I, pub(crate) D);
+pub(crate) struct DemoWalkFactory<I, D, C, A>(I, D, C, A);
 
-impl<I: Instruments, D: Words> WalkFactoryServicePort for DemoWalkFactory<I, D> {
-    type Worker = DemoWalk<I, D>;
+impl<
+    I: Instruments,
+    C: CellsServicePort + Clone + Send + Sync + 'static,
+    A: DescriptionServicePort + Clone + Send + Sync + 'static,
+    D: Words,
+> WalkFactoryServicePort for DemoWalkFactory<I, D, C, A>
+{
+    type Worker = DemoWalk<I, D, C, A>;
 
     fn worker(&self) -> Self::Worker {
-        DemoWalk(self.0.clone(), self.1.clone())
+        DemoWalk(
+            DemoFunctionItem {
+                instruments: self.0.clone(),
+                dictionaries: self.1.clone(),
+                cells: self.2.clone(),
+            },
+            self.3.clone(),
+        )
     }
 }
 
@@ -62,17 +135,18 @@ pub(crate) struct DemoFileState<'f> {
 }
 
 /// Filler writing `FunctionRow`s from `KIND_FUNC` tokens, plus scenario overrides by path.
-struct DemoFunctionItem<'a, I, D> {
-    dictionaries: &'a D,
-    instruments: &'a I,
+struct DemoFunctionItem<I, D, C> {
+    cells: C,
+    dictionaries: D,
+    instruments: I,
 }
 
 ryo_language::fills! {
-    DemoFunctionItem<'_, I,D:Words> => Function, file<'f>(<DemoWalk<I,D> as Fillers>::File<'f>) |file, words, rows, _kit, owner| {
+    DemoFunctionItem<I,D:Words,C:CellsServicePort> => Function, file<'f>(DemoFileState<'f>) |file, words, rows, _kit, owner| {
         if file.path == "src/fault_span.ext" {
             let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(&b"bad_span"[..]))));
             rows.write(FunctionRow {
-                id: CellsService.node_id(file.file, Position::from(1_u32)),
+                id: owner.cells.node_id(file.file, Position::from(1_u32)),
                 name: sym,
                 file: file.file,
                 span: ByteSpan { start: Offset::from(0_u32), end: Offset::from(9_999_u32) },
@@ -82,7 +156,7 @@ ryo_language::fills! {
         if file.path == "src/fault_file.ext" {
             let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(&b"bad_file"[..]))));
             rows.write(FunctionRow {
-                id: CellsService.node_id(file.file, Position::from(1_u32)),
+                id: owner.cells.node_id(file.file, Position::from(1_u32)),
                 name: sym,
                 file: FileId::from(999_u32),
                 span: ryo_language::Element::from((file.tree,Position::from(1_u32))).span,
@@ -91,7 +165,7 @@ ryo_language::fills! {
         }
         if file.path == "src/dup_funcs.ext" {
             let pos = Position::from(1_u32);
-            let (id, span) = (CellsService.node_id(file.file, pos), ryo_language::Element::from((file.tree,pos)).span);
+            let (id, span) = (owner.cells.node_id(file.file, pos), ryo_language::Element::from((file.tree,pos)).span);
             for label in [&b"first_fn"[..], &b"second_fn"[..]] {
                 let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(label))));
                 rows.write(FunctionRow { id, name: sym, file: file.file, span });
@@ -110,7 +184,7 @@ ryo_language::fills! {
                 let text = file.source.get(start..end).unwrap_or(&[]);
                 let sym = Symbol::from(u32::from(owner.dictionaries.intern(words,TextBytes::from(text))));
                 rows.write(FunctionRow {
-                    id: CellsService.node_id(file.file, at),
+                    id: owner.cells.node_id(file.file, at),
                     name: sym,
                     file: file.file,
                     span,
@@ -135,14 +209,20 @@ macro_rules! all_but_demo {
     };
 }
 
-impl<I: Instruments, D: Words> Fillers for DemoWalk<I, D> {
+impl<
+    I: Instruments,
+    C: CellsServicePort + Clone + Send + Sync + 'static,
+    A: DescriptionServicePort + Clone + Send + Sync + 'static,
+    D: Words,
+> Fillers for DemoWalk<I, D, C, A>
+{
     type Instruments = I;
     fn instruments(&self) -> &Self::Instruments {
-        &self.0
+        &self.0.instruments
     }
     type File<'f> = DemoFileState<'f>;
     type Renderer = NoSyntaxRenderer;
-    ryo_language::each_relation!(all_but_demo);
+    ryo_relations::each_relation!(all_but_demo);
 
     fn function(
         &self,
@@ -152,18 +232,14 @@ impl<I: Instruments, D: Words> Fillers for DemoWalk<I, D> {
         rows: &mut impl Rows<FunctionRow>,
     ) -> Fill {
         FillDispatch::filled(
-            &DemoFunctionItem {
-                dictionaries: &self.1,
-                instruments: &self.0,
-            },
+            &mut ryo_language::fills!(@bind &self.0,rows),
             file,
             words,
             demand,
-            rows,
         )
     }
 
-    fn completeness(file: &Self::File<'_>) -> FileCompleteness {
+    fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
         let syntax = if file.path == "src/syntax_err.ext" {
             SyntaxCompleteness::Incomplete
         } else {
@@ -176,16 +252,14 @@ impl<I: Instruments, D: Words> Fillers for DemoWalk<I, D> {
     }
 
     fn coverage(&self, relation: Relation) -> Coverage {
-        if relation == Relation::Function
-            || DescriptionService.provenance_of(relation) == Provenance::Engine
-        {
+        if relation == Relation::Function || self.1.provenance_of(relation) == Provenance::Engine {
             Coverage::Answers
         } else {
             Coverage::Absent(AbsenceCause::NoSuchConstruct)
         }
     }
 
-    fn fills_are_complete(file: &Self::File<'_>) -> FillCompleteness {
+    fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
         if file.path == "src/partial_fill.ext" {
             FillCompleteness::Incomplete
         } else {
@@ -193,14 +267,14 @@ impl<I: Instruments, D: Words> Fillers for DemoWalk<I, D> {
         }
     }
 
-    fn named<Sink>() -> NamedFills<Self, Sink>
+    fn named<Sink>(&self) -> NamedFills<Self, Sink>
     where
         Sink: TableFill + ?Sized,
     {
         NamedFills::Unsupported
     }
 
-    fn notes() -> FileNotes<Self> {
+    fn notes(&self) -> FileNotes<Self> {
         FileNotes::FromFile(|_, out| {
             *out = Bytes::from(b"demo-notes".to_vec());
         })
@@ -240,8 +314,17 @@ impl<T> From<T> for WalkUseCaseImpl<T> {
     }
 }
 
-impl<I: Instruments, D: Words> WalkProviderServicePort for DemoWalk<I, D> {
-    type Scratch = ();
+impl<
+    I: Instruments,
+    C: CellsServicePort + Clone + Send + Sync + 'static,
+    A: DescriptionServicePort + Clone + Send + Sync + 'static,
+    D: Words,
+> WalkProviderServicePort for DemoWalk<I, D, C, A>
+{
+    type Scratch = EmptyScratchReader;
+    fn parser_scratch(&self) -> Self::Scratch {
+        EmptyScratchReader
+    }
     type UseCase<'a, Tree: TreeRead, V: ParsedVisitServicePort<Self> + 'a> =
         WalkUseCaseImpl<(&'a Self, &'a mut Tree, &'a mut Self::Scratch, &'a mut V)>;
     const KIND_COUNT: Count = Count(4_usize);
@@ -278,11 +361,23 @@ impl<I: Instruments, D: Words> WalkProviderServicePort for DemoWalk<I, D> {
     }
 }
 
-impl<I: Instruments, D: Words, Tree: TreeRead, V: ParsedVisitServicePort<DemoWalk<I, D>>>
-    WalkUseCase for WalkUseCaseImpl<(&DemoWalk<I, D>, &mut Tree, &mut (), &mut V)>
+impl<
+    I: Instruments,
+    C: CellsServicePort + Clone + Send + Sync + 'static,
+    A: DescriptionServicePort + Clone + Send + Sync + 'static,
+    D: Words,
+    Tree: TreeRead,
+    V: ParsedVisitServicePort<DemoWalk<I, D, C, A>>,
+> WalkUseCase
+    for WalkUseCaseImpl<(
+        &DemoWalk<I, D, C, A>,
+        &mut Tree,
+        &mut EmptyScratchReader,
+        &mut V,
+    )>
 {
     fn walk(&mut self, request: WalkRequest<'_>) -> Result<(), WalkError> {
-        let (_, tree, (), visit) = &mut self.0;
+        let (_, tree, _, visit) = &mut self.0;
         let raw: &[u8] = request.source.into();
         let end = Offset::from(u32::try_from(raw.len()).unwrap_or(u32::MAX));
         tree.enter_node(
@@ -380,34 +475,71 @@ impl ProjectEngine for NoopProjectEngine {
     fn project_entries(&self, _request: &ProjectRequest<'_>, _entries: &mut ProjectEntries) {}
 }
 
-/// Builds a `LanguageConnection` backed by `DemoWalk`.
-pub(crate) fn demo_connection<I>(name: &str, kit: I) -> LanguageConnection
+/// Register the fixture grammar with its selected vocabulary and row policies.
+pub(crate) fn demo_numbered<I, D>(
+    kit: I,
+    dictionaries: D,
+    trees: impl TreesServicePort,
+) -> impl NumberedServicePort
+where
+    I: Instruments,
+    D: Words<Instruments = I>,
+{
+    let cells = ryo_relations::cells::factory::new(kit.clone());
+    let table = ryo_language::author::concepts::symbol_table::factory::new(
+        graph::terms(kit.clone()),
+        kit.clone(),
+    );
+    let tokens = ryo_language::author::concepts::token_words::factory::new(table, kit.clone());
+    let writers =
+        ryo_language::connection::concepts::filler_writer::factory::new(cells.clone(), kit.clone());
+    let visits = ryo_language::connection::concepts::parsed_file_visit::factory::new(
+        ryo_language::connection::concepts::facts::factory::new(writers, kit.clone()),
+        kit.clone(),
+    );
+    let checked = CheckedVocabulary::try_from((
+        DemoWalkFactory(
+            kit.clone(),
+            dictionaries.clone(),
+            cells,
+            ryo_relations::description::factory::new(kit.clone()),
+        ),
+        ryo_language::author::factory::new(dictionaries, kit.clone()),
+        &kit,
+    ))
+    .expect("valid demo grammar");
+    let catalog = graph::relations(kit.clone());
+    let description = ryo_relations::description::factory::new(kit.clone());
+    ryo_language::walk::concepts::numbered::factory::new(
+        checked,
+        ReaderParts {
+            tokens,
+            trees,
+            visits,
+        },
+        kit,
+        catalog,
+        description,
+    )
+}
+/// Connect the checked fixture provider with the empty project reader.
+pub(crate) fn demo_connection<I>(
+    name: &str,
+    kit: I,
+) -> LanguageConnection<impl NumberedServicePort, impl ProjectEngine>
 where
     I: Instruments,
 {
-    let trees = ryo_tree::factory::new(
+    let walk = demo_numbered(
         kit.clone(),
-        TableServicePort::row_lookup(ryo_table::factory::new(kit.clone(), IndexSpare::default())),
+        workers::dictionaries(kit.clone()),
+        fake_store::trees(kit.clone()),
     );
-    let mut registrar = OrdinaryRegistration(SymbolTableService, trees.clone());
-    let walk = NumberedWalk::try_from((
-        DemoWalkFactory(kit.clone(), ryo_symbols::factory::new(kit.clone())),
-        ryo_symbols::factory::new(kit.clone()),
-        || LanguageRegistration::<I>::symbol_table(&registrar),
-        kit,
-        trees,
-    ))
-    .expect("demo walk links");
-    let pending = <OrdinaryRegistration<_, _> as LanguageRegistration<I>>::Pending::from((
-        &mut registrar,
+    ryo_language::connection::factory::new(walk, NoopProjectEngine, kit).connect(
         LanguageName::from(name.to_owned()),
         LanguageBuild::from("0.1.0".to_owned()),
-        walk,
-        NoopProjectEngine,
-    ));
-    RegistrationServicePort::register(pending)
+    )
 }
-
 /// Static `FileProject` double observing files as present.
 pub(crate) struct DemoFileProject(pub ProjectSearchScope);
 
@@ -416,14 +548,14 @@ impl FileProject for DemoFileProject {
         ObservedEntryState::File
     }
     fn entries(&self, paths: &[FilePath]) -> ObservedEntries {
-        ObservedEntries::new(
+        ObservedEntries::from(
             paths
                 .iter()
                 .map(|path| EntryObservation {
                     path: path.clone(),
                     state: ObservedEntryState::File,
                 })
-                .collect(),
+                .collect::<Vec<_>>(),
         )
     }
     fn search_scope(&self) -> &ProjectSearchScope {

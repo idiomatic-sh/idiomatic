@@ -39,13 +39,13 @@ where
     I: Instruments,
 {
     let trees = fake_store::trees(kit.clone());
-    let prefix = ryo_operators::factory::new(kit.clone(), trees.lookup().clone()).prefix();
+    let prefix = crate::worker::worker(kit.clone(), trees.lookup().clone()).prefix();
     Workers {
         trees,
         prefix,
         table: fake_store::table(kit.clone()),
-        dictionaries: ryo_symbols::factory::new(kit.clone()),
-        unmeasured: ryo_symbols::factory::new(Off),
+        dictionaries: crate::worker::dictionaries(kit.clone()),
+        unmeasured: crate::worker::dictionaries(Off),
         kit,
     }
 }

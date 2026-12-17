@@ -3,8 +3,8 @@ use crate::suites::completeness::CompletenessReplay;
 use crate::suites::cross_file::{CrossFileReplay, cross_file_workers};
 use crate::suites::rule_budget::RuleBudgetReplay;
 use dispatch::{
-    AdmitEvaluation, BindClauses, CaptureCatalog, CompactWitness, CompilePattern, CompileRoots,
-    EvaluateFold, FactWords, FillCatalog, FinalizeProofs, FrameProgram, GroupEntries,
+    AdmitEvaluation, BindAtoms, BindClauses, CaptureCatalog, CompactWitness, CompilePattern,
+    CompileRoots, EvaluateFold, FactWords, FillCatalog, FinalizeProofs, FrameProgram, GroupEntries,
     JoinHandovers, JoinRequests, LastReaders, LocateCandidates, LocateFold, NumberFiles,
     OpenWorker, ProjectFiles, ProjectTable, PublishFrontier, RecoveredGuards, RegisterCrossings,
     ResetFacts, ResolveDemand, RuleCoverage, ScanCheck, ScanEvaluation, ScanMatch, ScanMiss,
@@ -30,6 +30,13 @@ mod dispatch;
 /// Self-contained local fake `Tables` / `StoreFactory` double with column pooling.
 #[path = "../tests/support/tables/fake.rs"]
 mod fake_store;
+#[path = "../tests/support/graph/builder.rs"]
+mod graph;
+#[path = "../tests/support/prepare/builder.rs"]
+mod prepare;
+#[path = "../tests/support/worker/builder.rs"]
+mod worker;
+
 /// Production program builders for the 3-rule benchmark suite.
 #[path = "performance/programs/bench.rs"]
 mod programs;
@@ -67,6 +74,7 @@ fn replay() -> Result<(), ReplayError> {
     let mut suite = Suite::from_env(io::stdout())?;
     replay_services(&mut suite, &dir)?;
     suite.run_corpus_matrix_with::<ScreenPlan, _>(&dir, ScreenPlan::bind)?;
+    suite.run_corpus_matrix_with::<BindAtoms, _>(&dir, BindAtoms::bind)?;
     suite.run_corpus_matrix_with::<BindClauses, _>(&dir, BindClauses::bind)?;
     suite.run_corpus_matrix_with::<CompactWitness, _>(&dir, CompactWitness::bind)?;
     suite.run_corpus_matrix_with::<CompilePattern, _>(&dir, CompilePattern::bind)?;

@@ -1,16 +1,22 @@
 //! DHAT heap allocation suite proving a screened relation is read in place with zero per-cell allocation growth across N=64 and 4N=256 rows.
 use crate::program_builder::{base, col_glob_any, select_where};
 use crate::screen_fixture::FakeScreenFile;
-use crate::subject::{
-    ProvedNodes as _, ScreenRequirements, ScreenResults as _, ScreenScratch,
-    ScreenServicePort as _, ScreenTarget, Screens, Verdict,
+use crate::subject::screen::interface::{ScreenServicePort as _, ScreenSessionServicePort as _};
+use crate::subject::screen::types::LocatedNodesIter;
+use crate::subject::screen::types::{
+    ScreenRequirements, ScreenScratch, ScreenTarget, Screens, Verdict,
 };
 use crate::walk_fixture::{FIELD_NAME, KIND_FUNC, KIND_ROOT};
+use crate::workers;
 use crate::{program_builder, screen_fixture};
 use instrumentation::Off;
-use ryo_operators::{OperatorCall, ProjectArguments, RuleOrdinal, StepNumber};
+use ryo_operators::operator_catalog::types::OperatorCall;
+use ryo_operators::operator_catalog::types::ProjectArguments;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::steps::types::StepNumber;
 use ryo_plan::lower::types::BindingNumber;
-use ryo_programs::Programs;
+use ryo_programs::load::types::ProgramSymbolsView;
+use ryo_programs::load::types::Programs;
 use ryo_relations::catalog::types::Relation;
 use ryo_symbols::intern::interface::InternServicePort;
 use ryo_symbols::lookup::types::TextBytes;
@@ -85,8 +91,8 @@ fn build_fact_file(
     path: &str,
     row_count: usize,
 ) -> FakeScreenFile<impl InternServicePort<Instruments = Off>, impl TreeReadServicePort> {
-    let dict_service = ryo_symbols::factory::new(Off);
-    let mut dict = dict_service.layer(ryo_programs::symbols(programs));
+    let dict_service = workers::dictionaries(Off);
+    let mut dict = dict_service.layer(ProgramSymbolsView::from(programs).0);
     let mut src = Vec::new();
     let mut tokens = Vec::with_capacity(row_count);
     let mut rows = Vec::with_capacity(row_count);
@@ -113,7 +119,7 @@ fn build_fact_file(
     }
     let words = screen_fixture::project_words(&mut dict, &src, &tokens);
     let mut file = FakeScreenFile::new(
-        ryo_symbols::factory::new(Off),
+        workers::dictionaries(Off),
         screen_fixture::build_tree(
             KIND_ROOT,
             u32::try_from(src.len()).expect("len fits u32"),
@@ -150,34 +156,28 @@ fn a_screened_relation_is_read_in_place() {
 
     // Warm up scratch capacity on the 4N file so bitmasks and slot caches reach steady state.
     let mut warm_verdicts = [Verdict::Run; 2];
-    service.contents(
-        &screens,
-        &bindings,
-        &large_file,
-        &mut scratch,
-        &mut warm_verdicts,
-    );
-    service.checks(
-        &screens,
-        &bindings,
-        &large_file,
-        &mut scratch,
-        &mut warm_verdicts,
-    );
+    {
+        let mut pass = screen_fixture::session(&service, &large_file, &mut scratch);
+        pass.contents(&screens, &bindings, &mut warm_verdicts);
+        pass.checks(&screens, &bindings, &mut warm_verdicts);
+    }
     assert_eq!(warm_verdicts, [Verdict::ExactCandidate, Verdict::Run]);
     let warm_live = crate::live_bytes();
 
     let mut measure = |file: &FakeScreenFile<_, _>, expected_rows: usize| -> (u64, usize) {
         let mut verdicts = [Verdict::Run; 2];
         let before = crate::blocks();
-        service.contents(&screens, &bindings, file, &mut scratch, &mut verdicts);
-        service.checks(&screens, &bindings, file, &mut scratch, &mut verdicts);
+        {
+            let mut pass = screen_fixture::session(&service, file, &mut scratch);
+            pass.contents(&screens, &bindings, &mut verdicts);
+            pass.checks(&screens, &bindings, &mut verdicts);
+        }
         let used = crate::blocks() - before;
         let after_live = crate::live_bytes();
         assert_eq!(verdicts, [Verdict::ExactCandidate, Verdict::Run]);
-        let located: Vec<_> = scratch.located(&screens, bindings[0]).collect();
+        let located: Vec<_> = LocatedNodesIter::from((&scratch, &screens, bindings[0])).collect();
         assert_eq!(located.len(), 1_usize);
-        assert_eq!(located[0].nodes.iter().count(), expected_rows);
+        assert_eq!(located[0].nodes.into_iter().count(), expected_rows);
         (used, after_live)
     };
 

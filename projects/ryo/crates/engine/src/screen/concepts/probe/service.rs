@@ -1,6 +1,6 @@
 //! Resolve row guards before evaluating witnesses.
-use super::interface::{ProbeServicePort, ProbeSessionServicePort};
 use super::types::{GuardContext, GuardDecision};
+use crate::screen::concepts::probe::interface::{ProbeServicePort, ProbeSessionServicePort};
 use crate::screen::interface::ScreenFileServicePort;
 use crate::screen::types::{
     ParseRecovery, ScreenCount, ScreenPoint, ScreenScratch, Screens, Verdict,
@@ -95,7 +95,7 @@ impl<I: Instruments> ProbeServicePort for ProbeService<I> {
 impl<'a, W: ProbeServicePort, F, B> From<(&'a W, F, B)> for ProbeService<&'a W::Recorder, F, B> {
     fn from((owner, file, buffers): (&'a W, F, B)) -> Self {
         Self {
-            instruments: owner.instruments(),
+            instruments: ProbeServicePort::instruments(owner),
             file,
             buffers,
         }

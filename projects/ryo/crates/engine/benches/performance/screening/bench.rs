@@ -1,151 +1,131 @@
 //! engine's screening workload.
+use crate::graph;
+use crate::prepare;
 use crate::workers::Workers;
 use instrumentation::{Instruments, Off};
-use ryo_engine::screen::types::{CostInputs, ExactInputs};
-use ryo_engine::selection::interface::SelectionServicePort as _;
-use ryo_engine::selection::types::WitnessRunInputs;
-use ryo_engine::{
-    Availability, Completeness, DomainDemand, ExactServicePort, Facts, Numbering, Offered,
-    ParseRecovery, PositionWords, ProjectionCoverage, RelationOffer, RowsKnown, ScreenFile,
-    ScreenLanguage, ScreenParts, ScreenServicePort, ScreenWord, WordMatch, WordScan,
+use rustc_hash::FxHashMap;
+use ryo_engine::screen;
+use ryo_engine::screen::concepts::clauses::types::ClauseBinding;
+use ryo_engine::screen::concepts::compile::constants::DOMAIN_EMPTY;
+use ryo_engine::screen::concepts::compile::constants::NEED_EMPTY;
+use ryo_engine::screen::concepts::compile::types::ExactProjectionSpec;
+use ryo_engine::screen::concepts::compile::types::RootIndex;
+use ryo_engine::screen::concepts::compile::types::WitnessProgram;
+use ryo_engine::screen::concepts::compile::types::{
+    FactScalarTest, FactSlot, FlagTarget, PatternSlot, Polarity, ScopeTag, ScreenDomain,
 };
-use ryo_language::{
-    ByteSlice, IdentifierTest, LanguageNumber, NameText, SourcePath, SourceWords, WordForm,
+use ryo_engine::screen::concepts::exact::interface::BindingRequirementsServicePort;
+use ryo_engine::screen::concepts::exact::interface::ExactServicePort;
+use ryo_engine::screen::concepts::exact::types::ColumnProvenance;
+use ryo_engine::screen::concepts::exact::types::DomainColumnAlignment;
+use ryo_engine::screen::concepts::exact::types::FactKeyColumn;
+use ryo_engine::screen::concepts::exact::types::Proof;
+use ryo_engine::screen::concepts::exact::types::SourceColumnInfo;
+use ryo_engine::screen::concepts::fact_words::interface::{
+    FactWordsServicePort, FactWordsSessionServicePort,
 };
-use ryo_operators::prefix::interface::PrefixServicePort;
-use ryo_operators::{
-    CompareService, FrontierPlace, FunctionItems, InputNumber, KernelsService,
-    OperatorCatalogService, OperatorItems, PrepareService, RuleOrdinal, RunService, StopsService,
+use ryo_engine::screen::concepts::probe::types::{CompiledWordMatcher, PatternCheck};
+use ryo_engine::screen::concepts::witness_run::types::{
+    DomainMemoAnswer, FactSlotStatus, NeedMemoAnswer, PreparedTagProbe, TagSlotTable,
+    WitnessEvalState,
 };
-use ryo_plan::KindCheckService;
-use ryo_plan::lower::interface::{LowerServicePort, MergeServicePort, MergeSessionsServicePort};
-use ryo_plan::lower::types::{BindingNumber, LowerParts};
+use ryo_engine::screen::concepts::word_patterns::interface::WordPatternsServicePort as _;
+use ryo_engine::screen::concepts::word_patterns::types::{PatternKey, PatternMatch, PatternText};
+use ryo_engine::screen::concepts::{
+    clause_binding, clauses, compact, compile, cost, exact, fact_words, probe, roots, witness_run,
+    word_patterns,
+};
+use ryo_engine::screen::interface::ScreenFileServicePort;
+use ryo_engine::screen::interface::ScreenServicePort;
+use ryo_engine::screen::types::Availability;
+use ryo_engine::screen::types::Completeness;
+use ryo_engine::screen::types::DomainDemand;
+use ryo_engine::screen::types::Facts;
+use ryo_engine::screen::types::LocationColumn;
+use ryo_engine::screen::types::Numbering;
+use ryo_engine::screen::types::Offered;
+use ryo_engine::screen::types::ParseRecovery;
+use ryo_engine::screen::types::PositionWords;
+use ryo_engine::screen::types::ProjectionCoverage;
+use ryo_engine::screen::types::RelationOffer;
+use ryo_engine::screen::types::RowsKnown;
+use ryo_engine::screen::types::ScreenLanguage;
+use ryo_engine::screen::types::ScreenRequirements;
+use ryo_engine::screen::types::ScreenTarget;
+use ryo_engine::screen::types::ScreenWord;
+use ryo_language::author::types::ByteSlice;
+use ryo_language::author::types::SourcePath;
+use ryo_language::connection::concepts::language_port::types::LanguageNumber;
+use ryo_language::connection::concepts::source_words::interface::SourceWordsServicePort as IdentifierTest;
+use ryo_language::connection::concepts::source_words::types::SourceWords;
+use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_operators::operator_catalog::types::OperatorName;
+use ryo_operators::prepare::types::BoundSource;
+use ryo_operators::prepare::types::FrontierPlace;
+use ryo_operators::prepare::types::InputNumber;
+use ryo_operators::prepare::types::PreparedNode;
+use ryo_operators::prepare::types::PreparedProgram;
+use ryo_operators::prepare::types::RuleOrdinal;
+use ryo_operators::prepare::types::TreeForm;
+use ryo_operators::steps::types::PlanNodeId;
+use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::types::BindingNumber;
 use ryo_programs::bind::interface::BindServicePort;
-use ryo_programs::selection::interface::SelectionServicePort as _;
-use ryo_programs::selection::types::BindParts;
-use ryo_programs::{LinkedLanguage, RelationSupply, Supply};
+use ryo_programs::bind::types::BoundEmitView;
+use ryo_programs::bind::types::BoundPlanView;
+use ryo_programs::bind::types::BoundPrograms;
+use ryo_programs::load::types::LinkedLanguage;
+use ryo_programs::load::types::Programs;
+use ryo_programs::load::types::RelationSupply;
+use ryo_programs::load::types::Supply;
+use ryo_relations::catalog::types::FactForm;
+use ryo_relations::catalog::types::FilledKey;
+use ryo_relations::catalog::types::RowScope;
+use ryo_relations::catalog::types::TreeCoverage;
+use ryo_relations::catalog::types::TreeReading;
 use ryo_relations::catalog::types::{Expansions, Relation};
 use ryo_relations::description::types::{KindVocabulary, LanguageName};
-use ryo_relations::{CatalogService, DescriptionService};
 use ryo_replay::ReplayError;
 use ryo_symbols::intern::interface::InternServicePort as Words;
-use ryo_symbols::lookup::types::TextBytes;
+use ryo_symbols::lookup::types::{TextBytes, TextId};
+use ryo_table::table::types::CellKind;
+use ryo_table::table::types::ColumnName;
+
 use ryo_table::stored_read::interface::StoredReadServicePort as _;
 use ryo_table::table::schema::ColumnNumber;
 use ryo_table::table::types::Count;
+use ryo_table::table::types::NameText;
 use ryo_tree::tree_read::types::{FileSummary, Presence};
 
-/// Production merge session with zero-cost instrumentation.
-pub(crate) struct BenchLowerEnv {
-    /// Source of relation descriptions.
-    catalog: CatalogService,
-    /// Operators available for logical merging.
-    operators: OperatorCatalogService<Off>,
-    /// Recorder for merge and normalization.
-    instruments: Off,
-}
-
-impl MergeSessionsServicePort for BenchLowerEnv {
-    fn merge(&self) -> impl MergeServicePort {
-        let normalization = ryo_plan::factory::new(&self.instruments).canonical();
-        ryo_plan::factory::new((
-            &self.catalog,
-            &self.operators,
-            &self.instruments,
-            normalization,
-        ))
-        .merge()
-    }
-}
-
-/// Production operator graph runner shared by the scan and cross-file replays.
-pub(crate) type BenchRunner<O, Prefix> =
-    RunService<KernelsService<CompareService<Off>, Off, O>, StopsService<Off, Prefix>, Off>;
-
-/// Builds the production lowerer.
+/// Compose the logical planner used for fixture admission.
 pub(crate) fn build_lower() -> impl LowerServicePort {
-    ryo_plan::factory::new(LowerParts {
-        sessions: BenchLowerEnv {
-            catalog: CatalogService,
-            operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-            instruments: Off,
-        },
-        expand: {
-            let arguments = ryo_plan::factory::new(Off).arguments();
-            let parsers = ryo_plan::factory::new((arguments.clone(), Off)).parsers();
-            let text = ryo_plan::factory::new((arguments.clone(), parsers.clone(), Off)).text_ops();
-            let calls =
-                ryo_plan::factory::new((arguments.clone(), parsers, text, Off)).operator_calls();
-            ryo_plan::factory::new((
-                CatalogService,
-                OperatorCatalogService::new(OperatorItems::all(), Off),
-                arguments,
-                calls,
-                Off,
-            ))
-            .expansion()
-        },
-        kind_check: KindCheckService::new(
-            CatalogService,
-            CompareService::new(FunctionItems::all(), Off),
-            Off,
-        ),
-        typing: ryo_plan::factory::new((
-            ryo_relations::factory::new(Off).catalog(),
-            ryo_plan::factory::new(Off).sessions(),
-        ))
-        .typing(),
-        passes: ryo_plan::factory::new(Off).passes(),
-        partition: ryo_plan::factory::new(Off).partition(),
-        instruments: Off,
-    })
-    .lower()
+    graph::lower_with(
+        Off,
+        ryo_plan::lower::concepts::canonical::factory::new(Off),
+        graph::passes(Off),
+        graph::partition(Off),
+    )
 }
-
-/// Bind without measuring the planner. Literal interning belongs to the caller’s dictionary worker.
+/// Bind loaded symbols and the selected literal policy before the measured pass.
 pub(crate) fn build_binder<O, D>(words: O, literals: D) -> impl BindServicePort
 where
     O: Words<Instruments = Off>,
     D: Words,
 {
-    let prepare = PrepareService::new(
-        KernelsService::new(
-            &OperatorCatalogService::new(OperatorItems::all(), Off),
-            CompareService::new(FunctionItems::all(), Off),
-            literals.clone(),
+    ryo_programs::bind::factory::new(
+        build_lower(),
+        ryo_operators::prepare::concepts::logical_program::factory::new(Off),
+        prepare::preparation(literals, Off),
+        ryo_programs::bind::concepts::classification::factory::new(
+            graph::relations(Off),
+            words.clone(),
             Off,
         ),
-        literals,
-        Off,
-    );
-    ryo_programs::factory::new(BindParts {
-        lower: build_lower(),
-        prepare,
-        catalog: CatalogService,
-        dictionaries: words,
-        instruments: Off,
-    })
-    .binder()
-}
-
-/// Builds the production [`RunService`].
-pub(crate) fn build_run_service<O, Prefix>(words: O, prefix: Prefix) -> BenchRunner<O, Prefix>
-where
-    Prefix: PrefixServicePort,
-    O: Words<Instruments = Off>,
-{
-    RunService::new(
-        KernelsService::new(
-            &OperatorCatalogService::new(OperatorItems::all(), Off),
-            CompareService::new(FunctionItems::all(), Off),
-            words,
-            Off,
-        ),
-        StopsService::new(FunctionItems::all(), prefix, Off),
+        ryo_programs::bind::concepts::binding_merge::factory::new(Off),
+        words,
         Off,
     )
 }
-
 /// Builds a linked language supplying `function` and `token-link`.
 pub(crate) fn bench_linked_language() -> LinkedLanguage {
     let vocab = KindVocabulary {
@@ -204,12 +184,7 @@ pub(crate) fn build_exact_service<I>(kit: I) -> impl ExactServicePort + Send + S
 where
     I: Instruments,
 {
-    ryo_engine::factory::new(ExactInputs {
-        catalog: CatalogService,
-        operators: OperatorCatalogService::new(OperatorItems::all(), Off),
-        instruments: kit,
-    })
-    .exact()
+    exact::factory::new(graph::relations(Off), graph::operators(Off), kit)
 }
 
 /// Builds the production [`ScreenServicePort`] over measuring adapter `kit`.
@@ -222,31 +197,27 @@ where
     D: Words<Instruments = I>,
     I: Instruments,
 {
-    let (price, clauses, witness) = (
-        ryo_engine::factory::new(CostInputs {
-            compactor: ryo_engine::factory::new(kit.clone()).compact(),
-            price: Count::from,
-            instruments: kit.clone(),
-        })
-        .cost(),
-        ryo_engine::factory::new(kit.clone()).clauses(),
-        ryo_engine::factory::new(WitnessRunInputs {
-            guards: ryo_engine::factory::new(kit.clone()).probe(),
-            instruments: kit.clone(),
-        })
-        .witness_run(),
-    );
-    ryo_engine::factory::new(ScreenParts {
-        dictionaries,
-        price,
-        clauses,
-        witness_run: witness,
-        compare: CompareService::new(FunctionItems::all(), Off),
-        exact,
-        description: DescriptionService,
-        instruments: kit,
-    })
-    .screen()
+    screen::factory::new(
+        cost::factory::new(compact::factory::new(kit.clone()), Count::from, kit.clone()),
+        clause_binding::factory::new(dictionaries, kit.clone()),
+        clauses::factory::new(kit.clone()),
+        witness_run::factory::new(
+            probe::factory::new(kit.clone()),
+            fact_words::factory::new(
+                word_patterns::factory::new(graph::compare(Off), kit.clone()),
+                kit.clone(),
+            ),
+            kit.clone(),
+        ),
+        compile::factory::new(
+            word_patterns::factory::new(graph::compare(Off), kit.clone()),
+            exact,
+            ryo_relations::description::factory::new(Off),
+            kit.clone(),
+        ),
+        roots::factory::new(kit.clone()),
+        kit,
+    )
 }
 
 /// Returns the static kind and field name arrays for `bench_screen_language`.
@@ -294,7 +265,7 @@ where
 }
 
 /// Compare the borrowed worker view to the known five positions and two links of the fixture.
-pub(crate) fn verify_corpus_file(file: &impl ScreenFile) -> Result<(), ReplayError> {
+pub(crate) fn verify_corpus_file(file: &impl ScreenFileServicePort) -> Result<(), ReplayError> {
     let summary = FileSummary::from(file.tree());
     let complete = ProjectionCoverage::Complete;
     if summary.elements != Count::from(5_usize)
@@ -327,19 +298,13 @@ pub(crate) fn verify_corpus_file(file: &impl ScreenFile) -> Result<(), ReplayErr
             "missing words for two nodes and three tokens",
         ));
     };
+    verify_predicates(file, *target, *alpha)?;
     for (word, bytes) in [
         (*target, b"target".as_slice()),
         (*alpha, b"alpha".as_slice()),
         (*beta, b"beta".as_slice()),
     ] {
-        if file.test_text(word, |value| {
-            if value == TextBytes::from(bytes) {
-                WordMatch::Matches
-            } else {
-                WordMatch::Misses
-            }
-        }) != WordMatch::Matches
-        {
+        if file.word_text(word).as_ref() != bytes {
             return Err(ReplayError::new(
                 "projected word differs from the token spelling",
             ));
@@ -362,19 +327,241 @@ pub(crate) fn verify_corpus_file(file: &impl ScreenFile) -> Result<(), ReplayErr
             return Err(ReplayError::new("fixture relation cardinality mismatch"));
         }
     }
-    let mut visits = 0_usize;
-    let scan = file.any_word(Relation::Function, ColumnNumber::from(1_u32), |word| {
-        visits += 1;
-        if word == ScreenWord::Known(*alpha) {
-            WordMatch::Matches
-        } else {
-            WordMatch::Misses
-        }
-    });
-    if scan != WordScan::Matched || visits != 2 {
+    let Facts::Rows(mut cells) = file.word_column(Relation::Function, ColumnNumber::from(1_u32))
+    else {
+        return Err(ReplayError::new("function names unavailable"));
+    };
+    if cells.position(|word| word == ScreenWord::Known(*alpha)) != Some(1) {
         return Err(ReplayError::new(
             "name scan must stop at alpha, the second function",
         ));
     }
     Ok(())
+}
+/// Check fixture expectations on a separate instance outside the measured screen pass.
+pub(crate) fn verify_exact_analysis(
+    exact: &impl ExactServicePort,
+    programs: &Programs,
+    bound: &BoundPrograms,
+) -> Result<(), ReplayError> {
+    let binding = BindingNumber(Count::from(0_usize));
+    let plan = BoundPlanView::from(bound).0;
+    let node = BoundEmitView::from((bound, binding))
+        .0
+        .map_err(|error| ReplayError::new(format!("missing fixture emit: {error:?}")))?
+        .node;
+    let function = Relation::Function;
+    let form = exact.fact_form(function);
+    if exact.scope_of(function) != RowScope::File
+        || !matches!(
+            form,
+            FactForm::Filled {
+                key: FilledKey::Unique(_),
+                ..
+            }
+        )
+        || exact.key_column_for(function, form) != FactKeyColumn::Indexed(ColumnNumber::from(0_u32))
+        || exact.covers_own_tree(Relation::SyntaxTree, Expansions::Excluded)
+            != TreeCoverage::OwnTree
+        || exact.tree_reading(Relation::SyntaxTree) != TreeReading::Nodes
+        || exact.operator_name(PreparedNode::from((plan, node)).call) != OperatorName::Project
+    {
+        return Err(ReplayError::new(
+            "screen fixture relation metadata mismatch",
+        ));
+    }
+    let admitted = [ClauseBinding {
+        rule: RuleOrdinal::from(0_u32),
+        binding,
+    }];
+    let requirements = ScreenRequirements::for_programs(programs);
+    let derived = BindingRequirementsServicePort::derive_binding_requirements(
+        exact,
+        programs,
+        &requirements,
+        bound,
+        &admitted,
+        ScreenTarget::Unclaimed,
+    );
+    if derived.entries.len() != 1
+        || derived.entries.first().map(|entry| entry.binding) != Some(binding)
+        || usize::from(derived.insertions) != 1
+    {
+        return Err(ReplayError::new(
+            "screen fixture must derive one fresh binding",
+        ));
+    }
+    let source = BoundSource::Catalog {
+        relation: function,
+        slot: Count::from(0_usize),
+    };
+    let name = ColumnNumber::from(1_u32);
+    let input = InputNumber::from(0_usize);
+    let offers = FxHashMap::default();
+    if exact.find_source_column(plan, &source, &ColumnName::from("name".to_owned()))
+        != Proof::Proven(SourceColumnInfo {
+            column: name,
+            kind: CellKind::Symbol,
+        })
+        || exact.input_column_kind(plan, &source, name) != Proof::Proven(CellKind::Symbol)
+        || exact.trace_column_provenance(plan, node, input, name, &offers)
+            != (ColumnProvenance::FactColumn {
+                relation: function,
+                column: name,
+            })
+        || exact.domain_column_alignment(
+            plan,
+            node,
+            input,
+            name,
+            ColumnNumber::from(0_u32),
+            &offers,
+        ) != DomainColumnAlignment::Different
+    {
+        return Err(ReplayError::new("function.name must trace to the catalog"));
+    }
+    verify_projections(exact, plan, node)
+}
+
+/// Apply the fixture projection to a tree row with the same location ordinals as a function.
+fn verify_projections(
+    exact: &impl ExactServicePort,
+    plan: &PreparedProgram,
+    node: PlanNodeId,
+) -> Result<(), ReplayError> {
+    let program = WitnessProgram::empty();
+    let tree = BoundSource::Tree {
+        relation: Relation::SyntaxTree,
+        slot: Count::from(0_usize),
+        form: TreeForm::Elements,
+        columns: [0_u32, 1, 3, 4].map(ColumnNumber::from).into(),
+    };
+    let Proof::Proven(row) = exact.source_exact_row(&tree, DOMAIN_EMPTY, &program) else {
+        return Err(ReplayError::new("tree input must have exact provenance"));
+    };
+    let projection = ExactProjectionSpec {
+        node,
+        kept_input: InputNumber::from(0_usize),
+        parent_row: &row,
+        out_domain: DOMAIN_EMPTY,
+        guard: NEED_EMPTY,
+        extra_facts: Box::new([]),
+        require_node_id: Presence::Present,
+    };
+    let expected = [
+        LocationColumn::Node,
+        LocationColumn::File,
+        LocationColumn::Span,
+    ];
+    for result in [
+        exact.propagate_exact_row(plan, node, DOMAIN_EMPTY, &[&row]),
+        exact.project_exact_from_input(plan, projection),
+        exact.project_exact_same_node(
+            plan,
+            node,
+            [&row, &row],
+            DOMAIN_EMPTY,
+            NEED_EMPTY,
+            Box::new([]),
+        ),
+    ] {
+        let Proof::Proven(projected) = result else {
+            return Err(ReplayError::new("function projection lost node identity"));
+        };
+        let Proof::Proven(certificate) =
+            exact.build_certificate(&program, RootIndex(0_usize), &projected)
+        else {
+            return Err(ReplayError::new(
+                "location projection must produce a certificate",
+            ));
+        };
+        if certificate.columns.as_ref() != expected
+            || certificate.nodes != DOMAIN_EMPTY
+            || !certificate.facts.is_empty()
+        {
+            return Err(ReplayError::new("screen fixture certificate mismatch"));
+        }
+    }
+    Ok(())
+}
+
+/// Missing facts and pattern slots must leave the file eligible. The same
+/// cache must still distinguish a matching word from a nonmatching one.
+fn verify_predicates(
+    file: &impl ScreenFileServicePort,
+    target: TextId,
+    alpha: TextId,
+) -> Result<(), ReplayError> {
+    let patterns = word_patterns::factory::new(graph::compare(Off), Off);
+    let pattern = patterns.compile(&PatternKey::Regex(PatternText("^target$".into())));
+    let program = WitnessProgram::empty();
+    let polarity = Polarity::Positive;
+    let slot = FactSlot(0);
+    let column = ColumnNumber::from(0);
+    let pattern_slot = PatternSlot::default();
+    if patterns.match_bytes_direct(
+        &program,
+        pattern_slot,
+        TextBytes::from(b"target".as_slice()),
+        polarity,
+    ) != PatternMatch::Unknown
+    {
+        return Err(ReplayError::new("an absent predicate produced a decision"));
+    }
+    let worker = fact_words::factory::new(patterns, Off);
+    let session = fact_session(&worker, file);
+    let mut eval = WitnessEvalState::default();
+    let check = PatternCheck {
+        slot: pattern_slot,
+        polarity,
+    };
+    let domain = session.eval_fact_domain(
+        &program,
+        &ScreenDomain::Fact { slot, filter: None },
+        &mut eval,
+    );
+    if session.probe_fact_exists(&program, slot, &mut eval) != FactSlotStatus::Unknown
+        || session.eval_fact_column_scalar(
+            &program,
+            slot,
+            column,
+            FactScalarTest::Flag(FlagTarget::True),
+        ) != NeedMemoAnswer::MayHold
+        || !matches!(domain, DomainMemoAnswer::Unconstrained)
+        || session.eval_syntax_matches(&program, pattern_slot, polarity, &mut eval)
+            != NeedMemoAnswer::MayHold
+        || FactWordsSessionServicePort::evaluate(&session, &program, slot, column, check, &mut eval)
+            != NeedMemoAnswer::MayHold
+    {
+        return Err(ReplayError::new(
+            "missing facts or predicates rejected a file",
+        ));
+    }
+    let mut cache = TagSlotTable::default();
+    let prepared = PreparedTagProbe::from((&mut cache, ScopeTag(1), Count::from(0_usize)));
+    for (word, expected) in [
+        (target, PatternMatch::Matches),
+        (alpha, PatternMatch::Misses),
+        (target, PatternMatch::Matches),
+    ] {
+        let matcher = CompiledWordMatcher {
+            prepared,
+            polarity,
+            pattern: &pattern,
+        };
+        if session.match_compiled_word_in_cache(matcher, word, &mut cache) != expected {
+            return Err(ReplayError::new(
+                "cached pattern decision disagrees with the token",
+            ));
+        }
+    }
+    Ok(())
+}
+/// Borrow the selected policy for exactly this file.
+fn fact_session<'a, S, F>(worker: &'a S, file: &'a F) -> S::Session<'a, F>
+where
+    S: FactWordsServicePort,
+    F: ScreenFileServicePort,
+{
+    S::Session::from((worker, file))
 }

@@ -4,10 +4,10 @@ use super::types::{DomainId, NeedId};
 pub(crate) const DOMAIN_ANY: DomainId = DomainId(0_usize);
 
 /// Canonical domain index representing the empty node set.
-pub(crate) const DOMAIN_EMPTY: DomainId = DomainId(1_usize);
+pub const DOMAIN_EMPTY: DomainId = DomainId(1_usize);
 
 /// Canonical need index representing a trivially satisfied requirement.
 pub(crate) const NEED_ANY: NeedId = NeedId(0_usize);
 
 /// Canonical need index representing an unsatisfiable requirement.
-pub(crate) const NEED_EMPTY: NeedId = NeedId(1_usize);
+pub const NEED_EMPTY: NeedId = NeedId(1_usize);
