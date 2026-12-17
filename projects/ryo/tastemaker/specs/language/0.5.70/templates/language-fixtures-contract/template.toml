@@ -80,7 +80,7 @@ where
 {
     use ryo_language::{CatalogServicePort as _, RelationsItem as _};
 
-    let relation = <&str>::from(ryo_replay::provider::catalog(QuietKit).name(T::Relation::relation()));
+    let relation = <&str>::from(ryo_provider_fixtures::catalog(QuietKit).name(T::Relation::relation()));
     let mut checked = 0;
     for expected in super::expected().relations {
         if expected.relation == relation {

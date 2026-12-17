@@ -2,6 +2,8 @@
 
 Bind the typed reader, file storage, symbol policy and demand list before measuring the benchmark workload.
 
+Use the Ryo provider fixtures crate for test and benchmark wiring through a development dependency.
+
 ## 0.2.22
 
 Check for temporary scaffold guidance as well as unfilled Rust slots.
