@@ -3034,7 +3034,218 @@ let readonly-recovery = antijoin(left=readonly-repeats,right=readonly-difference
 let readonly-results-proof = select id,file from readonly-recovery;
 let readonly-proof = union(left=readonly-reads,right=readonly-results-proof);
 
-let written-checks = union(left=policy-proof,right=public-proof);
+let batch-trailing = select a.owner as owner,a.id as id,b.target as state from enclosed-nodes as a join types as b on a.parent=b.owner and a.pos=b.pos where not glob_any(b.target,"crate::*");
+let batch-state = select a.owner as owner,a.state as state,b.observer as observer from batch-trailing as a join loan-parameters as b on a.owner=b.id;
+let batch-names = select a.path as path,a.definition as definition,a.service as service,a.port as worker,a.member as member,b.state as state,b.observer as observer from reader-types as a join batch-state as b on a.alias=b.owner where a.name=a.service;
+let batch-workers = select a.path as path,a.definition as definition,a.service as service,a.worker as worker,a.member as member,a.state as state,a.observer as observer from batch-names as a join session-products as b on a.path=b.path and a.service=b.service and a.worker=b.worker;
+let batch-kits = select a.path as path,a.definition as definition,a.service as service,a.worker as worker,a.member as member,a.state as state,b.member as kit,a.observer as observer from batch-workers as a join enclosed-bindings as b on a.path=b.path and a.service=b.service and a.worker=b.worker and a.observer=b.observer;
+let batch-roots = select a.path as path,a.definition as definition,a.service as service,a.worker as worker,a.member as member,a.state as state,a.kit as kit,a.observer as observer,b.target as target from batch-kits as a join assoc-targets as b on a.path=b.path and a.worker=b.port and a.member=b.member where starts_with(b.target,"crate::");
+let batch-mutable = select a.owner as owner,a.kind as resource,b.variable as variable from session-types-by-slot as a join session-first as b on a.owner=b.owner where a.slot=2;
+let batch-third = select a.owner as owner,b.target as shape from session-heads as a join types as b on a.id=b.owner where a.slot=3;
+let batch-end = select a.owner as owner,b.parent as parent,b.pos as pos from session-refs as a join edges as b on a.id=b.id where a.slot=4;
+let batch-fourth = select a.owner as owner,b.target as input from batch-end as a join types as b on a.parent=b.owner and a.pos=b.pos;
+let batch-settings = select a.owner as owner,a.variable as variable,a.resource as resource,b.shape as shape from batch-mutable as a join batch-third as b on a.owner=b.owner where starts_with(b.shape,concat(a.resource,"::"));
+let batch-schemas = replace(from=batch-settings,text="shape",pattern="^.*::",replacement="",output="field");
+let batch-tuples = select a.owner as owner,a.variable as variable,a.resource as resource,a.field as field,b.input as input from batch-schemas as a join batch-fourth as b on a.owner=b.owner;
+let batch-specs = select a.owner as owner,a.variable as variable,a.resource as resource,a.field as field,a.input as input from batch-tuples as a join session-arity as b on a.owner=b.owner where b.n=4;
+let batch-declarations = select a.path as path,a.worker as worker,a.member as member,b.field as field,b.input as input from session-bound-slots as a join batch-specs as b on a.id=b.owner where b.variable="Self";
+let batch-signatures = select a.impl as impl,b.variable as variable,b.resource as resource,b.field as field,b.input as input from session-enabled as a join batch-specs as b on a.id=b.owner;
+let batch-matches = select a.impl as impl,a.variable as variable,a.resource as resource,a.field as field,a.input as input from batch-signatures as a join batch-specs as b on a.impl=b.owner and a.variable=b.variable and a.resource=b.resource and a.field=b.field and a.input=b.input;
+let batch-from = select a.impl as impl,a.field as field,a.input as input,a.variable as variable,b.path as path,b.definition as definition,b.target as target from batch-matches as a join session-typed as b on a.impl=b.impl and a.variable=b.variable;
+let batch-conversions = select a.impl as impl,a.field as field,a.input as input,a.variable as variable,a.path as path,a.definition as definition,a.target as target,b.state as state,b.observer as observer from batch-from as a join batch-state as b on a.impl=b.owner;
+let batch-returns = select a.path as path,a.service as service,a.id as id,b.state as state from conversion-types as a join batch-state as b on a.id=b.owner;
+let batch-counts = group-count(from=batch-returns,keys=["path", "service", "state"],count="n",distinct="id");
+let batch-unique = select a.path as path,a.definition as definition,a.service as service,a.worker as worker,a.member as member,a.state as state,a.kit as kit,a.observer as observer,a.target as target from batch-roots as a join batch-counts as b on a.path=b.path and a.service=b.service and a.state=b.state where b.n=1;
+let batch-inputs = select a.path as path,a.definition as definition,a.service as service,a.worker as worker,a.member as member,a.state as state,a.kit as kit,a.observer as observer,a.target as target,b.field as field,b.input as input from batch-unique as a join batch-declarations as b on a.path=b.path and a.worker=b.worker and a.member=b.member;
+let batch-native = antijoin(left=batch-inputs,right=session-inherent,left-on=["path", "service"],right-on=["path", "session"]);
+let batch-selected = select a.path as path,a.definition as definition,a.service as service,a.worker as worker,a.member as member,a.state as state,a.observer as observer,a.target as target from batch-native as a join batch-conversions as b on a.path=b.path and a.definition=b.definition and a.state=b.state and a.field=b.field and a.input=b.input where b.observer=concat(b.variable,"::",a.kit) and b.target=concat("super::interface::",a.worker);
+let batch-contracts = select a.file as file,a.port as port,a.id as id,b.crate as package,b.address as address from public-traits as a join module-addresses as b on a.file=b.path;
+let batch-resolved = replace(from=batch-contracts,text="address",pattern="^",replacement="crate::",output="prefix");
+let batch-lists = select a.package as package,a.prefix as prefix,a.port as port,b.id as list from batch-resolved as a join edges as b on a.id=b.parent where b.kind="type-bound-list";
+let batch-bounds = select a.package as package,a.prefix as prefix,a.port as port,b.id as id from batch-lists as a join edges as b on a.list=b.parent where b.kind="type-bound";
+let batch-parents = select a.package as package,a.prefix as prefix,a.port as port,b.target as target from batch-bounds as a join exact-ports as b on a.id=b.owner where starts_with(b.target,"crate::");
+let batch-ancestors = select a.package as package,a.prefix as prefix,a.port as port,b.target as target from batch-parents as a join batch-parents as b on a.package=b.package where a.target=concat(b.prefix,"::",b.port);
+let batch-supertraits = union(left=batch-parents,right=batch-ancestors);
+let batch-impls = select a.path as path,a.service as service,a.port as port,a.target as target,b.state as state,b.observer as observer from primary-impls as a join batch-state as b on a.impl=b.owner;
+let batch-methods = select a.path as path,a.service as service,a.port as port,a.target as target,a.state as state,a.observer as observer,b.operation as operation from batch-impls as a join imported-worker-declarations as b on a.path=b.path and a.service=b.service and a.port=b.port and a.target=b.target;
+let batch-operations = select a.path as path,a.service as service,a.port as port,a.target as target,a.state as state,a.observer as observer,a.operation as operation,b.id as id from batch-methods as a join policy-ready as b on a.path=b.path and a.service=b.service and a.port=b.port and a.operation=b.operation;
+let batch-resolved-ops = select a.path as path,a.service as service,a.port as port,a.target as target,a.state as state,a.observer as observer,a.operation as operation,a.id as id,b.crate as package from batch-operations as a join sources as b on a.path=b.path;
+let batch-implementations = select a.path as path,a.service as service,a.port as port,a.target as target,a.state as state,a.observer as observer,a.operation as operation,a.id as id,a.package as package from batch-resolved-ops as a join batch-resolved as b on a.package=b.package and a.port=b.port where a.target=concat(b.prefix,"::",b.port);
+let batch-params = select a.id as id,b.id as list from batch-implementations as a join edges as b on a.id=b.parent where b.kind="param-list";
+let batch-self = select a.id as id,b.id as param from batch-params as a join edges as b on a.list=b.parent where b.kind="self-param";
+let batch-parts = select a.id as id,b.child as token from batch-self as a join "syntax-child" as b on a.param=b.parent;
+let batch-refs = select a.id as id from batch-parts as a join tree as b on a.token=b.id where glob_any(b.kind,"{amp,colon}");
+let batch-owned = antijoin(left=batch-implementations,right=batch-refs,left-on=["id"],right-on=["id"]);
+let batch-results = select a.path as path,a.service as service,a.target as target,a.state as state,a.observer as observer,a.operation as operation,a.id as id,a.package as package from batch-owned as a join policy-results as b on a.id=b.id;
+let batch-terminals = select a.path as path,a.definition as definition,a.worker as worker,a.member as member,a.service as service,a.state as state,a.observer as observer,a.target as target,b.operation as terminal,b.id as id,b.package as package from batch-selected as a join batch-results as b on a.path=b.path and a.service=b.service and a.target=b.target and a.state=b.state and a.observer=b.observer;
+let batch-mutable-self = select a.id as id from batch-self as a join mut-borrows as b on a.param=b.id;
+let batch-effects = select a.id as id from batch-mutable-self as a join commands as b on a.id=b.id;
+let batch-actions = select a.path as path,a.service as service,a.target as target,a.state as state,a.observer as observer,a.operation as operation,a.id as id,a.package as package from batch-implementations as a join batch-effects as b on a.id=b.id;
+let batch-inherited = select a.path as path,a.service as service,a.state as state,a.observer as observer,a.operation as operation,a.id as id,a.package as package,b.prefix as prefix,b.port as port from batch-actions as a join batch-supertraits as b on a.package=b.package and a.target=b.target;
+let batch-pairs = select a.path as path,a.definition as definition,a.worker as worker,a.member as member,a.terminal as terminal,a.id as id,b.operation as action,b.id as command from batch-terminals as a join batch-inherited as b on a.path=b.path and a.service=b.service and a.state=b.state and a.observer=b.observer and a.package=b.package where a.target=concat(b.prefix,"::",b.port);
+let batch-distinct = antijoin(left=batch-pairs,right=ambiguous-inspections,left-on=["definition", "action"],right-on=["definition", "method"]);
+let batch-concrete = antijoin(left=batch-distinct,right=ambiguous-inspections,left-on=["definition", "terminal"],right-on=["definition", "method"]);
+let batch-prior = select a.id as id,b.id as earlier from policy-terms as a join policy-terms as b on a.stmt=b.stmt where b.pos<=a.pos;
+let batch-index = group-count(from=batch-prior,keys=["id"],count="n",distinct="earlier");
+let batch-slots = select a.stmt as stmt,a.id as id,a.kind as kind,b.n as n from policy-terms as a join batch-index as b on a.id=b.id;
+let batch-stores = select a.stmt as stmt,b.subject as store from batch-slots as a join public-loans as b on a.id=b.id where a.n=2;
+let batch-shared = select a.stmt as stmt,b.name as shape from batch-slots as a join refs-only as b on a.id=b.id where a.n=3;
+let batch-third-mut = select a.stmt as stmt from batch-slots as a join public-loans as b on a.id=b.id where a.n=3;
+let batch-borrowed = antijoin(left=batch-shared,right=batch-third-mut,left-on=["stmt"],right-on=["stmt"]);
+let batch-paths = select a.stmt as stmt,b.id as path from batch-slots as a join edges as b on a.id=b.parent where a.n=4 and a.kind="path-expr" and b.kind="path";
+let batch-last = select a.stmt as stmt,b.target as value from batch-paths as a join "reference" as b on a.path=b.occurrence;
+let batch-quad = select a.stmt as stmt,a.worker as worker,a.callee as callee from enclosed-initial as a join policy-sizes as b on a.stmt=b.stmt where b.n=4;
+let batch-destinations = select a.stmt as stmt,a.worker as worker,a.callee as callee,b.store as store from batch-quad as a join batch-stores as b on a.stmt=b.stmt;
+let batch-fixtures = select a.stmt as stmt,a.worker as worker,a.callee as callee,a.store as store,b.shape as shape from batch-destinations as a join batch-borrowed as b on a.stmt=b.stmt;
+let batch-handles = select a.stmt as stmt,a.worker as worker,a.callee as callee,a.store as store,a.shape as shape,b.value as value from batch-fixtures as a join batch-last as b on a.stmt=b.stmt;
+let batch-in-scope = select a.path as path,a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.target as target,a.variable as variable,b.callee as callee,b.store as store,b.shape as shape,b.value as value from policy-bindings as a join batch-handles as b on a.stmt=b.stmt and a.worker=b.worker;
+let batch-local = select a.checker as checker,a.name as name from single-locals as a join plain-bindings as b on a.stmt=b.stmt;
+let batch-shapes = select a.path as path,a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.target as target,a.variable as variable,a.callee as callee,a.store as store,a.shape as shape,a.value as value from batch-in-scope as a join batch-local as b on a.checker=b.checker and a.shape=b.name;
+let batch-fixed = select a.path as path,a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.target as target,a.variable as variable,a.callee as callee,a.store as store,a.shape as shape,a.value as value from batch-shapes as a join batch-local as b on a.checker=b.checker and a.value=b.name;
+let batch-declared = select a.path as path,a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.target as target,a.variable as variable,a.callee as callee,a.store as store,a.shape as shape,a.value as value,b.target as resource from batch-fixed as a join session-buffer-types as b on a.checker=b.checker and a.store=b.name;
+let batch-called = select a.path as path,a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.target as target,a.variable as variable,a.callee as callee,a.store as store,a.shape as shape,a.value as value,a.resource as resource from batch-declared as a join session-invoked as b on a.path=b.path and a.file=b.file;
+let batch-active = select a.path as path,a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.target as target,a.variable as variable,a.callee as callee,a.store as store,a.shape as shape,a.value as value,a.resource as resource,b.base as base,b.depth as depth from batch-called as a join test-depths as b on a.path=b.path and a.file=b.file;
+let batch-subjects = select a.path as path,a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.store as store,a.shape as shape,a.value as value,a.resource as resource,b.terminal as terminal,b.id as id,b.action as action,b.command as command from batch-active as a join batch-concrete as b on a.path=b.path where a.callee=concat(a.variable,"::",b.member,"::from") and concat(a.base,a.target)=concat(a.depth,"super::interface::",b.worker);
+let batch-owners = group-count(from=batch-subjects,keys=["checker"],count="n",distinct="stmt");
+let batch-body = select a.checker as checker,b.stmt as id from batch-owners as a join lines as b on a.checker=b.checker;
+let batch-binaries = axis(from=batch-body,relation="syntax-child",direction=descendant,domain=binary);
+let batch-ops = select a.checker as checker,b.child as id from batch-binaries as a join "syntax-child" as b on a.related=b.parent;
+let batch-reassigned = select a.checker as checker from batch-ops as a join tree as b on a.id=b.id where matches(b.text,"^(=|[+*/%&|^-]=|<<=|>>=)$");
+let batch-stable = antijoin(left=batch-subjects,right=batch-reassigned,left-on=["checker"],right-on=["checker"]);
+let batch-standard = antijoin(left=batch-stable,right=policy-masked,left-on=["file"],right-on=["file"]);
+let batch-visible = antijoin(left=batch-standard,right=policy-shadowed,left-on=["checker"],right-on=["checker"]);
+let batch-checkers = group-count(from=batch-visible,keys=["checker"],count="n",distinct="stmt");
+let batch-opening = select a.checker as checker,a.stmt as stmt,a.store as store,a.subject as subject from batch-visible as a;
+let batch-origins = select a.checker as checker,b.stmt as prior,a.stmt as next from batch-opening as a join session-default-lines as b on a.checker=b.checker and a.store=b.name;
+let batch-command-lines = select a.checker as checker,a.stmt as prior,b.parent as next,a.subject as subject from batch-opening as a join statement-receivers as b on a.subject=b.receiver;
+let batch-firsts = select a.checker as checker,a.prior as prior,a.next as next from batch-command-lines as a;
+let batch-checkpoints = select a.checker as checker,a.stmt as stmt,a.subject as subject from batch-opening as a;
+let batch-ends = select a.checker as checker,a.next as stmt,a.subject as subject from batch-command-lines as a;
+let batch-receivers-to-observe = union(left=batch-checkpoints,right=batch-ends);
+let batch-named-sites = select a.owner as checker,a.text as subject,a.site as site from tokens as a where a.pos=1 and a.kind="ident";
+let batch-checks = select a.checker as checker,a.stmt as prior,b.site as site from batch-receivers-to-observe as a join batch-named-sites as b on a.checker=b.checker and a.subject=b.subject;
+let batch-lasts = select a.checker as checker,a.prior as prior,b.related as next from batch-checks as a join site-statements as b on a.site=b.id;
+let batch-steps = union(left=batch-firsts,right=batch-lasts);
+let batch-joins = union(left=batch-origins,right=batch-steps);
+let batch-starts-at = select a.checker as checker,a.prior as prior,a.next as next,b.pos as start from batch-joins as a join lines as b on a.checker=b.checker and a.prior=b.stmt;
+let batch-ordered = select a.checker as checker,a.prior as prior,a.next as next,a.start as start,b.pos as end from batch-starts-at as a join lines as b on a.checker=b.checker and a.next=b.stmt where a.start<b.pos;
+let batch-other = select a.prior as prior,a.next as next from batch-ordered as a join lines as b on a.checker=b.checker where a.start<b.pos and b.pos<a.end;
+let batch-next = antijoin(left=batch-ordered,right=batch-other,left-on=["prior", "next"],right-on=["prior", "next"]);
+let batch-starts = select a.checker as checker,a.name as store,b.next as stmt from session-default-lines as a join batch-next as b on a.stmt=b.prior;
+let batch-fresh = select a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.store as store,a.shape as shape,a.value as value,a.resource as resource,a.terminal as terminal,a.id as id,a.action as action,a.command as command from batch-visible as a join batch-starts as b on a.checker=b.checker and a.store=b.store and a.stmt=b.stmt;
+let batch-open = select a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.store as store,a.shape as shape,a.value as value,a.resource as resource,a.terminal as terminal,a.id as id,a.action as action,a.command as command,b.next as after from batch-fresh as a join batch-next as b on a.stmt=b.prior;
+let batch-single = select a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.store as store,a.shape as shape,a.value as value,a.resource as resource,a.terminal as terminal,a.id as id,a.action as action,a.command as command,a.after as after,b.call as call from batch-open as a join statement-receivers as b on a.after=b.parent and a.subject=b.receiver and a.action=b.method;
+let batch-args = select a.call as call,b.id as id from batch-single as a join edges as b on a.call=b.parent where b.kind="arg-list";
+let batch-keys = axis(from=batch-args,relation="syntax-child",direction=descendant,domain=value-words);
+let batch-words = select a.call as call,b.text as text from batch-keys as a join words as b on a.related=b.id;
+let batch-aliases = select a.call as call from batch-words as a join batch-single as b on a.call=b.call where a.text=b.worker or a.text=b.subject or a.text=b.store;
+let batch-macros = axis(from=batch-args,relation="syntax-child",direction=descendant,domain=command-macros);
+let batch-independent = antijoin(left=batch-single,right=batch-aliases,left-on=["call"],right-on=["call"]);
+let batch-isolated = antijoin(left=batch-independent,right=batch-macros,left-on=["call"],right-on=["call"]);
+let batch-used = select a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.store as store,a.shape as shape,a.value as value,a.resource as resource,a.terminal as terminal,a.id as id,a.action as action,a.command as command,b.next as after from batch-isolated as a join batch-next as b on a.after=b.prior;
+let batch-sites = select a.owner as checker,a.id as site,b.related as after from groups as a join site-statements as b on a.id=b.id;
+let batch-assertions = antijoin(left=batch-sites,right=qualified-sites,left-on=["site"],right-on=["site"]);
+let batch-controls = select a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.store as store,a.shape as shape,a.value as value,a.resource as resource,a.terminal as terminal,a.id as id,a.action as action,a.command as command,b.site as site from batch-open as a join batch-assertions as b on a.checker=b.checker and a.after=b.after;
+let batch-observations = select a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.store as store,a.shape as shape,a.value as value,a.resource as resource,a.terminal as terminal,a.id as id,a.action as action,a.command as command,b.site as site from batch-used as a join batch-assertions as b on a.checker=b.checker and a.after=b.after;
+let batch-measurements = union(left=batch-controls,right=batch-observations);
+let batch-receivers = select a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.store as store,a.shape as shape,a.value as value,a.resource as resource,a.terminal as terminal,a.id as id,a.action as action,a.command as command,a.site as site from batch-measurements as a join tokens as b on a.site=b.site and a.subject=b.text where b.pos=1;
+let batch-observed = select a.file as file,a.checker as checker,a.stmt as stmt,a.worker as worker,a.subject as subject,a.store as store,a.shape as shape,a.value as value,a.resource as resource,a.terminal as terminal,a.id as id,a.action as action,a.command as command,a.site as site from batch-receivers as a join tokens as b on a.site=b.site and a.terminal=b.text where b.pos=3;
+let batch-sites-of-interest = group-count(from=batch-observed,keys=["site"],count="n",distinct="command");
+let batch-tokens = select a.site as site,a.pos as pos,a.id as id,a.text as text,a.kind as kind from tokens as a join batch-sites-of-interest as b on a.site=b.site;
+let batch-actual-parts = select a.site as site,a.pos as pos from batch-tokens as a where a.pos=1 and a.kind="ident" or a.pos=2 and a.kind="dot" or a.pos=3 and a.kind="ident" or a.pos=4 and a.kind="token-tree" or a.pos=5 and a.kind="dot" or a.pos=6 and a.text="unwrap" or a.pos=7 and a.kind="token-tree" or a.pos=8 and a.kind="comma" or a.pos=9 and a.kind="token-tree" or a.pos=10 and glob_any(a.kind,"{comma,r-paren}");
+let batch-actual-counts = group-count(from=batch-actual-parts,keys=["site"],count="n",distinct="pos");
+let batch-actual-exact = select a.site as site from batch-actual-counts as a where a.n=10;
+let batch-actual-extra = select a.site as site from batch-tokens as a where a.pos>10 and (a.pos!=11 or a.kind!="r-paren");
+let batch-actual = antijoin(left=batch-actual-exact,right=batch-actual-extra,left-on=["site"],right-on=["site"]);
+let batch-argument-children = select a.site as site,b.child as id,b.ordinal as pos from batch-tokens as a join "syntax-child" as b on a.id=b.parent where a.pos=4;
+let batch-argument-pieces = select a.site as site,a.id as id,a.pos as pos,b.text as text,b.kind as kind from batch-argument-children as a join tree as b on a.id=b.id where not glob_any(b.kind,"{whitespace,comment}");
+let batch-argument-prior = select a.id as id,b.id as earlier from batch-argument-pieces as a join batch-argument-pieces as b on a.site=b.site where b.pos<=a.pos;
+let batch-argument-index = group-count(from=batch-argument-prior,keys=["id"],count="n",distinct="earlier");
+let batch-argument = select a.site as site,a.id as id,b.n as pos,a.text as text,a.kind as kind from batch-argument-pieces as a join batch-argument-index as b on a.id=b.id;
+let batch-success-parts = select a.site as site,a.pos as pos from batch-argument as a where a.pos=1 and a.text="(" or a.pos=2 and a.text="Ok" or a.pos=3 and a.kind="token-tree" or a.pos=4 and a.text=")";
+let batch-success-counts = group-count(from=batch-success-parts,keys=["site"],count="n",distinct="pos");
+let batch-success-exact = select a.site as site from batch-success-counts as a where a.n=4;
+let batch-success-extra = select a.site as site from batch-argument as a where a.pos>4 and (a.pos!=5 or a.kind!="r-paren");
+let batch-success = antijoin(left=batch-success-exact,right=batch-success-extra,left-on=["site"],right-on=["site"]);
+let batch-unwrap = select a.site as site,a.id as id from batch-tokens as a where a.pos=7;
+let batch-outcome = select a.site as site,a.id as id from batch-argument as a where a.pos=3;
+let batch-unit-groups = union(left=batch-unwrap,right=batch-outcome);
+let batch-outer = select a.site as site,b.child as related from batch-unit-groups as a join "syntax-child" as b on a.id=b.parent;
+let batch-nested = select a.site as site,a.related as id from batch-outer as a join tree as b on a.related=b.id where b.kind="token-tree";
+let batch-inner = select a.site as site,b.child as related from batch-nested as a join "syntax-child" as b on a.id=b.parent;
+let batch-units = union(left=batch-outer,right=batch-inner);
+let batch-invalid = select a.site as site from batch-units as a join tree as b on a.related=b.id where not glob_any(b.kind,"{l-paren,r-paren,token-tree,whitespace,comment}");
+let batch-valid = antijoin(left=batch-success,right=batch-invalid,left-on=["site"],right-on=["site"]);
+let batch-ready = select a.site as site from batch-valid as a join batch-actual as b on a.site=b.site;
+let batch-matrix-children = select a.site as site,b.child as id,b.ordinal as pos from batch-tokens as a join "syntax-child" as b on a.id=b.parent where a.pos=9;
+let batch-matrix-pieces = select a.site as site,a.id as id,a.pos as pos,b.text as text,b.kind as kind from batch-matrix-children as a join tree as b on a.id=b.id where not glob_any(b.kind,"{whitespace,comment}");
+let batch-matrix-prior = select a.id as id,b.id as earlier from batch-matrix-pieces as a join batch-matrix-pieces as b on a.site=b.site where b.pos<=a.pos;
+let batch-matrix-index = group-count(from=batch-matrix-prior,keys=["id"],count="n",distinct="earlier");
+let batch-matrix = select a.site as site,a.id as id,b.n as pos,a.text as text,a.kind as kind from batch-matrix-pieces as a join batch-matrix-index as b on a.id=b.id;
+let batch-zero-parts = select a.site as site,a.pos as pos from batch-matrix as a where a.pos=1 and a.text="[" or a.pos=2 and a.kind="token-tree" or a.pos=3 and a.text=";" or a.pos=4 and a.text="0" or a.pos=5 and a.text="]";
+let batch-zero-counts = group-count(from=batch-zero-parts,keys=["site"],count="n",distinct="pos");
+let batch-zero-exact = select a.site as site from batch-zero-counts as a where a.n=5;
+let batch-zero-extra = select a.site as site from batch-matrix as a where a.pos>5 and (a.pos!=6 or a.kind!="r-paren");
+let batch-zero = antijoin(left=batch-zero-exact,right=batch-zero-extra,left-on=["site"],right-on=["site"]);
+let batch-arrays = select a.site as site,a.id as id from batch-matrix as a where a.kind="token-tree";
+let batch-content = select a.site as site,b.child as related from batch-arrays as a join "syntax-child" as b on a.id=b.parent;
+let batch-cells = select a.site as site,b.text as text,b.kind as kind from batch-content as a join tree as b on a.related=b.id where not glob_any(b.kind,"{whitespace,comment}");
+let batch-dynamic = select a.site as site from batch-cells as a where a.text!="[" and a.text!="]" and a.text!=";" and a.text!="," and a.kind!="int-number";
+let batch-integers = select a.site as site from batch-cells as a where a.kind="int-number";
+let batch-literal = antijoin(left=batch-integers,right=batch-dynamic,left-on=["site"],right-on=["site"]);
+let batch-literals = select a.site as site from batch-ready as a join batch-literal as b on a.site=b.site;
+let batch-empty = select a.site as site from batch-literals as a join batch-zero as b on a.site=b.site;
+let batch-invalid-matrix = select a.site as site from batch-matrix as a where a.text!="[" and a.text!="]" and a.text!="," and a.kind!="token-tree";
+let batch-present = antijoin(left=batch-literals,right=batch-invalid-matrix,left-on=["site"],right-on=["site"]);
+let batch-failures = select a.site as site from batch-tokens as a join policy-exact as b on a.site=b.site where a.pos=6 and a.text="Err";
+let batch-refusal-parts = select a.site as site,a.pos as pos from batch-argument as a where a.pos=1 and a.text="(" or a.pos=2 and a.text="Err" or a.pos=3 and a.kind="token-tree" or a.pos=4 and a.text=")";
+let batch-refusal-counts = group-count(from=batch-refusal-parts,keys=["site"],count="n",distinct="pos");
+let batch-refusal-exact = select a.site as site from batch-refusal-counts as a where a.n=4;
+let batch-refusal-extra = select a.site as site from batch-argument as a where a.pos>4 and (a.pos!=5 or a.kind!="r-paren");
+let batch-refusal = antijoin(left=batch-refusal-exact,right=batch-refusal-extra,left-on=["site"],right-on=["site"]);
+let batch-denied = select a.site as site from batch-failures as a join batch-refusal as b on a.site=b.site;
+let batch-actual-fault-children = select a.site as site,b.child as id,b.ordinal as pos from batch-argument as a join "syntax-child" as b on a.id=b.parent where a.pos=3;
+let batch-actual-fault-pieces = select a.site as site,a.id as id,a.pos as pos,b.text as text,b.kind as kind from batch-actual-fault-children as a join tree as b on a.id=b.id where not glob_any(b.kind,"{whitespace,comment}");
+let batch-actual-fault-prior = select a.id as id,b.id as earlier from batch-actual-fault-pieces as a join batch-actual-fault-pieces as b on a.site=b.site where b.pos<=a.pos;
+let batch-actual-fault-index = group-count(from=batch-actual-fault-prior,keys=["id"],count="n",distinct="earlier");
+let batch-actual-fault = select a.site as site,a.id as id,b.n as pos,a.text as text,a.kind as kind from batch-actual-fault-pieces as a join batch-actual-fault-index as b on a.id=b.id;
+let batch-expected-fault-children = select a.site as site,b.child as id,b.ordinal as pos from batch-tokens as a join "syntax-child" as b on a.id=b.parent where a.pos=7;
+let batch-expected-fault-pieces = select a.site as site,a.id as id,a.pos as pos,b.text as text,b.kind as kind from batch-expected-fault-children as a join tree as b on a.id=b.id where not glob_any(b.kind,"{whitespace,comment}");
+let batch-expected-fault-prior = select a.id as id,b.id as earlier from batch-expected-fault-pieces as a join batch-expected-fault-pieces as b on a.site=b.site where b.pos<=a.pos;
+let batch-expected-fault-index = group-count(from=batch-expected-fault-prior,keys=["id"],count="n",distinct="earlier");
+let batch-expected-fault = select a.site as site,a.id as id,b.n as pos,a.text as text,a.kind as kind from batch-expected-fault-pieces as a join batch-expected-fault-index as b on a.id=b.id;
+let batch-actual-path-parts = select a.site as site,a.pos as pos from batch-actual-fault as a where a.pos=1 and a.text="(" or a.pos=2 and a.kind="ident" or a.pos=3 and a.kind="colon" or a.pos=4 and a.kind="colon" or a.pos=5 and a.kind="ident" or a.pos=6 and a.text=")";
+let batch-actual-path-counts = group-count(from=batch-actual-path-parts,keys=["site"],count="n",distinct="pos");
+let batch-actual-path-exact = select a.site as site from batch-actual-path-counts as a where a.n=6;
+let batch-actual-path-extra = select a.site as site from batch-actual-fault as a where a.pos>6 and (a.pos!=7 or a.kind!="r-paren");
+let batch-actual-path = antijoin(left=batch-actual-path-exact,right=batch-actual-path-extra,left-on=["site"],right-on=["site"]);
+let batch-actual-names = select a.site as site,a.text as name from batch-actual-fault as a join batch-actual-path as b on a.site=b.site where a.pos=2;
+let batch-actual-errors = select a.site as site,a.name as name,b.text as variant from batch-actual-names as a join batch-actual-fault as b on a.site=b.site where b.pos=5;
+let batch-expected-path-parts = select a.site as site,a.pos as pos from batch-expected-fault as a where a.pos=1 and a.text="(" or a.pos=2 and a.kind="ident" or a.pos=3 and a.kind="colon" or a.pos=4 and a.kind="colon" or a.pos=5 and a.kind="ident" or a.pos=6 and a.text=")";
+let batch-expected-path-counts = group-count(from=batch-expected-path-parts,keys=["site"],count="n",distinct="pos");
+let batch-expected-path-exact = select a.site as site from batch-expected-path-counts as a where a.n=6;
+let batch-expected-path-extra = select a.site as site from batch-expected-fault as a where a.pos>6 and (a.pos!=7 or a.kind!="r-paren");
+let batch-expected-path = antijoin(left=batch-expected-path-exact,right=batch-expected-path-extra,left-on=["site"],right-on=["site"]);
+let batch-expected-names = select a.site as site,a.text as name from batch-expected-fault as a join batch-expected-path as b on a.site=b.site where a.pos=2;
+let batch-expected-errors = select a.site as site,a.name as name,b.text as variant from batch-expected-names as a join batch-expected-fault as b on a.site=b.site where b.pos=5;
+let batch-same-error = intersection(left=batch-actual-errors,right=batch-expected-errors);
+let batch-denials = select a.site as site,a.name as name,a.variant as variant from batch-same-error as a join batch-denied as b on a.site=b.site;
+let batch-base-read = intersection(left=batch-observed,right=batch-controls);
+let batch-sample-read = intersection(left=batch-observed,right=batch-observations);
+let batch-control = select a.file as file,a.checker as checker,a.worker as worker,a.shape as shape,a.value as value,a.resource as resource,a.id as id,a.store as store from batch-base-read as a join batch-empty as b on a.site=b.site;
+let batch-sample = select a.file as file,a.checker as checker,a.worker as worker,a.shape as shape,a.value as value,a.resource as resource,a.id as id,a.store as store,a.command as command from batch-sample-read as a join batch-present as b on a.site=b.site;
+let batch-measured = select a.file as file,a.checker as checker,a.worker as worker,a.shape as shape,a.value as value,a.resource as resource,a.id as id,a.command as command,b.name as name,b.variant as variant from batch-sample-read as a join batch-denials as b on a.site=b.site;
+let batch-qualified = select a.file as file,a.checker as checker,a.worker as worker,a.shape as shape,a.value as value,a.resource as resource,a.id as id,a.command as command,a.variant as variant,b.target as target from batch-measured as a join imported-worker-import-items as b on a.file=b.file and a.name=b.binding;
+let batch-faults = select a.file as file,a.checker as checker,a.worker as worker,a.shape as shape,a.value as value,a.resource as resource,a.id as id,a.command as command,a.variant as variant,a.target as target from batch-qualified as a join result-errors as b on a.id=b.id and a.target=b.error;
+let batch-packages = select a.file as file,a.checker as checker,a.worker as worker,a.shape as shape,a.value as value,a.resource as resource,a.id as id,a.command as command,a.variant as variant,a.target as target,b.package as package from batch-faults as a join batch-terminals as b on a.id=b.id;
+let batch-verified = select a.file as file,a.checker as checker,a.worker as worker,a.shape as shape,a.value as value,a.resource as resource,a.id as id,a.command as command from batch-packages as a join result-members as b on a.package=b.package and a.variant=b.member where b.kind="variant-list" and a.target=concat("crate::",b.address,"::",b.name);
+let batch-compared = select a.file as file,a.checker as checker,a.worker as worker,a.shape as shape,a.value as value,a.resource as resource,a.id as id,a.command as command from batch-sample as a join batch-control as b on a.file=b.file and a.checker=b.checker and a.worker=b.worker and a.shape=b.shape and a.value=b.value and a.resource=b.resource and a.id=b.id where a.store!=b.store;
+let batch-proven = select a.file as file,a.id as id,a.command as command from batch-compared as a join batch-verified as b on a.file=b.file and a.checker=b.checker and a.worker=b.worker and a.shape=b.shape and a.value=b.value and a.resource=b.resource and a.id=b.id and a.command=b.command;
+let batch-command-proof = select a.command as id,a.file as file from batch-proven as a;
+let batch-terminal-proof = select a.id as id,a.file as file from batch-proven as a;
+let batch-proof = union(left=batch-command-proof,right=batch-terminal-proof);
+let batch-prior-checks = union(left=policy-proof,right=public-proof);
+let written-checks = union(left=batch-prior-checks,right=batch-proof);
 let factory-checks = union(left=written-checks,right=readonly-proof);
 let original-checks = union(left=base-proof,right=factory-checks);
 let unfiltered-proof = union(left=original-checks,right=native-proof);
@@ -3082,6 +3293,2931 @@ impl ReadServicePort for ReadService {
     fn read(&self, n: u8) -> Result<u8, Failure> { n.checked_add(1).ok_or(Failure::Overflow) }
 }
 '''
+
+[[scenarios]]
+id = "isolated-publication"
+scenario = "Observe an inherited command through the selected consuming loan, its empty control and a declared rejection."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = []
+
+[[scenarios]]
+id = "isolated-different-command"
+scenario = "A different inherited command cannot supply the sole refusal for a successful publication."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); fn reverse(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+    fn reverse(&mut self, [a, b]: [u32; 2]) { self.1.0.record(self.1.1, [b, a]); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.reverse([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-partial-command"
+scenario = "A verified publication does not credit a second command without its own refusal."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); fn reverse(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+    fn reverse(&mut self, [a, b]: [u32; 2]) { self.1.0.record(self.1.1, [b, a]); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+    let mut third = Log::default();
+    let mut reversed = W::Job::from((worker, &mut third, &layout, limit));
+    reversed.reverse([2, 4]);
+    assert_eq!(reversed.end(Ok(())).unwrap(), [[2, 4]]);
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-other-worker"
+scenario = "The selected worker must be the checker parameter."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((another, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-unselected"
+scenario = "The conversion must use the declared associated type."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Other::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Other::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Other::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-factory"
+scenario = "A checker exercised through a different factory cannot prove this product."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&other::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-layout"
+scenario = "A different resource projection breaks the declared conversion."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Other, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-state"
+scenario = "The operation must use the selected state."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Different<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-kit"
+scenario = "The loan must retain the selected worker policy."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Foreign, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-inheritance"
+scenario = "The command must be inherited by the declared result contract."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: UnrelatedServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-conversion"
+scenario = "A stub in the conversion breaks the loan."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        todo!()
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-fixture"
+scenario = "An altered request is not a control."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &other, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-dirty"
+scenario = "No prior writes to the command resource are permitted."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    alter(&mut first);
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-no-control"
+scenario = "The untouched publication is required."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-changed-control"
+scenario = "The control must observe the unmodified state."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    blank.add([1, 3]);
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-empty"
+scenario = "Two empty observations show no effect."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-derived"
+scenario = "The expected cells cannot be derived from the subject."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[worker.sample(), 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-extra"
+scenario = "A second command obscures which command caused the observed effect."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    active.add([5, 7]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-mutation"
+scenario = "The expected publication cannot come from a replacement handle."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    active = forged();
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-substitute"
+scenario = "A different handle cannot supply the command."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    other.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-outcome"
+scenario = "An indirect publication cannot prove the consuming method."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap().view(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-wrong-fault"
+scenario = "The asserted refusal must match the supplied error."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Offline));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-absent-fault"
+scenario = "The refusal must belong to the declared error."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Unknown)), Err(Fault::Unknown));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-no-refusal"
+scenario = "An asserted success without a refusal is incomplete."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-same-receiver"
+scenario = "A command must not derive its input from the handle under test."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add(active.next());
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-nested-call"
+scenario = "A command cannot hide a second mutation in a macro argument."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add(load!(active));
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-mutable-layout"
+scenario = "The declaration must use a shared projection of its own resource."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a mut S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-different-room"
+scenario = "Control and sample need identical scalar inputs."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, total));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-aliased-output"
+scenario = "A second reference in place of a fresh resource cannot be the control."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = control;
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-hidden-sample"
+scenario = "A hidden comparison does not exercise a mandatory path."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add([3, 5]);
+    if flag { assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]); }
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = [{ path = "src/read/service.rs" }, { path = "src/read/service.rs" }]
+
+[[scenarios]]
+id = "isolated-label"
+scenario = "A source method sharing the local handle name does not read the handle."
+given.files.'src/sink/interface.rs' = '''
+pub trait SinkServicePort { fn add(&mut self, pair: [u32; 2]); }
+'''
+given.files.'src/open/interface.rs' = '''
+use crate::sink::interface::SinkServicePort;
+pub trait OpenServicePort: SinkServicePort {}
+'''
+given.files.'src/report/interface.rs' = '''
+use crate::open::interface::OpenServicePort;
+#[derive(Debug, PartialEq)]
+pub enum Fault { Cancelled, Offline }
+pub trait ReportServicePort: OpenServicePort {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault>;
+}
+pub trait Journal {
+    type Layout;
+    fn record(&mut self, layout: &Self::Layout, pair: [u32; 2]);
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]>;
+}
+#[derive(Default)]
+pub struct Log(Vec<[u32; 2]>);
+impl Journal for Log {
+    type Layout = bool;
+    fn record(&mut self, swap: &bool, [a,b]: [u32; 2]) { self.0.push(if *swap { [b,a] } else { [a,b] }); }
+    fn drain(&mut self, limit: usize) -> Vec<[u32; 2]> { self.0.drain(..).take(limit).collect() }
+}
+'''
+given.files.'src/read/interface.rs' = '''
+use crate::report::interface::{Journal, ReportServicePort};
+pub trait BatchServicePort: AsRef<Self::Policy> {
+    type Policy;
+    type Job<'a, S: Journal + 'a>: ReportServicePort + From<(&'a Self, &'a mut S, &'a S::Layout, usize)> where Self: 'a;
+}
+'''
+given.files.'src/read/factory.rs' = '''
+use super::interface::BatchServicePort;
+use super::service::Batch;
+pub fn new(policy: u32) -> impl BatchServicePort { Batch::new(policy) }
+'''
+given.files.'src/read/service.rs' = '''
+use crate::sink::interface::SinkServicePort;
+use crate::open::interface::OpenServicePort;
+use crate::report::interface::{Journal, ReportServicePort, Fault};
+use super::interface::BatchServicePort;
+pub(super) struct Batch<I, State = ()>(I, State);
+impl<I> Batch<I> { pub(super) fn new(policy: I) -> Self { Self(policy, ()) } }
+impl<I> AsRef<I> for Batch<I> { fn as_ref(&self) -> &I { &self.0 } }
+pub(super) struct Pending<'a, S: Journal>(&'a mut S, &'a S::Layout, usize);
+impl<I> BatchServicePort for Batch<I> {
+    type Policy = I;
+    type Job<'a, S: Journal + 'a> = Batch<&'a I, Pending<'a, S>> where Self: 'a;
+}
+impl<'a, W: BatchServicePort, S: Journal> From<(&'a W, &'a mut S, &'a S::Layout, usize)> for Batch<&'a W::Policy, Pending<'a, S>> {
+    fn from((worker, journal, layout, limit): (&'a W, &'a mut S, &'a S::Layout, usize)) -> Self {
+        Self(worker.as_ref(), Pending(journal, layout, limit))
+    }
+}
+impl<I, S: Journal> SinkServicePort for Batch<&I, Pending<'_, S>> {
+    fn add(&mut self, pair: [u32; 2]) { self.1.0.record(self.1.1, pair); }
+}
+impl<I, S: Journal> OpenServicePort for Batch<&I, Pending<'_, S>> {}
+impl<I, S: Journal> ReportServicePort for Batch<&I, Pending<'_, S>> {
+    fn end(self, outcome: Result<(), Fault>) -> Result<Vec<[u32; 2]>, Fault> {
+        let rows = self.1.0.drain(self.1.2);
+        outcome.map(|()| rows)
+    }
+}
+'''
+given.files.'src/read/service_test.rs' = '''
+use super::interface::BatchServicePort;
+use crate::sink::interface::SinkServicePort;
+use crate::report::interface::{ReportServicePort, Fault, Log};
+#[test] fn run() { check(&super::factory::new(3)); }
+fn check<W>(worker: &W) where W: BatchServicePort {
+    struct Source; impl Source { fn active(&self) -> [u32; 2] { [3, 5] } }
+    let layout = true;
+    let limit = 2;
+    let mut control = Log::default();
+    let blank = W::Job::from((worker, &mut control, &layout, limit));
+    assert_eq!(blank.end(Ok(())).unwrap(), [[0; 2]; 0]);
+    let mut first = Log::default();
+    let mut active = W::Job::from((worker, &mut first, &layout, limit));
+    active.add(Source.active());
+    assert_eq!(active.end(Ok(())).unwrap(), [[5, 3]]);
+    let mut second = Log::default();
+    let mut denied = W::Job::from((worker, &mut second, &layout, limit));
+    denied.add([7, 9]);
+    assert_eq!(denied.end(Err(Fault::Cancelled)), Err(Fault::Cancelled));
+}
+'''
+then.findings = []
 
 [[scenarios]]
 id = "exclusive-view"
