@@ -84,8 +84,10 @@ pub use ryo_tree::tree_events::interface::TreeEventsServicePort;
 pub use ryo_tree::tree_lookup::interface::TreeLookupServicePort;
 pub use ryo_tree::tree_read::interface::TreeReadServicePort;
 pub use ryo_tree::tree_read::types::{
-    ChildOrdinal, DiagnosticRows, Element, ElementForm, FieldCode, FileColumns, FileSummary,
-    KindBits, PropertyId, PropertyText, SyntaxAcceptance, TokenText,
+    ChildOrdinal, Diagnostic, DiagnosticCode, DiagnosticMetadata, DiagnosticPhase, DiagnosticRows,
+    Element, ElementForm, EmbeddedMapping, EmbeddedRoot, EmbeddedSpans, EmbeddedText, ExpansionId,
+    FieldCode, FileColumns, FileSummary, Flags, KindBits, PropertyId, PropertyText,
+    SyntaxAcceptance, TokenText, TreeImpact,
 };
 pub use ryo_tree::tree_reports::interface::TreeReportsServicePort;
 pub use ryo_tree::trees::interface::TreesServicePort;
