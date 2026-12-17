@@ -3,11 +3,11 @@
 //! strings of those expressions.
 use super::super::constants::RETAINED_WALK_NODE_CAP;
 use super::super::types::{
-    ByteIndex, Depth, EmbeddedDone, FutureAnnotations, ParsedString, TextAround, TokenIndex, Walker,
+    ByteIndex, Depth, EmbeddedDone, FutureAnnotations, ParsedString, TextAround, TokenIndex,
+    WalkState,
 };
-use super::RuffPasses;
-use super::RuffReader;
 use super::lexical;
+use super::{RuffPasses, RuffReader};
 use crate::domain::model::types::AnnotatedDeclarations;
 use crate::domain::model_lexical::types::EmbeddedSite;
 use crate::domain::node::interface::NodeServicePort;
@@ -74,7 +74,9 @@ fn text_around<'p>(
     }
 }
 
-impl<I, N, G: NodeServicePort, T: TreeRead, H> RuffReader<'_, RuffPasses<I, N, G>, T, H> {
+impl<I: Instruments, N, G: NodeServicePort, T: TreeRead, H>
+    RuffReader<'_, RuffPasses<I, N, G>, T, H>
+{
     /// Parses the string at `host` as a type expression, the way the language reads a string annotation: in place when the string
     /// is written plainly, from its decoded value when it has escapes or is written in parts. None when it is no expression.
     fn parsed_string<'p>(
@@ -240,10 +242,7 @@ impl<I: Instruments, N: NodeFieldsServicePort, G: NodeServicePort, T: TreeRead, 
             TextSize::new(end_raw),
         ));
         open_ends.clear();
-        let mut walker = Walker {
-            node_fields: &self.config.node_fields,
-            nodes: &self.config.nodes,
-            builder: &mut *self.builder,
+        let mut walker = self.with_write_state(WalkState {
             tokens,
             next: TokenIndex(0),
             written: Offset::from(0),
@@ -270,13 +269,13 @@ impl<I: Instruments, N: NodeFieldsServicePort, G: NodeServicePort, T: TreeRead, 
             literals: std::mem::take(&mut tree.strings),
             imports: std::mem::take(&mut tree.imports),
             emit_fields,
-        };
+        });
         walker.visit_expr(parsed.expr());
-        *open_ends = walker.ends;
-        tree.parents = walker.parents;
-        tree.ends = walker.subtree_ends;
-        tree.strings = walker.literals;
-        tree.imports = walker.imports;
+        *open_ends = walker.state.ends;
+        tree.parents = walker.state.parents;
+        tree.ends = walker.state.subtree_ends;
+        tree.strings = walker.state.literals;
+        tree.imports = walker.state.imports;
         tree.segments.push(EmbeddedSite {
             host: string.host,
             first,

@@ -18,7 +18,7 @@ use crate::domain::model_names::interface::ModelNamesServicePort;
 use crate::domain::model_reaching::interface::ModelReachingServicePort;
 use crate::domain::model_resolution::interface::ModelResolutionServicePort;
 use crate::domain::model_schedule::interface::ModelScheduleServicePort;
-use crate::domain::model_view::types::{PythonWalkFile, PythonWalkScratch};
+use crate::domain::model_view::types::PythonWalkScratch;
 use crate::types::{BoundModel, FileReaders, ReaderViews};
 use ryo_language::PointName;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
@@ -151,11 +151,7 @@ pub(crate) fn new<
         roles,
         constructors,
     }: WalkParts<TextRoles<Words, Q, C, Source, Diag, Settings>, Constructors>,
-) -> impl for<'file> WalkProviderServicePort<
-    Instruments = I,
-    Scratch: AsMut<PythonWalkScratch>,
-    File<'file> = PythonWalkFile<'file, WalkNotes<N, E>, B, F, L, G>,
->
+) -> impl WalkProviderServicePort<Instruments = I, Scratch: AsMut<PythonWalkScratch>>
 where
     I: Instruments,
     Words: Dictionaries<Instruments = I>,

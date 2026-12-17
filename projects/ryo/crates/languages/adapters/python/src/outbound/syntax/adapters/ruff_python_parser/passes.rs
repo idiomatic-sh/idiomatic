@@ -20,18 +20,39 @@ pub(super) mod scopes;
 pub(super) mod walk;
 pub(super) mod writer;
 
+/// Mutable per-file scratch and semantic progress held by the top-level Ruff pass reader.
+pub(super) struct ModulePassState<'a> {
+    /// Reused parser storage.
+    pub(super) scratch: &'a mut PythonScratch,
+    /// File-local semantic progress across embedded rounds.
+    pub(super) built: &'a mut Built,
+}
+
 /// All traversals borrow a single configured worker and the current engine destination.
-pub(super) struct RuffReader<'a, S, T, H> {
+pub(super) struct RuffReader<'a, S, T, H, State = ModulePassState<'a>> {
     /// Worker configuration shared across traversals.
     pub(super) config: &'a S,
     /// Annotation selector chosen by the worker.
     pub(super) annotations: &'a H,
     /// Engine output for this file.
     pub(super) builder: &'a mut T,
-    /// Reused parser storage.
-    pub(super) scratch: &'a mut PythonScratch,
-    /// File-local semantic progress across embedded rounds.
-    pub(super) built: &'a mut Built,
+    /// Pass-specific mutable state (`ModulePassState` at the root, `WalkState` while writing).
+    pub(super) state: State,
+}
+
+impl<S, T, H, State> RuffReader<'_, S, T, H, State> {
+    /// Binds tree-writing traversal `state` onto this pass reader, reborrowing `builder`.
+    pub(super) fn with_write_state<NewState>(
+        &mut self,
+        state: NewState,
+    ) -> RuffReader<'_, S, T, H, NewState> {
+        RuffReader {
+            config: self.config,
+            annotations: self.annotations,
+            builder: &mut *self.builder,
+            state,
+        }
+    }
 }
 
 /// Parser settings and instrumentation shared across all passes on a file.
@@ -56,11 +77,13 @@ pub(super) trait Traversals {
         T: 'a,
         H: 'a;
 }
+
 /// Translate the incoming request and execute the selected native passes.
 pub(super) trait ModuleEntryServicePort {
     /// Parse one complete module and its embedded annotations.
     fn parse(&mut self, request: &WalkRequest<'_>) -> WalkedAst;
 }
+
 impl<
     I: Instruments,
     N: NodeFieldsServicePort,
@@ -77,6 +100,7 @@ impl<
         })
     }
 }
+
 impl<'a, I, N, G, T, H>
     From<(
         &'a RuffPasses<I, N, G>,
@@ -99,8 +123,7 @@ impl<'a, I, N, G, T, H>
             config,
             annotations,
             builder,
-            scratch,
-            built,
+            state: ModulePassState { scratch, built },
         }
     }
 }

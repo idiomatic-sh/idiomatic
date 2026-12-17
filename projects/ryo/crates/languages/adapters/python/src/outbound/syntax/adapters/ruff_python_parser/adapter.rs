@@ -1,7 +1,5 @@
 //! Parse native source, report frontend diagnostics, and schedule embedded expression writing.
-use super::passes::ModuleEntryServicePort as _;
-use super::passes::{RuffPasses, Traversals, walk};
-
+use super::passes::{ModuleEntryServicePort as _, RuffPasses, Traversals, walk};
 use crate::domain::model_view::types::{Built, ParsedModule, PythonScratch};
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::node::types::WalkedAst;
@@ -9,14 +7,10 @@ use crate::domain::node_fields::interface::NodeFieldsServicePort;
 use crate::domain::string_annotations::interface::StringAnnotationsServicePort;
 use crate::outbound::syntax::interface::ParsedModuleServicePort;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
-
 use crate::settings::Settings;
 use crate::types::PythonPoint;
-
 use ryo_language::Instruments;
-
 use ryo_language::PointName;
-
 use ryo_language::TreeReadServicePort as TreeRead;
 use ryo_language::connection::errors::WalkError;
 use ryo_language::connection::types::WalkRequest;
@@ -132,19 +126,25 @@ impl<
 > BoundSyntaxServicePort for SyntaxRuffPythonParserReader<'_, Tree, I, N, G, H>
 {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
+        let Some(writer) = self.writer.as_deref_mut() else {
+            return Err(WalkError::Library);
+        };
         if self.mark.is_some() {
             return Err(WalkError::Library);
         }
-        let writer = self.writer.as_deref_mut().ok_or(WalkError::Library)?;
-        let worker = self.worker;
-        self.mark = Some(worker.passes.instruments.enter(PointName::from(concat!(
-            module_path!(),
-            stringify!(::),
-            stringify!(SyntaxRuffPythonParserAdapter.read)
-        ))));
+        self.mark = Some(
+            self.worker
+                .passes
+                .instruments
+                .enter(PointName::from(concat!(
+                    module_path!(),
+                    stringify!(::),
+                    stringify!(SyntaxRuffPythonParserAdapter.read)
+                ))),
+        );
         let ast = <RuffPasses<I, N, G> as Traversals>::Pass::from((
-            &worker.passes,
-            &worker.annotations,
+            &self.worker.passes,
+            &self.worker.annotations,
             writer,
             &mut *self.scratch,
             &mut self.built,
@@ -167,6 +167,7 @@ where
     }
     type Session<'a, T: TreeRead> = <Self as SyntaxReadServicePort<I>>::Reader<'a, T>;
 }
+
 impl<T: TreeRead, I: Instruments, N, G, H> ParsedModuleServicePort
     for SyntaxRuffPythonParserReader<'_, T, I, N, G, H>
 {

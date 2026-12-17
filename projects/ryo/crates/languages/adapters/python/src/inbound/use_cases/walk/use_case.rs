@@ -12,13 +12,14 @@ use crate::domain::indent_region::interface::IndentRegionServicePort;
 use crate::domain::literal_expression_parsing::interface::LiteralExpressionParsingServicePort;
 use crate::domain::literal_facts::interface::LiteralFactsServicePort;
 use crate::domain::model_names::interface::NameBatchServicePort;
-use crate::inbound::use_cases::walk::readers::ProjectionReader;
 
 use crate::domain::buffers::interface::BuffersServicePort;
-use crate::domain::model_view::types::{Analysed, FillBuffers, ParsedModule, PythonScratch};
-use crate::domain::model_view::types::{PythonWalkFile, PythonWalkScratch};
+use crate::domain::model_view::types::{
+    Analysed, FillBuffers, ParsedModule, PythonScratch, PythonWalkScratch, PythonWalkState,
+    WalkFileState,
+};
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::Wholeness;
+use crate::domain::node::types::{WalkedAstView, Wholeness};
 use crate::domain::nodes::types::Node;
 use crate::domain::raw_format::interface::RawFormatServicePort;
 use crate::domain::rendering::interface::RenderingServicePort;
@@ -27,11 +28,6 @@ use crate::domain::standard_format_spec::interface::StandardFormatSpecServicePor
 use crate::domain::standard_library::types::{ReleaseCatalog, TargetVersion};
 use crate::domain::syntax::types as syntax_types;
 use crate::domain::tokens::types::Token;
-use crate::inbound::use_cases::walk::readers::brace_format::composition::BraceFormatReader;
-use crate::inbound::use_cases::walk::readers::format::composition::FormatReader;
-use crate::inbound::use_cases::walk::readers::format_specification::composition::FormatSpecificationReader;
-use crate::inbound::use_cases::walk::readers::literal_expression::composition::LiteralExpressionReader;
-use crate::inbound::use_cases::walk::readers::raw_format::composition::RawFormatReader;
 use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
 use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
 use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
@@ -41,66 +37,34 @@ use crate::outbound::syntax::interface::ParsedModuleServicePort as _;
 use crate::outbound::syntax::interface::SyntaxOutboundPort;
 use crate::types::{PythonPoint, PythonWalk};
 use core::cell::OnceCell;
-use ryo_language::AbsenceCause;
-use ryo_language::BraceFormatField;
-use ryo_language::BraceFormatParse;
-use ryo_language::Count;
-use ryo_language::CountName;
-use ryo_language::Demand;
-use ryo_language::Dictionary;
-use ryo_language::Expansions;
-use ryo_language::FileSummary;
-use ryo_language::FormatField;
-use ryo_language::FormatParse;
-use ryo_language::FormatSpecification;
-use ryo_language::Instruments;
-use ryo_language::KindBits;
-use ryo_language::LiteralExpressionParse;
-use ryo_language::MeasurementCount;
-use ryo_language::NameText;
-use ryo_language::OptionalCapability;
-use ryo_language::PointName;
-use ryo_language::RawFormatField;
-use ryo_language::RawFormatSegment;
-use ryo_language::Relation;
-use ryo_language::RelationsItem;
-use ryo_language::RowsServicePort as Rows;
-use ryo_language::TableFillServicePort as TableFill;
-use ryo_language::TextCarriage;
-use ryo_language::TreeReadServicePort as TreeRead;
-use ryo_language::UnknownName;
-use ryo_language::author::types::FixedNames;
-use ryo_language::author::types::SourcePath;
-use ryo_language::author::types::SyntaxCompleteness;
-use ryo_language::connection::concepts::fillers::interface::FileNotes;
-use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
-use ryo_language::connection::concepts::fillers::interface::NamedFills;
-use ryo_language::connection::concepts::fillers::interface::SyntaxRenderer;
-use ryo_language::connection::concepts::fillers::interface::SyntaxWriter;
+use ryo_language::author::types::{ByteSlice, Bytes, FixedNames, SourcePath, SyntaxCompleteness};
+use ryo_language::connection::concepts::fillers::interface::{
+    FileNotes, FillersServicePort, NamedFills, SyntaxRenderer, SyntaxWriter,
+};
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::source_words::types::SourceWords;
-use ryo_language::connection::concepts::vocabulary::types::ParseConfigurationIdentity;
-use ryo_language::connection::concepts::vocabulary::types::SkippedDirectory;
-use ryo_language::connection::concepts::vocabulary::types::WalkVocabulary;
-use ryo_language::connection::concepts::vocabulary::types::WordForm;
+use ryo_language::connection::concepts::vocabulary::types::{
+    ParseConfigurationIdentity, SkippedDirectory, WalkVocabulary, WordForm,
+};
 use ryo_language::connection::errors::WalkError;
-use ryo_language::connection::types::Coverage;
-use ryo_language::connection::types::FieldRequest;
-use ryo_language::connection::types::FileCompleteness;
-use ryo_language::connection::types::FileRelation;
-use ryo_language::connection::types::Fill;
-use ryo_language::connection::types::FillCompleteness;
-use ryo_language::connection::types::FillExtent;
-use ryo_language::connection::types::ProjectUse;
-use ryo_language::connection::types::Recognition;
-use ryo_language::connection::types::WalkRequest;
+use ryo_language::connection::types::{
+    Coverage, FieldRequest, FileCompleteness, FileRelation, Fill, FillCompleteness, FillExtent,
+    ProjectUse, Recognition, WalkRequest,
+};
 use ryo_language::walk::concepts::language::interface::LanguageServicePort;
 use ryo_language::walk::concepts::syntax::interface::SyntaxServicePort;
 use ryo_language::walk::concepts::syntax_read::interface::ReadServicePort as _;
-use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-
-use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
+use ryo_language::walk::concepts::walk_provider::interface::{
+    WalkProviderServicePort, WalkServicePort as WalkUseCase,
+};
+use ryo_language::{
+    AbsenceCause, BraceFormatField, BraceFormatParse, Count, CountName, Demand, Dictionary,
+    Expansions, FileColumns, FileSummary, FormatField, FormatParse, FormatSpecification,
+    Instruments, KindBits, LiteralExpressionParse, MeasurementCount, NameText, OptionalCapability,
+    PointName, RawFormatField, RawFormatSegment, Relation, RelationsItem, RowsServicePort as Rows,
+    TableFillServicePort as TableFill, TextCarriage, TreeReadServicePort as TreeRead, UnknownName,
+};
 use strum::EnumCount as _;
 
 /// Delegate each relation request to its worker-bound reader.
@@ -114,7 +78,7 @@ macro_rules! forward {
                 demand: &Demand,
                 rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
             ) -> Fill {
-                self.direct().fills.$module::<$view>(file, words, demand, rows)
+                self.direct().fills.$module::<$view>(self.indexed(file), words, demand, rows)
             }
         )*
     };
@@ -149,7 +113,7 @@ pub(crate) struct WalkNotes<N, E> {
 /// The Python worker keeps the provider's chosen ports for every file in the walk.
 pub(super) struct WalkProviderService<P> {
     /// The selected worker ports.
-    pub(crate) ports: P,
+    ports: P,
 }
 
 impl<P> WalkProviderService<P> {
@@ -499,23 +463,19 @@ where
                 None => std::str::from_utf8(request.source.into())
                     .map_err(|_invalid_utf8| WalkError::Library)?,
             };
-            let mut walk_file = PythonWalkFile {
-                table: finalized,
-                ast: walked_ast,
-                text: NameText::from(text),
-                file_id: request.file,
-                target,
-                model,
-                built: file_built,
-                analysed: Analysed::default(),
-                buffers: &mut scratch.buffers,
-                nodes: &provider.ports.direct.nodes,
+            let mut walk_file = PythonWalkState {
+                file: WalkFileState {
+                    table: finalized,
+                    ast: walked_ast,
+                    text: NameText::from(text),
+                    file_id: request.file,
+                    target,
+                    model,
+                    built: file_built,
+                    analysed: Analysed::default(),
+                    buffers: &mut scratch.buffers,
+                },
                 typed: OnceCell::new(),
-
-                notes: &provider.ports.notes,
-                brace_format: &provider.ports.brace_format,
-                format_syntax: &provider.ports.format_syntax,
-                literal_expression: &provider.ports.literal_expression,
             };
             self.visit.visit(ParsedFile {
                 tree: finalized,
@@ -588,6 +548,36 @@ impl<
     const fn direct(&self) -> &PythonWalk<I, R, U, J, G, Y, K> {
         &self.ports.direct
     }
+
+    /// Lazily materialize the pre-order typed node index for `source` and return a scoped guard.
+    fn indexed<'a>(&self, source: &'a mut PythonWalkState<'_>) -> IndexedGuard<'a> {
+        let index = source.typed.get_or_init(|| {
+            self.direct()
+                .nodes
+                .index_ast(WalkedAstView::from(source.file.ast))
+        });
+        IndexedGuard::from_index(&mut source.file, index)
+    }
+
+    /// Extracts and encodes the file's project note into `out`.
+    fn write_notes(
+        &self,
+        state: &mut PythonWalkState<'_>,
+        tree: &FileColumns,
+        bytes: ByteSlice<'_>,
+        out: &mut Bytes,
+    ) where
+        E: FactNotesServicePort,
+        N: NotesOutboundPort,
+    {
+        let target = self.indexed(state);
+        let note = self
+            .ports
+            .notes
+            .facts
+            .noted_walk(&target.syntax, tree, bytes);
+        self.ports.notes.codec.write(&note, out);
+    }
 }
 
 impl<
@@ -628,7 +618,7 @@ where
     type Callback = SyntaxWriter<Self>;
     const RENDER: Option<SyntaxWriter<Self>> = Some(|worker, file, request, words| {
         let renderer = &worker.direct().renderer;
-        let target = IndexedGuard::from(file);
+        let target = worker.indexed(file);
         Ok(renderer.render_file(&target.syntax, &request, words))
     });
 }
@@ -671,7 +661,7 @@ where
         &self.ports.direct.instruments
     }
     type File<'f>
-        = PythonWalkFile<'f, WalkNotes<N, E>, B, F, L, G>
+        = PythonWalkState<'f>
     where
         Self: 'f;
 
@@ -681,38 +671,31 @@ where
     each_absent!(absent);
 
     project! {
-        |worker,file| BraceFormatReader {
-            spelling:&worker.ports.spelling,port:file.brace_format,
-            nodes:&worker.direct().nodes,literals:&worker.direct().literals,
-        };
-        brace_format_parse: BraceFormatParse => whole fill_parse;
-        brace_format_field: BraceFormatField => whole fill_field;
+        |worker| (&worker.ports.brace_format, &worker.direct().nodes, &worker.ports.spelling, &worker.direct().literals, ());
+        brace_format_parse: BraceFormatParse => whole fill_brace_parse;
+        brace_format_field: BraceFormatField => whole fill_brace_field;
     }
     project! {
-        |worker,file| FormatReader::new(file.format_syntax,&worker.ports.formats,&worker.direct().nodes,&worker.direct().literals);
-        format_parse: FormatParse => whole fill_parse;
-        format_field: FormatField => whole fill_field;
+        |worker| (&worker.ports.format_syntax, &worker.ports.formats, &worker.direct().nodes, &worker.direct().literals);
+        format_parse: FormatParse => whole fill_format_parse;
+        format_field: FormatField => whole fill_format_field;
     }
     project! {
-        |worker,file| FormatSpecificationReader {
-            literals:&worker.direct().literals,spelling:&worker.ports.spelling,nodes:&worker.direct().nodes,port:file.brace_format,writer:&worker.ports.fstrings,
-        };
+        |worker| (&worker.ports.brace_format, &worker.direct().nodes, &worker.ports.spelling, &worker.direct().literals, &worker.ports.fstrings);
         format_specification: FormatSpecification => whole fill_spec;
     }
     project! {
-        |worker,file| LiteralExpressionReader::new(file.literal_expression,&worker.ports.literal_parses,&worker.direct().nodes,&worker.direct().literals);
-        literal_expression_parse: LiteralExpressionParse => whole fill_parse;
+        |worker| (&worker.ports.literal_expression, &worker.ports.literal_parses, &worker.direct().nodes, &worker.direct().literals);
+        literal_expression_parse: LiteralExpressionParse => whole fill_literal_expression_parse;
     }
     project! {
-        |worker,file| RawFormatReader {
-            spelling:&worker.ports.spelling,writer:&worker.ports.raw_fields,port:file.format_syntax,nodes:&worker.direct().nodes,literals:&worker.direct().literals,
-        };
-        raw_format_segment: RawFormatSegment => keyed fill_segment;
-        raw_format_field: RawFormatField => whole fill_field;
+        |worker| (&worker.ports.format_syntax, &worker.ports.raw_fields, &worker.direct().nodes, &worker.direct().literals, &worker.ports.spelling);
+        raw_format_segment: RawFormatSegment => keyed fill_raw_segment;
+        raw_format_field: RawFormatField => whole fill_raw_field;
     }
 
     fn completeness(&self, file: &Self::File<'_>) -> FileCompleteness {
-        file.ast.completeness.into()
+        file.file.ast.completeness.into()
     }
 
     fn coverage(&self, relation: Relation) -> Coverage {
@@ -720,7 +703,7 @@ where
     }
 
     fn fills_are_complete(&self, file: &Self::File<'_>) -> FillCompleteness {
-        FillQuality(file.ast.completeness, file.target).into()
+        FillQuality(file.file.ast.completeness, file.file.target).into()
     }
 
     fn named<Sink>(&self) -> NamedFills<Self, Sink>
@@ -736,7 +719,7 @@ where
                     .collect();
             }
             let indentation = &worker.direct().indentation;
-            let target = &mut *IndexedGuard::from(file);
+            let target = &mut *worker.indexed(file);
             let mut results = Vec::with_capacity(request.relations.len());
             for (idx, relation) in request.relations.iter().enumerate() {
                 if **relation == INDENT_REGION {
@@ -759,11 +742,8 @@ where
     }
 
     fn notes(&self) -> FileNotes<Self> {
-        FileNotes::FromSource(|_, file, tree, bytes, out| {
-            let notes = file.notes;
-            let target = IndexedGuard::from(file);
-            let note = notes.facts.noted_walk(&target.syntax, tree, bytes);
-            notes.codec.write(&note, out);
+        FileNotes::FromSource(|worker, file, tree, bytes, out| {
+            worker.write_notes(file, tree, bytes, out);
         })
     }
 

@@ -147,15 +147,9 @@ pub(super) struct OpenWalked<'t> {
     pub next: FieldSlotIndex,
 }
 
-/// The walker of the node table: it walks the library's tree in the order of the file, writes each node with the field it fills
-/// and the tokens between the nodes, and keeps the typed node of each id.
-pub(super) struct Walker<'b, 't, Tree, N, G> {
-    /// The same worker observes field projections in both module and embedded trees.
-    pub node_fields: &'b N,
-    /// Node operations shared by module and embedded walks.
-    pub nodes: &'b G,
-    /// The table's builder.
-    pub builder: &'b mut Tree,
+/// Per-walk source-order traversal state carried by `SyntaxRuffPythonParserReader` while writing
+/// a module or embedded expression into the engine's node table.
+pub(super) struct WalkState<'t> {
     /// The library's tokens, in the order of the file.
     pub tokens: &'t [RuffToken],
     /// The first token not written yet.
@@ -272,10 +266,20 @@ pub(super) struct WalkInput<'a> {
     pub(super) emit_fields: FieldRequest,
 }
 
-/// Walker and carried scratch buffers returned from `module_walker`.
-pub(super) struct ModuleWalkSetup<'b, 't, Tree, N, G> {
-    /// Configured AST walker for the module.
-    pub(super) walker: Walker<'b, 't, Tree, N, G>,
+/// Plain walk outputs and carried scratch buffers returned from `write_module`.
+pub(super) struct ModuleWalkOutput {
+    /// Open node end offsets carried through from `WalkBuffers`.
+    pub(super) open_ends: Vec<Offset>,
+    /// Parent position per module syntax node.
+    pub(super) parents: Vec<Position>,
+    /// Subtree end position per module syntax node.
+    pub(super) subtree_ends: Vec<Position>,
+    /// Parser refusals collected during the walk.
+    pub(super) refused: Vec<ParserRefusal>,
+    /// String literal sites discovered in the module.
+    pub(super) literals: Vec<StringSite>,
+    /// Imported alias positions discovered in the module.
+    pub(super) imports: Vec<Position>,
     /// Reusable embedded-site scratch buffer.
     pub(super) segments: Vec<EmbeddedSite>,
     /// Reusable host-position scratch buffer.

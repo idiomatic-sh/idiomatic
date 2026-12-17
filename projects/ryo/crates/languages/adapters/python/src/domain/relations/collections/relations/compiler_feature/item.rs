@@ -15,7 +15,7 @@ pub(super) struct CompilerFeatureItem<I, Voc, Q> {
     instruments: I,
 }
 
-impl<Q: TreeLookup, Voc: NameBatchServicePort, I> CompilerFeatureItem<I, Voc, Q> {
+impl<I, Voc, Q> CompilerFeatureItem<I, Voc, Q> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(lookup: Q, spelling: Voc, instruments: I) -> Self {
         Self {

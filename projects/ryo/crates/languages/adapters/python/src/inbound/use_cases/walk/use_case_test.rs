@@ -1,7 +1,7 @@
 //! The `walk` use case's cases: token coverage over every fixture source, kind count, vocabulary naming,
 //! file recognition, file numbering, linked walk parity, absent relation refusal, fixed names, linear growth,
 //! keyed-fill equivalence, `uses_project`, ordered `render`, and ordered `named` fills.
-use crate::domain::node::interface::NodeServicePort;
+use crate::domain::node::interface::NodeServicePort as _;
 use crate::fixtures::contract::Receive;
 use crate::lib_test::observe::Observe as _;
 use crate::settings::Settings;
@@ -17,9 +17,9 @@ use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model_view::types::PythonWalkScratch;
 use crate::domain::model_view::types::{Analysed, Built, PartState};
-use crate::domain::model_view::types::{PythonFile, PythonWalkFile};
+use crate::domain::model_view::types::{PythonFile, PythonWalkState, WalkFileState};
 
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::node::types::{SyntaxFile, WalkedAst, WalkedAstView};
 use crate::domain::qualification::types::{PythonMajor, PythonMinor};
 use crate::domain::relations::collections::relations::standard_library_import::factory;
 use crate::domain::standard_library::interface::{
@@ -30,8 +30,11 @@ use crate::domain::standard_library::types::TargetVersion;
 use crate::domain::syntax::types as syntax_types;
 use crate::fixtures::contract::{ColumnSink, QuietKit};
 
-use crate::fixtures::{self as table_laws, contract as walking, contracts};
+use crate::fixtures::{self as table_laws, SyntaxFixture, contract as walking, contracts};
 use crate::inbound::use_cases::walk::fixtures::DirectFile;
+use core::cell::OnceCell;
+use ruff_python_ast::PySourceType;
+use ruff_python_parser::ParseOptions;
 use ryo_language::AbsenceCause;
 use ryo_language::CatalogServicePort as _;
 use ryo_language::CellWord;
@@ -125,6 +128,8 @@ enum Given {
     ProjectedDemands,
     /// Every declared `SourceWords` column's emitted identifiers appear in Python's token words.
     SourceWordsDeclaredColumns,
+    /// Static f-strings with escaped braces never emit bogus `format_specification` rows.
+    EscapedBraceFStringFormatSpec,
 }
 
 type Input = Given;
@@ -174,6 +179,12 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("indexed_views_share_analysis_and_materialize_once"),
         word: Word::Succeeds,
         input: || Given::IndexedViews,
+        expect: Expect::Value(String::new()),
+    },
+    Case {
+        name: CaseName("escaped_brace_fstring_emits_no_format_specification"),
+        word: Word::Succeeds,
+        input: || Given::EscapedBraceFStringFormatSpec,
         expect: Expect::Value(String::new()),
     },
     Case {
@@ -658,6 +669,7 @@ fn subject(asked: Input) -> Result<Value, Failure> {
             check_source_words_declared_columns();
             Ok(String::new())
         }
+        Given::EscapedBraceFStringFormatSpec => check_escaped_brace_fstring_format_spec(),
         Given::Path(path) => check_detected_path(path),
     }
 }
@@ -1027,72 +1039,204 @@ fn check_import_targets(ordinary: &[StandardLibraryImportRow], words: &mut Dicti
 }
 
 /// Lazy fills reuse the index and publish progress only when a projection finishes normally.
-fn indexed_views_share_analysis_and_materialize_once() -> Result<Value, Failure> {
-    struct ProjectionProbe(usize);
+fn indexed_views_share_analysis_and_materialize_once() -> Result<String, WalkError> {
+    struct ProjectionProbe<'a, W>(usize, &'a W);
 
-    impl<W, N, B, F, L, G: NodeServicePort> ParsedVisitServicePort<W> for ProjectionProbe
-    where
-        W: for<'f> Fillers<Instruments = QuietKit, File<'f> = PythonWalkFile<'f, N, B, F, L, G>>,
-    {
+    impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for ProjectionProbe<'_, W> {
         fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
         where
             W: 'file,
         {
             self.0 = self.0.saturating_add(1);
-            assert!(file.model.typed.get().is_none());
-            let interrupted = std::panic::catch_unwind(AssertUnwindSafe(|| {
-                let mut view = IndexedGuard::from(&mut *file.model);
-                view.built.flow = PartState::Ready;
-                view.analysed.links = PartState::Ready;
-                panic!("interrupted projection");
-            }));
-            let reason = interrupted.expect_err("the projection must unwind");
-            assert_eq!(
-                reason.downcast_ref::<&str>(),
-                Some(&"interrupted projection")
-            );
-            assert_eq!(file.model.built.flow, PartState::Pending);
-            assert_eq!(file.model.analysed.links, PartState::Pending);
-
-            let nodes = {
-                let mut view = IndexedGuard::from(&mut *file.model);
-                let direct = &mut *view;
-                assert_eq!(direct.built.flow, PartState::Pending);
-                assert_eq!(direct.analysed.links, PartState::Pending);
-                direct.built.flow = PartState::Ready;
-                direct.analysed.links = PartState::Ready;
-                let root = direct
-                    .syntax
-                    .nodes
-                    .first()
-                    .expect("indexed file has a root node");
-                std::ptr::from_ref(root).addr()
+            let Ok(mut words) = walking::walk_words(self.1) else {
+                panic!("invalid Python vocabulary")
             };
-            let index = file
-                .model
-                .typed
-                .get()
-                .expect("the first projection indexed the file");
-            assert_eq!(index.nodes.as_ptr().addr(), nodes);
-            let next = IndexedGuard::from(&mut *file.model);
-            assert_eq!(next.syntax.nodes.as_ptr().addr(), nodes);
-            assert_eq!(next.built.flow, PartState::Ready);
-            assert_eq!(next.analysed.links, PartState::Ready);
+            let mut identifiers = ProjectedRows(Vec::new());
+            let mut functions = ProjectedRows(Vec::new());
+            assert_eq!(
+                self.1.identifier(
+                    file.model,
+                    &mut words,
+                    &walking::whole_demand(Relation::Identifier),
+                    &mut identifiers,
+                ),
+                Fill::Written(FillExtent::Asked)
+            );
+            assert_eq!(
+                self.1.function(
+                    file.model,
+                    &mut words,
+                    &walking::whole_demand(Relation::Function),
+                    &mut functions,
+                ),
+                Fill::Written(FillExtent::Asked)
+            );
+            assert_ne!(identifiers.0.len(), 0);
+            assert_ne!(functions.0.len(), 0);
         }
     }
 
-    let mut probe = ProjectionProbe(0);
+    let source = "def f(x):\n    return x + 1\n";
     let walk = contracts::walk_with_nodes(contracts::nodes());
+    let mut probe = ProjectionProbe(0, &walk);
     walking::walked_with(
         &walk,
         "sample.py",
-        b"def f(x):\n    return x + 1\n",
+        source.as_bytes(),
         &mut FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
         &mut walk.parser_scratch(),
         &mut probe,
     )?;
     assert_eq!(probe.0, 1);
+    check_indexed_guard_lifecycle(source);
     Ok(String::new())
+}
+
+/// Verifies static f-strings with escaped braces (`f"{{0:>10}}"`) emit no `format_specification`
+/// rows while ordinary brace-format strings (`"{0:>10}"`) still emit their row.
+fn check_escaped_brace_fstring_format_spec() -> Result<String, WalkError> {
+    struct FormatSpecProbe<'a, W> {
+        visits: usize,
+        walk: &'a W,
+        second_line_start: u32,
+    }
+
+    impl<W: Fillers<Instruments = QuietKit>> ParsedVisitServicePort<W> for FormatSpecProbe<'_, W> {
+        fn visit<'file>(&mut self, file: ParsedFile<'file, &mut W::File<'file>>)
+        where
+            W: 'file,
+        {
+            self.visits = self.visits.saturating_add(1);
+            let Ok(mut words) = walking::walk_words(self.walk) else {
+                panic!("invalid Python vocabulary")
+            };
+            let mut rows = ProjectedRows(Vec::new());
+            let _fill: Fill = self.walk.format_specification(
+                file.model,
+                &mut words,
+                &walking::whole_demand(Relation::FormatSpecification),
+                &mut rows,
+            );
+            assert_eq!(rows.0.len(), 1);
+            assert!(
+                u32::from(rows.0[0].span.start) >= self.second_line_start,
+                "escaped-brace f-string must not emit a format_specification row"
+            );
+        }
+    }
+
+    let first_line = "x = f\"{{0:>10}}\"\n";
+    let source = format!("{first_line}y = \"{{0:>10}}\"\n");
+    let walk = contracts::walk();
+    let mut probe = FormatSpecProbe {
+        visits: 0,
+        walk: &walk,
+        second_line_start: u32::try_from(first_line.len()).unwrap_or(u32::MAX),
+    };
+    walking::walked_with(
+        &walk,
+        "escaped.py",
+        source.as_bytes(),
+        &mut FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
+        &mut walk.parser_scratch(),
+        &mut probe,
+    )?;
+    assert_eq!(probe.visits, 1);
+    Ok(String::new())
+}
+
+/// Verifies `IndexedGuard::from_index` rolls back progress on panic, commits on normal drop, and reuses one index.
+fn check_indexed_guard_lifecycle(source: &str) {
+    let parsed =
+        ruff_python_parser::parse_unchecked(source, ParseOptions::from(PySourceType::Python));
+    let fixture = SyntaxFixture::new(
+        source,
+        parsed.syntax(),
+        FileTrees::empty(&ryo_provider_fixtures::trees(QuietKit)),
+    );
+    let file = fixture.file();
+    let ast = WalkedAst {
+        module: Some(parsed.syntax().clone()),
+        embedded: Vec::new(),
+        node_count: Count::from(file.nodes.len()),
+        parents: file.tree.parents.to_vec(),
+        ends: file.tree.ends.to_vec(),
+        segments: Vec::new(),
+        annotations: file.tree.annotations,
+        declarations: file.tree.declarations,
+        recovered: None,
+        completeness: file.completeness,
+    };
+    let mut scratch = PythonWalkScratch::default();
+    let mut state = PythonWalkState {
+        file: WalkFileState {
+            table: file.table,
+            ast: &ast,
+            text: file.text,
+            file_id: file.file,
+            target: TargetVersion::default(),
+            model: &mut scratch.file.model,
+            built: Built::default(),
+            analysed: Analysed::default(),
+            buffers: &mut scratch.buffers,
+        },
+        typed: OnceCell::new(),
+    };
+    let node_service = contracts::nodes();
+    let mut materializations = 0_usize;
+    assert!(state.typed.get().is_none());
+    let interrupted = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let index = state.typed.get_or_init(|| {
+            materializations = materializations.saturating_add(1);
+            node_service.index_ast(WalkedAstView::from(state.file.ast))
+        });
+        let mut view = IndexedGuard::from_index(&mut state.file, index);
+        view.built.flow = PartState::Ready;
+        view.analysed.links = PartState::Ready;
+        panic!("interrupted projection");
+    }));
+    let reason = interrupted.expect_err("the projection must unwind");
+    assert_eq!(
+        reason.downcast_ref::<&str>(),
+        Some(&"interrupted projection")
+    );
+    assert_eq!(materializations, 1);
+    assert_eq!(state.file.built.flow, PartState::Pending);
+    assert_eq!(state.file.analysed.links, PartState::Pending);
+
+    let nodes = {
+        let index = state.typed.get_or_init(|| {
+            materializations = materializations.saturating_add(1);
+            node_service.index_ast(WalkedAstView::from(state.file.ast))
+        });
+        let mut view = IndexedGuard::from_index(&mut state.file, index);
+        let direct = &mut *view;
+        assert_eq!(direct.built.flow, PartState::Pending);
+        assert_eq!(direct.analysed.links, PartState::Pending);
+        direct.built.flow = PartState::Ready;
+        direct.analysed.links = PartState::Ready;
+        let root = direct
+            .syntax
+            .nodes
+            .first()
+            .expect("indexed file has a root node");
+        std::ptr::from_ref(root).addr()
+    };
+    let index = state
+        .typed
+        .get()
+        .expect("the first projection indexed the file");
+    assert_eq!(materializations, 1);
+    assert_eq!(index.nodes.as_ptr().addr(), nodes);
+    let reused = state.typed.get_or_init(|| {
+        materializations = materializations.saturating_add(1);
+        node_service.index_ast(WalkedAstView::from(state.file.ast))
+    });
+    let next = IndexedGuard::from_index(&mut state.file, reused);
+    assert_eq!(materializations, 1);
+    assert_eq!(next.syntax.nodes.as_ptr().addr(), nodes);
+    assert_eq!(next.built.flow, PartState::Ready);
+    assert_eq!(next.analysed.links, PartState::Ready);
 }
 
 /// Checks a delivery while its tree, dictionary and facts are live.

@@ -158,20 +158,32 @@ pub(crate) struct WalkedAst {
     pub(crate) completeness: Wholeness,
 }
 
+/// Immutable borrowed view of a walked AST's syntax trees for lazy typed-node indexing.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct WalkedAstView<'t> {
+    /// Parsed module syntax; `None` only in syntax-port fakes.
+    pub(crate) module: Option<&'t Mod>,
+    /// Parsed embedded string-annotation expressions in segment order.
+    pub(crate) embedded: &'t [ModExpression],
+    /// Total syntax node count across module and embedded segments.
+    pub(crate) node_count: Count,
+}
+
+impl<'t> From<&'t WalkedAst> for WalkedAstView<'t> {
+    fn from(ast: &'t WalkedAst) -> Self {
+        Self {
+            module: ast.module.as_ref(),
+            embedded: &ast.embedded,
+            node_count: ast.node_count,
+        }
+    }
+}
+
 /// Pre-order typed node index materialized lazily from `WalkedAst` when a filler reads typed AST.
 #[derive(Debug)]
 pub(crate) struct TypedIndex<'t> {
     /// The typed node of each syntax node, by its id (module followed by each embedded segment).
     pub(crate) nodes: Vec<AnyNodeRef<'t>>,
-}
-
-/// Pre-order visitor state appending typed nodes into a caller-provided vector.
-#[derive(Debug)]
-pub(super) struct NodeCollector<'t, 'v, P> {
-    /// Worker-selected element traversal.
-    pub policy: &'v P,
-    /// Destination vector of pre-order typed nodes.
-    pub nodes: &'v mut Vec<AnyNodeRef<'t>>,
 }
 
 /// Operations selected for one worker.

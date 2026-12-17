@@ -6,13 +6,12 @@ use crate::domain::model_view::interface::ModelViewServicePort;
 use crate::domain::model_view::types::ModelPart;
 use crate::domain::model_view::types::PythonFile;
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node::types::Numbered;
 use crate::domain::node_categories::interface::NodeCategoriesServicePort;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
 use ruff_python_ast::AnyNodeRef;
 use ryo_language::Assigns;
-use ryo_language::Instruments;
 use ryo_language::Position;
 use std::sync::Arc;
 
@@ -81,7 +80,35 @@ ryo_language::fills! {
                     if !known {
                         continue;
                     }
-                    let function = owner.function_owner(&file.syntax, scope_of, id);
+                    let function = {
+                        let tree = file.syntax.tree;
+                        let mut scope = owner.nodes.scope_id(&file.syntax, scope_of, id);
+                        loop {
+                            let place = owner.nodes.place_of_id(tree, scope);
+                            let node = place.and_then(|place| {
+                                tree.nodes
+                                    .get(usize::from(owner.nodes.index_of(place)))
+                                    .copied()
+                            });
+                            if matches!(
+                                node,
+                                Some(AnyNodeRef::StmtFunctionDef(_) | AnyNodeRef::ExprLambda(_))
+                            ) {
+                                break scope;
+                            }
+                            let up = place
+                                .and_then(|place| {
+                                    scope_of.get(usize::from(owner.nodes.index_of(place)))
+                                })
+                                .map_or(Position::from(0), |&up| {
+                                    owner.nodes.table_id(tree.segments, up)
+                                });
+                            if up == scope {
+                                break scope;
+                            }
+                            scope = up;
+                        }
+                    };
                     for &binding in expressions.iter().take(targets) {
                         if crate::domain::syntax::types::kind_of(ryo_language::Element::from((file.syntax.table,binding)).kind) != Kind::Node(Node::Name) {
                             continue;
@@ -98,47 +125,4 @@ ryo_language::fills! {
                 }
             }
         }
-}
-
-impl<
-    M,
-    I: Instruments,
-    G: NodeServicePort,
-    C: NodeCategoriesServicePort,
-    Lit: LiteralFactsServicePort,
-> AssignsItem<I, M, G, C, Lit>
-{
-    /// The nearest function or lambda the node `id` is in, or the module, as a table id.
-    fn function_owner(
-        &self,
-        file: &SyntaxFile<'_>,
-        scope_of: &[Position],
-        id: Position,
-    ) -> Position {
-        let tree = file.tree;
-        let mut scope = self.nodes.scope_id(file, scope_of, id);
-        loop {
-            let place = self.nodes.place_of_id(tree, scope);
-            let node = place.and_then(|place| {
-                tree.nodes
-                    .get(usize::from(self.nodes.index_of(place)))
-                    .copied()
-            });
-            if matches!(
-                node,
-                Some(AnyNodeRef::StmtFunctionDef(_) | AnyNodeRef::ExprLambda(_))
-            ) {
-                return scope;
-            }
-            let up = place
-                .and_then(|place| scope_of.get(usize::from(self.nodes.index_of(place))))
-                .map_or(Position::from(0), |&up| {
-                    self.nodes.table_id(tree.segments, up)
-                });
-            if up == scope {
-                return scope;
-            }
-            scope = up;
-        }
-    }
 }

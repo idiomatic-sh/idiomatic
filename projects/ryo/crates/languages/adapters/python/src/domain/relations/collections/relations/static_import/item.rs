@@ -28,7 +28,7 @@ pub(super) struct StaticImportItem<I, M, G, W, Voc> {
     writer: W,
 }
 
-impl<M, Voc: NameBatchServicePort, I, G, W> StaticImportItem<I, M, G, W, Voc> {
+impl<I, M, G, W, Voc> StaticImportItem<I, M, G, W, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(
         view: Arc<M>,

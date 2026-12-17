@@ -25,15 +25,12 @@ use crate::domain::model_names::interface::NameBatchServicePort;
 use crate::domain::model_resolution::interface::ModelResolutionServicePort;
 
 use crate::domain::model_view::interface::ModelViewServicePort;
-use crate::domain::model_view::types::{PythonWalkFile, PythonWalkScratch};
+use crate::domain::model_view::types::PythonWalkScratch;
 use crate::domain::node::interface::NodeServicePort;
 use crate::domain::relations::collections::relations::fixtures::contract;
 use crate::domain::relations::collections::relations::fixtures::contract::Source;
 use crate::domain::rendering::interface::RenderingServicePort;
 use crate::inbound::use_cases::walk::readers::fills::interface::FillsServicePort;
-use crate::outbound::brace_format::interface::BraceFormatOutboundPort;
-use crate::outbound::format_syntax::interface::FormatSyntaxOutboundPort;
-use crate::outbound::literal_expression::interface::LiteralExpressionOutboundPort;
 use crate::settings::Settings;
 use crate::types::{ModelLookups, PythonWalk};
 use ryo_language::author::concepts::diagnostics::interface::DiagnosticsServicePort as DiagnosticRows;
@@ -147,21 +144,10 @@ pub(crate) fn walk()
     walk_with_nodes(nodes())
 }
 
-/// Expose linked ports to tests that build indexed views directly.
+/// Expose linked ports to tests that substitute node operations.
 pub(crate) fn walk_with_nodes<G>(
     nodes: G,
-) -> impl for<'file> WalkProviderServicePort<
-    Instruments = QuietKit,
-    Scratch: AsMut<PythonWalkScratch>,
-    File<'file> = PythonWalkFile<
-        'file,
-        impl Send + Sync + 'static + use<G>,
-        impl BraceFormatOutboundPort + use<G>,
-        impl FormatSyntaxOutboundPort + use<G>,
-        impl LiteralExpressionOutboundPort + use<G>,
-        G,
-    >,
->
+) -> impl WalkProviderServicePort<Instruments = QuietKit, Scratch: AsMut<PythonWalkScratch>>
 where
     G: NodeServicePort + Clone + Send + Sync + 'static,
 {

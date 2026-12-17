@@ -20,7 +20,7 @@ pub(super) struct CommentItem<I, G, A, Voc> {
     layout: A,
 }
 
-impl<Voc: NameBatchServicePort, I, G, A> CommentItem<I, G, A, Voc> {
+impl<I, G, A, Voc> CommentItem<I, G, A, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, layout: A) -> Self {
         Self {

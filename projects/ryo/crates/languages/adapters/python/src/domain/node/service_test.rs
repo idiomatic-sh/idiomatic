@@ -1,6 +1,6 @@
 //! The `node` service's cases: the field a token fills under the node that holds it, and what a walked file answers for an id.
 use super::interface::NodeServicePort;
-use super::types::WalkedAst;
+use super::types::{WalkedAst, WalkedAstView};
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
 use crate::domain::labels::types::Field;
@@ -196,7 +196,7 @@ fn check(service: &impl NodeServicePort) {
         recovered: None,
         completeness: file.completeness,
     };
-    assert_eq!(service.index_ast(&ast).nodes, expected);
+    assert_eq!(service.index_ast(WalkedAstView::from(&ast)).nodes, expected);
 
     check_round_trips(service);
 }

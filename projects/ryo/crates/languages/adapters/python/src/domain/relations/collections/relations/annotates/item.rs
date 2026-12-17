@@ -21,7 +21,7 @@ pub(super) struct AnnotatesItem<I, G, C, Voc> {
     children: C,
 }
 
-impl<Voc: NameBatchServicePort, I, G, C> AnnotatesItem<I, G, C, Voc> {
+impl<I, G, C, Voc> AnnotatesItem<I, G, C, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, children: C) -> Self {
         Self {

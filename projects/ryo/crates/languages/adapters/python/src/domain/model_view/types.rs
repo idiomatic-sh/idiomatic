@@ -211,9 +211,9 @@ pub(crate) struct PythonFile<'f> {
     pub(crate) buffers: &'f mut FillBuffers,
 }
 
-/// One walked file paired with the walk's borrowed ports (composed once at link time).
+/// Per-file syntax tree, stripped AST, and mutable buffers lent during a file visit.
 #[derive(Debug)]
-pub(crate) struct PythonWalkFile<'f, N, B, F, L, G> {
+pub(crate) struct WalkFileState<'f> {
     /// Finalized engine node table.
     pub(crate) table: &'f FileColumns,
     /// Stripped syntax AST lent for the duration of the visit.
@@ -232,18 +232,15 @@ pub(crate) struct PythonWalkFile<'f, N, B, F, L, G> {
     pub(crate) analysed: Analysed,
     /// Reusable filler buffers lent from the worker.
     pub(crate) buffers: &'f mut FillBuffers,
-    /// Syntax operations selected for this worker.
-    pub(crate) nodes: &'f G,
+}
+
+/// Per-file visit state paired with its lazily initialized pre-order typed node index.
+#[derive(Debug)]
+pub(crate) struct PythonWalkState<'f> {
+    /// Borrowed syntax table, stripped AST, and per-file progress/scratch buffers.
+    pub(crate) file: WalkFileState<'f>,
     /// Pre-order typed node index materialized lazily on the first filler that reads typed AST.
     pub(crate) typed: OnceCell<TypedIndex<'f>>,
-    /// Borrowed per-file notes codec from the walk's ports.
-    pub(crate) notes: &'f N,
-    /// Borrowed brace-format parser adapter.
-    pub(crate) brace_format: &'f B,
-    /// Borrowed percent-format parser adapter.
-    pub(crate) format_syntax: &'f F,
-    /// Borrowed string-annotation parser adapter.
-    pub(crate) literal_expression: &'f L,
 }
 
 /// The buffers a worker's walk keeps from file to file: the file view's, and what it decides the type expressions through.

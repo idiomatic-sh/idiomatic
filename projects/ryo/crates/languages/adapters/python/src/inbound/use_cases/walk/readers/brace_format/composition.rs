@@ -30,23 +30,9 @@ use ryo_language::Flag;
 use ryo_language::Integer;
 use ryo_language::Missing;
 use ryo_language::NameText;
-use ryo_language::Position;
 use ryo_language::ReportText;
 use ryo_language::RowsServicePort as Rows;
 use ryo_language::author::types::SyntaxCompleteness;
-
-/// Fills `brace-format-parse` and `brace-format-field` rows through an injected `BraceFormatOutboundPort`.
-pub(crate) struct BraceFormatReader<'p, B, G, Voc, Lit> {
-    /// Selected literal decoder.
-    pub(crate) literals: &'p Lit,
-    /// Selected syntax reader.
-    pub(crate) nodes: &'p G,
-    /// Worker name encoder.
-    pub(crate) spelling: &'p Voc,
-
-    /// Injected brace-format parser port.
-    pub(crate) port: &'p B,
-}
 
 /// Converts a selector range to the relation's typed flag.
 fn range_flag(range: SelectorRange) -> Flag {
@@ -162,82 +148,86 @@ fn selector_name(selector: &BraceSelector) -> NameText<'_> {
     })
 }
 
-impl<Voc: NameBatchServicePort, B, G: NodeServicePort, Lit: LiteralFactsServicePort>
-    BraceFormatReader<'_, B, G, Voc, Lit>
+impl<'p, Voc: NameBatchServicePort, B, G: NodeServicePort, Lit: LiteralFactsServicePort, Extra, Out>
+    ProjectionReader<'_, (&'p B, &'p G, &'p Voc, &'p Lit, Extra), Out>
 where
     B: BraceFormatOutboundPort,
 {
-    /// Preserve malformed parses and distinguish unknown inputs.
-    fn outcome(&self, id: Position, value: StringValue<'_>) -> BraceOutcome {
-        match value {
-            StringValue::Known(text) => BraceOutcome {
-                id,
-                parsed: Some(self.port.parse(FormatInput(<&str>::from(text)))),
-                unknown: DynamicInput::NotObserved,
-            },
-            StringValue::Interpolated => BraceOutcome {
-                id,
-                parsed: None,
-                unknown: DynamicInput::Observed,
-            },
-        }
-    }
-    /// Parse each string occurrence without staging the whole file.
-    pub(crate) fn parsed_strings(
+    /// Streams parsed brace-format outcomes across `kinds` without borrowing `self.rows`.
+    pub(crate) fn parsed_strings<'s>(
         &self,
-        file: &SyntaxFile<'_>,
-        joined: &mut TextBuffer,
-    ) -> impl Iterator<Item = BraceOutcome> {
-        [Node::Constant, Node::JoinedStr]
-            .into_iter()
-            .flat_map(move |kind| self.nodes.semantic_nodes_of_kind(file, Kind::Node(kind)))
-            .filter_map(move |Numbered { id, node }| {
-                let value = match self.literals.format_spec_value(node, joined) {
+        syntax: SyntaxFile<'s>,
+        joined: &'s mut TextBuffer,
+        kinds: &'static [Node],
+    ) -> impl Iterator<Item = BraceOutcome> + use<'p, 's, Voc, B, G, Lit, Extra, Out> {
+        let (port, nodes, _, literals, _) = &self.ports;
+        let (port, nodes, literals) = (*port, *nodes, *literals);
+        let mut candidates = kinds
+            .iter()
+            .copied()
+            .flat_map(move |kind| nodes.semantic_nodes_of_kind(&syntax, Kind::Node(kind)));
+        std::iter::from_fn(move || {
+            for Numbered { id, node } in candidates.by_ref() {
+                let value = match literals.format_spec_value(node, joined) {
                     Some(spec) => spec,
-                    None => self.literals.string_value(node, joined)?,
+                    None => match literals.string_value(node, joined) {
+                        Some(text) => text,
+                        None => continue,
+                    },
                 };
-                Some(self.outcome(id, value))
-            })
+                return Some(match value {
+                    StringValue::Known(text) => BraceOutcome {
+                        id,
+                        parsed: Some(port.parse(FormatInput(<&str>::from(text)))),
+                        unknown: DynamicInput::NotObserved,
+                    },
+                    StringValue::Interpolated => BraceOutcome {
+                        id,
+                        parsed: None,
+                        unknown: DynamicInput::Observed,
+                    },
+                });
+            }
+            None
+        })
     }
-}
-impl<Voc: NameBatchServicePort, B, G: NodeServicePort, Lit: LiteralFactsServicePort, Out>
-    ProjectionReader<'_, BraceFormatReader<'_, B, G, Voc, Lit>, Out>
-where
-    B: BraceFormatOutboundPort,
-{
+
     /// Writes `brace-format-parse` rows for `file` into `rows`.
-    pub(crate) fn fill_parse(&mut self, file: &mut PythonFile<'_>, words: &mut Dictionary)
+    pub(crate) fn fill_brace_parse(&mut self, file: &mut PythonFile<'_>, words: &mut Dictionary)
     where
         Out: Rows<BraceFormatParseRow>,
     {
-        let rows = &mut *self.rows;
+        let (_, nodes, spelling, _, _) = &self.ports;
+        let (nodes, spelling) = (*nodes, *spelling);
         let memo = &mut file.model.words.get_mut().fixed;
         let syntax = file.syntax;
         let whole = SyntaxCompleteness::Complete;
+        let outcomes = self.parsed_strings(
+            syntax,
+            &mut file.buffers.text,
+            &[Node::Constant, Node::JoinedStr],
+        );
+        let rows = &mut *self.rows;
         for BraceOutcome {
             id,
             parsed,
             unknown,
-        } in self.reader.parsed_strings(&syntax, &mut file.buffers.text)
+        } in outcomes
         {
             let parsed = parsed.as_ref();
             let labels = outcome(parsed, unknown);
             let found = counts(parsed);
             rows.write(BraceFormatParseRow {
-                id: self.reader.nodes.node_cell(&syntax, id),
-                representation: self.reader.spelling.fixed_word(
-                    words,
-                    memo,
-                    NameText::from(DECODED_STRING),
-                ),
-                outcome: self.reader.spelling.fixed_word(words, memo, labels.outcome),
-                error_category: self.reader.spelling.fixed_word(words, memo, labels.error),
+                id: nodes.node_cell(&syntax, id),
+                representation: spelling.fixed_word(words, memo, NameText::from(DECODED_STRING)),
+                outcome: spelling.fixed_word(words, memo, labels.outcome),
+                error_category: spelling.fixed_word(words, memo, labels.error),
                 automatic_count: found.automatic,
                 indexed_count: found.indexed,
                 keyword_count: found.keyword,
                 nested_field_count: found.nested,
                 file: syntax.file,
-                span: self.reader.nodes.span_at(&syntax, id),
+                span: nodes.span_at(&syntax, id),
             });
         }
         if whole == SyntaxCompleteness::Incomplete {
@@ -246,44 +236,37 @@ where
     }
 
     /// Writes `brace-format-field` rows for `file` into `rows`.
-    pub(crate) fn fill_field(&mut self, file: &mut PythonFile<'_>, words: &mut Dictionary)
+    pub(crate) fn fill_brace_field(&mut self, file: &mut PythonFile<'_>, words: &mut Dictionary)
     where
         Out: Rows<BraceFormatFieldRow>,
     {
-        let rows = &mut *self.rows;
+        let (_, nodes, spelling, _, _) = &self.ports;
+        let (nodes, spelling) = (*nodes, *spelling);
         let memo = &mut file.model.words.get_mut().fixed;
         let syntax = file.syntax;
         let whole = SyntaxCompleteness::Complete;
-        for BraceOutcome { id, parsed, .. } in
-            self.reader.parsed_strings(&syntax, &mut file.buffers.text)
-        {
-            let parsed = parsed.as_ref();
+        let outcomes = self.parsed_strings(
+            syntax,
+            &mut file.buffers.text,
+            &[Node::Constant, Node::JoinedStr],
+        );
+        let rows = &mut *self.rows;
+        for BraceOutcome { id, parsed, .. } in outcomes {
             let Some(BraceFormatResult::Parsed(parsed)) = parsed else {
                 continue;
             };
             for field in &parsed.fields {
                 rows.write(BraceFormatFieldRow {
-                    id: self.reader.nodes.node_cell(&syntax, id),
+                    id: nodes.node_cell(&syntax, id),
                     ordinal: Integer::from(i64::try_from(field.ordinal.0).unwrap_or(i64::MAX)),
-                    context: self.reader.spelling.fixed_word(
-                        words,
-                        memo,
-                        context_name(&field.context),
-                    ),
+                    context: spelling.fixed_word(words, memo, context_name(&field.context)),
                     parent_ordinal: parent_ordinal(&field.context),
-                    selector_kind: self.reader.spelling.fixed_word(
-                        words,
-                        memo,
-                        selector_kind(&field.selector),
-                    ),
+                    selector_kind: spelling.fixed_word(words, memo, selector_kind(&field.selector)),
                     selector_index: selector_index(&field.selector),
                     index_overflow: selector_overflow(&field.selector),
-                    selector_name: self
-                        .reader
-                        .spelling
-                        .word(words, selector_name(&field.selector)),
+                    selector_name: spelling.word(words, selector_name(&field.selector)),
                     file: syntax.file,
-                    span: self.reader.nodes.span_at(&syntax, id),
+                    span: nodes.span_at(&syntax, id),
                 });
             }
         }

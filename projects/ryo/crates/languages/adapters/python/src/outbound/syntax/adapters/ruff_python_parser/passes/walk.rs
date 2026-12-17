@@ -4,12 +4,9 @@ use super::super::constants::{
     INVALID_UTF8, NOT_UTF8, PARSER_ERROR, RETAINED_WALK_NODE_CAP, UNSUPPORTED_SYNTAX,
 };
 use super::super::types::{
-    ByteIndex, DecodedSource, Depth, EmbeddedDone, FutureAnnotations, FutureDirectives,
-    ParserRefusal, Readable, TokenIndex, Walker,
+    ByteIndex, DecodedSource, EmbeddedDone, FutureAnnotations, FutureDirectives, ModuleWalkOutput,
+    ParserRefusal, Readable, WalkInput,
 };
-use super::super::types::{ModuleWalkSetup, WalkInput};
-use super::RuffPasses;
-use super::RuffReader;
 use super::annotation::AnnotationCheckServicePort as _;
 use super::declaration::DeclarationCheckServicePort as _;
 use super::embedded;
@@ -21,6 +18,7 @@ use super::options as options_service;
 use super::options::ModuleOptionsServicePort as _;
 use super::scopes::ModuleScopeServicePort as _;
 use super::writer::ModuleWriterServicePort as _;
+use super::{RuffPasses, RuffReader};
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model::types::TextBuffer;
 use crate::domain::model::types::{AnnotatedDeclarations, BindingAnnotationTiming};
@@ -131,8 +129,8 @@ impl<
     /// Walks `input.text` into the bound syntax table, reports diagnostics in order, drops the module's
     /// token stream before string-annotation embedding and tree publication, and returns the
     /// walked AST.
-    pub(super) fn walked(&mut self, input: &WalkInput<'_>) -> WalkedAst {
-        let buffers = std::mem::take(&mut self.scratch.walk);
+    pub(in super::super) fn walked(&mut self, input: &WalkInput<'_>) -> WalkedAst {
+        let buffers = std::mem::take(&mut self.state.scratch.walk);
         let Readable(source) = lexical::readable(input.text);
         let decoded = DecodedSource(source);
         let parsed = self.parse_module(&decoded, input.source_kind);
@@ -213,13 +211,14 @@ impl<
             },
             completeness,
         };
-        self.scratch.walk = walk_buffers;
+        self.state.scratch.walk = walk_buffers;
         ast
     }
+
     /// The places of the strings the walk met since it last asked that the language reads as type expressions.
     fn type_hosts(&mut self, tree: &WalkedTree<'_>, hosts: &mut Vec<Position>) {
-        let scratch = &mut *self.scratch;
-        let built = &mut *self.built;
+        let scratch = &mut *self.state.scratch;
+        let built = &mut *self.state.built;
         *built = Built::default();
         hosts.clear();
         if tree.strings.is_empty() {
@@ -259,6 +258,7 @@ impl<
             }],
         );
     }
+
     /// One thing said of the file, recorded in the table.
     fn report(&mut self, metadata: DiagnosticMetadata, said: NameText<'_>, at: TextRange) {
         self.builder.diagnose_with_metadata(
@@ -292,63 +292,6 @@ impl<
             at += bad;
         }
         Count::from(found)
-    }
-
-    /// Builds a `Walker` for the top-level module of `parsed`, reusing the capacities in `buffers`.
-    pub(super) fn module_walker<'b, 't>(
-        &'b mut self,
-
-        parsed: &'t Parsed<Mod>,
-        input: &WalkInput<'_>,
-        future_annotations: FutureAnnotations,
-        mut buffers: WalkBuffers,
-    ) -> ModuleWalkSetup<'b, 't, T, N, G> {
-        buffers.parents.clear();
-        buffers.ends.clear();
-        buffers.strings.clear();
-        buffers.imports.clear();
-        buffers.segments.clear();
-        buffers.open_ends.clear();
-        buffers.hosts.clear();
-        let fields_capacity = if input.emit_fields == FieldRequest::Wanted {
-            64_usize
-        } else {
-            0_usize
-        };
-        let walker = Walker {
-            node_fields: &self.config.node_fields,
-            nodes: &self.config.nodes,
-            builder: &mut *self.builder,
-            tokens: parsed.tokens(),
-            next: TokenIndex(0),
-            written: Offset::from(0),
-            ends: buffers.open_ends,
-            strings: Vec::new(),
-            parsed_tokens: parsed.tokens(),
-            refused: Vec::new(),
-            future_annotations,
-            annotations_deferred: super::future::annotations_deferred(
-                future_annotations,
-                input.source_kind,
-            ),
-            declarations: super::future::annotated_declarations(input.source_kind),
-            length: lexical::offset(ByteIndex(<&[u8]>::from(input.text).len())),
-            parents: buffers.parents,
-            subtree_ends: buffers.ends,
-            open: Vec::with_capacity(32),
-            fields: Vec::with_capacity(fields_capacity),
-            origin: Offset::from(0),
-            host: None,
-            annotating: Depth(0),
-            literals: buffers.strings,
-            imports: buffers.imports,
-            emit_fields: input.emit_fields,
-        };
-        ModuleWalkSetup {
-            walker,
-            segments: buffers.segments,
-            hosts: buffers.hosts,
-        }
     }
 
     /// Emits parser, unsupported-syntax, semantic, and walker-refusal diagnostics into the bound table.
@@ -542,20 +485,16 @@ impl<
             }
         };
         let future_annotations = future.annotations;
-        let ModuleWalkSetup {
-            walker,
-            segments,
-            hosts,
-        } = self.write_module(parsed, input, future_annotations, buffers);
-        let Walker {
-            ends: open_ends,
+        let ModuleWalkOutput {
+            open_ends,
             parents,
             subtree_ends,
             refused,
             literals,
             imports,
-            ..
-        } = walker;
+            segments,
+            hosts,
+        } = self.write_module(parsed, input, future_annotations, buffers);
         let unreadable = if source.len() == <&[u8]>::from(text).len() && !utf8 {
             self.report_invalid_utf8(text)
         } else {

@@ -1,9 +1,8 @@
 //! The readers of the `walk` use case, one concept each.
 
 use crate::domain::model_lexical::types::TypedTree;
-use crate::domain::model_view::types::{Analysed, Built, PythonFile, PythonWalkFile};
-use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::SyntaxFile;
+use crate::domain::model_view::types::{Analysed, Built, PythonFile, WalkFileState};
+use crate::domain::node::types::{SyntaxFile, TypedIndex};
 use std::ops::{Deref, DerefMut};
 pub(crate) mod brace_format;
 #[macro_use]
@@ -13,10 +12,10 @@ pub(crate) mod format_specification;
 pub(crate) mod literal_expression;
 pub(crate) mod raw_format;
 
-/// A selected grammar reader bound to the requested row destination.
-pub(crate) struct ProjectionReader<'a, R, Out> {
-    /// Grammar and worker for this relation.
-    pub(crate) reader: R,
+/// A selected tuple of borrowed worker ports bound to the requested row destination.
+pub(crate) struct ProjectionReader<'a, P, Out> {
+    /// Worker ports borrowed for this relation.
+    pub(crate) ports: P,
     /// Destination borrowed only for this request.
     pub(crate) rows: &'a mut Out,
 }
@@ -29,6 +28,47 @@ pub(crate) struct IndexedGuard<'a> {
     built: &'a mut Built,
     /// Analyses shared with subsequent keyed reads.
     analysed: &'a mut Analysed,
+}
+
+impl<'a> IndexedGuard<'a> {
+    /// Materialize the scoped view from `source` and its initialized `index`,
+    /// committing progress flags only on normal drop.
+    pub(super) fn from_index(source: &'a mut WalkFileState<'_>, index: &'a TypedIndex<'_>) -> Self {
+        let all_nodes = &*index.nodes;
+        let own = source
+            .ast
+            .segments
+            .first()
+            .map_or(all_nodes.len(), |segment| {
+                usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
+            });
+        Self {
+            file: PythonFile {
+                syntax: SyntaxFile {
+                    table: source.table,
+                    nodes: all_nodes.get(..own).unwrap_or_default(),
+                    tree: TypedTree {
+                        segments: &source.ast.segments,
+                        parents: &source.ast.parents,
+                        ends: &source.ast.ends,
+                        nodes: all_nodes,
+                        annotations: source.ast.annotations,
+                        declarations: source.ast.declarations,
+                    },
+                    text: source.text,
+                    file: source.file_id,
+                    completeness: source.ast.completeness,
+                },
+                target: source.target,
+                model: source.model,
+                built: source.built,
+                analysed: source.analysed,
+                buffers: source.buffers,
+            },
+            built: &mut source.built,
+            analysed: &mut source.analysed,
+        }
+    }
 }
 
 impl<'a> Deref for IndexedGuard<'a> {
@@ -55,68 +95,33 @@ impl Drop for IndexedGuard<'_> {
     }
 }
 
-impl<'a, N, B, F, L, G: NodeServicePort> From<&'a mut PythonWalkFile<'_, N, B, F, L, G>>
-    for IndexedGuard<'a>
-{
-    fn from(source: &'a mut PythonWalkFile<'_, N, B, F, L, G>) -> Self {
-        let index = source
-            .typed
-            .get_or_init(|| source.nodes.index_ast(source.ast));
-        let own = source
-            .ast
-            .segments
-            .first()
-            .map_or(index.nodes.len(), |segment| {
-                usize::try_from(u32::from(segment.first)).unwrap_or(usize::MAX)
-            });
-        let file = PythonFile {
-            syntax: SyntaxFile {
-                table: source.table,
-                nodes: index.nodes.get(..own).unwrap_or_default(),
-                tree: TypedTree {
-                    segments: &source.ast.segments,
-                    parents: &source.ast.parents,
-                    ends: &source.ast.ends,
-                    nodes: &index.nodes,
-                    annotations: source.ast.annotations,
-                    declarations: source.ast.declarations,
-                },
-                text: source.text,
-                file: source.file_id,
-                completeness: source.ast.completeness,
-            },
-            target: source.target,
-            model: source.model,
-            built: source.built,
-            analysed: source.analysed,
-            buffers: source.buffers,
-        };
-        Self {
-            file,
-            built: &mut source.built,
-            analysed: &mut source.analysed,
-        }
-    }
-}
-
-/// Bind each format parser and sink before reading the shared index. Whole-file
+/// Bind each format projection and sink before reading the shared index. Whole-file
 /// parsers enumerate every row even for keyed probes. A keyed reader receives
 /// the requested demand and reports the extent it actually wrote.
 macro_rules! project {
-    (@read whole $method:ident, $reader:expr,$file:ident,$words:ident,$demand:ident) => {{
-        $reader.$method(&mut IndexedGuard::from($file), $words);
+    (@read whole $method:ident, $reader:expr, $target:ident, $words:ident, $demand:ident) => {{
+        $reader.$method(&mut $target, $words);
         Fill::Written(FillExtent::Whole)
     }};
-    (@read keyed $method:ident, $reader:expr,$file:ident,$words:ident,$demand:ident) => {
-        $reader.$method(&mut IndexedGuard::from($file),$words,$demand)
+    (@read keyed $method:ident, $reader:expr, $target:ident, $words:ident, $demand:ident) => {
+        $reader.$method(&mut $target, $words, $demand)
     };
-    (|$worker:ident,$file:ident| $parser:expr; $($method:ident:$row:ident => $mode:ident $read:ident;)*) => {
+    (|$worker:ident| $ports:expr; $($method:ident:$row:ident => $mode:ident $read:ident;)*) => {
         $(
-            fn $method(&self, $file:&mut Self::File<'_>,words:&mut Dictionary,_demand:&Demand,
-                rows:&mut impl Rows<<$row as RelationsItem>::Row>)->Fill {
-                let $worker=self;
-                let mut reader=ProjectionReader {reader:$parser,rows};
-                project!(@read $mode $read,reader,$file,words,_demand)
+            fn $method(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut Dictionary,
+                _demand: &Demand,
+                rows: &mut impl Rows<<$row as RelationsItem>::Row>,
+            ) -> Fill {
+                let $worker = self;
+                let mut target = self.indexed(file);
+                let mut reader = crate::inbound::use_cases::walk::readers::ProjectionReader {
+                    ports: $ports,
+                    rows,
+                };
+                project!(@read $mode $read, reader, target, words, _demand)
             }
         )*
     };

@@ -22,7 +22,7 @@ pub(super) struct ParameterItem<I, G, W, Voc> {
     writer: W,
 }
 
-impl<Voc: NameBatchServicePort, I, G, W> ParameterItem<I, G, W, Voc> {
+impl<I, G, W, Voc> ParameterItem<I, G, W, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(spelling: Voc, instruments: I, nodes: G, writer: W) -> Self {
         Self {

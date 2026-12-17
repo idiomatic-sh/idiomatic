@@ -32,9 +32,7 @@ pub(super) struct StaticCallItem<I, H, M, G, C, Voc> {
     children: C,
 }
 
-impl<H: NameSyntaxServicePort, M, Voc: NameBatchServicePort, I, G, C>
-    StaticCallItem<I, H, M, G, C, Voc>
-{
+impl<I, H, M, G, C, Voc> StaticCallItem<I, H, M, G, C, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(
         names: H,

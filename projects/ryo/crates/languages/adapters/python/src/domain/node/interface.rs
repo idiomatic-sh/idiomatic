@@ -1,5 +1,5 @@
 //! The `node` concept's interface.
-use super::types::{Numbered, SyntaxFile, TypedIndex, WalkedAst};
+use super::types::{Numbered, SyntaxFile, TypedIndex, WalkedAstView};
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
 use crate::domain::model_names::interface::NameBatchServicePort;
@@ -144,7 +144,7 @@ pub(crate) trait NodeServicePort: NodeIndexServicePort {
 
     /// Materializes `TypedIndex` in exact `Walker` pre-order from `ast`.
     #[must_use = "returns the materialized typed node index"]
-    fn index_ast<'t>(&self, ast: &'t WalkedAst) -> TypedIndex<'t>;
+    fn index_ast<'t>(&self, ast: WalkedAstView<'t>) -> TypedIndex<'t>;
 }
 
 /// Visit a replacement field and its nested format specification in source order.

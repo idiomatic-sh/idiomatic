@@ -25,6 +25,7 @@ use ryo_language::author::types::ObservedEntries;
 use ryo_language::author::types::ProjectSearchScope;
 use ryo_language::author::types::Repository;
 use ryo_language::author::types::RootPath;
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
 use ryo_language::connection::concepts::manifest::types::ManifestInput;
 use ryo_language::connection::concepts::manifest::types::ManifestSink;
 use ryo_language::connection::concepts::manifest::types::ProjectRequest;
@@ -115,10 +116,7 @@ fn run_namespace_case(
         request: &request,
         derived: &derived,
     };
-    let ryo_language::connection::concepts::manifest::interface::ManifestReader::Declared {
-        read,
-        ..
-    } = ProjectNamespaceMembershipItem::READER;
+    let ManifestReader::Declared { read, .. } = ProjectNamespaceMembershipItem::READER;
     read(
         &crate::fixtures::manifest::worker(),
         &input,

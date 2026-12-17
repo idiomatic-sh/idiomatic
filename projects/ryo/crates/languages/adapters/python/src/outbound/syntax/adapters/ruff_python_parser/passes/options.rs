@@ -1,7 +1,6 @@
 //! The parser options a run's settings and a file's kind select.
 
-use super::RuffPasses;
-use super::RuffReader;
+use super::{RuffPasses, RuffReader};
 use crate::domain::language::types::PythonSourceKind;
 use crate::settings::PythonTargetVersion;
 use ruff_python_ast::{PySourceType, PythonVersion};

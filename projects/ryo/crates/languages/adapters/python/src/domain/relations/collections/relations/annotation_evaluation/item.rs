@@ -26,7 +26,7 @@ pub(super) struct AnnotationEvaluationItem<I, E, Voc, Q, G> {
     evaluations: E,
 }
 
-impl<Q: TreeLookup, Voc: NameBatchServicePort, I, E, G> AnnotationEvaluationItem<I, E, Voc, Q, G> {
+impl<I, E, Voc, Q, G> AnnotationEvaluationItem<I, E, Voc, Q, G> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(
         nodes: G,

@@ -14,7 +14,7 @@ pub(super) struct FunctionTerminalItem<I, Voc> {
     instruments: I,
 }
 
-impl<Voc: TerminalFactsServicePort + Send + Sync + 'static, I> FunctionTerminalItem<I, Voc> {
+impl<I, Voc> FunctionTerminalItem<I, Voc> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(facts: Voc, instruments: I) -> Self {
         Self { facts, instruments }

@@ -1,7 +1,6 @@
 //! The `inherits` relation of the language: each positional base of a class, by the dotted name it writes (`Generic[T]` names
 //! `Generic`); a starred base has the unknown value of a star base, any other the unknown value of a dynamic base. A keyword such as
 //! `metaclass=` is no base.
-use crate::domain::model::types::TextBuffer;
 use crate::domain::model_lexical::interface::ModelLexicalServicePort;
 
 use crate::domain::model_names::interface::NameBatchServicePort;
@@ -9,15 +8,13 @@ use crate::domain::model_view::types::PythonFile;
 use crate::domain::name_facts::interface::NameSyntaxServicePort;
 
 use crate::domain::node::interface::NodeServicePort;
-use crate::domain::node::types::{Numbered, SyntaxFile};
+use crate::domain::node::types::Numbered;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::Kind;
-use ruff_python_ast::{AnyNodeRef, Expr};
-use ryo_language::Dictionary;
+use ruff_python_ast::AnyNodeRef;
 use ryo_language::Inherits;
 use ryo_language::InheritsRow;
 use ryo_language::NameText;
-use ryo_language::Position;
 
 /// Reads the `inherits` rows of one Python file from its syntax tree.
 pub(super) struct InheritsItem<I, H, G, Voc, S> {
@@ -33,9 +30,7 @@ pub(super) struct InheritsItem<I, H, G, Voc, S> {
     nodes: G,
 }
 
-impl<H: NameSyntaxServicePort, S: ModelLexicalServicePort, Voc: NameBatchServicePort, I, G>
-    InheritsItem<I, H, G, Voc, S>
-{
+impl<I, H, G, Voc, S> InheritsItem<I, H, G, Voc, S> {
     /// Bind the reader at worker construction.
     pub(super) const fn new(names: H, scope: S, spelling: Voc, instruments: I, nodes: G) -> Self {
         Self {
@@ -45,52 +40,6 @@ impl<H: NameSyntaxServicePort, S: ModelLexicalServicePort, Voc: NameBatchService
             instruments,
             nodes,
         }
-    }
-}
-
-impl<
-    H: NameSyntaxServicePort,
-    S: ModelLexicalServicePort,
-    Voc: NameBatchServicePort,
-    I,
-    G: NodeServicePort,
-> InheritsItem<I, H, G, Voc, S>
-{
-    /// The row of the base `expression` of the class at `class`; none for an expression the walk gave no id.
-    fn base_row(
-        &self,
-        file: &SyntaxFile<'_>,
-        words: &mut Dictionary,
-        name: &mut TextBuffer,
-        class: Position,
-        expression: &Expr,
-    ) -> Option<InheritsRow> {
-        let at = self.nodes.id_of(expression)?;
-        let target = match self.names.base(expression, name) {
-            Some(reason) => self.spelling.unknown(reason),
-            None => self.spelling.word(words, NameText::from(name.0.as_ref())),
-        };
-        Some(InheritsRow {
-            occurrence: self.nodes.node_cell(file, at),
-            declaration: self.nodes.node_cell(file, class),
-            target,
-            file: file.file,
-            span: self.nodes.span_at(file, at),
-        })
-    }
-
-    /// The class whose arguments hold the node `at` directly, with those arguments' bases: none for a node that stands anywhere
-    /// else.
-    fn bases_above<'f>(&self, file: &SyntaxFile<'f>, at: Position) -> Option<Numbered<'f>> {
-        let arguments = self.scope.parent_of(file.tree, at);
-        let class = self.scope.parent_of(file.tree, arguments);
-        let node = self.nodes.node_at(file, class)?;
-        let held = matches!(
-            self.nodes.node_at(file, arguments)?,
-            AnyNodeRef::Arguments(_)
-        );
-        (held && matches!(node, AnyNodeRef::StmtClassDef(_)))
-            .then_some(Numbered { id: class, node })
     }
 }
 
@@ -106,9 +55,20 @@ ryo_language::fills! {
                     continue;
                 };
                 for expression in &arguments.args {
-                    if let Some(row) = owner.base_row(&file.syntax, words, name, id, expression) {
-                        rows.write(row);
-                    }
+                    let Some(at) = owner.nodes.id_of(expression) else {
+                        continue;
+                    };
+                    let target = match owner.names.base(expression, name) {
+                        Some(reason) => owner.spelling.unknown(reason),
+                        None => owner.spelling.word(words, NameText::from(name.0.as_ref())),
+                    };
+                    rows.write(InheritsRow {
+                        occurrence: owner.nodes.node_cell(&file.syntax, at),
+                        declaration: owner.nodes.node_cell(&file.syntax, id),
+                        target,
+                        file: file.syntax.file,
+                        span: owner.nodes.span_at(&file.syntax, at),
+                    });
                 }
             }
         }
@@ -116,14 +76,34 @@ ryo_language::fills! {
             let Some(at) = owner.nodes.keyed_node(&file.syntax, key) else {
                 return;
             };
-            let Some(Numbered { id, node: AnyNodeRef::StmtClassDef(class) }) = owner.bases_above(&file.syntax, at) else {
+            let arguments = owner.scope.parent_of(file.syntax.tree, at);
+            let class_id = owner.scope.parent_of(file.syntax.tree, arguments);
+            let Some(AnyNodeRef::StmtClassDef(class)) = owner.nodes.node_at(&file.syntax, class_id) else {
                 return;
             };
-            let bases = class.arguments.iter().flat_map(|arguments| &arguments.args);
+            if !matches!(
+                owner.nodes.node_at(&file.syntax, arguments),
+                Some(AnyNodeRef::Arguments(_))
+            ) {
+                return;
+            }
+            let name = &mut file.buffers.text;
+            let bases = class.arguments.iter().flat_map(|args| &args.args);
             for expression in bases.filter(|expression| owner.nodes.id_of(*expression) == Some(at)) {
-                if let Some(row) = owner.base_row(&file.syntax, words, &mut file.buffers.text, id, expression) {
-                    rows.write(row);
-                }
+                let Some(base_at) = owner.nodes.id_of(expression) else {
+                    continue;
+                };
+                let target = match owner.names.base(expression, name) {
+                    Some(reason) => owner.spelling.unknown(reason),
+                    None => owner.spelling.word(words, NameText::from(name.0.as_ref())),
+                };
+                rows.write(InheritsRow {
+                    occurrence: owner.nodes.node_cell(&file.syntax, base_at),
+                    declaration: owner.nodes.node_cell(&file.syntax, class_id),
+                    target,
+                    file: file.syntax.file,
+                    span: owner.nodes.span_at(&file.syntax, base_at),
+                });
             }
         }
 }

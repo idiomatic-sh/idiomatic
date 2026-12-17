@@ -4,6 +4,7 @@
 use super::ReaderOutcome;
 use crate::cases;
 use crate::cases::{Case, CaseName, Expect, Word};
+use crate::domain::links::types::Linked;
 use crate::domain::manifests::collections::manifests::manifest_diagnostic::item::ManifestDiagnosticItem;
 use crate::domain::manifests::collections::manifests::package_dependency::item::PackageDependencyItem;
 use ryo_language::Relation;
@@ -14,11 +15,13 @@ use ryo_language::author::types::ObservedEntries;
 use ryo_language::author::types::ProjectSearchScope;
 use ryo_language::author::types::Repository;
 use ryo_language::author::types::RootPath;
+use ryo_language::connection::concepts::manifest::interface::ManifestReader;
 use ryo_language::connection::concepts::manifest::types::ManifestFile;
 use ryo_language::connection::concepts::manifest::types::ManifestInput;
 use ryo_language::connection::concepts::manifest::types::ManifestSink;
 use ryo_language::connection::concepts::manifest::types::ManifestText;
 use ryo_language::connection::concepts::manifest::types::ProjectRequest;
+use ryo_language::connection::concepts::manifest::types::Resolved;
 use ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort as _;
 use ryo_language::project::concepts::provider::interface::ProviderServicePort as _;
 
@@ -77,48 +80,7 @@ fn metadata_rejection_and_dependency_refusal_have_independent_applicability() ->
     }
     request.wanted = &wanted_both;
     match contract.resolve(&request) {
-        Ok(both) => {
-            seen.push(format!("{:?}", both.refused.len()));
-            seen.push(format!("{:?}", both.derived.packages.packages.is_empty()));
-            seen.push(format!(
-                "{:?}",
-                both.derived.manifest_validation.files[0]
-                    .validation
-                    .diagnostics
-                    .len()
-            ));
-            let mut symbols = Symbols::default();
-            let input = ManifestInput {
-                request: &request,
-                derived: &both.derived,
-            };
-            let mut dependencies = ReaderOutcome::default();
-            let ryo_language::connection::concepts::manifest::interface::ManifestReader::Declared {
-                read,
-                ..
-            } = PackageDependencyItem::READER;
-            read(
-                &crate::fixtures::manifest::worker(),
-                &input,
-                &mut symbols,
-                ManifestSink::from(&mut dependencies),
-            );
-            seen.push(format!("{:?}", dependencies.rows));
-            seen.push(format!("{:?}", !dependencies.partial.is_empty()));
-            let mut diagnostics = ReaderOutcome::default();
-            let ryo_language::connection::concepts::manifest::interface::ManifestReader::Declared {
-                read,
-                ..
-            } = ManifestDiagnosticItem::READER;
-            read(
-                &crate::fixtures::manifest::worker(),
-                &input,
-                &mut symbols,
-                ManifestSink::from(&mut diagnostics),
-            );
-            seen.push(format!("{:?}", diagnostics.rows));
-            seen.push(format!("{:?}", diagnostics.partial.is_empty()));
-        }
+        Ok(both) => record_both(&mut seen, &request, &both),
         Err(error) => seen.push(format!("{error:?}")),
     }
     request.wanted = &wanted_unrelated;
@@ -129,6 +91,50 @@ fn metadata_rejection_and_dependency_refusal_have_independent_applicability() ->
         Err(error) => seen.push(format!("{error:?}")),
     }
     seen.join("|")
+}
+
+/// Records package-dependency and manifest-diagnostic reader outcomes for the combined resolution.
+fn record_both(seen: &mut Vec<String>, request: &ProjectRequest<'_>, both: &Resolved<Linked>) {
+    seen.push(format!("{:?}", both.refused.len()));
+    seen.push(format!("{:?}", both.derived.packages.packages.is_empty()));
+    seen.push(format!(
+        "{:?}",
+        both.derived.manifest_validation.files[0]
+            .validation
+            .diagnostics
+            .len()
+    ));
+    let mut symbols = Symbols::default();
+    let input = ManifestInput {
+        request,
+        derived: &both.derived,
+    };
+    let mut dependencies = ReaderOutcome::default();
+    let ManifestReader::Declared {
+        read: read_dependencies,
+        ..
+    } = PackageDependencyItem::READER;
+    read_dependencies(
+        &crate::fixtures::manifest::worker(),
+        &input,
+        &mut symbols,
+        ManifestSink::from(&mut dependencies),
+    );
+    seen.push(format!("{:?}", dependencies.rows));
+    seen.push(format!("{:?}", !dependencies.partial.is_empty()));
+    let mut diagnostics = ReaderOutcome::default();
+    let ManifestReader::Declared {
+        read: read_diagnostics,
+        ..
+    } = ManifestDiagnosticItem::READER;
+    read_diagnostics(
+        &crate::fixtures::manifest::worker(),
+        &input,
+        &mut symbols,
+        ManifestSink::from(&mut diagnostics),
+    );
+    seen.push(format!("{:?}", diagnostics.rows));
+    seen.push(format!("{:?}", diagnostics.partial.is_empty()));
 }
 
 type Input = ();

@@ -46,6 +46,23 @@ mod keys_test;
 #[cfg(test)]
 mod render_named_test;
 
+/// Delegate each relation request to its worker-bound reader over a direct file view.
+macro_rules! forward_direct {
+    ($view:ty; $( $module:ident: $relation:ident => $contract:ident; )*) => {
+        $(
+            fn $module(
+                &self,
+                file: &mut Self::File<'_>,
+                words: &mut Dictionary,
+                demand: &Demand,
+                rows: &mut impl Rows<<ryo_language::$relation as RelationsItem>::Row>,
+            ) -> Fill {
+                self.direct().fills.$module::<$view>(file, words, demand, rows)
+            }
+        )*
+    };
+}
+
 /// Use the same declared vocabulary when projecting a direct fixture file.
 pub(crate) fn fixed_names() -> FixedCatalog {
     super::constants::FIXED_CATALOG
@@ -117,7 +134,7 @@ impl<
 
     type Renderer = Self;
 
-    each_reader!(forward, &mut PythonFile<'_>);
+    each_reader!(forward_direct, &mut PythonFile<'_>);
     each_absent!(absent);
 
     absent! {

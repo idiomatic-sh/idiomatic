@@ -2,7 +2,7 @@
 use super::interface::{
     InterpolationServicePort, NodeIndexServicePort, NodeServicePort, WriteNodeServicePort,
 };
-use super::types::{NodeCollector, Numbered, SyntaxFile, TypedIndex, WalkedAst};
+use super::types::{Numbered, SyntaxFile, TypedIndex, WalkedAstView};
 use crate::domain::extras::types::Extra as TypedExtra;
 use crate::domain::labels::types::Field;
 use crate::domain::model_lexical::types::{EmbeddedSite, TypedTree};
@@ -308,54 +308,68 @@ impl<C: CellsServicePort + Clone, I: Instruments> NodeServicePort for NodeServic
     where
         Self: 'a;
     fn collect_mod_nodes<'t>(&self, module: &'t Mod, nodes: &mut Vec<AnyNodeRef<'t>>) {
-        let mut collector = NodeCollector {
-            policy: self,
-            nodes,
+        let mut collector = NodeService {
+            cells: &self.cells,
+            instruments: &self.instruments,
+            spelling: (),
+            output: nodes,
         };
         collector.visit_mod(module);
     }
 
     fn collect_expr_nodes<'t>(&self, exprs: &'t [ModExpression], nodes: &mut Vec<AnyNodeRef<'t>>) {
-        let mut collector = NodeCollector {
-            policy: self,
-            nodes,
+        let mut collector = NodeService {
+            cells: &self.cells,
+            instruments: &self.instruments,
+            spelling: (),
+            output: nodes,
         };
         for expr in exprs {
             collector.visit_expr(&expr.body);
         }
     }
 
-    fn index_ast<'t>(&self, ast: &'t WalkedAst) -> TypedIndex<'t> {
+    fn index_ast<'t>(&self, ast: WalkedAstView<'t>) -> TypedIndex<'t> {
         let mut nodes = Vec::with_capacity(usize::from(ast.node_count));
-        let mut collector = NodeCollector {
-            policy: self,
-            nodes: &mut nodes,
+        let mut collector = NodeService {
+            cells: &self.cells,
+            instruments: &self.instruments,
+            spelling: (),
+            output: &mut nodes,
         };
-        if let Some(module) = &ast.module {
+        if let Some(module) = ast.module {
             collector.visit_mod(module);
         }
-        for expr in &ast.embedded {
+        for expr in ast.embedded {
             collector.visit_expr(&expr.body);
         }
         debug_assert_eq!(
             nodes.len(),
             usize::from(ast.node_count),
-            "lazy NodeCollector traversal diverged from Walker node_count"
+            "lazy NodeService::index_ast traversal diverged from WalkState node_count"
         );
         TypedIndex { nodes }
     }
 }
 
-impl<'t, P: NodeServicePort> SourceOrderVisitor<'t> for NodeCollector<'t, '_, P> {
+impl<'t, C, I> SourceOrderVisitor<'t> for NodeService<&C, &I, (), &mut Vec<AnyNodeRef<'t>>> {
     fn visit_interpolated_string_element(
         &mut self,
         interpolated_string_element: &'t InterpolatedStringElement,
     ) {
-        P::Traversal::from((self.policy, self)).visit_element(interpolated_string_element);
+        let cells = self.cells;
+        let instruments = self.instruments;
+        NodeService {
+            cells,
+            instruments,
+            spelling: (),
+            output: self,
+        }
+        .visit_element(interpolated_string_element);
     }
 
     fn enter_node(&mut self, node: AnyNodeRef<'t>) -> TraversalSignal {
-        self.nodes.push(node);
+        self.output.push(node);
         TraversalSignal::Traverse
     }
 }

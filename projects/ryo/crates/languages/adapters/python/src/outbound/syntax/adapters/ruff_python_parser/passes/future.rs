@@ -8,13 +8,11 @@ use super::super::types::{
     DiagnosticMessage, FutureAnnotations, FutureDirectives, FutureValidity, ParserRefusal, Said,
     SemanticSyntaxDiagnostic,
 };
-use super::RuffPasses;
-use super::RuffReader;
+use super::{RuffPasses, RuffReader};
 use crate::domain::language::types::PythonSourceKind;
 use crate::domain::model::types::AnnotatedDeclarations;
 use ruff_python_ast::token::{TokenKind, Tokens};
-use ruff_python_ast::visitor::Visitor;
-use ruff_python_ast::{ModModule, Stmt, StmtImportFrom, StmtTry, visitor};
+use ruff_python_ast::{ExceptHandler, ModModule, Stmt, StmtImportFrom, StmtTry};
 use ruff_text_size::{Ranged, TextRange};
 use ryo_language::DiagnosticCode;
 use ryo_language::DiagnosticMetadata;
@@ -26,8 +24,8 @@ use ryo_language::PointName;
 use ryo_language::TreeImpact;
 use std::collections::HashSet;
 
-/// Visitor checking placement and feature names of `from __future__ import ...` statements.
-struct FutureImports<'a> {
+/// Accumulated state while checking `from __future__ import ...` statements in a module.
+struct FutureCheckState<'a> {
     /// Byte ranges where future imports are syntactically permitted.
     permitted: &'a HashSet<TextRange>,
     /// Whether `from __future__ import annotations` was seen.
@@ -38,57 +36,110 @@ struct FutureImports<'a> {
     errors: &'a mut Vec<SemanticSyntaxDiagnostic>,
 }
 
-impl FutureImports<'_> {
-    /// Records one invalid future-import diagnostic and marks future imports invalid.
-    fn report(&mut self, code: DiagnosticCode, range: TextRange, message: DiagnosticMessage) {
-        self.valid = FutureValidity(false);
-        self.errors.push(SemanticSyntaxDiagnostic {
-            message,
-            range,
-            // Future-statement validity is checked after a complete AST is parsed.
-            // Preserve the complete AST; the edge chooses its diagnostic namespace by cause.
-            code,
-            phase: DiagnosticPhase::Validation,
-            impact: TreeImpact::Preserved,
-        });
-    }
+/// Records one invalid future-import diagnostic and marks future imports invalid.
+fn report_future(
+    state: &mut FutureCheckState<'_>,
+    code: DiagnosticCode,
+    range: TextRange,
+    message: DiagnosticMessage,
+) {
+    state.valid = FutureValidity(false);
+    state.errors.push(SemanticSyntaxDiagnostic {
+        message,
+        range,
+        // Future-statement validity is checked after a complete AST is parsed.
+        // Preserve the complete AST; the edge chooses its diagnostic namespace by cause.
+        code,
+        phase: DiagnosticPhase::Validation,
+        impact: TreeImpact::Preserved,
+    });
 }
 
-impl<'a> Visitor<'a> for FutureImports<'_> {
-    fn visit_stmt(&mut self, stmt: &'a Stmt) {
-        if let Stmt::ImportFrom(import) = stmt
-            && import.level == 0
-            && import.module.as_deref() == Some(FUTURE)
-        {
-            let valid_position = self.permitted.contains(&import.range());
-            if !valid_position {
-                self.report(
-                    super::super::constants::FUTURE_DIRECTIVE_INVALID,
-                    import.range(),
-                    FUTURE_IMPORT_NOT_FIRST_MESSAGE.into(),
-                );
+/// Checks every statement in `stmts` (including nested compound blocks) for `from __future__` directives.
+fn visit_future_stmts(stmts: &[Stmt], state: &mut FutureCheckState<'_>) {
+    for stmt in stmts {
+        match stmt {
+            Stmt::ImportFrom(import) => {
+                if import.level == 0 && import.module.as_deref() == Some(FUTURE) {
+                    let valid_position = state.permitted.contains(&import.range());
+                    if !valid_position {
+                        report_future(
+                            state,
+                            super::super::constants::FUTURE_DIRECTIVE_INVALID,
+                            import.range(),
+                            FUTURE_IMPORT_NOT_FIRST_MESSAGE.into(),
+                        );
+                    }
+                    if import.is_lazy {
+                        report_future(
+                            state,
+                            super::super::constants::FUTURE_LAZY_INVALID,
+                            import.range(),
+                            LAZY_FUTURE_IMPORT_MESSAGE.into(),
+                        );
+                    }
+                    let known = import
+                        .names
+                        .iter()
+                        .all(|alias| FUTURE_FEATURES.contains(&alias.name.as_str()));
+                    state.valid.0 &= known;
+                    state.enabled.0 |= valid_position
+                        && !import.is_lazy
+                        && known
+                        && import
+                            .names
+                            .iter()
+                            .any(|alias| alias.name.as_str() == ANNOTATIONS);
+                }
             }
-            if import.is_lazy {
-                self.report(
-                    super::super::constants::FUTURE_LAZY_INVALID,
-                    import.range(),
-                    LAZY_FUTURE_IMPORT_MESSAGE.into(),
-                );
+            Stmt::FunctionDef(function) => visit_future_stmts(&function.body, state),
+            Stmt::ClassDef(class) => visit_future_stmts(&class.body, state),
+            Stmt::For(for_stmt) => {
+                visit_future_stmts(&for_stmt.body, state);
+                visit_future_stmts(&for_stmt.orelse, state);
             }
-            let known = import
-                .names
-                .iter()
-                .all(|alias| FUTURE_FEATURES.contains(&alias.name.as_str()));
-            self.valid.0 &= known;
-            self.enabled.0 |= valid_position
-                && !import.is_lazy
-                && known
-                && import
-                    .names
-                    .iter()
-                    .any(|alias| alias.name.as_str() == ANNOTATIONS);
+            Stmt::While(while_stmt) => {
+                visit_future_stmts(&while_stmt.body, state);
+                visit_future_stmts(&while_stmt.orelse, state);
+            }
+            Stmt::If(if_stmt) => {
+                visit_future_stmts(&if_stmt.body, state);
+                for clause in &if_stmt.elif_else_clauses {
+                    visit_future_stmts(&clause.body, state);
+                }
+            }
+            Stmt::With(with_stmt) => visit_future_stmts(&with_stmt.body, state),
+            Stmt::Match(match_stmt) => {
+                for case in &match_stmt.cases {
+                    visit_future_stmts(&case.body, state);
+                }
+            }
+            Stmt::Try(try_stmt) => {
+                visit_future_stmts(&try_stmt.body, state);
+                for handler in &try_stmt.handlers {
+                    let ExceptHandler::ExceptHandler(handler) = handler;
+                    visit_future_stmts(&handler.body, state);
+                }
+                visit_future_stmts(&try_stmt.orelse, state);
+                visit_future_stmts(&try_stmt.finalbody, state);
+            }
+            Stmt::Return(_)
+            | Stmt::Delete(_)
+            | Stmt::TypeAlias(_)
+            | Stmt::Assign(_)
+            | Stmt::AugAssign(_)
+            | Stmt::AnnAssign(_)
+            | Stmt::Raise(_)
+            | Stmt::Assert(_)
+            | Stmt::Import(_)
+            | Stmt::Global(_)
+            | Stmt::Nonlocal(_)
+            | Stmt::Expr(_)
+            | Stmt::Pass(_)
+            | Stmt::Break(_)
+            | Stmt::Continue(_)
+            | Stmt::IpyEscapeCommand(_) => {}
         }
-        visitor::walk_stmt(self, stmt);
     }
 }
 
@@ -160,16 +211,14 @@ pub(in super::super) fn module_future_annotations(
             break;
         }
     }
-    let mut visitor = FutureImports {
+    let mut state = FutureCheckState {
         permitted: &permitted,
         enabled: FutureAnnotations(false),
         valid: FutureValidity(true),
         errors,
     };
-    for statement in &module.body {
-        visitor.visit_stmt(statement);
-    }
-    FutureAnnotations(visitor.enabled.0 && visitor.valid.0)
+    visit_future_stmts(&module.body, &mut state);
+    FutureAnnotations(state.enabled.0 && state.valid.0)
 }
 
 /// Where `CPython`'s parser refuses a `try` the library reads without an error: an `else` with no `except` before it (`CPython`: "expected

@@ -3,8 +3,7 @@ use super::super::constants::UNREADABLE;
 use super::super::types::{
     ByteIndex, DelimiterEof, LexicallyComplete, Readable, Strings, UnclosedDelimiter,
 };
-use super::RuffPasses;
-use super::RuffReader;
+use super::{RuffPasses, RuffReader};
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token as TokensToken;
 use ruff_python_ast::token::{Token, TokenKind};
