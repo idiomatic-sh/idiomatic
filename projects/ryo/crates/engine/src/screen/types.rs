@@ -254,27 +254,7 @@ pub enum RowsKnown {
     Unknown,
 }
 
-/// The answer of `ScreenFileServicePort::any_word`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum WordScan {
-    /// A word matched.
-    Matched,
-    /// No word matched.
-    NoneMatched,
-    /// Not known without filling.
-    Unknown,
-}
-
-/// The answer of the test `any_word` is handed.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum WordMatch {
-    /// The word matches.
-    Matches,
-    /// It does not.
-    Misses,
-}
-
-/// One cell `any_word` hands its test, so a word the worker's dictionary lacks is still tested.
+/// One word in the file projection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum ScreenWord<'a> {
     /// Numbered word eligible for the tagged worker cache.

@@ -28,15 +28,17 @@ use ryo_tree::tree_read::types::{FieldCode, KindBits, KindsPresent, Presence};
 use super::interface::ClauseBindingServicePort;
 /// Bound dictionary operations.
 pub(super) struct ClauseBindingService<D, I> {
+    /// Recorder for atom binding.
     instruments: I,
+    /// Worker vocabulary shared with the compiler.
     dictionaries: D,
 }
 impl<D: Intern, I: Instruments> ClauseBindingService<D, I> {
     /// Bind the caller's dictionary.
     pub(super) fn new(dictionaries: D, instruments: I) -> Self {
         Self {
-            dictionaries,
             instruments,
+            dictionaries,
         }
     }
 }
@@ -142,7 +144,6 @@ impl<D: Intern, I: Instruments> ClauseBindingServicePort for ClauseBindingServic
     }
 
     /// Interns derived shape and word clause atoms into a shared [`ClauseTable`] before dictionary freeze.
-
     fn bind_clause_atoms(
         &self,
         derived: &DerivedRequirements,

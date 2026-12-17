@@ -439,13 +439,13 @@ pub struct EdgeColumns {
 #[derive(Clone, Debug)]
 pub struct NodeWitness {
     /// Node domain characterizing surviving tree anchors.
-    pub domain: DomainId,
+    pub(crate) domain: DomainId,
     /// Output column described by `domain`, when known.
     pub(crate) domain_column: Option<ColumnNumber>,
     /// Own-tree `(parent, child)` column pair when this node carries direct `syntax-child` edges.
     pub(crate) edge_columns: Option<EdgeColumns>,
     /// File need that must hold for this step to emit any row.
-    pub need: NeedId,
+    pub(crate) need: NeedId,
     /// Optional exact row provenance for certificate generation.
     pub(crate) exact: Option<ExactRowState>,
     /// Optional fact slot when this step directly reflects a filled relation.
@@ -467,13 +467,13 @@ pub struct CompileInput<'a> {
 #[derive(Debug)]
 pub struct CompileState {
     /// Program being built.
-    pub program: WitnessProgram,
+    pub(crate) program: WitnessProgram,
     /// Map from catalog `Relation` to `FactSlot`.
-    pub fact_by_relation: FxHashMap<Relation, FactSlot>,
+    pub(crate) fact_by_relation: FxHashMap<Relation, FactSlot>,
     /// Deduplication map from `PatternKey` to `PatternSlot` within this program.
-    pub pattern_by_key: FxHashMap<PatternKey, PatternSlot>,
+    pub(crate) pattern_by_key: FxHashMap<PatternKey, PatternSlot>,
     /// Memoized node compilation results by `PlanNodeId`.
-    pub nodes: FxHashMap<PlanNodeId, NodeWitness>,
+    pub(crate) nodes: FxHashMap<PlanNodeId, NodeWitness>,
     /// Memoized fault-safe emptiness guards for deferred `Antijoin` RHS subgraphs.
     pub(crate) guard_memo: FxHashMap<PlanNodeId, Option<GuardWitness>>,
 }

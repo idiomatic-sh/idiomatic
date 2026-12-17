@@ -111,7 +111,7 @@ use ryo_operators::steps::types::StepNumber;
 use ryo_operators::worker_frame::interface::WorkerFrameServicePort as _;
 use ryo_operators::worker_write::interface::WorkerWriteServicePort;
 use ryo_plan::expansion::types::{EmitSubject, PlanEmit, PlanRelation, RelationSource, RuleEmit};
-use ryo_plan::lower::interface::LowerServicePort;
+use ryo_plan::lower::interface::LowerServicePort as _;
 use ryo_plan::lower::types::{
     BindingNumber, BindingSlice, Plan, PlannedRule, StepNodes, WorkerRule,
 };
@@ -559,18 +559,16 @@ fn consecutive_prepare_screens_calls_assign_distinct_instance_scope_tags() {
     let load_dict_service = wiring::dictionaries(Off);
     let mut load_dict = load_dict_service.layer(&FrozenDictionary::default());
     let absent = load_dict_service.reserve(&mut load_dict, TextBytes::from(b"".as_slice()));
+    let graph = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
     let mut logical = LogicalProgram::default();
     let shape = Shape::from(vec![ShapeColumn {
         name: ColumnName::from("file".to_owned()),
         kind: CellKind::File,
     }]);
-    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
-        &mut logical,
-        PlanInput::Relation(RelationInput::from(0_u32)),
-        shape,
-    );
-    let call = OperatorCall::Base(RelationInput::from(0_u32));
-    let node = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
+    let relation = RelationInput::from(0_u32);
+    graph.input(&mut logical, PlanInput::Relation(relation), shape);
+    let call = OperatorCall::Base(relation);
+    let node = graph.node(
         &mut logical,
         LogicalNode {
             scope: StepScope::PerFile,
@@ -1406,7 +1404,7 @@ fn eval_spans_screen_on(
         Verdict::ExactCandidate => {
             let mut set = BTreeSet::new();
             for loc in LocatedNodesIter::from((&scratch, screens, binding)) {
-                for pos in loc.nodes.into_iter() {
+                for pos in loc.nodes {
                     let span = Element::from((file.tree.as_ref(), pos)).span;
                     let _ins = set.insert((u32::from(span.start), u32::from(span.end)));
                 }
@@ -3116,27 +3114,39 @@ fn check(service: &impl ScreenServicePort) {
     assert_eq!(after_fill, expected_after_fill);
 }
 
-fn with_clauses<'a, S: ClausesServicePort, F: ScreenFileServicePort>(
+fn with_clauses<'a, S, F>(
     owner: &'a S,
     file: &'a F,
     buffers: &'a mut ScreenScratch,
-) -> S::Session<'a, F> {
+) -> S::Session<'a, F>
+where
+    S: ClausesServicePort,
+    F: ScreenFileServicePort,
+{
     S::Session::from((owner, file, buffers))
 }
 
-fn with_witness_run<'a, S: WitnessRunServicePort, F: ScreenFileServicePort>(
+fn with_witness_run<'a, S, F>(
     owner: &'a S,
     file: &'a F,
     buffers: &'a mut ScreenScratch,
-) -> S::Session<'a, F> {
+) -> S::Session<'a, F>
+where
+    S: WitnessRunServicePort,
+    F: ScreenFileServicePort,
+{
     S::Session::from((owner, file, buffers))
 }
 
-fn with_screen<'a, S: ScreenServicePort, F: ScreenFileServicePort>(
+fn with_screen<'a, S, F>(
     owner: &'a S,
     file: &'a F,
     buffers: &'a mut ScreenScratch,
-) -> S::Session<'a, F> {
+) -> S::Session<'a, F>
+where
+    S: ScreenServicePort,
+    F: ScreenFileServicePort,
+{
     S::Session::from((owner, file, buffers))
 }
 
@@ -3152,9 +3162,9 @@ impl RelationFillServicePort for NoFill {
     }
 }
 
-pub(crate) fn cleanup<'a, S: ScreenServicePort>(
-    owner: &'a S,
-    buffers: &'a mut ScreenScratch,
-) -> S::Cleanup<'a> {
+pub(crate) fn cleanup<'a, S>(owner: &'a S, buffers: &'a mut ScreenScratch) -> S::Cleanup<'a>
+where
+    S: ScreenServicePort,
+{
     S::Cleanup::from((owner, buffers))
 }

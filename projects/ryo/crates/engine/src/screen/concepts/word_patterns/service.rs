@@ -64,6 +64,7 @@ where
             PatternMatch::Misses
         }
     }
+    /// Bind one pattern without holding the memo lock.
     fn compile_key(&self, key: &PatternKey) -> CompiledOutcome {
         match key {
             PatternKey::Regex(text) => {

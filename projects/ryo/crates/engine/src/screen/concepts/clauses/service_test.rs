@@ -1038,10 +1038,14 @@ fn fact_column_word_clause_bypasses_exclusion_on_non_ascii_bare_word_file() {
     assert_eq!(non_ascii_verdicts, [Verdict::Run]);
 }
 
-fn with_clauses<'a, S: ClausesServicePort, F: ScreenFileServicePort>(
+fn with_clauses<'a, S, F>(
     owner: &'a S,
     file: &'a F,
     buffers: &'a mut ScreenScratch,
-) -> S::Session<'a, F> {
+) -> S::Session<'a, F>
+where
+    S: ClausesServicePort,
+    F: ScreenFileServicePort,
+{
     S::Session::from((owner, file, buffers))
 }

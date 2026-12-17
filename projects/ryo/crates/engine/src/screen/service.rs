@@ -1,7 +1,7 @@
 //! Owner-side screen preparation and two-pass per-file screening service.
 use super::concepts::clause_binding::interface::ClauseBindingServicePort;
 use super::concepts::clauses::interface::ClausesServicePort;
-use super::concepts::clauses::interface::ClausesSessionServicePort;
+use super::concepts::clauses::interface::ClausesSessionServicePort as _;
 use super::concepts::clauses::types::{ClauseBinding, ClauseTable};
 use super::concepts::compile::interface::CompileServicePort;
 use super::concepts::compile::types::{
@@ -21,7 +21,7 @@ use core::ops::Index;
 use super::concepts::roots::types::AdmittedBinding;
 use super::concepts::witness_run::constants::{BITS_PER_WORD, SOFT_CAP_VERDICT_MAPS};
 use super::concepts::witness_run::interface::WitnessRunServicePort;
-use super::concepts::witness_run::interface::WitnessRunSessionServicePort;
+use super::concepts::witness_run::interface::WitnessRunSessionServicePort as _;
 use super::concepts::witness_run::types::{BitWord, TaggedSlot};
 use super::concepts::word_patterns::types::PatternText;
 use super::constants::{
@@ -677,7 +677,8 @@ impl From<&ScreenScratch> for ScreenResults {
 }
 impl Index<BindingNumber> for ScreenScratch {
     type Output = [Presence];
-    fn index(&self, binding: BindingNumber) -> &Self::Output {
+    fn index(&self, index: BindingNumber) -> &Self::Output {
+        let binding = index;
         self.absent.get(&binding).map_or(&[], Vec::as_slice)
     }
 }

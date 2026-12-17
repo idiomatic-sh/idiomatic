@@ -31,6 +31,7 @@ use crate::screen::service_test as screening;
 use crate::screen::service_test::RecordingKit;
 use crate::screen::types::LocatedNodesIter;
 use crate::screen::types::LocationColumn;
+use crate::screen::types::NodeSet;
 use crate::screen::types::ScreenResults;
 use crate::screen::types::ScreenText;
 use crate::screen::types::{
@@ -653,7 +654,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         unknown_facts: false,
     };
     let mut eval = WitnessEvalState::default();
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(program.needs.len()),
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
@@ -669,7 +670,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
     .eval_domain(&program, filter_a, &mut eval);
     let located_four = match &first {
         DomainMemoAnswer::Nodes { mask, .. } => {
-            mask.contains_position(Position::from(4_u32)) == BitHit::Present
+            BitHit::from((mask, Position::from(4_u32))) == BitHit::Present
         }
         DomainMemoAnswer::Unconstrained | DomainMemoAnswer::Pending => false,
     };
@@ -681,7 +682,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         ),
         &file,
     )
-    .eval_need(&program, need_b, &mut eval);
+    .memoized_need(&program, need_b, &mut eval);
     assert_eq!(
         second,
         NeedMemoAnswer::Empty,
@@ -693,7 +694,7 @@ fn lazy_fact_index_builds_once_per_file_and_rebuilds_on_file_reset() {
         "two filters on the same relation/column must build the lazy index only once per file"
     );
 
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(program.needs.len()),
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
@@ -766,7 +767,7 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
         unknown_facts: false,
     };
     let mut eval = WitnessEvalState::default();
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(program.needs.len()),
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
@@ -807,7 +808,7 @@ fn partial_projection_coverage_returns_unconstrained_and_may_hold() {
             ),
             &partial_words_file
         )
-        .eval_need(&program, text_need, &mut eval),
+        .memoized_need(&program, text_need, &mut eval),
         NeedMemoAnswer::MayHold,
         "partial word coverage must never prove Empty"
     );
@@ -841,7 +842,7 @@ fn unknown_fact_downgrades_both_precision_to_approximate() {
         unknown_facts: true,
     };
     let mut eval = WitnessEvalState::default();
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(program.needs.len()),
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
@@ -915,7 +916,7 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
         unknown_facts: false,
     };
     let mut eval = WitnessEvalState::default();
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(program.needs.len()),
         Count::from(program.domains.len()),
         Count::from(program.facts.len()),
@@ -929,7 +930,7 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
     )
     .eval_domain(&program, *compacted_domain, &mut eval);
     assert!(
-        matches!(answer, DomainMemoAnswer::Nodes { mask, .. } if mask.has_any() == BitHit::Absent)
+        matches!(answer, DomainMemoAnswer::Nodes { mask, .. } if BitHit::from(&mask) == BitHit::Absent)
     );
     assert_eq!(file.fact_calls.load(Ordering::Relaxed), 0_usize);
 }
@@ -938,9 +939,8 @@ fn both_domain_evaluates_syntax_before_facts_and_skips_fill_when_empty() {
 fn end_file_and_shrink_releases_oversized_witness_buffers() {
     let mut eval = WitnessEvalState::default();
     let words: Vec<TextId> = (0_u32..20_000_u32).map(TextId::from).collect();
-    let _mask = eval
-        .literal_positions
-        .positions_of(TextId::from(42_u32), &words);
+    let _mask =
+        WitnessBitMask::positions_of(&mut eval.literal_positions, TextId::from(42_u32), &words);
     let _count = RemainingWords {
         scan: &mut eval.distinct_words,
         column: &words,
@@ -960,29 +960,28 @@ fn end_file_and_shrink_releases_oversized_witness_buffers() {
         ..ScreenScratch::default()
     };
     screening::cleanup(&screening::new_screen_service(), &mut buffers).end_file_and_shrink();
-    let mut eval = buffers.eval;
+    let mut released = buffers.eval;
 
-    assert!(eval.literal_positions.heads.capacity() <= SOFT_CAP_LITERAL_HEADS * 2_usize);
-    assert!(eval.literal_positions.previous.capacity() <= SOFT_CAP_LITERAL_PREVIOUS);
-    assert!(eval.distinct_words.unique.capacity() <= SOFT_CAP_DISTINCT_UNIQUE);
-    assert!(eval.distinct_words.seen.capacity() <= SOFT_CAP_DISTINCT_SEEN_WORDS);
-    assert!(eval.fact_words.seen.capacity() <= SOFT_CAP_DISTINCT_SEEN_WORDS);
-    assert!(eval.active_bindings.capacity() <= SOFT_CAP_ACTIVE_BINDINGS);
-    assert!(eval.domain_answers.is_empty());
+    assert!(released.literal_positions.heads.capacity() <= SOFT_CAP_LITERAL_HEADS * 2_usize);
+    assert!(released.literal_positions.previous.capacity() <= SOFT_CAP_LITERAL_PREVIOUS);
+    assert!(released.distinct_words.unique.capacity() <= SOFT_CAP_DISTINCT_UNIQUE);
+    assert!(released.distinct_words.seen.capacity() <= SOFT_CAP_DISTINCT_SEEN_WORDS);
+    assert!(released.fact_words.seen.capacity() <= SOFT_CAP_DISTINCT_SEEN_WORDS);
+    assert!(released.active_bindings.capacity() <= SOFT_CAP_ACTIVE_BINDINGS);
+    assert!(released.domain_answers.is_empty());
 
-    eval.reset_file(
+    released.start_test_file(
         Count::from(2_usize),
         Count::from(4_usize),
         Count::from(1_usize),
     );
     let small_words = [TextId::from(7_u32), TextId::from(9_u32)];
-    let hit = eval
-        .literal_positions
-        .positions_of(TextId::from(9_u32), &small_words);
-    assert_eq!(
-        hit.contains_position(Position::from(1_u32)),
-        BitHit::Present
+    let hit = WitnessBitMask::positions_of(
+        &mut released.literal_positions,
+        TextId::from(9_u32),
+        &small_words,
     );
+    assert_eq!(BitHit::from((&hit, Position::from(1_u32))), BitHit::Present);
 }
 
 #[test]
@@ -991,16 +990,19 @@ fn literal_pos_index_skips_zero_sentinel_entries() {
     let zero = TextId::from(0_u32);
     let target = TextId::from(7_u32);
     let words = [zero, zero, target, zero, target, zero];
-    let mask = eval.literal_positions.positions_of(target, &words);
+    let mask = WitnessBitMask::positions_of(&mut eval.literal_positions, target, &words);
     assert_eq!(
-        mask.contains_position(Position::from(2_u32)),
+        BitHit::from((&mask, Position::from(2_u32))),
         BitHit::Present
     );
     assert_eq!(
-        mask.contains_position(Position::from(4_u32)),
+        BitHit::from((&mask, Position::from(4_u32))),
         BitHit::Present
     );
-    assert_eq!(mask.popcount(), Count::from(2_usize));
+    assert_eq!(
+        Count::from(NodeSet::from_words(&mask.words).into_iter().count()),
+        Count::from(2_usize)
+    );
     assert!(
         !eval.literal_positions.heads.contains_key(&zero),
         "TextId(0) internal AST nodes must never be inserted into LiteralPosIndex::heads"
@@ -1090,17 +1092,25 @@ fn selected_guard_can_exclude_an_otherwise_certified_binding() {
     assert_eq!(adjusted, [Verdict::Skip]);
 }
 
-fn with_witness_run<'a, S: WitnessRunServicePort, F: ScreenFileServicePort>(
+fn with_witness_run<'a, S, F>(
     owner: &'a S,
     file: &'a F,
     buffers: &'a mut ScreenScratch,
-) -> S::Session<'a, F> {
+) -> S::Session<'a, F>
+where
+    S: WitnessRunServicePort,
+    F: ScreenFileServicePort,
+{
     S::Session::from((owner, file, buffers))
 }
 
-fn evaluation<'a, M: FactWordsServicePort, F: ScreenFileServicePort>(
+fn evaluation<'a, M, F>(
     words: &'a M,
     file: &'a F,
-) -> WitnessEvaluator<&'a M, M::Session<'a, F>, &'a F> {
+) -> WitnessEvaluator<&'a M, M::Session<'a, F>, &'a F>
+where
+    M: FactWordsServicePort,
+    F: ScreenFileServicePort,
+{
     WitnessEvaluator::with(words, M::Session::from((words, file)), file)
 }

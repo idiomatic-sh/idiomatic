@@ -155,7 +155,6 @@ impl<I: Instruments> RootsService<I> {
 impl<I: Instruments> RootsServicePort for RootsService<I> {
     /// Collects bindings whose compiled witness roots, domain roots, or exact certificates evaluate
     /// pattern predicates (`TextMatching`/`SyntaxMatches`) requiring interned file position words.
-
     fn collect_word_intern_bindings(
         &self,
         program: &WitnessProgram,

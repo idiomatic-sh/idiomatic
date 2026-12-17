@@ -1,6 +1,6 @@
 //! Tests for witness evaluator bitsets, 4096-slot tagged cache, and literal position index.
 
-use super::types::{BitHit, DistinctWordScan, LiteralPosIndex, WitnessBitMask};
+use super::types::{BitHit, DistinctWordScan, LiteralPosIndex, WitnessBitMask, WitnessEvalState};
 use ryo_symbols::lookup::types::TextId;
 use ryo_table::table::types::{Count, Position};
 
@@ -13,21 +13,21 @@ fn witness_bit_mask_supports_insert_intersect_unite_and_subtract() {
     right.extend([Position::from(65_u32)]);
     right.extend([Position::from(130_u32)]);
 
-    let both = left.intersect(&right);
+    let both = &left & &right;
     assert_eq!(
-        both.contains_position(Position::from(65_u32)),
+        BitHit::from((&both, Position::from(65_u32))),
         BitHit::Present,
         "intersection must retain shared position"
     );
     assert_eq!(
-        both.contains_position(Position::from(1_u32)),
+        BitHit::from((&both, Position::from(1_u32))),
         BitHit::Absent,
         "intersection must drop left-only position"
     );
 
-    let either = left.unite(&right);
+    let either = &left | &right;
     assert_eq!(
-        either.contains_position(Position::from(130_u32)),
+        BitHit::from((&either, Position::from(130_u32))),
         BitHit::Present,
         "union must contain right-only position"
     );
@@ -41,31 +41,35 @@ fn literal_pos_index_and_distinct_word_scan_track_deltas_and_reset() {
         TextId::from(5_u32),
     ];
     let mut index = LiteralPosIndex::default();
-    let mask = index.positions_of(TextId::from(5_u32), &words);
+    let mask = WitnessBitMask::positions_of(&mut index, TextId::from(5_u32), &words);
     assert_eq!(
         index.scanned_delta,
         Count::from(3_usize),
         "first demand must count newly scanned positions"
     );
     assert_eq!(
-        mask.contains_position(Position::from(0_u32)),
+        BitHit::from((&mask, Position::from(0_u32))),
         BitHit::Present,
         "position 0 must match word 5"
     );
     assert_eq!(
-        mask.contains_position(Position::from(2_u32)),
+        BitHit::from((&mask, Position::from(2_u32))),
         BitHit::Present,
         "position 2 must match word 5"
     );
-    let _repeat = index.positions_of(TextId::from(9_u32), &words);
+    let _repeat = WitnessBitMask::positions_of(&mut index, TextId::from(9_u32), &words);
     assert_eq!(
         index.scanned_delta,
         Count::from(3_usize),
         "repeated demand on same file must not charge extra positions"
     );
-    index.clear();
+    let mut eval = WitnessEvalState {
+        literal_positions: index,
+        ..WitnessEvalState::default()
+    };
+    eval.start_test_file(Count::default(), Count::default(), Count::default());
     assert_eq!(
-        index.scanned_delta,
+        eval.literal_positions.scanned_delta,
         Count::from(0_usize),
         "clearing for next file must reset scanned_delta"
     );

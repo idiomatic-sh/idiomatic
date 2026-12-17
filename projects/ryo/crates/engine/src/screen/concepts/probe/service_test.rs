@@ -224,21 +224,19 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
         vals: vec![7_u64],
     };
     let mut eval = WitnessEvalState::default();
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(2_usize),
         Count::from(2_usize),
         Count::from(1_usize),
     );
 
     // Huge key near u32::MAX must NOT allocate a 512 MB bitmask; must return Unconstrained.
-    let unfiltered = bound_words(
-        &fact_words::factory::new(
-            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-            Off,
-        ),
-        &file,
-    )
-    .eval_fact_domain(
+    let worker = fact_words::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        Off,
+    );
+    let session = bound_words(&worker, &file);
+    let unfiltered = session.eval_fact_domain(
         &program,
         &ScreenDomain::Fact {
             slot: FactSlot(0_usize),
@@ -247,14 +245,7 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
         &mut eval,
     );
     assert!(matches!(unfiltered, DomainMemoAnswer::Unconstrained));
-    let filtered = bound_words(
-        &fact_words::factory::new(
-            crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-            Off,
-        ),
-        &file,
-    )
-    .eval_fact_domain(
+    let filtered = session.eval_fact_domain(
         &program,
         &ScreenDomain::Fact {
             slot: FactSlot(0_usize),
@@ -269,14 +260,7 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
 
     // Refused pattern returns PatternMatch::Unknown, Unconstrained domain, and MayHold need.
     assert_eq!(
-        bound_words(
-            &fact_words::factory::new(
-                crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-                Off
-            ),
-            &file
-        )
-        .match_compiled_word_in_cache(
+        session.match_compiled_word_in_cache(
             CompiledWordMatcher {
                 prepared: PreparedTagProbe::from((
                     &mut eval.tag_cache,
@@ -292,14 +276,7 @@ fn huge_fact_keys_fall_back_to_unconstrained_and_unknown_pattern_returns_may_hol
         PatternMatch::Unknown
     );
     assert_eq!(
-        bound_words(
-            &fact_words::factory::new(
-                crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-                Off
-            ),
-            &file
-        )
-        .evaluate(
+        session.evaluate(
             &program,
             FactSlot(0_usize),
             ColumnNumber::from(1_u32),
@@ -335,7 +312,7 @@ fn fact_column_index_returns_all_matching_positions_for_duplicate_values() {
         vals: vec![7_u64, 8_u64, 7_u64, 99_u64],
     };
     let mut eval = WitnessEvalState::default();
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(2_usize),
         Count::from(2_usize),
         Count::from(1_usize),
@@ -362,7 +339,7 @@ fn fact_column_index_returns_all_matching_positions_for_duplicate_values() {
         panic!("expected exact node mask for filtered fact domain");
     };
     let present: Vec<u32> = (0_u32..16_u32)
-        .filter(|&raw| mask.contains_position(Position::from(raw)) == BitHit::Present)
+        .filter(|&raw| BitHit::from((&mask, Position::from(raw))) == BitHit::Present)
         .collect();
     assert_eq!(
         present,
@@ -404,17 +381,22 @@ fn check(service: &impl ProbeServicePort) {
     assert_eq!(scratch.eval.active_bindings, Vec::<Count>::new());
 }
 
-fn with_probe<'a, S: ProbeServicePort, F: ScreenFileServicePort>(
+fn with_probe<'a, S, F>(
     owner: &'a S,
     file: &'a F,
     buffers: &'a mut ScreenScratch,
-) -> S::Session<'a, F> {
+) -> S::Session<'a, F>
+where
+    S: ProbeServicePort,
+    F: ScreenFileServicePort,
+{
     S::Session::from((owner, file, buffers))
 }
 
-fn bound_words<'a, M: FactWordsServicePort, F: ScreenFileServicePort>(
-    words: &'a M,
-    file: &'a F,
-) -> M::Session<'a, F> {
+fn bound_words<'a, M, F>(words: &'a M, file: &'a F) -> M::Session<'a, F>
+where
+    M: FactWordsServicePort,
+    F: ScreenFileServicePort,
+{
     M::Session::from((words, file))
 }

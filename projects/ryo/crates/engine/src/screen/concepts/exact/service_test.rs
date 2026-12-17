@@ -260,14 +260,11 @@ fn build_b4_propagation_plan() -> (
         probe: ProbeMark::Unmarked,
         count: CountMark::Unmarked,
     });
+    let graph = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
     let mut logical = LogicalProgram::default();
-    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
-        &mut logical,
-        tree_in,
-        b4_tree_shape(),
-    );
+    graph.input(&mut logical, tree_in, b4_tree_shape());
     let base_in = [tree_in];
-    let n0 = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
+    let n0 = graph.node(
         &mut logical,
         LogicalNode {
             call: &base_call,
@@ -277,7 +274,7 @@ fn build_b4_propagation_plan() -> (
     );
     let one_n0 = [PlanInput::Node(n0)];
     let two_n0 = [PlanInput::Node(n0), PlanInput::Node(n0)];
-    let n_proj = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
+    let n_proj = graph.node(
         &mut logical,
         LogicalNode {
             call: &project_call,
@@ -285,7 +282,7 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_anti = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
+    let n_anti = graph.node(
         &mut logical,
         LogicalNode {
             call: &antijoin_call,
@@ -293,7 +290,7 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_diff = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
+    let n_diff = graph.node(
         &mut logical,
         LogicalNode {
             call: &diff_call,
@@ -301,7 +298,7 @@ fn build_b4_propagation_plan() -> (
             scope: StepScope::PerFile,
         },
     );
-    let n_sel = ryo_operators::prepare::concepts::logical_program::factory::new(Off).node(
+    let n_sel = graph.node(
         &mut logical,
         LogicalNode {
             call: &select_call,

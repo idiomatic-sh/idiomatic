@@ -2502,12 +2502,13 @@ where
             let root_idx = RootIndex(state.program.roots.len());
             state.program.roots.push(witness.need);
             roots.push(root_idx);
-            let domain_step = single_domain_step(&crossing.bound).or(match crossing.bound {
-                CrossingBound::BelowAncestorDomain(step) => Some(step),
-                CrossingBound::All
-                | CrossingBound::KeyedBy { .. }
-                | CrossingBound::Reachable(_) => None,
-            });
+            let domain_step =
+                Option::<StepNumber>::from(Proof::from(&crossing.bound)).or(match crossing.bound {
+                    CrossingBound::BelowAncestorDomain(step) => Some(step),
+                    CrossingBound::All
+                    | CrossingBound::KeyedBy { .. }
+                    | CrossingBound::Reachable(_) => None,
+                });
             if let Some(domain_step) = domain_step {
                 let Ok(dom_node) = BoundNodeView::from((bound, entry.binding, domain_step)).0
                 else {
@@ -3682,10 +3683,9 @@ where
         if let Some(cached) = state.nodes.get(&node) {
             return cached.clone();
         }
-        let shape = PreparedNode::from((input.plan, node)).shape;
-        let sources = PreparedNode::from((input.plan, node)).sources;
-        let summary = PreparedNode::from((input.plan, node)).summary;
-        let call = PreparedNode::from((input.plan, node)).call;
+        let prepared = PreparedNode::from((input.plan, node));
+        let (shape, sources) = (prepared.shape, prepared.sources);
+        let (summary, call) = (prepared.summary, prepared.call);
         if self.exact.operator_name(call) == OperatorName::Antijoin
             && sources.len() == 2_usize
             && matches!(&summary.gate, Gate::AllOf(req) if req.0.as_ref() == [InputNumber::from(0_usize)])
@@ -3898,24 +3898,23 @@ fn collect_demand_steps(demand: &NodeDemand, out: &mut Vec<StepNumber>) {
     }
 }
 
-/// Resolves the single file-local origin step of a crossing bound, ignoring `BelowAncestorDomain`.
-#[must_use = "Use the resolved StepNumber to build a crossing's dead-origin witness root."]
-pub(super) fn single_domain_step(bound: &CrossingBound) -> Option<StepNumber> {
-    let nodes = match bound {
-        CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => nodes,
-        CrossingBound::All | CrossingBound::BelowAncestorDomain(_) => return None,
-    };
-    let mut steps = Vec::new();
-    collect_demand_steps(nodes, &mut steps);
-    steps.sort_unstable();
-    steps.dedup();
-    if steps.len() == 1_usize {
-        steps.first().copied()
-    } else {
-        None
+/// A crossing has a unique source only when all its demands name that step.
+impl From<&CrossingBound> for Proof<StepNumber> {
+    fn from(bound: &CrossingBound) -> Self {
+        let nodes = match bound {
+            CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => nodes,
+            CrossingBound::All | CrossingBound::BelowAncestorDomain(_) => return Proof::Unproven,
+        };
+        let mut steps = Vec::new();
+        collect_demand_steps(nodes, &mut steps);
+        steps.sort_unstable();
+        steps.dedup();
+        match steps.as_slice() {
+            [step] => Proof::Proven(*step),
+            _ => Proof::Unproven,
+        }
     }
 }
-
 impl From<(&WitnessProgram, DomainId, NeedId)> for CertificateFacts {
     fn from((program, nodes, guard): (&WitnessProgram, DomainId, NeedId)) -> Self {
         let mut slots = Vec::new();

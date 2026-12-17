@@ -138,30 +138,30 @@ where
 }
 
 impl BitAndAssign<&Self> for ClauseList {
-    fn bitand_assign(&mut self, other: &Self) {
-        if other.items.is_empty() {
+    fn bitand_assign(&mut self, rhs: &Self) {
+        if rhs.items.is_empty() {
             return;
         }
-        self.items.extend(other.items.iter().cloned());
+        self.items.extend(rhs.items.iter().cloned());
         self.normalize();
     }
 }
 impl BitAndAssign<RawClause> for ClauseList {
-    fn bitand_assign(&mut self, clause: RawClause) {
-        self.items.push(clause);
+    fn bitand_assign(&mut self, rhs: RawClause) {
+        self.items.push(rhs);
         self.normalize();
     }
 }
 impl BitOr for &ClauseList {
     type Output = ClauseList;
-    fn bitor(self, other: Self) -> ClauseList {
-        if self.items.is_empty() || other.items.is_empty() {
+    fn bitor(self, rhs: Self) -> ClauseList {
+        if self.items.is_empty() || rhs.items.is_empty() {
             return ClauseList::default();
         }
         let mut combined = ClauseList::default();
         let mut left_only: Option<&RawClause> = None;
         for clause in &self.items {
-            if other.items.contains(clause) {
+            if rhs.items.contains(clause) {
                 combined.items.push(clause.clone());
             } else if left_only.is_none() {
                 left_only = Some(clause);
@@ -170,10 +170,7 @@ impl BitOr for &ClauseList {
             }
         }
         if let Some(left) = left_only
-            && let Some(right) = other
-                .items
-                .iter()
-                .find(|clause| !self.items.contains(clause))
+            && let Some(right) = rhs.items.iter().find(|clause| !self.items.contains(clause))
         {
             let merged: BTreeSet<ClauseSpelling> = left.0.union(&right.0).cloned().collect();
             combined.items.push(RawClause(Arc::new(merged)));
@@ -184,7 +181,8 @@ impl BitOr for &ClauseList {
 }
 
 impl FileClauseState {
-    pub(crate) fn reset_file(&mut self, shape_count: Count, word_count: Count) {
+    /// Advance the file stamp and clear all cached answers.
+    fn reset_file(&mut self, shape_count: Count, word_count: Count) {
         self.stamp = FileStamp(self.stamp.0.wrapping_add(1_u64));
         self.shape_answers.clear();
         self.shape_answers
@@ -195,6 +193,13 @@ impl FileClauseState {
         self.fields_loaded = FieldProjectionState::Unloaded;
         self.present_fields.clear();
         self.deferred_excluded.clear();
+    }
+    /// Set up a test file and verify each requested memo has exactly its declared size.
+    #[cfg(test)]
+    pub(crate) fn start_test_file(&mut self, shape_count: Count, word_count: Count) {
+        self.reset_file(shape_count, word_count);
+        assert_eq!(self.shape_answers.len(), usize::from(shape_count));
+        assert_eq!(self.word_answers.len(), usize::from(word_count));
     }
 }
 

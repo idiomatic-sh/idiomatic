@@ -133,7 +133,7 @@ fn worker_cleanup_forgets_file_results_and_only_invalidates_ephemeral_words() {
         Count::from(0_usize)
     );
     // Pair counts are reset at the start of the next evaluation.
-    scratch.eval.reset_file(
+    scratch.eval.start_test_file(
         Count::from(0_usize),
         Count::from(0_usize),
         Count::from(0_usize),

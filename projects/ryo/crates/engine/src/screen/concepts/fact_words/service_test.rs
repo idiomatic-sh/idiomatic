@@ -227,7 +227,7 @@ fn check(service: &impl FactWordsServicePort) {
         test_text_calls: Cell::new(0_usize),
     };
     let mut eval = WitnessEvalState::default();
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(2_usize),
         Count::from(2_usize),
         Count::from(1_usize),
@@ -275,7 +275,7 @@ fn check(service: &impl FactWordsServicePort) {
         any_word_calls: Cell::new(0_usize),
         test_text_calls: Cell::new(0_usize),
     };
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(2_usize),
         Count::from(2_usize),
         Count::from(1_usize),
@@ -311,7 +311,7 @@ fn check_promotion(service: &impl FactWordsServicePort) {
         test_text_calls: Cell::new(0_usize),
     };
     let mut eval = WitnessEvalState::default();
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(2_usize),
         Count::from(2_usize),
         Count::from(1_usize),
@@ -359,7 +359,7 @@ fn check_promotion(service: &impl FactWordsServicePort) {
         any_word_calls: Cell::new(0_usize),
         test_text_calls: Cell::new(0_usize),
     };
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(2_usize),
         Count::from(2_usize),
         Count::from(1_usize),
@@ -428,7 +428,7 @@ fn predicate_result_precedes_independent_domain_rejection() {
         test_text_calls: Cell::new(0_usize),
     };
     let mut eval = WitnessEvalState::default();
-    eval.reset_file(
+    eval.start_test_file(
         Count::from(2_usize),
         Count::from(2_usize),
         Count::from(1_usize),
@@ -461,30 +461,19 @@ fn predicate_result_precedes_independent_domain_rejection() {
     );
 }
 
-fn bound_words<'a, M: FactWordsServicePort, F: ScreenFileServicePort>(
-    words: &'a M,
-    file: &'a F,
-) -> M::Session<'a, F> {
+fn bound_words<'a, M, F>(words: &'a M, file: &'a F) -> M::Session<'a, F>
+where
+    M: FactWordsServicePort,
+    F: ScreenFileServicePort,
+{
     M::Session::from((words, file))
 }
 
 #[test]
 fn tag_slot_table_reuses_matching_slot_handles_4096_collision_and_bypasses_unsupported_scope() {
     let mut cache = TagSlotTable::default();
-    let mut texts: Vec<&'static [u8]> = vec![b"miss"; 4107];
-    texts[10] = b"match";
-    let file = CountingWordFile {
-        tree: wiring::trees(Off).empty(),
-        words: Vec::new(),
-        texts,
-        emit_raw_text: Presence::Absent,
-        any_word_calls: Cell::default(),
-        test_text_calls: Cell::default(),
-    };
-    let worker = super::factory::new(
-        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
-        Off,
-    );
+    let file = collision_fixture();
+    let worker = word_worker();
     let session = bound_words(&worker, &file);
     let known = compiled_regex_pattern("^match$");
     let refused = CompiledPattern {
@@ -588,4 +577,24 @@ fn tag_slot_table_reuses_matching_slot_handles_4096_collision_and_bypasses_unsup
         7_usize,
         "unsupported scope must bypass cache on every probe"
     );
+}
+
+fn collision_fixture() -> CountingWordFile<impl TreeReadServicePort> {
+    let mut texts: Vec<&'static [u8]> = vec![b"miss"; 4107];
+    texts[10] = b"match";
+    CountingWordFile {
+        tree: wiring::trees(Off).empty(),
+        words: Vec::new(),
+        texts,
+        emit_raw_text: Presence::Absent,
+        any_word_calls: Cell::default(),
+        test_text_calls: Cell::default(),
+    }
+}
+
+fn word_worker() -> impl FactWordsServicePort {
+    super::factory::new(
+        crate::screen::concepts::word_patterns::factory::new(wiring::compare(Off), Off),
+        Off,
+    )
 }

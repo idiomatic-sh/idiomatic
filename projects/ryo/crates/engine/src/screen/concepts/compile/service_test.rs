@@ -11,6 +11,7 @@ use crate::screen::concepts::compile::constants::{DOMAIN_ANY, DOMAIN_EMPTY, NEED
 use crate::screen::concepts::cost::interface::CostServicePort as _;
 use crate::screen::concepts::cost::types::WitnessFamily;
 use crate::screen::concepts::exact::interface::{ExactServicePort, RelationFactsServicePort};
+use crate::screen::concepts::exact::types::Proof;
 use crate::screen::concepts::roots::types::AdmittedBinding;
 use crate::screen::concepts::word_patterns::types::PatternText;
 use crate::screen::concepts::{compact, cost};
@@ -962,22 +963,11 @@ fn build_join_and_scalar_plan() -> JoinAndScalarPlan {
         RowCondition::Tested(glob_many_expr("text", &["target"]).into()),
     );
     let (join_eq_id, sel_lines_gte, sel_exec_true) = join_and_scalar_operators();
+    let graph = ryo_operators::prepare::concepts::logical_program::factory::new(Off);
     let mut logical = LogicalProgram::default();
-    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
-        &mut logical,
-        tree_in,
-        syntax_tree_shape(),
-    );
-    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
-        &mut logical,
-        line_count_in,
-        line_count_shape,
-    );
-    ryo_operators::prepare::concepts::logical_program::factory::new(Off).input(
-        &mut logical,
-        exec_in,
-        exec_shape,
-    );
+    graph.input(&mut logical, tree_in, syntax_tree_shape());
+    graph.input(&mut logical, line_count_in, line_count_shape);
+    graph.input(&mut logical, exec_in, exec_shape);
     let (tree_inputs, lines_inputs, exec_inputs) = ([tree_in], [line_count_in], [exec_in]);
     let n_tree = add_per_file_node(&mut logical, &base_tree, &tree_inputs);
     let n_lines = add_per_file_node(&mut logical, &base_lines, &lines_inputs);
@@ -1221,7 +1211,7 @@ fn single_domain_step_extracts_unique_origin_and_ignores_ancestor_bound() {
         },
     };
     assert_eq!(
-        super::service::single_domain_step(&keyed),
+        Option::<StepNumber>::from(Proof::from(&keyed)),
         Some(StepNumber::from(4_usize)),
         "KeyedBy over a single step must resolve that step"
     );
@@ -1242,14 +1232,14 @@ fn single_domain_step_extracts_unique_origin_and_ignores_ancestor_bound() {
         ),
     ]));
     assert_eq!(
-        super::service::single_domain_step(&union_two),
+        Option::<StepNumber>::from(Proof::from(&union_two)),
         None,
         "Reachable spanning two distinct steps must return None"
     );
 
     let ancestor = CrossingBound::BelowAncestorDomain(StepNumber::from(3_usize));
     assert_eq!(
-        super::service::single_domain_step(&ancestor),
+        Option::<StepNumber>::from(Proof::from(&ancestor)),
         None,
         "BelowAncestorDomain must yield no domain step"
     );

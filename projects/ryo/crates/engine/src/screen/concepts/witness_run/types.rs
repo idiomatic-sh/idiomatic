@@ -47,31 +47,31 @@ pub enum SlotVerdict {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TaggedSlot {
     /// Owning program scope tag, or `UNSUPPORTED_SCOPE` when vacant.
-    pub scope: ScopeTag,
+    pub(crate) scope: ScopeTag,
     /// Pattern slot tag.
-    pub predicate: PredicateTag,
+    pub(crate) predicate: PredicateTag,
     /// Worker dictionary word identifier tested.
-    pub subject: TextId,
+    pub(crate) subject: TextId,
     /// Cached match outcome.
-    pub outcome: SlotVerdict,
+    pub(crate) outcome: SlotVerdict,
 }
 
 /// Precomputed `(scope, predicate, base_hash)` state hoisted outside tight word-matching loops.
 #[derive(Clone, Copy, Debug)]
 pub struct PreparedTagProbe {
     /// Owning program scope tag.
-    pub scope: ScopeTag,
+    pub(crate) scope: ScopeTag,
     /// Validated 32-bit predicate tag, or `None` when out of range / unsupported scope.
     pub(crate) predicate: Option<PredicateTag>,
     /// Pre-mixed `predicate * PREDICATE_HASH_MUL ^ scope_mix * SCOPE_HASH_MUL`.
-    pub base_hash: Count,
+    pub(crate) base_hash: Count,
 }
 
 /// Per-worker 4096-slot tagged pattern answer cache preserved across files.
 #[derive(Debug, Default)]
 pub struct TagSlotTable {
     /// Lazily allocated 4096-entry direct-mapped cache.
-    pub slots: Vec<TaggedSlot>,
+    pub(crate) slots: Vec<TaggedSlot>,
 }
 
 /// Key indexing a lazily built value-to-node-position map for one file's filled relation column.
@@ -211,25 +211,25 @@ pub enum FactSlotStatus {
 #[derive(Debug, Default)]
 pub struct WitnessEvalState {
     /// 4096-slot tagged pattern cache preserved across files.
-    pub tag_cache: TagSlotTable,
+    pub(crate) tag_cache: TagSlotTable,
     /// Lazy value-to-position indexes cleared on every file boundary.
-    pub fact_index: LazyFactIndex,
+    pub(crate) fact_index: LazyFactIndex,
     /// Lazy distinct-word cache per fact column cleared on every file boundary.
-    pub fact_words: LazyFactWordCache,
+    pub(crate) fact_words: LazyFactWordCache,
     /// Lazy literal position index cleared on every file boundary.
-    pub literal_positions: LiteralPosIndex,
+    pub(crate) literal_positions: LiteralPosIndex,
     /// Lazy distinct-word scanner cleared on every file boundary.
-    pub distinct_words: DistinctWordScan,
+    pub(crate) distinct_words: DistinctWordScan,
     /// Memoized need answers indexed by `NeedId`.
-    pub need_answers: Vec<NeedMemoAnswer>,
+    pub(crate) need_answers: Vec<NeedMemoAnswer>,
     /// Memoized domain answers indexed by `DomainId`.
-    pub domain_answers: Vec<DomainMemoAnswer>,
+    pub(crate) domain_answers: Vec<DomainMemoAnswer>,
     /// Cached per-fact-slot status for the current file.
-    pub fact_status: Vec<FactSlotStatus>,
+    pub(crate) fact_status: Vec<FactSlotStatus>,
     /// Indices of bindings surviving row-guard checks, reused across files without reallocation.
-    pub active_bindings: Vec<Count>,
+    pub(crate) active_bindings: Vec<Count>,
     /// Number of eligible Whole bindings counted in the last file's checks pass.
-    pub distinct_pairs: Count,
+    pub(crate) distinct_pairs: Count,
 }
 
 /// Stack-first set of `TextId`s avoiding heap allocation for common literal text disjunctions.
