@@ -25,6 +25,7 @@ members = [
   "crates/languages/adapters/rust",
   "crates/languages/adapters/toml",
   "crates/languages/adapters/typescript",
+  "tools/provider-fixtures",
   "../../tools/perf/runners/profiler",
   "../../tools/perf/runners/replay",
 ]
