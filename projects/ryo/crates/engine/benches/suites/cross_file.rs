@@ -452,7 +452,7 @@ where
         },
         instruments.clone(),
     );
-    let operators = Arc::new(crate::graph::operators(instruments.clone()));
+    let operators = Arc::new(crate::graph::operators(Off));
     check_population(&population, &programs, &inv, whole)?;
     let classifier = ryo_engine::completeness::factory::new(instruments.clone());
     check_completeness(&classifier, closed_emit(&programs, operators.as_ref())?)?;
@@ -478,7 +478,9 @@ where
             instruments.clone(),
         )
     };
-    let worker_kit = instruments.clone();
+    // The component clock belongs to Engine. Operators have their own replay matrix.
+    let prefix = workers.prefix.clone();
+    let unmeasured = workers.unmeasured.clone();
     let evaluate = evaluate::factory::new(
         EvaluationServices {
             stores: Arc::clone(&stores),
@@ -493,7 +495,9 @@ where
             repeats: repeats::factory::new(Arc::clone(&catalog), instruments.clone()),
         },
         CompletenessParts {
-            runner: move |store| crate::worker::runner(store, worker_kit.clone()),
+            runner: move |store| {
+                crate::worker::runner_with(store, Off, prefix.clone(), unmeasured.clone())
+            },
             operators: Arc::clone(&operators),
             classifier,
         },

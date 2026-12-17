@@ -358,7 +358,8 @@ where
         capture: &Capture,
         kit: Setup,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let blocks = crate::corpus::decode_capture(capture)?.files.len();
+        let blocks = usize::try_from(crate::corpus::decode_capture(capture)?.expected[11])
+            .map_err(|error| ReplayError::new(error.to_string()))?;
         check_ops(
             capture,
             <Self as ReplayCase<RecordingKit, Setup>>::OPERATION,

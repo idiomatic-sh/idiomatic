@@ -55,7 +55,7 @@ sha256 = "120633142059fbae277e0db11fdbe2d8df965132ba84b88d04326d5cde957cd7"
 "engine.screen.prepare.bind_clauses" = "src/screen/concepts/exact/service.rs"
 "engine.screen.prepare.compact" = "src/screen/concepts/compact/service.rs"
 "engine.screen.prepare.pattern" = "src/screen/concepts/word_patterns/service.rs"
-"engine.scan.share.catalog" = "src/scan/concepts/file_relations/service.rs"
+"engine.scan.share.catalog" = "src/scan/concepts/catalog_snapshot/service.rs"
 "engine.scan.share.upfront" = "src/scan/concepts/upfront_fill/service.rs"
 "engine.scan.share.crossings" = "src/scan/concepts/crossing_origins/service.rs"
 "engine.scan.scan.group_entries" = "src/scan/concepts/word_projection/service.rs"
@@ -200,6 +200,20 @@ point = "screen.screen.contents"
 calls = 8
 counts = { rows_in = 16, rows_out = 16 }
 outcomes = { run = 16 }
+
+# One translation per nonempty Function and TokenLink fill.
+# One Function row per token event (T 1 or T 2), plus one TokenLink row per L record.
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "relations.cells.encode-row"
+calls = 236
+counts = {}
+
+[[points]]
+operation = "engine.scan.visit_and_publish"
+point = "engine.file_relations.snapshot"
+calls = 16
+counts = {}
 
 [[points]]
 operation = "engine.scan.visit_and_publish"
@@ -361,6 +375,13 @@ point = "execute.share"
 calls = 1
 counts = {}
 
+# Split scans translate the nonempty TokenLink fill for each source file.
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "engine.file_relations.snapshot"
+calls = 8
+counts = {}
+
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
 point = "cross_file.budget.check"
@@ -505,6 +526,7 @@ operation = "engine.cross_file.receive_and_evaluate"
 point = "ryo_engine::cross_file::concepts::packing::service::pack"
 calls = 8
 counts = {}
+outcomes = { Succeeded = 8 }
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
@@ -514,15 +536,27 @@ counts = {}
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
+point = "relations.form.project"
+calls = 10
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
+point = "relations.cells.encode-row"
+calls = 67
+counts = {}
+
+[[points]]
+operation = "engine.cross_file.receive_and_evaluate"
 point = "cross_file.spread"
 calls = 1
-counts = { rows_out = 2 }
+counts = { rows_in = 2, rows_out = 2 }
 
 [[points]]
 operation = "engine.cross_file.receive_and_evaluate"
 point = "cross_file.spread.job"
 calls = 1
-counts = { rows_out = 2 }
+counts = { rows_in = 2, rows_out = 2 }
 
 [[points]]
 operation = "engine.screen.prepare_screens"
@@ -571,6 +605,7 @@ operation = "engine.cross_file.pack"
 point = "ryo_engine::cross_file::concepts::packing::service::pack"
 calls = 8
 counts = {}
+outcomes = { Succeeded = 8 }
 
 [[points]]
 operation = "engine.cross_file.project.open"
@@ -582,7 +617,7 @@ counts = {}
 operation = "engine.cross_file.spread"
 point = "cross_file.spread"
 calls = 1
-counts = { rows_out = 2 }
+counts = { rows_in = 2, rows_out = 2 }
 
 [[points]]
 operation = "engine.cross_file.evaluate.frame"

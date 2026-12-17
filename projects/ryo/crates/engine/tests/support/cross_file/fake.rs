@@ -9,6 +9,7 @@ use ryo_engine::cross_file::types::ProjectInputs;
 use ryo_engine::cross_file::types::ShardCount;
 use ryo_engine::cross_file::types::ShardOrdinal;
 use ryo_engine::rule_budget::types::BudgetCheck;
+use ryo_engine::scan::interface::ScanPreparationServicePort as _;
 use ryo_engine::scan::interface::ScanWorkersServicePort as _;
 use ryo_engine::scan::interface::WorkerStateServicePort as _;
 use ryo_engine::scan::types::AbsentWord;
@@ -148,13 +149,12 @@ where
         bindings: &places,
     }];
     let hosts: [DemoHost; 0] = [];
-    let shared = scan_svc.share(ScanInputs {
+    let shared = scan_builder::prepare(&scan_svc, &hosts).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &languages,
         targets: &targets,
         paths,
-        hosted: &hosts,
     });
     let mut scratch = scan_svc.open(
         &shared,

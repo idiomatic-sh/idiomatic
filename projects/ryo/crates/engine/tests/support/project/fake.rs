@@ -365,7 +365,7 @@ where
 }
 /// The provider is project-only. A factory supplies the type of the absent file engines.
 fn empty_connections<I, W, P>(
-    _: impl Fn(&str, I) -> LanguageConnection<W, P>,
+    _: impl Fn(&'static str, I) -> LanguageConnection<W, P>,
 ) -> [LanguageConnection<W, P>; 0] {
     []
 }

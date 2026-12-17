@@ -14,6 +14,7 @@ use ryo_engine::cross_file::types::ProjectAuthority;
 use ryo_engine::cross_file::types::ProjectInputs;
 use ryo_engine::cross_file::types::ProjectRoot;
 use ryo_engine::cross_file::types::RequestFile;
+use ryo_engine::scan::interface::ScanPreparationServicePort as _;
 use ryo_engine::scan::interface::ScanWorkersServicePort as _;
 use ryo_engine::scan::interface::WorkerStateServicePort as _;
 use ryo_engine::scan::types::AbsentWord;
@@ -365,13 +366,12 @@ fn scan_rows_into_handover(
     }];
     let paths = [path];
     let hosts: [DemoHost; 0] = [];
-    let shared = scan_svc.share(ScanInputs {
+    let shared = scan_builder::prepare(&scan_svc, &hosts).share(ScanInputs {
         loads: &loads,
         bindings: &bindings,
         languages: &languages,
         targets: &targets,
         paths: &paths,
-        hosted: &hosts,
     });
     let mut scratch = scan_svc.open(
         &shared,
