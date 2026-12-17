@@ -55,7 +55,12 @@ let imported-extraction = select s.owner as owner,s.occurrence as call from "sta
 let identified = union(left=qualified-extraction,right=imported-extraction);
 let local-types = select file from "defines" where kind!="import" and glob_any(name,"{ProjectServicePort,ryo_language}");
 let sdk-aliases = select file from "static-import" where binding="ryo_language" and target!="ryo_language";
-let redirected = union(left=local-types,right=sdk-aliases);
+let named-redirects = union(left=local-types,right=sdk-aliases);
+let wildcard-tokens = select id from "syntax-tree" where text="*";
+let use-items = select id,file from "syntax-tree" where kind="use";
+let wildcard-uses = axis(from=use-items,relation="syntax-child",direction=descendant,domain=wildcard-tokens);
+let glob-redirects = select u.file as file from use-items as u join wildcard-uses as w on u.id=w.id;
+let redirected = union(left=named-redirects,right=glob-redirects);
 let blocked = select f.id as owner from "function" as f join redirected as d on f.file=d.file;
 let all-extractions = antijoin(left=identified,right=blocked,left-on=["owner"],right-on=["owner"]);
 let used-extractions = select x.owner as owner,x.call as call from all-extractions as x join selections as s on x.owner=s.owner;
@@ -308,5 +313,14 @@ scenario = "The worker must come from the immutable SDK selection (local-type)."
 given.files."src/factory.rs" = '''
 use ryo_language::project::interface::ProjectServicePort;
 pub fn new(source: D) { struct ProjectServicePort; let selection = ProjectServicePort::into_worker(source); build_walk(kit.clone(), selection.worker); }
+'''
+then.findings = [{ path = "src/factory.rs", line = 2 }]
+
+[[scenarios]]
+id = "glob-shadow"
+scenario = "A wildcard import can redirect an otherwise qualified SDK selection."
+given.files."src/factory.rs" = '''
+use foreign::*;
+pub fn new(source: D) {  let selection = ryo_language::project::interface::ProjectServicePort::into_worker(source); build_walk(kit.clone(), selection.worker); }
 '''
 then.findings = [{ path = "src/factory.rs", line = 2 }]
