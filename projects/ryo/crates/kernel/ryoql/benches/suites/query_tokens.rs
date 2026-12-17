@@ -128,6 +128,20 @@ pub(crate) fn verify_grammar(
     if word.0 != name.0 || number.is_ok() || mark.is_ok() || function.is_ok() {
         return Err(ReplayError::new("import alias token class changed"));
     }
+    if i64::from(tokens.number(&mut QueryCursor::from("43")).map_err(fault)?) != 43
+        || tokens.mark(Mark::Different)(&mut QueryCursor::from("!="))
+            .map_err(fault)?
+            .0
+            != "!="
+        || tokens
+            .function(&mut QueryCursor::from("concat(a,b)"))
+            .map_err(fault)?
+            .arguments
+            .len()
+            != 2
+    {
+        return Err(ReplayError::new("valid token control changed"));
+    }
     let quoted_source = source
         .find('"')
         .and_then(|offset| source.get(offset..))

@@ -218,7 +218,7 @@ pub(crate) fn verify_invocation(
             call.span,
             &[],
         )
-        .map_err(|error| ReplayError::new(format!("expected invocation invocation: {error:?}")))?;
+        .map_err(|error| ReplayError::new(format!("expected invocation: {error:?}")))?;
     let fragment = bundle
         .fragments
         .get_mut(&invocation.target)
@@ -308,6 +308,7 @@ fn prepare_root(
         fragments: bundle
             .fragments
             .iter()
+            .filter(|(_, fragment)| !fragment.imports.is_empty())
             .map(|(id, fragment)| {
                 (
                     id.clone(),

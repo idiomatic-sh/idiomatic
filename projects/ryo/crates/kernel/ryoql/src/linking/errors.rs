@@ -42,6 +42,12 @@ pub(crate) enum LinkFault {
     /// A fragment step has no definition identity.
     #[error("a fragment step has no definition identity")]
     MissingStepIdentity,
+    /// A root step was passed to expansion without its definition identity.
+    #[error("a root step has no definition identity")]
+    MissingRootIdentity,
+    /// A fresh step would reuse an identity already in scope.
+    #[error("no fresh step identity is available")]
+    ExhaustedStepIdentities,
     /// The returned step is not declared in this fragment.
     #[error("the returned step is not declared in this fragment")]
     UndeclaredReturnedStep,

@@ -16,6 +16,7 @@ use crate::program::types::LetStep;
 use crate::program::types::RelationSignature;
 use crate::program::types::WrittenProgram;
 use crate::query_tokens::types::QuerySourceId;
+use crate::query_tokens::types::QuerySpan;
 use crate::query_tokens::types::QueryTraceSite;
 use crate::ryo_ql_syntax::schema::RyoQlQuery;
 use instrumentation::Instruments;
@@ -44,7 +45,7 @@ impl<I: Instruments> CheckingService<I> {
         fragments: &BTreeMap<QuerySourceId, FragmentProgram>,
         mut resolved: BTreeMap<QuerySourceId, Vec<ImportTarget>>,
     ) -> FragmentChecks {
-        if fragments.is_empty() {
+        if fragments.is_empty() && resolved.is_empty() {
             return FragmentChecks::default();
         }
         let point = concat!(module_path!(), stringify!(::fragments_checked)).into();
@@ -69,6 +70,23 @@ impl<I: Instruments> CheckingService<I> {
                         return checks;
                     }
                 }
+            }
+            if let Some((source_id, targets)) = resolved.first_key_value() {
+                // Without a resolution there is no token to underline in this source.
+                let span = targets.first().map_or(
+                    QuerySpan {
+                        start: 0_usize.into(),
+                        end: 0_usize.into(),
+                    },
+                    |target| target.span,
+                );
+                checks.refused = Some(LinkingError::from(Refusal {
+                    source_id,
+                    span,
+                    trace: &[],
+                    message: LinkFault::ExtraResolution,
+                }));
+                return checks;
             }
             for (id, aliases) in &checks.imports {
                 let one = BTreeMap::from([(id.clone(), aliases.clone())]);

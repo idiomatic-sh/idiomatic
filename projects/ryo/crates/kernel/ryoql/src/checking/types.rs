@@ -21,8 +21,14 @@ pub struct ImportGraph {
     pub fragments: BTreeMap<QuerySourceId, Vec<ImportTarget>>,
 }
 
-/// The import graph that passed validation for this query.
-#[derive(Clone, Debug, Default)]
+/// The caller-selected checker's import indexes for the root and fragments.
+/// The parsed program remains the source of step identities.
+///
+/// ```compile_fail
+/// use ryo_ryoql::checking::types::CheckedImports;
+/// let unchecked = CheckedImports::default();
+/// ```
+#[derive(Clone, Debug)]
 pub struct CheckedImports {
     /// Imports visible to root steps.
     pub root: ImportIndex,

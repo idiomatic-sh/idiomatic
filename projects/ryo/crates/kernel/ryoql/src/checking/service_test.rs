@@ -146,3 +146,36 @@ fn fragment_checks_skip_empty_catalogs_and_identify_the_duplicate_declaration() 
         1
     );
 }
+
+#[test]
+fn a_resolution_without_a_declaring_fragment_is_refused_at_its_span() {
+    let bundle = cases::request(cases::ROOT, &cases::catalog(&[])).text;
+    let program = cases::parser().read(cases::ROOT.into()).expect("root");
+    let extra = crate::linking::factory::new(Off).resolve_import(&bundle.root.id, &import("ghost"));
+    let graph = ImportGraph {
+        root: Vec::new(),
+        fragments: BTreeMap::from([(bundle.root.id.clone(), vec![extra])]),
+    };
+    let error = crate::checking::factory::new(Off)
+        .fragments_checked(&bundle, &program, &BTreeMap::default(), graph)
+        .expect_err("no fragment declared this resolution");
+    assert_eq!(error.to_string(), "unexpected import resolution");
+    let LinkingError::Located { origin, .. } = error;
+    assert_eq!(origin.source_id, bundle.root.id);
+    assert_eq!(origin.span, fixture_span());
+}
+
+#[test]
+fn a_fragment_entry_without_a_declaration_or_target_is_refused() {
+    let bundle = cases::request(cases::ROOT, &cases::catalog(&[])).text;
+    let program = cases::parser().read(cases::ROOT.into()).expect("root");
+    let graph = ImportGraph {
+        root: Vec::new(),
+        fragments: BTreeMap::from([(bundle.root.id.clone(), Vec::new())]),
+    };
+    let error = crate::checking::factory::new(Off)
+        .fragments_checked(&bundle, &program, &BTreeMap::default(), graph)
+        .expect_err("no fragment declared this entry");
+    let LinkingError::Located { origin, .. } = error;
+    assert_eq!(origin.span, crate::cases::span(0, 0));
+}

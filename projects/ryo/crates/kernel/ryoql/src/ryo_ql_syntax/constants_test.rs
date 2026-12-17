@@ -200,7 +200,7 @@ fn delegate<'i, T>(
 
 #[test]
 fn reader_cannot_consume_by_substituting_an_unrelated_suffix() {
-    for replacement in ["xxx", "longer than the whole source", "øabc"] {
+    for replacement in ["xxx", "longer than the whole source", "øabc", "abcd"] {
         let mut source = LocatingSlice::new("øabcd");
         let answer =
             ryo_ql_syntax_constants::advance(&mut source, QueryCursor::from(replacement), Ok(()));
@@ -208,7 +208,8 @@ fn reader_cannot_consume_by_substituting_an_unrelated_suffix() {
         assert_eq!(*source, "øabcd");
     }
     let mut source = LocatingSlice::new("øabcd");
-    let cursor = QueryCursor::from("abcd");
+    let cursor = QueryCursor::try_from((QueryCursor::from(source), "ø".len().into()))
+        .expect("complete UTF-8 character");
     ryo_ql_syntax_constants::advance(&mut source, cursor, Ok(())).expect("actual suffix");
     assert_eq!(*source, "abcd");
 }

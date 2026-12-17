@@ -44,24 +44,36 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
     ) -> Result<PreparedRootLink, LinkingError> {
         let point = concat!(module_path!(), stringify!(::prepare_root_link)).into();
         self.instruments.measure(point, || {
-            let root_id = bundle.root.id.clone();
+            let source = &bundle.root.id;
             let CheckedImports {
                 root: root_imports,
                 fragments: fragment_imports,
             } = checks?;
-            let next = StepIdentity::from(
-                root.steps
-                    .iter()
-                    .filter_map(|step| Option::<StepIdentity>::from(step.name.1).map(u64::from))
-                    .max()
-                    .unwrap_or(0)
-                    .saturating_add(1),
-            );
+            let mut next = 1;
+            for step in &root.steps {
+                let Some(identity) = Option::<StepIdentity>::from(step.name.1) else {
+                    return Err(LinkingError::from(Refusal {
+                        source_id: source,
+                        span: step.span,
+                        trace: &[],
+                        message: LinkFault::MissingRootIdentity,
+                    }));
+                };
+                let successor = u64::from(identity).checked_add(1).ok_or_else(|| {
+                    LinkingError::from(Refusal {
+                        source_id: source,
+                        span: step.span,
+                        trace: &[],
+                        message: LinkFault::ExhaustedStepIdentities,
+                    })
+                })?;
+                next = next.max(successor);
+            }
             Ok(PreparedRootLink {
-                root_id,
+                root_id: source.clone(),
                 root_imports,
                 fragment_imports,
-                next,
+                next: StepIdentity::from(next),
             })
         })
     }
@@ -86,6 +98,7 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
                 })
             })?;
         let mut identities = BTreeMap::new();
+        let mut available = *next;
         for step in &fragment.steps {
             let identity = Option::<StepIdentity>::from(step.name.1).ok_or_else(|| {
                 LinkingError::from(Refusal {
@@ -105,13 +118,22 @@ impl<I: Instruments> ExpandingServicePort for ExpandingService<I> {
                     })
                 })?
             } else {
-                let fresh = *next;
-                *next = StepIdentity::from(u64::from(*next).saturating_add(1));
+                let fresh = available;
+                available =
+                    StepIdentity::from(u64::from(fresh).checked_add(1).ok_or_else(|| {
+                        LinkingError::from(Refusal {
+                            source_id: source,
+                            span: step.span,
+                            trace,
+                            message: LinkFault::ExhaustedStepIdentities,
+                        })
+                    })?);
                 fresh
             };
             let _previous_identity = identities.insert(identity, replacement);
         }
 
+        *next = available;
         Ok(identities)
     }
 

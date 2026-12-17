@@ -223,16 +223,14 @@ pub(crate) fn advance<'i, T>(
     cursor: QueryCursor<'i>,
     answer: Result<T, GrammarFault>,
 ) -> ModalResult<T> {
-    let rest = <&str>::from(cursor.original)
-        .get(usize::from(cursor.position)..)
-        .ok_or_else(|| ErrMode::Cut(ContextError::new()))?;
-    let Some(consumed) = input
-        .len()
-        .checked_sub(rest.len())
-        .filter(|&end| input.get(end..) == Some(rest))
-    else {
+    let before = QueryCursor::from(*input);
+    if <&str>::from(before.original) != <&str>::from(cursor.original) {
         return Err(ErrMode::Cut(ContextError::new()));
-    };
+    }
+    let consumed = usize::from(cursor.position)
+        .checked_sub(usize::from(before.position))
+        .filter(|&length| input.is_char_boundary(length))
+        .ok_or_else(|| ErrMode::Cut(ContextError::new()))?;
     let _prefix = input.next_slice(consumed);
     answer.map_err(|failure| match failure {
         GrammarFault::Backtrack => ErrMode::Backtrack(ContextError::new()),
