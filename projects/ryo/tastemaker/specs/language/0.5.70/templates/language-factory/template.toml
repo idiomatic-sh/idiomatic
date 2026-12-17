@@ -10,7 +10,7 @@ use crate::inbound::use_cases::walk::readers::fills::interface::Readers;
 {% endif -%}
 use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
@@ -78,7 +78,7 @@ where
 fn build_project<I, F, C>(
     instruments: I,
     dependencies: ProjectDependencies<F, C>,
-) -> impl ProjectUseCase
+) -> impl ProviderServicePort
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync,
@@ -143,7 +143,7 @@ given.files.'src/factory.rs' = '''
 
 use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
@@ -196,7 +196,7 @@ where
 fn build_project<I, F, C>(
     instruments: I,
     dependencies: ProjectDependencies<F, C>,
-) -> impl ProjectUseCase
+) -> impl ProviderServicePort
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync,
@@ -254,7 +254,7 @@ given.files.'src/factory.rs' = '''
 
 use crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::author::types::ProjectDependencies;
 use ryo_language::author::concepts::files::interface::FilesServicePort;
 use ryo_language::author::concepts::project_context::interface::ProjectContextServicePort;
@@ -307,7 +307,7 @@ where
 fn build_project<I, F, C>(
     instruments: I,
     dependencies: ProjectDependencies<F, C>,
-) -> impl ProjectUseCase
+) -> impl ProviderServicePort
 where
     I: Instruments,
     F: FilesServicePort + Send + Sync,

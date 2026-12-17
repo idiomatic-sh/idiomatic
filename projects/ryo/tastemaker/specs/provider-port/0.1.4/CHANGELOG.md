@@ -1,3 +1,7 @@
+## 0.1.4
+
+Select the local outbound contract explicitly for non-parser adapter scenarios.
+
 ## 0.1.3
 
 Check for temporary scaffold guidance as well as unfilled Rust slots.

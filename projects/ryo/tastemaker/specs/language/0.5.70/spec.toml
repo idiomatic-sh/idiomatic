@@ -2,10 +2,11 @@ description = "A Ryo language provider implements two inbound use cases. This sp
 why = "Ryo owns the `WalkServicePort` and `ProviderServicePort` interfaces. A provider supplies file walks and lazy syntax facts through the first and resolves manifests and project relations through the second. The provider factory in `src/factory.rs` uses dependency injection (DI) to supply the selected adapters and the caller’s measuring kit through constructors or typed parts. `factory::new` binds the worker dependencies and instruments once. Each reader owns a worker. The reader binds its writer, scratch and visitor before passing a file request. The caller supplies dictionaries and a registrar to `ryo_language::link!` through the constructor. Provider libraries stay behind the boundary so the engine can depend on Ryo types and contracts. The compiler checks the required trait methods, and conformance tests compare the provider’s answers with its fixtures. Shared engine changes must pass every established language’s declared correctness, allocation and performance gates. Discover benchmarks from their declarations and require complete, successful evidence for each supported CPU, wall time and memory bound. Preserve pinned workloads, settings, source and executable identities, including cold, retained-cache warm and edit conditions where established. A gain in one language or metric cannot offset a regression in another. Keep the existing thresholds."
 conditions = { growth-proof = { description = "The provider runs a separate growth target.", rule = { rule = "idiomatic.ryo/provider-role-present@0.1.0", include = ["Cargo.toml"] } }, manifest-proof = { description = "Manifest items share the project fixture contract.", rule = { rule = "idiomatic.ryo/provider-role-present@0.1.0", include = ["src/domain/manifests/collections/manifests/*/item.rs"] } }, split-kinds = { description = "The provider splits vocabulary coverage by kind.", rule = { rule = "idiomatic.ryo/provider-role-present@0.1.0", include = ["src/fixtures/kinds.rs"] } }, nodes-service = { description = "Only a nodes vocabulary with executable behavior needs a factory.", rule = { rule = "vocabulary-service-present", include = ["src/domain/nodes/service.rs"] } }, tokens-service = { description = "Only a tokens vocabulary with executable behavior needs a factory.", rule = { rule = "vocabulary-service-present", include = ["src/domain/tokens/service.rs"] } } }
 specs = [
-  { spec = "idiomatic.ryo/provider-port@0.1.3", include = ["src/outbound/{port}"], exclude = ["src/outbound/syntax"], count = { min = 0 }, description = "A parser-only language needs no extra ports. Each additional port owns an interface, registry and shared proof." },
+  { spec = "idiomatic.ryo/provider-port@0.1.4", include = ["src/outbound/{port}"], exclude = ["src/outbound/syntax"], count = { min = 0 }, description = "A parser-only language needs no extra ports. Each additional port owns an interface, registry and shared proof." },
   { alias = "relation-member", spec = "idiomatic.ryo/relation-member@0.1.9", include = ["src/domain/relations/collections/relations/{relation}"], exclude = ["src/domain/relations/collections/relations/fixtures"], description = "Every relation owns a private implementation, an injected factory and the collection proof." },
   { spec = "idiomatic.ryo/file-recognition@0.1.9", include = ["src/domain/language"], params = { lang = { param = "lang" } }, description = "Native path classification with the shared domain concept checks." },
-  { spec = "idiomatic.ryo/provider-adapter@0.1.4", include = ["src/outbound/{port}/adapters/{implementation}"], count = { min = 0 }, description = "Discover each adapter and apply the same shared contract proof to every port." },
+  { alias = "syntax-adapter", spec = "idiomatic.ryo/provider-adapter@0.1.5", include = ["src/outbound/syntax/adapters/{implementation}"], count = { min = 0 }, params = { contracts = ["SyntaxReadServicePort"] }, description = "Bind the parser only through the SDK syntax reader contract." },
+  { spec = "idiomatic.ryo/provider-adapter@0.1.5", include = ["src/outbound/{port}/adapters/{implementation}"], exclude = ["src/outbound/syntax/adapters/*"], count = { min = 0 }, params = { contracts = ["*OutboundPort"] }, description = "Discover each adapter and apply the same shared contract proof to every port." },
   { alias = "domain-concept", spec = "idiomatic.arch/concept@0.2.16", include = ["src/domain/{concept}"], exclude = ["src/domain/extras", "src/domain/language", "src/domain/nodes", "src/domain/relations", "src/domain/syntax", "src/domain/tokens"], count = { min = 0 }, params = { item-trait = ["relations=ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort", "manifests=ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort", "links=ryo_language::connection::concepts::manifest_item::interface::ManifestItemServicePort"], implements = [], contracts = [] }, description = "Every other domain concept of the language is a concept, with its nested parts and groups of cases: the five this spec places itself (the extras, the nodes, the relations, the syntax and the tokens) are left to it." },
   { alias = "benchmark", spec = "idiomatic.ryo/benchmark@0.2.23", include = ["benchmarks"], count = { min = 1 }, params = { lang = { param = "lang" } }, description = "Comparative lint benchmarks, when this language has begun its rollout; the shared harness audits completeness." },
   { alias = "walk-contract", spec = "idiomatic.ryo/contract@0.8.32", include = ["src/inbound/use_cases/walk"], params = { lang = { param = "lang" }, trait = "ryo_language::walk::concepts::walk_provider::interface::WalkServicePort" }, description = "The provider implements `WalkServicePort` for file visits and lazy syntax facts." },
@@ -41,6 +42,8 @@ templates = [
   { template = "language-standard", file = "tests/fixtures/standard/README.md", params = { lang = { param = "lang" } }, description = "The README of the language's pinned standard: the standard that defines its nodes and its tokens, its source and the version pinned. The standard's notice and files are the entries after it." },
   { alias = "standard-notice", template = "language-notice", file = "tests/fixtures/standard/NOTICE", params = { lang = { param = "lang" }, held = "standard" }, description = "The notice of the pinned standard: what the directory holds and where its files go." },
   { alias = "standard-files", template = "language-tree", file = "tests/fixtures/standard/{*file}", count = { min = 0 }, description = "A file of the language's pinned standard, copied unchanged beside the README that names its source (for TOML, the ABNF file that lists both vocabularies). The workspace keeps rules off the standard, and the `STANDARD` constants name it." },
+  { alias = "note-capture", template = "language-tree", file = "tests/fixtures/relations/static_import/note.bin", count = { min = 0, max = 1 }, description = "Frozen note bytes for the selected codec replay." },
+  { alias = "analyzed-capture", template = "language-tree", file = "tests/fixtures/relations/static_import/analyzed.txt", count = { min = 0, max = 1 }, description = "Decoded source evidence for the selected note replay." },
   { alias = "relation-rows", template = "language-rows", file = "tests/fixtures/relations/{relation}/expected.rs", description = "The typed rows each relation fixture must give, beside its input: a fixture with one of the two and not the other is a finding." },
   { template = "language-corpus", file = "tests/fixtures/corpus/README.md", params = { lang = { param = "lang" } }, description = "The README of the language's real-world corpus: its sources and the version of each pinned." },
   { alias = "corpus-notice", template = "language-notice", file = "tests/fixtures/corpus/NOTICE", params = { lang = { param = "lang" }, held = "corpus" }, description = "The notice of the real-world corpus: what the directory holds and where its files go." },
@@ -142,6 +145,7 @@ rules = [
   { alias = "root-value-shape", rule = "idiomatic.arch/hollow-types@0.1.0", include = ["src/types.rs"], description = "Only storage types and their representation conversions are part of the provider data." },
   { alias = "extra-domain-declarations", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "extra-domain-module" }], params = { case-table = "refused" }, description = "Implementations live in role files, never inside a directory declaration." },
   { alias = "relation-declarations", rule = "idiomatic.arch/component-module@0.1.0", include = ["src/domain/relations/collections/relations/*.rs"], exclude = ["src/domain/relations/collections/relations/fixtures.rs"], params = { implementation = "item" }, description = "Each relation exposes its factory and keeps the executable item and its proof private." },
+  { rule = "note-captures", include = ["tests/fixtures/relations/static_import/case.toml","tests/fixtures/relations/static_import/note.bin","tests/fixtures/relations/static_import/analyzed.txt"], description = "Each retained note capture has pinned evidence in its own replay manifest." },
   { rule = "replay-route", include = ["tests/conformance.rs", "tests/support.rs", "tests/support/replay.rs"], description = "Route selected replay invocations to provider registration." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = ["src/domain/syntax/factory.rs"], params = { contracts = ["*ServicePort"] }, description = "Expose one constructor returning the component contract." },
   { rule = "idiomatic.arch/component-factory-shape@0.1.2", include = [{ placed-by = "nodes-component-construction" }, { placed-by = "tokens-component-construction" }], params = { contracts = ["*ServicePort"] }, description = "Return the service port." },
@@ -300,7 +304,7 @@ pub(crate) fn new<I: ryo_language::Instruments>(instruments: I) -> impl ryo_lang
 }
 '''
 files.'demo/src/domain/syntax/factory.rs' = '''
-pub(crate) fn new<I: ryo_language::Instruments, C: ryo_language::Cells>(instruments: I, cells: C) -> impl ryo_language::walk::concepts::syntax::interface::SyntaxServicePort {
+pub(crate) fn new<I: ryo_language::Instruments, C: ryo_language::CellsServicePort>(instruments: I, cells: C) -> impl ryo_language::walk::concepts::syntax::interface::SyntaxServicePort {
     super::service::SyntaxService::new(instruments, cells)
 }
 '''
@@ -420,18 +424,25 @@ Ryo reads demo files so queries can inspect their syntax trees and the relations
 ## Usage example
 
 ```rust
-use ryo_language::Connected as _;
-fn check<I: ryo_language::Instruments>(
+fn check<I, D, F, C, Roles>(
     kit: I,
-    dictionaries: impl ryo_language::Dictionaries<Instruments = I>,
-    registrar: &mut impl ryo_language::LanguageRegistration<I, Registered = ryo_language::connection::types::LanguageConnection>,
-) -> Result<(), ryo_language::author::errors::FixedNamesError> {
-    let dependencies = ryo_language::author::types::ProjectDependencies {
-        files: ryo_language::ProjectInputsServicePort::files(ryo_language::factory::new(kit.clone())),
-        context: ryo_language::ProjectInputsServicePort::context(ryo_language::factory::new(kit.clone())),
-    };
-    let language = ryo_demo::factory::new(kit, dependencies, dictionaries, registrar)?;
-    assert_eq!(language.name().as_ref(), "demo");
+    dependencies: D,
+    dictionaries: impl ryo_language::InternServicePort<Instruments = I>,
+    cells: impl ryo_language::CellsServicePort + Send + Sync + 'static,
+    catalog: impl ryo_language::CatalogServicePort + Send + Sync + 'static,
+    description: impl ryo_language::DescriptionServicePort + Send + Sync + 'static,
+    registrar: impl ryo_language::walk::concepts::registrar::interface::RegistrarServicePort,
+) -> Result<(), ryo_language::author::errors::FixedNamesError>
+where
+    I: ryo_language::Instruments,
+    D: ryo_language::project::interface::ProjectServicePort<I>,
+    D::Worker: Fn(I) -> Roles + Send + Sync + 'static,
+    D::Project: Fn() -> ryo_language::author::types::ProjectDependencies<F, C>,
+    F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync + 'static,
+    C: ryo_language::author::concepts::project_context::interface::ProjectContextServicePort + Send + Sync + 'static,
+{
+    let language = ryo_demo::factory::new(kit, dependencies, dictionaries, cells, catalog, description, registrar)?;
+    assert_eq!(language.as_ref().identity.name.as_ref(), "demo");
     Ok(())
 }
 ```
@@ -684,7 +695,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn subject(path: Input) -> Value {
-    factory::new(crate::fixtures::contract::QuietKit).recognizes(ryo_language::SourcePath::from(path)) == ryo_language::Recognition::Reads
+    factory::new(crate::fixtures::contract::QuietKit).recognizes(ryo_language::author::types::SourcePath::from(path)) == ryo_language::Recognition::Reads
 }
 
 #[test]
@@ -883,8 +894,8 @@ fn succeeds() {
     let item = super::factory::new(point.worker());
     let reader = BoundReader::new(
         item,
-        ryo_language::testing::trees::factory::new(point.storage()),
-        ryo_language::testing::dictionaries::factory::new(point.storage()),
+        crate::lib_test::wiring::trees(point.storage()),
+        crate::lib_test::wiring::dictionaries(point.storage()),
     );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
@@ -976,8 +987,8 @@ fn succeeds() {
     );
     let reader = BoundReader::new(
         item,
-        ryo_language::testing::trees::factory::new(point.storage()),
-        ryo_language::testing::dictionaries::factory::new(point.storage()),
+        crate::lib_test::wiring::trees(point.storage()),
+        crate::lib_test::wiring::dictionaries(point.storage()),
     );
     check(&reader);
     run(CASES, Word::Succeeds, |source| {
@@ -1437,7 +1448,7 @@ where
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
-        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::author::types::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
@@ -1756,7 +1767,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -1764,9 +1775,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -1824,7 +1835,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -1870,7 +1881,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -1881,6 +1892,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -1958,7 +1971,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -2112,13 +2125,13 @@ files.'demo/src/factory.rs' = '''
 //! Link or register this provider with caller-supplied dependencies.
 
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
 
 /// Bind this provider's selected relation readers before constructing fills.
 pub(crate) fn build_readers<I>(
     instruments: I,
-    syntax_tree_dependencies: impl ryo_language::Cells,
+    syntax_tree_dependencies: impl ryo_language::CellsServicePort,
 ) -> impl crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort<I>
 where
     I: ryo_language::Instruments,
@@ -2159,7 +2172,7 @@ where
 fn build_project<I, F, C>(
     instruments: I,
     dependencies: ryo_language::author::types::ProjectDependencies<F, C>,
-) -> impl ProjectUseCase
+) -> impl ProviderServicePort
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -2241,8 +2254,8 @@ mod types;
 mod adapter_test;
 '''
 files.'demo/src/outbound/syntax/adapters/demo_parser/factory.rs' = '''
-use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort as SyntaxOutboundPort;
-pub(crate) fn new<I>(instruments: I) -> impl SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>
+use ryo_language::walk::concepts::syntax_read::interface::SyntaxReadServicePort;
+pub(crate) fn new<I>(instruments: I) -> impl SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>
 where
     I: ryo_language::Instruments,
 {
@@ -2263,8 +2276,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -2278,8 +2292,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -2300,7 +2315,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -2620,7 +2635,7 @@ pub(crate) mod library;
 files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -2628,8 +2643,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
-use ryo_language::{Count, FileTrees as _, TreeRead};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
+use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
 use strum::EnumCount as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -2687,7 +2702,7 @@ pub(crate) fn parse<S>(
     request: &WalkRequest<'_>,
 ) -> Result<(), WalkError>
 where
-    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    S: SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
 {
     let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
     S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
@@ -2696,9 +2711,9 @@ where
 }
 
 /// Compare each implementation with the same independent answers.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    let mut scratch = ParserScratch::default();
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
         Ok(well_formed(tree.as_ref()))
@@ -2708,11 +2723,11 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = Parser
 
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
@@ -2733,8 +2748,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -2748,8 +2764,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -2770,7 +2787,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -3429,10 +3446,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -3452,7 +3469,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -3766,10 +3783,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -3789,7 +3806,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -4106,10 +4123,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -4129,7 +4146,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -4425,10 +4442,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -4448,7 +4465,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -4724,10 +4741,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -4747,7 +4764,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -5040,10 +5057,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -5063,7 +5080,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -5795,10 +5812,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -5818,7 +5835,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -7793,10 +7810,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -7816,7 +7833,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -8171,10 +8188,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -8194,7 +8211,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -8512,10 +8529,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -8535,7 +8552,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -8850,10 +8867,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -8873,7 +8890,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -9188,10 +9205,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -9211,7 +9228,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -9482,10 +9499,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -9505,7 +9522,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -9810,10 +9827,10 @@ pub(crate) const fn sample(kind: Kind) -> Sample {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -9833,7 +9850,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -10192,10 +10209,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -10215,7 +10232,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -10539,10 +10556,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -10562,7 +10579,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -10719,13 +10736,13 @@ given.files.'demo/src/factory.rs' = '''
 //! Link or register this provider with caller-supplied dependencies.
 
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::walk::concepts::bound_walk::interface::BoundWalkServicePort as _;
 
 /// Bind this provider's selected relation readers before constructing fills.
 pub(crate) fn build_readers<I>(
     instruments: I,
-    syntax_tree_dependencies: impl ryo_language::Cells,
+    syntax_tree_dependencies: impl ryo_language::CellsServicePort,
 ) -> impl crate::inbound::use_cases::walk::readers::fills::interface::RelationReadersServicePort<I>
 where
     I: ryo_language::Instruments,
@@ -10766,7 +10783,7 @@ where
 fn build_project<I, F, C>(
     instruments: I,
     dependencies: ryo_language::author::types::ProjectDependencies<F, C>,
-) -> impl ProjectUseCase
+) -> impl ProviderServicePort
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -11014,10 +11031,10 @@ pub(crate) mod use_cases;
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -11037,7 +11054,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -11788,10 +11805,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -11811,7 +11828,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -12528,10 +12545,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -12551,7 +12568,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -13276,10 +13293,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -13299,7 +13316,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -14018,10 +14035,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -14041,7 +14058,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -14434,10 +14451,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -14457,7 +14474,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -14775,10 +14792,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -14798,7 +14815,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -14965,8 +14982,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -14980,8 +14998,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -15002,7 +15021,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -15264,10 +15283,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -15287,7 +15306,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -15717,10 +15736,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -15740,7 +15759,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -16059,10 +16078,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -16082,7 +16101,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -16468,10 +16487,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -16491,7 +16510,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -16852,10 +16871,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -16875,7 +16894,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -17260,10 +17279,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -17283,7 +17302,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -17674,10 +17693,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -17697,7 +17716,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -18096,7 +18115,7 @@ where
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
-        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::author::types::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
@@ -18138,7 +18157,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -18146,9 +18165,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -18206,7 +18225,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -18252,7 +18271,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -18263,6 +18282,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -18340,7 +18361,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -18386,10 +18407,10 @@ mod use_case_test;
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -18409,7 +18430,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -18605,8 +18626,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -18620,8 +18642,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -18642,7 +18665,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -18680,7 +18703,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -18688,8 +18711,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
-use ryo_language::{Count, FileTrees as _, TreeRead};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
+use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
 use strum::EnumCount as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -18747,7 +18770,7 @@ pub(crate) fn parse<S>(
     request: &WalkRequest<'_>,
 ) -> Result<(), WalkError>
 where
-    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    S: SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
 {
     let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
     S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
@@ -18756,9 +18779,9 @@ where
 }
 
 /// Compare each implementation with the same independent answers.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    let mut scratch = ParserScratch::default();
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
         Ok(well_formed(tree.as_ref()))
@@ -18768,11 +18791,11 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = Parser
 
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
@@ -18793,8 +18816,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -18808,8 +18832,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -18830,7 +18855,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -18974,7 +18999,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/thiserror-in-errors']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 242 },
+  { rule = 'idiomatic.ryo/language/thiserror-in-errors', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 244 },
 ]
 
 [[scenarios]]
@@ -19065,7 +19090,7 @@ where
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
-        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::author::types::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
@@ -19107,7 +19132,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -19115,9 +19140,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -19175,7 +19200,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -19221,7 +19246,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -19232,6 +19257,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -19309,7 +19336,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -19356,10 +19383,10 @@ mod use_case_test;
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -19379,7 +19406,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -19575,8 +19602,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -19590,8 +19618,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -19612,7 +19641,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -19650,7 +19679,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -19658,8 +19687,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
-use ryo_language::{Count, FileTrees as _, TreeRead};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
+use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
 use strum::EnumCount as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -19717,7 +19746,7 @@ pub(crate) fn parse<S>(
     request: &WalkRequest<'_>,
 ) -> Result<(), WalkError>
 where
-    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    S: SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
 {
     let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
     S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
@@ -19726,9 +19755,9 @@ where
 }
 
 /// Compare each implementation with the same independent answers.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    let mut scratch = ParserScratch::default();
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
         Ok(well_formed(tree.as_ref()))
@@ -19738,11 +19767,11 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = Parser
 
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
@@ -19763,8 +19792,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -19778,8 +19808,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -19800,7 +19831,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -19944,7 +19975,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.ryo/language/error-shape']
 then.findings = [
-  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 245 },
+  { rule = 'idiomatic.ryo/language/error-shape', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 247 },
 ]
 
 [[scenarios]]
@@ -20035,7 +20066,7 @@ where
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
-        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::author::types::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
@@ -20083,10 +20114,10 @@ mod use_case_test;
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -20106,7 +20137,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -20302,8 +20333,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -20317,8 +20349,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -20339,7 +20372,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -20377,7 +20410,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -20385,8 +20418,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
-use ryo_language::{Count, FileTrees as _, TreeRead};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
+use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
 use strum::EnumCount as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -20444,7 +20477,7 @@ pub(crate) fn parse<S>(
     request: &WalkRequest<'_>,
 ) -> Result<(), WalkError>
 where
-    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    S: SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
 {
     let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
     S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
@@ -20453,9 +20486,9 @@ where
 }
 
 /// Compare each implementation with the same independent answers.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    let mut scratch = ParserScratch::default();
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
         Ok(well_formed(tree.as_ref()))
@@ -20465,11 +20498,11 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = Parser
 
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
@@ -20490,8 +20523,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -20505,8 +20539,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -20527,7 +20562,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -20764,7 +20799,7 @@ where
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
-        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::author::types::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
@@ -20806,7 +20841,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -20814,9 +20849,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -20874,7 +20909,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -20920,7 +20955,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -20931,6 +20966,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -21008,7 +21045,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -21052,10 +21089,10 @@ mod use_case_test;
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -21075,7 +21112,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -21271,8 +21308,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -21286,8 +21324,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -21308,7 +21347,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -21346,7 +21385,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -21354,8 +21393,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
-use ryo_language::{Count, FileTrees as _, TreeRead};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
+use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
 use strum::EnumCount as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -21413,7 +21452,7 @@ pub(crate) fn parse<S>(
     request: &WalkRequest<'_>,
 ) -> Result<(), WalkError>
 where
-    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    S: SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
 {
     let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
     S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
@@ -21422,9 +21461,9 @@ where
 }
 
 /// Compare each implementation with the same independent answers.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    let mut scratch = ParserScratch::default();
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
         Ok(well_formed(tree.as_ref()))
@@ -21434,11 +21473,11 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = Parser
 
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
@@ -21459,8 +21498,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -21474,8 +21514,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -21496,7 +21537,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -21731,7 +21772,7 @@ where
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
-        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::author::types::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
@@ -21773,7 +21814,7 @@ use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
 use super::readers::fills::interface::FillsServicePort;
 use crate::domain::syntax::types::RelationFile;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
 use ryo_language::walk::concepts::walk_provider::interface::WalkProviderServicePort;
 use ryo_language::walk::concepts::walk_provider::interface::WalkServicePort as WalkUseCase;
 use ryo_language::TreeReadServicePort as TreeRead;
@@ -21781,9 +21822,9 @@ use ryo_language::connection::concepts::fillers::interface::FillersServicePort;
 use ryo_language::connection::concepts::parsed_file_visit::types::ParsedFile;
 use ryo_language::connection::concepts::parsed_file_visit::interface::ParsedVisitServicePort;
 use ryo_language::{
-    Count, Expansions, FileRelation, Instruments,
-    OptionalCapability, ParseConfigurationIdentity, ProjectUse, Recognition, Relation,
-    SkippedDirectory, SourcePath, SourceWords, UnknownName, WalkError, WalkRequest,
+    Count, Expansions, Instruments, OptionalCapability, Relation, UnknownName,
+    author::types::SourcePath, connection::{errors::WalkError, types::{FileRelation, ProjectUse, Recognition, WalkRequest}},
+    connection::concepts::{vocabulary::types::{ParseConfigurationIdentity, SkippedDirectory}, source_words::types::SourceWords},
     count_from_le_bytes,
 };
 use strum::EnumCount as _;
@@ -21841,7 +21882,7 @@ macro_rules! forward {
 impl<S, I, L, V> FillersServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
     I: Instruments,
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
 {
@@ -21887,7 +21928,7 @@ where
 
 impl<S, I, L, V> WalkProviderServicePort for WalkProviderService<WalkPorts<S, I, L, V>>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     V: FillsServicePort<I>,
     I: Instruments,
     L: LanguageServicePort + Send + Sync + 'static,
@@ -21898,6 +21939,8 @@ where
 
     const KIND_COUNT: Count =
         count_from_le_bytes((Node::COUNT + Token::COUNT + Extra::COUNT).to_le_bytes());
+
+    fn parser_scratch(&self) -> Self::Scratch { crate::domain::syntax::types::Scratch { parser: self.ports.syntax.scratch(), pending: Vec::new() } }
 
     fn capabilities(&self) -> &'static [OptionalCapability] {
         &[]
@@ -21975,7 +22018,7 @@ impl<'a, Tree: TreeRead, W: WalkProviderServicePort, V>
 
 impl<Tree: TreeRead, S, I, L, V, C> WalkUseCase for WalkUseCaseImpl<'_, Tree, WalkProviderService<WalkPorts<S, I, L, V>>, C>
 where
-    S: SyntaxOutboundPort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
+    S: SyntaxReadServicePort<I, Scratch = crate::domain::syntax::types::ParserScratch>,
     L: LanguageServicePort + Send + Sync + 'static,
     V: FillsServicePort<I>,
     C: ParsedVisitServicePort<WalkProviderService<WalkPorts<S, I, L, V>>>,
@@ -22021,10 +22064,10 @@ mod use_case_test;
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -22044,7 +22087,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -22240,8 +22283,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -22255,8 +22299,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -22277,7 +22322,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let builder = &mut *self.writer;
@@ -22315,7 +22360,7 @@ pub(crate) mod library;
 given.files.'demo/src/outbound/syntax/fixtures/contract.rs' = '''
 //! What every `syntax` adapter must pass.
 
-use ryo_language::{ByteSlice, FieldRequest, FileId, SourcePath, WalkError, WalkRequest};
+use ryo_language::{FileId, author::types::{ByteSlice, SourcePath}, connection::{errors::WalkError, types::{FieldRequest, WalkRequest}}};
 use crate::fixtures::contract::QuietKit;
 use ryo_language::Position;
 
@@ -22323,8 +22368,8 @@ use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::types::ParserScratch;
 use crate::domain::tokens::types::Token;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as _};
-use ryo_language::{Count, FileTrees as _, TreeRead};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as _};
+use ryo_language::{Count, TreesServicePort as _, TreeReadServicePort as TreeRead};
 use strum::EnumCount as _;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
@@ -22382,7 +22427,7 @@ pub(crate) fn parse<S>(
     request: &WalkRequest<'_>,
 ) -> Result<(), WalkError>
 where
-    S: SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    S: SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
 {
     let output = tree.writer(Count::from(Node::COUNT + Token::COUNT + Extra::COUNT));
     S::Reader::from((adapter, &mut *output, scratch)).read(request)?;
@@ -22391,9 +22436,9 @@ where
 }
 
 /// Compare each implementation with the same independent answers.
-pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>) {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    let mut scratch = ParserScratch::default();
+pub(crate) fn check(adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>) {
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    let mut scratch = adapter.scratch();
     run(CASES, Word::Succeeds, |request| {
         parse(adapter, &mut tree, &mut scratch, &request)?;
         Ok(well_formed(tree.as_ref()))
@@ -22403,11 +22448,11 @@ pub(crate) fn check(adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = Parser
 
 /// Return kinds and source slices in preorder.
 pub(crate) fn elements_of(
-    adapter: &impl SyntaxOutboundPort<QuietKit, Scratch = ParserScratch>,
+    adapter: &impl SyntaxReadServicePort<QuietKit, Scratch = ParserScratch>,
     source: &str,
 ) -> Vec<(crate::domain::syntax::types::Kind, String)> {
-    let mut tree = ryo_language::testing::trees::factory::new(QuietKit).empty();
-    parse(adapter, &mut tree, &mut ParserScratch::default(), &request(source)).expect("parse the syntax fixture");
+    let mut tree = crate::lib_test::wiring::trees(QuietKit).empty();
+    parse(adapter, &mut tree, &mut adapter.scratch(), &request(source)).expect("parse the syntax fixture");
     let tree = tree.as_ref();
     let count = u32::try_from(usize::from(ryo_language::FileSummary::from(tree).elements)).unwrap_or(u32::MAX);
     (0..count).map(Position::from).map(|at| {
@@ -22428,8 +22473,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -22443,8 +22489,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxFakeReader<'a, Tree, I>;
 }
 
@@ -22465,7 +22512,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());
@@ -22609,7 +22656,7 @@ The release or commit of the suite that is pinned here.
 '''
 then.only = ['idiomatic.arch/io-at-boundary']
 then.findings = [
-  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 243 },
+  { rule = 'idiomatic.arch/io-at-boundary', path = 'demo/src/inbound/use_cases/walk/use_case.rs', line = 245 },
 ]
 
 [[scenarios]]
@@ -22667,10 +22714,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -22690,7 +22737,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -23074,10 +23121,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -23097,7 +23144,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -23479,10 +23526,10 @@ pub(super) fn expected() -> Vec<Expected> {
 given.files.'demo/src/inbound/use_cases/project/use_case.rs' = '''
 //! The `project` use case implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
 
-use ryo_language::project::concepts::provider::interface::ProviderServicePort as ProjectUseCase;
+use ryo_language::project::concepts::provider::interface::ProviderServicePort;
 use ryo_language::{
-    AbsenceCause, ManifestName, ManifestReader, NoPerFileReader, PrimaryFileRole,
-    ProjectError, ProjectRequest, Resolved, SourcePath, Support,
+    AbsenceCause, author::types::{ManifestName, PrimaryFileRole, SourcePath}, project::concepts::provider::types::NoPerFileReader,
+    connection::{errors::ProjectError, concepts::manifest::types::{ManifestReader, ProjectRequest, Resolved, Support}},
 };
 
 /// `project`, implementing `ryo_language::project::concepts::provider::interface::ProviderServicePort`.
@@ -23502,7 +23549,7 @@ impl<I, F, C> ProjectUseCaseImpl<I, F, C> {
     }
 }
 
-impl<I, F, C> ProjectUseCase for ProjectUseCaseImpl<I, F, C>
+impl<I, F, C> ProviderServicePort for ProjectUseCaseImpl<I, F, C>
 where
     I: ryo_language::Instruments,
     F: ryo_language::author::concepts::files::interface::FilesServicePort + Send + Sync,
@@ -24249,8 +24296,9 @@ use super::schemas::piece_kind;
 use super::types::Piece;
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(super) struct SyntaxDemoParserAdapter<I> {
@@ -24264,8 +24312,9 @@ impl<I> SyntaxDemoParserAdapter<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxDemoParserAdapter<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxDemoParserAdapter<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
     type Reader<'a, Tree: TreeRead> = SyntaxDemoParserReader<'a, Tree, I>;
 }
 
@@ -24286,7 +24335,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxDemoParserAdapter<I>, &'a mut Tree, 
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxDemoParserReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxDemoParserReader<'_, Tree, I> {
 }
 '''
 then.only = ["idiomatic.ryo/language/language-outbound-syntax-adapters-library-adapter#template"]
@@ -24305,8 +24354,9 @@ use crate::domain::tokens::types::Token;
 use ryo_language::{FieldCode, Offset, TreeWrite as _};
 
 use crate::domain::syntax::types::ParserScratch;
-use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort as SyntaxOutboundPort, ReadServicePort as SyntaxReadServicePort};
-use ryo_language::{TreeRead, Instruments, WalkError, WalkRequest};
+use ryo_language::walk::concepts::syntax_read::interface::{SyntaxReadServicePort, ReadServicePort as BoundSyntaxServicePort};
+use ryo_language::{TreeReadServicePort as TreeRead, Instruments};
+use ryo_language::connection::{errors::WalkError, types::WalkRequest};
 
 /// Parser configuration shared across visits by one worker.
 pub(crate) struct SyntaxFake<I> {
@@ -24320,8 +24370,9 @@ impl<I> SyntaxFake<I> {
     }
 }
 
-impl<I: Instruments> SyntaxOutboundPort<I> for SyntaxFake<I> {
+impl<I: Instruments> SyntaxReadServicePort<I> for SyntaxFake<I> {
     type Scratch = ParserScratch;
+    fn scratch(&self) -> Self::Scratch { ParserScratch { unread: None } }
 }
 
 /// The writer and parser scratch are borrowed only for this visit.
@@ -24341,7 +24392,7 @@ impl<'a, Tree: TreeRead, I> From<(&'a SyntaxFake<I>, &'a mut Tree, &'a mut Parse
     }
 }
 
-impl<Tree: TreeRead, I: Instruments> SyntaxReadServicePort for SyntaxFakeReader<'_, Tree, I> {
+impl<Tree: TreeRead, I: Instruments> BoundSyntaxServicePort for SyntaxFakeReader<'_, Tree, I> {
     fn read(&mut self, request: &WalkRequest<'_>) -> Result<(), WalkError> {
         let bytes: &[u8] = request.source.into();
         let mark = self.worker.instruments.enter(concat!(module_path!(), stringify!(::), stringify!(SyntaxFake.read)).into());

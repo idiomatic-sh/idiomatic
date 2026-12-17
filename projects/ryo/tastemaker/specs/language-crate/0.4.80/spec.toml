@@ -324,13 +324,13 @@ given.files."adapters/first/src/factory.rs" = '''
 fn build_walk() { crate::outbound::syntax::adapters::local::factory::new(kit, writer); }
 pub fn new() { build_walk(); }
 '''
-given.files."adapters/first/src/outbound/syntax/adapters/local/adapter.rs" = 'pub(super) struct SyntaxLocalAdapter(Kit, Writer); impl SyntaxOutboundPort for SyntaxLocalAdapter {} impl SyntaxLocalAdapter { pub(super) fn new(kit: Kit, writer: Writer) -> Self { Self(kit, writer) } }'
+given.files."adapters/first/src/outbound/syntax/adapters/local/adapter.rs" = 'pub(super) struct SyntaxLocalAdapter(Kit, Writer); impl SyntaxReadServicePort for SyntaxLocalAdapter {} impl SyntaxLocalAdapter { pub(super) fn new(kit: Kit, writer: Writer) -> Self { Self(kit, writer) } }'
 given.files."adapters/first/src/inbound/use_cases/walk/use_case.rs" = 'pub(super) struct WalkUseCaseImpl(Ports); impl WalkServicePort for WalkUseCaseImpl {} impl WalkUseCaseImpl { pub(super) fn new(parts: Ports) -> Self { Self(parts) } }'
 given.files."adapters/first/src/domain/language/service.rs" = 'pub(super) struct LanguageService(Kit); impl LanguageServicePort for LanguageService {} impl LanguageService { pub(super) fn new(kit: Kit) -> Self { Self(kit) } }'
 given.files."adapters/first/src/domain/syntax/service.rs" = 'pub(super) struct SyntaxService(Kit); impl SyntaxServicePort for SyntaxService {} impl SyntaxService { pub(super) fn new(kit: Kit) -> Self { Self(kit) } }'
 given.files."adapters/first/src/domain/nodes/service.rs" = 'pub(super) struct NodesService(Kit); impl NodesServicePort for NodesService {} impl NodesService { pub(super) fn new(kit: Kit) -> Self { Self(kit) } }'
 given.files."adapters/first/src/outbound/syntax/adapters/local/factory.rs" = '''
-pub(crate) fn new(kit: Kit, writer: Writer) -> impl SyntaxOutboundPort {
+pub(crate) fn new(kit: Kit, writer: Writer) -> impl SyntaxReadServicePort {
     super::adapter::SyntaxLocalAdapter::new(kit, writer)
 }
 '''

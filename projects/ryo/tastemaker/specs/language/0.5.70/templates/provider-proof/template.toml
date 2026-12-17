@@ -6,7 +6,10 @@ content = '''
 
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
-type Input = ryo_language::WalkRequest<'static>;
+#[path = "../tests/support/provider/builder.rs"]
+pub(crate) mod wiring;
+
+type Input = ryo_language::connection::types::WalkRequest<'static>;
 type Value = compile_error!("TM: define the observable walk result and recorded point counts");
 type Failure = ryo_language::author::errors::FixedNamesError;
 
@@ -20,9 +23,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[Case {
 fn subject(request: Input) -> Result<Value, Failure> {
     let kit = compile_error!("TM: create a recording kit with shared observations");
     let dependencies = compile_error!("TM: configure worker dependencies for the recording kit");
-    let mut registrar = compile_error!("TM: supply the test registrar");
-    let dictionaries = ryo_language::testing::dictionaries::factory::new(kit.clone());
-    let linked = crate::factory::new(kit.clone(), dependencies, dictionaries, &mut registrar)?;
+    let registrar = compile_error!("TM: supply the test registrar");
+    let dictionaries = crate::lib_test::wiring::dictionaries(kit.clone());
+    let linked = crate::factory::new(kit.clone(), dependencies, dictionaries, wiring::cells(kit.clone()), wiring::catalog(kit.clone()), wiring::description(kit.clone()), registrar)?;
     compile_error!("TM: exercise linked with request and return its result and the kit's observations")
 }
 

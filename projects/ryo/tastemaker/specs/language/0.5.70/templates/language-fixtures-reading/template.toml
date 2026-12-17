@@ -10,7 +10,7 @@ use crate::fixtures::contract::Reading;
 
 {% if scaffold | default(false) %}
 use crate::fixtures::contract::{DecodedRow, PartialCause};
-use ryo_language::{FileId, Missing, ReportText, Rows};
+use ryo_language::{FileId, Missing, ReportText, RowsServicePort as Rows};
 
 struct Capture<R> {
     rows: Vec<R>,
@@ -44,8 +44,8 @@ pub(crate) struct BoundReader<T, Trees, Words> {
 
 impl<T, Trees, Words> BoundReader<T, Trees, Words>
 where
-    Trees: ryo_language::FileTrees,
-    Words: ryo_language::Dictionaries<Instruments = ryo_replay::RecordingKit>,
+    Trees: ryo_language::TreesServicePort,
+    Words: ryo_language::InternServicePort<Instruments = ryo_replay::RecordingKit>,
     for<'a> T: ryo_language::connection::concepts::fill_binding::interface::FillBindingServicePort<Instruments = ryo_replay::RecordingKit, File<'a> = RelationFile<'a>>,
     ryo_language::CatalogMembership: From<[T::Relation; 0]>,
 {
@@ -56,11 +56,14 @@ where
 
     /// Decode all cells and the complete evidence of any partial answer.
     pub(crate) fn reading(&self, source: &'static str) -> Reading {
-        let path = ryo_language::SourcePath::from(SHOWN);
+        let path = ryo_language::author::types::SourcePath::from(SHOWN);
         let mut parsed = compile_error!("TM: parse source through the production worker at path with self.trees and self.dictionaries");
         let (mut file, mut words) = compile_error!("TM: borrow the RelationFile and its writable Dictionary from parsed");
         let mut capture = Capture { rows: Vec::new(), reports: Vec::new() };
-        self.item.fill(&mut file, &mut words, &mut capture);
+        use ryo_language::connection::concepts::fill_item::interface::FillItemServicePort as _;
+        let mut reader = T::Reader::from((&self.item, &mut capture, ()));
+        reader.fill(&mut file, &mut words);
+        drop(reader);
         let Capture { rows, reports } = capture;
         let decoded = compile_error!("TM: decode each emitted row through words independently of expected rows");
         let causes = compile_error!("TM: decode each report's scope, text and cause");
@@ -86,7 +89,7 @@ where
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
-        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::author::types::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
@@ -121,7 +124,7 @@ where
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
-        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::author::types::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
@@ -153,7 +156,7 @@ where
     crate::fixtures::contract::reading(
         item,
         &crate::fixtures::contracts::linked().expect("the provider links"),
-        ryo_language::SourcePath::from(SHOWN),
+        ryo_language::author::types::SourcePath::from(SHOWN),
         ryo_language::SampleText(source),
     )
     .expect("the source is read")
